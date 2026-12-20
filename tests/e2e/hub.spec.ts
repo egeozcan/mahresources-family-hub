@@ -239,6 +239,13 @@ test('the month grid is a table that shifts with ?month=', async () => {
   // A bad month falls back to the current one.
   await page.goto(`${HUB_PATH}?month=2026-13`);
   await expect(page.locator('table.fh-month')).toHaveAttribute('data-month', month);
+
+  // So does a year outside 1900..9998: the hub renders, it does not error.
+  for (const bad of ['0001-01', '1899-12', '9999-12']) {
+    await page.goto(`${HUB_PATH}?month=${bad}`);
+    await expect(page.locator('table.fh-month')).toHaveAttribute('data-month', month);
+    await expect(page.locator('.fh-hub')).not.toContainText('could not render');
+  }
 });
 
 test('the upcoming page reaches a year ahead', async () => {

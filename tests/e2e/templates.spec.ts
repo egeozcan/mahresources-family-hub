@@ -66,6 +66,7 @@ test.beforeAll(async ({ browser }) => {
   ids.residence = await g('Elm Street', 'residence', { kind: 'apartment', address: '1 Elm Street, Exampleville', moved_in: '2019-04-01' });
   ids.vehicle = await g('Family Car', 'vehicle', { kind: 'car', make_model: 'Example Estate', plate: 'EX-AM 123', next_inspection: addDays(20), next_service: addDays(200) });
   ids.contract = await g('Home Insurance', 'contract', { status: 'active', kind: 'insurance', provider: 'Example Mutual', cost: 120, billing: 'quarterly', cancel_by: addDays(26), auto_renews: true, renews_on: addDays(90), starts_on: '2020-01-01' });
+  ids.renewing = await g('Renews soon plan', 'contract', { status: 'active', kind: 'streaming', cancel_by: addDays(200), auto_renews: true, renews_on: addDays(30) });
   ids.institution = await g('Example School', 'institution', { kind: 'school', phone: '555-0199', address: '2 School Lane' });
   ids.trip = await g('Porto Trip', 'trip', { status: 'booked', destination: 'Porto', starts_on: addDays(21), ends_on: addDays(26), budget: 2000, spent: 500 });
   ids.event = await g('Wedding Anniversary', 'event', { kind: 'anniversary', date: '2015-06-20', yearly: true, location: 'Lakeside Hall' });
@@ -235,6 +236,24 @@ test.describe('due badges', () => {
     await expect(page.getByText('Set a cancel-by date to get reminders.')).toBeVisible();
   });
 
+  for (const status of ['ended', 'cancelled']) {
+    test(`a ${status} contract shows neither the renewal line nor the cancel-by prompt`, async () => {
+      const id = await createGroup(hub.admin, { name: `Gone ${status}`, categoryId: tax.groups.contract, meta: { status, cost: 10, billing: 'monthly', auto_renews: true, renews_on: addDays(30) } });
+      await open(page, `/group?id=${id}`);
+      const text = (await page.locator('.fh-card').first().innerText()).replace(/\s+/g, ' ');
+      expect(text).toContain('Yearly cost: 120.00');
+      expect(text).not.toContain('Renews automatically on');
+      expect(text).not.toContain('Set a cancel-by date');
+    });
+  }
+
+  test('an active contract with a renewal date shows the renewal line', async () => {
+    const id = await createGroup(hub.admin, { name: 'Still running', categoryId: tax.groups.contract, meta: { status: 'active', auto_renews: true, renews_on: addDays(30) } });
+    await open(page, `/group?id=${id}`);
+    await expect(page.getByText('Renews automatically on')).toBeVisible();
+    await expect(page.getByText('Set a cancel-by date to get reminders.')).toBeVisible();
+  });
+
   test('a done project shows no due badge', async () => {
     const id = await createGroup(hub.admin, { name: 'Finished', categoryId: tax.groups.project, meta: { status: 'done', due: addDays(5) } });
     await open(page, `/group?id=${id}`);
@@ -386,6 +405,14 @@ test.describe('hover cards, footers and sidebars', () => {
     await expect(page.locator('.fh-chip', { hasText: 'Alex Example' })).toBeVisible();
   });
 
+  test('a shareable note keeps its inline editors in the sidebar, and its public header has none', async () => {
+    await open(page, `/note?id=${ids.recipe}`);
+    await expect(page.locator('.fh-share meta-shortcode[data-editable="true"]')).toHaveCount(0);
+    const editors = page.locator('.fh-card:not(.fh-share) meta-shortcode[data-editable="true"]');
+    expect(await editors.count()).toBeGreaterThan(0);
+    await expect(page.locator('.fh-card:not(.fh-share) .fh-fact__label', { hasText: 'Servings' })).toBeVisible();
+  });
+
   test('an Itinerary sidebar carries the countdown that its public header cannot', async () => {
     await open(page, `/note?id=${ids.itinerary}`);
     await expect(page.locator('.fh-share .fh-due')).toHaveCount(0);
@@ -396,7 +423,8 @@ test.describe('hover cards, footers and sidebars', () => {
 test.describe('list headers', () => {
   const LISTS: Array<[string, () => string, string[]]> = [
     ['Person', () => `/groups?Categories=${tax.groups.person}`, ['Add Person', 'Upcoming birthdays']],
-    ['Contract', () => `/groups?Categories=${tax.groups.contract}`, ['Add Contract', 'Active contracts:', 'Monthly total:']],
+    ['Contract', () => `/groups?Categories=${tax.groups.contract}`, ['Add Contract', 'Active contracts:', 'Monthly total:', 'Cancel by: next 60 days and overdue', 'Renews: next 60 days', 'Renews soon plan']],
+    ['Medical Record', () => `/resources?ResourceCategoryId=${tax.resources.medical_record}`, ['Add Medical Record', 'Next due: next 60 days and overdue', 'Vaccination card', `Next due ${addDays(10)}`]],
     ['Vehicle', () => `/groups?Categories=${tax.groups.vehicle}`, ['Add Vehicle', 'Inspection: next 60 days and overdue', 'Service: next 60 days and overdue']],
     ['Trip', () => `/groups?Categories=${tax.groups.trip}`, ['Add Trip', 'Trip starts']],
     ['Event', () => `/groups?Categories=${tax.groups.event}`, ['Add Event', 'Coming up']],

@@ -155,6 +155,7 @@ test('every rule query is valid MRQL and returns what its window says', async ()
   expect(rules.map((r) => r.id)).toEqual([
     'person_birthday', 'event_date', 'trip_start', 'contract_cancel_by', 'vehicle_inspection',
     'vehicle_service', 'project_due', 'id_expiry', 'warranty_end', 'visit_follow_up', 'itinerary_start',
+    'contract_renewal', 'medical_next_due',
   ]);
   // Every generated query parses and runs, on this database.
   for (const rule of rules) {

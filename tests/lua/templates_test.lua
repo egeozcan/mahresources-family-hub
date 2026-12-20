@@ -83,4 +83,104 @@ do
   eq(FH.rules.reach_from({}, TODAY), TODAY, "reach_from: no attention starts today")
 end
 
+-- list-overview: renewals ride on the cancel-by query ----------------------------------
+do
+  local seen = {}
+  stub(function(q)
+    seen[#seen + 1] = q
+    if q:find("GROUP BY", 1, true) then return { rows = {} } end
+    return { items = {
+      { id = 1, name = "Cancel soon plan", meta = { cancel_by = "2026-12-30", renews_on = "2027-06-01" } },
+      { id = 2, name = "Renews soon plan", meta = { cancel_by = "2027-06-01", renews_on = "2027-01-10" } },
+      { id = 3, name = "Renewal passed plan", meta = { renews_on = "2026-12-01" } },
+      { id = 4, name = "Cancel passed plan", meta = { cancel_by = "2026-12-10" } },
+      { id = 5, name = "Far plan", meta = { cancel_by = "2028-01-01", renews_on = "2028-01-01" } },
+    } }
+  end)
+  local html = T.list_overview_render({ attrs = { kind = "contract" } })
+  local plain = 0
+  local fetch
+  for _, q in ipairs(seen) do
+    if not q:find("GROUP BY", 1, true) then plain = plain + 1 fetch = q end
+  end
+  eq(plain, 1, "the contract overview runs one rule query besides the summary")
+  eq(#seen, 2, "two queries in all: the rows and the monthly summary")
+  truthy(fetch:find("meta.cancel_by", 1, true) and fetch:find("meta.renews_on", 1, true), "that query reads both dates")
+  truthy(fetch:find(" OR ", 1, true), "as alternatives")
+  truthy(fetch:find('meta.status = "active"', 1, true), "for active contracts")
+  local cancel_at = html:find("Cancel by: next 60 days and overdue", 1, true)
+  local renew_at = html:find("Renews: next 60 days", 1, true)
+  truthy(cancel_at and renew_at and cancel_at < renew_at, "both sections render, cancel-by first")
+  local cancel_html, renew_html = html:sub(cancel_at, renew_at - 1), html:sub(renew_at)
+  truthy(cancel_html:find("Cancel soon plan", 1, true), "a cancel-by in the window is under Cancel by")
+  truthy(cancel_html:find("Cancel passed plan", 1, true), "an overdue cancel-by within 30 days is under Cancel by")
+  eq(cancel_html:find("Renews soon plan", 1, true), nil, "a renewal-only row is not under Cancel by")
+  truthy(renew_html:find("Renews soon plan", 1, true), "a renewal in the window is under Renews")
+  eq(renew_html:find("Cancel soon plan", 1, true), nil, "a row whose renewal is far off is not under Renews")
+  eq(renew_html:find("Renewal passed plan", 1, true), nil, "a renewal already passed is not listed")
+  eq(html:find("Far plan", 1, true), nil, "a row outside both windows is not listed")
+  truthy(renew_html:find("/mrql?q=", 1, true), "Renews has its own Show all link")
+end
+
+-- list-overview: medical records by next due date ----------------------------------------
+do
+  local seen = {}
+  stub(function(q)
+    seen[#seen + 1] = q
+    return { items = {
+      { id = 7, name = "Booster card", meta = { next_due = "2027-01-15" } },
+      { id = 8, name = "Missed refill", meta = { next_due = "2026-12-01" } },
+    } }
+  end)
+  local html = T.list_overview_render({ attrs = { kind = "medical_record" } })
+  eq(#seen, 1, "the medical overview runs one query")
+  truthy(seen[1]:find('meta.next_due >= "2026-09-21"', 1, true), "it reaches 90 days back")
+  truthy(seen[1]:find('meta.next_due < "2027-02-18"', 1, true), "and 60 days ahead")
+  truthy(html:find("Next due: next 60 days and overdue", 1, true), "its section is named")
+  truthy(html:find("Booster card", 1, true) and html:find("Missed refill", 1, true), "both rows are listed")
+  truthy(html:find('data-fh-due="overdue"', 1, true), "the missed one reads overdue")
+  eq(FH.rules.get("medical_next_due").overview_only, true, "the rule is overview-only")
+end
+
+-- the hub ignores overview-only rules --------------------------------------------------------
+do
+  local hub_queries = FH.hub.queries(tax, TODAY, {})
+  eq(#hub_queries, 24, "the hub still runs 24 queries")
+  for _, q in ipairs(hub_queries) do
+    eq(q.query:find("next_due", 1, true), nil, "the hub does not read next_due: " .. q.key)
+    eq(q.query:find("renews_on", 1, true), nil, "or renews_on: " .. q.key)
+  end
+end
+
+-- the contract header: ended and cancelled contracts get no renewal or reminder ---------------
+do
+  local extras = T.EXTRAS.contract()
+  local gate = '[conditional path="status" neq="ended"][conditional path="status" neq="cancelled"]'
+  local close = "[/conditional][/conditional]"
+  truthy(extras:find(gate .. '[conditional path="auto_renews" eq="true"]', 1, true),
+    "the renewal line opens inside the not-ended, not-cancelled gate")
+  truthy(extras:find(gate .. '[conditional path="cancel_by" empty="true"]<p class="fh-notice">Set a cancel-by date to get reminders.</p>[/conditional]' .. close, 1, true),
+    "the cancel-by prompt sits inside the same gate")
+  local renew_gate = extras:find(gate .. '[conditional path="auto_renews"', 1, true)
+  local renew_text = extras:find("Renews automatically on", 1, true)
+  local renew_close = extras:find(close, renew_text, true)
+  truthy(renew_gate < renew_text and renew_text < renew_close, "the renewal text is between the gate and its closing")
+  truthy(extras:find("Yearly cost:", 1, true) < renew_gate, "the yearly cost is not gated")
+  truthy(extras:find("Since ", renew_close, true), "the start line is outside the gate")
+end
+
+-- shareable notes: editors in the sidebar, none in the public header ---------------------------
+do
+  rawset(_G, "mah", { html_escape = function(s) return s end })
+  for _, key in ipairs({ "recipe", "checklist", "itinerary", "house_manual", "memory" }) do
+    local slots = FH.templates.for_carrier(FH.carrier[key], tax)
+    truthy(slots.custom_sidebar:find('editable="true"', 1, true), key .. " sidebar has inline editors")
+    eq(slots.custom_header:find("editable", 1, true), nil, key .. " public header has none")
+    truthy(slots.custom_sidebar:find("Sharing publishes the whole note", 1, true), key .. " sidebar keeps its notice")
+    truthy(slots.custom_sidebar:find('class="fh-crumb"', 1, true), key .. " sidebar keeps the crumb")
+    truthy(slots.custom_sidebar:find('rel="owner"', 1, true), key .. " sidebar keeps the owner chip")
+  end
+  stub()
+end
+
 H.finish()

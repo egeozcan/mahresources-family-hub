@@ -57,6 +57,57 @@ do
   eq(host.kv.cfg_taxonomy, nil, "old host: no cache written")
 end
 
+-- probe_item_keys: a host without the additive item keys is refused ---------------
+do
+  local KEY_OF = { group = "categoryId", note = "noteTypeId", resource = "resourceCategoryId" }
+  -- A host with one entity of every type. `omit` names the keys its items lack.
+  local function host_with_entities(omit)
+    return boot({ mrql = function(query)
+      local kind = query:match("^type = (%a+)")
+      local item = { id = 1, name = "Fictional " .. kind }
+      if not (omit and omit[KEY_OF[kind]]) then item[KEY_OF[kind]] = 3 end
+      return { items = { item } }
+    end })
+  end
+
+  boot()
+  local ok0, missing0 = FH.core.probe_item_keys()
+  eq(ok0, true, "probe: an empty library proves nothing, so it passes")
+  eq(#missing0, 0, "probe: and names nothing missing")
+
+  host_with_entities(nil)
+  local ok1, missing1 = FH.core.probe_item_keys()
+  eq(ok1, true, "probe: items with all three keys pass")
+  eq(#missing1, 0, "probe: nothing missing")
+
+  host_with_entities({ categoryId = true, noteTypeId = true, resourceCategoryId = true })
+  local ok2, missing2 = FH.core.probe_item_keys()
+  eq(ok2, false, "probe: items without the keys fail")
+  table.sort(missing2)
+  eq(table.concat(missing2, ","), "categoryId,noteTypeId,resourceCategoryId", "probe: every missing key is named")
+
+  host_with_entities({ noteTypeId = true })
+  local ok3, missing3 = FH.core.probe_item_keys()
+  eq(ok3, false, "probe: one missing key fails")
+  eq(table.concat(missing3, ","), "noteTypeId", "probe: only the missing key is named")
+
+  -- Setup refuses before it creates anything.
+  local h = host_with_entities({ resourceCategoryId = true })
+  local result = S.run()
+  eq(result.ok, false, "keys missing: setup refuses")
+  eq(result.code, "host_too_old", "keys missing: the host-too-old code")
+  eq(result.error, "this mahresources is too old; update it first", "keys missing: the update message")
+  eq(table.concat(result.missing, ","), "resourceCategoryId", "keys missing: the key is listed")
+  eq(#rows(h, "category"), 0, "keys missing: no category created")
+  eq(#rows(h, "note_type"), 0, "keys missing: no note type created")
+  eq(h.kv.cfg_taxonomy, nil, "keys missing: no cache written")
+
+  -- With the keys present the same host sets up.
+  local h2 = host_with_entities(nil)
+  eq(S.run().ok, true, "keys present: setup runs")
+  eq(#rows(h2, "category"), 8, "keys present: the categories exist")
+end
+
 -- Fresh setup ----------------------------------------------------------------------
 local host = boot()
 local result = S.run()
@@ -295,6 +346,31 @@ do
   local fixed = boot()
   eq(S.run().ok, true, "a clean host is fine")
   eq(fixed ~= nil, true, "unused")
+end
+
+-- plugin_version is stamped only by a run whose carriers all succeeded --------------
+do
+  local o = { fail_patch_for = "Vehicle" }
+  local h = boot(o)
+  local r = S.run()
+  eq(r.ok, false, "stamp: a carrier failed")
+  eq(h.kv.cfg_taxonomy.plugin_version, nil, "stamp: a failed first run leaves no version stamp")
+  eq(S.status({}).outdated, true, "stamp: so the hub still offers setup")
+  o.fail_patch_for = nil
+  local r2 = S.run()
+  eq(r2.ok, true, "stamp: the re-run succeeds")
+  eq(h.kv.cfg_taxonomy.plugin_version, FH.VERSION, "stamp: a clean run stamps the version")
+  eq(S.status({}).outdated, false, "stamp: and clears outdated")
+
+  -- An update that fails halfway keeps the old stamp, so setup stays on offer.
+  local stale = h.kv.cfg_taxonomy
+  stale.plugin_version = "0.0.1"
+  h.kv.cfg_taxonomy = stale
+  o.fail_patch_for = "Vehicle"
+  h.stores.category[stale.groups.vehicle].custom_summary = nil
+  S.run({ force_all = true })
+  eq(h.kv.cfg_taxonomy.plugin_version, "0.0.1", "stamp: a failed upgrade keeps the previous stamp")
+  eq(S.status({}).outdated, true, "stamp: still outdated")
 end
 
 -- Status ---------------------------------------------------------------------------------------------------

@@ -464,7 +464,9 @@ end
 local function empty_taxonomy(previous)
     local tax = {
         version = FH.TAXONOMY_VERSION,
-        plugin_version = FH.VERSION,
+        -- Carried over, and stamped with FH.VERSION only when a run finishes
+        -- phase 2 without a failed carrier (see S.run).
+        plugin_version = type(previous) == "table" and previous.plugin_version or nil,
         groups = {}, notes = {}, resources = {},
         tags = {}, relation_types = {}, saved_queries = {},
     }
@@ -559,6 +561,14 @@ function S.run(opts)
             item.entry.error = err
         end
     end
+
+    local carriers_ok = true
+    for _, c in ipairs(report.carriers) do
+        if c.status == "failed" then carriers_ok = false end
+    end
+    -- A run that left a carrier unpatched has not brought the install up to this
+    -- plugin version, so the hub keeps offering setup.
+    if carriers_ok then tax.plugin_version = FH.VERSION end
 
     for _, def in ipairs(FH.SAVED_QUERIES) do
         ledger = ensure_saved_query(def, tax, ledger, opts, report)

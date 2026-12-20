@@ -31,6 +31,11 @@ FH.rules.PROJECT_OPEN = '(meta.status IS NULL OR meta.status != "done")'
 --   recurring          "birthday" or "yearly": next occurrence is computed in
 --                      Lua from rows fetched whole, so no window query exists
 --   saved              key of the saved query generated from this rule, or nil
+--   overview_only      true for a rule only the list-header overview reads: the
+--                      hub has no section for it (the hub stays at 24 queries)
+--   fold_into          id of another rule of the same carrier and filter whose
+--                      overview query also fetches this rule's rows, so the two
+--                      cost one query together (see FH.rules.folded_query)
 local function rule(r)
     FH.RULES[#FH.RULES + 1] = r
 end
@@ -64,6 +69,13 @@ rule({ id = "visit_follow_up", carrier = "visit_log", source = "meta", field = "
     attention = { label = "Follow-up passed" } })
 rule({ id = "itinerary_start", carrier = "itinerary", source = "start_date",
     label = "Itinerary starts", ahead_days = 60 })
+-- Overview-only rules: the list headers show them, the hub does not.
+rule({ id = "contract_renewal", carrier = "contract", source = "meta", field = "renews_on",
+    label = "Renews", ahead_days = 60, filter = FH.rules.CONTRACT_ACTIVE,
+    overview_only = true, fold_into = "contract_cancel_by" })
+rule({ id = "medical_next_due", carrier = "medical_record", source = "meta", field = "next_due",
+    label = "Next due", ahead_days = 60,
+    attention = { back_days = 90, label = "Follow-up overdue" }, overview_only = true })
 
 function FH.rules.get(id)
     for _, r in ipairs(FH.RULES) do
@@ -153,6 +165,43 @@ function FH.rules.reach_from(r, today)
     if not r.attention then return today end
     if r.attention.back_days == nil then return nil end
     return FH.dates.add(today, -r.attention.back_days)
+end
+
+-- True when `date` (ISO) lies in the rule's overview window: from its overdue
+-- reach (or today) up to, not including, today plus ahead_days.
+function FH.rules.in_window(r, date, today)
+    local from = FH.rules.reach_from(r, today)
+    if from and date < from then return false end
+    return date < FH.dates.add(today, r.ahead_days)
+end
+
+-- The rules whose rows one query fetches: the host rule, then every rule folded
+-- into it, in table order.
+function FH.rules.fold_group(host)
+    local group = { host }
+    for _, r in ipairs(FH.RULES) do
+        if r.fold_into == host.id then group[#group + 1] = r end
+    end
+    return group
+end
+
+-- One query for a group of rules (FH.rules.fold_group) of the same carrier and
+-- filter: items that fall in the overview window of ANY of them. The caller sorts
+-- the rows into the rules' own sections with FH.rules.in_window. nil before setup.
+function FH.rules.folded_query(group, tax, today)
+    local head = FH.rules.entity_clause(group[1].carrier, tax)
+    if not head then return nil end
+    local parts = { head }
+    if group[1].filter then parts[#parts + 1] = group[1].filter end
+    local alts = {}
+    for _, r in ipairs(group) do
+        if r.carrier ~= group[1].carrier or r.filter ~= group[1].filter then
+            error("folded rules must share a carrier and a filter: " .. r.id)
+        end
+        alts[#alts + 1] = "(" .. date_clause(r, FH.rules.reach_from(r, today), FH.dates.add(today, r.ahead_days)) .. ")"
+    end
+    parts[#parts + 1] = "(" .. table.concat(alts, " OR ") .. ")"
+    return table.concat(parts, " AND ") .. " ORDER BY name ASC"
 end
 
 -- Items whose date has passed, within the rule's attention reach, most overdue

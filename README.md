@@ -65,7 +65,7 @@ A person filter narrows Coming up and Needs attention. `/plugins/family-hub/upco
 
 ## Install
 
-You need a mahresources build that includes the Lua saved-query API (`mah.db.create_saved_mrql_query` and its siblings) and the relation-type list and get APIs. On an older build the plugin loads, but setup skips what it cannot do, and the hub and `GET /v1/plugins/family-hub/api/status` say the host is too old.
+You need a mahresources build that includes the Lua saved-query API (`mah.db.create_saved_mrql_query` and its siblings) and the relation-type list and get APIs. On an older build the plugin loads, but setup refuses with "this mahresources is too old; update it first" and creates nothing. The hub and `GET /v1/plugins/family-hub/api/status` say the host is too old.
 
 1. In the plugin manager, install from the git URL `https://github.com/egeozcan/mahresources-family-hub`. Git install must be allowed on the server (https is allowed by default).
 2. Enable the plugin and approve its capabilities: `db:read`, `db:write`, `kv`, `api`, `pages`, `render` and `inject`.
@@ -93,7 +93,7 @@ Setup is idempotent. Run it again after updating the plugin. Setup records the p
 | Metadata schemas with enums, dates, money | Every carrier. Dates, statuses and money drive badges, the hub and the saved queries. |
 | Section configuration | Metadata JSON hidden on all carriers. The native Relations panel is off on group carriers because their footer renders `[relations]`. |
 | Template slots (header, sidebar, summary, avatar, hover card, panel summary, MRQL result, cell, lightbox, list header, detail footer) | Generated for all 23 carriers. |
-| Inline editing (`[meta editable]`, `[pills]`, `[datetime]`) | The facts grid of every detail header. |
+| Inline editing (`[meta editable]`, `[pills]`, `[datetime]`) | The facts grid of every detail header. The five shareable note types keep their editors in the sidebar, because their public header is read-only. |
 | `[mrql]`, `[lazy]`, `[tabs]`, `[similar]` | Detail footers (documents, notes, photos, ID documents). |
 | `[relations]` and typed relation types | Group footers and the Person tabs. |
 | `[conditional]`, `[calc]`, value formats (`relative`, `age`, `currency`, `duration`) | Headers: ages, yearly cost, remaining budget, "since" lines. |

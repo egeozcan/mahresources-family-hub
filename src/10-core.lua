@@ -373,13 +373,20 @@ function D.shift_month(ym, delta)
     return string.format("%04d-%02d", math.floor(index / 12), index % 12 + 1)
 end
 
--- "YYYY-MM" to the first day of that month, or nil.
+D.MIN_YEAR = 1900
+D.MAX_YEAR = 9998
+
+-- "YYYY-MM" to the first day of that month, or nil (also outside MIN_YEAR..MAX_YEAR).
 function D.parse_ym(ym)
     local y, m = tostring(ym or ""):match("^(%d%d%d%d)-(%d%d)$")
     if not y then return nil end
     m = tonumber(m)
     if m < 1 or m > 12 then return nil end
-    return D.fmt(tonumber(y), m, 1)
+    -- A year far outside any household's dates would run the 24 queries over a
+    -- window the date helpers cannot format (9999-12 plus a day is year 10000).
+    y = tonumber(y)
+    if y < D.MIN_YEAR or y > D.MAX_YEAR then return nil end
+    return D.fmt(y, m, 1)
 end
 
 -- A quoted ISO date for use inside an MRQL query, or nil when the value is not

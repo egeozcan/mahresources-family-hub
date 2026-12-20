@@ -41,7 +41,7 @@ recipe, checklist, itinerary, house_manual, memory.
 
 ### kv keys
 
-- `cfg_taxonomy`: `{version, plugin_version (FH.VERSION at the last setup; status.outdated when it differs), groups{key=id}, notes{key=id}, resources{key=id},
+- `cfg_taxonomy`: `{version, plugin_version (FH.VERSION, stamped only by a setup run whose carriers all succeeded; status.outdated when it differs), groups{key=id}, notes{key=id}, resources{key=id},
   tags{important,to_file,tax}, relation_types{key=id, including back_key},
   saved_queries{key=id}, default_resource_category, setup_at}`. Read it with
   `FH.core.taxonomy()` and look a carrier up with `FH.core.carrier_id(tax, key)`.
@@ -69,6 +69,8 @@ wrong-kind names are ignored and reported in `fields.ignored`.
 `FH.core.new_url/list_url/entity_url/mrql_url` for links. Meta dates follow the
 rule `meta.x != "" AND meta.x >= "<from>" AND meta.x < "<to-exclusive>"`.
 Saved queries are named `FH.SAVED_PREFIX .. name` ("Family: ").
+A rule with `overview_only` (`contract_renewal`, `medical_next_due`) feeds only the list-header
+overviews and has no hub section; one with `fold_into` shares its host rule's overview query.
 
 ### CSS vocabulary
 

@@ -30,7 +30,7 @@ local count_first = #FH.carriers
 H.load_plugin()
 eq(deep_equal(first, snapshot(plugin)), true, "the manifest is identical on the second load")
 eq(#FH.carriers, count_first, "the carrier list is not appended to twice")
-eq(#FH.RULES, 11, "rules are not duplicated by a second load")
+eq(#FH.RULES, 13, "rules are not duplicated by a second load")
 eq(#FH.SAVED_QUERIES, 8, "saved queries are not duplicated by a second load")
 eq(#FH.carriers, 23, "still 23 carriers after two loads")
 

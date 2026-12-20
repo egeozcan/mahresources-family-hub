@@ -112,9 +112,9 @@ function H.queries(tax, today, opts)
     add("recent_resources", "type = resource AND " .. recent .. " ORDER BY created DESC")
     local default_id = tax and tax.default_resource_category
     if default_id then
-        add("inbox_default", "type = resource AND category = " .. int(default_id) .. " ORDER BY created ASC")
+        add("inbox_default", "type = resource AND category = " .. int(default_id) .. " ORDER BY created DESC")
     end
-    add("inbox_unowned", "type = resource AND owner IS NULL ORDER BY created ASC")
+    add("inbox_unowned", "type = resource AND owner IS NULL ORDER BY created DESC")
 
     -- Notes (6).
     add("itineraries", windowed("itinerary_start"))
@@ -369,8 +369,9 @@ function H.model(tax, today, data, opts)
     end
 
     for _, rule in ipairs(FH.RULES) do
+        -- A rule the list overviews own is not a hub section: the hub stays at 24 queries.
         local ahead = opts.ahead or rule.ahead_days
-        for _, row in ipairs(rows(H.RULE_DATA[rule.id])) do
+        for _, row in ipairs(not rule.overview_only and rows(H.RULE_DATA[rule.id]) or {}) do
             if rule.recurring then
                 local nxt, years, yu = occurrence(rule, row, today)
                 if nxt then
@@ -870,7 +871,7 @@ function H.sections(tax, m, data, opts)
         if tax.default_resource_category then
             all[#all + 1] = link("/resources?ResourceCategoryId=" .. int(tax.default_resource_category), "All uncategorized files")
         end
-        all[#all + 1] = link(FH.core.mrql_url("type = resource AND owner IS NULL ORDER BY created ASC"), "All files without an owner")
+        all[#all + 1] = link(FH.core.mrql_url("type = resource AND owner IS NULL ORDER BY created DESC"), "All files without an owner")
         body = body .. list(items) .. '<p class="fh-muted">' .. esc(table.concat(more, " ")) .. " " .. table.concat(all, " | ") .. "</p>"
         local trunc = truncation(data, { "inbox_default", "inbox_unowned" },
             { inbox_default = "uncategorized files", inbox_unowned = "files without an owner" })

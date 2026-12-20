@@ -426,13 +426,20 @@ function D.shift_month(ym, delta)
     return string.format("%04d-%02d", math.floor(index / 12), index % 12 + 1)
 end
 
--- "YYYY-MM" to the first day of that month, or nil.
+D.MIN_YEAR = 1900
+D.MAX_YEAR = 9998
+
+-- "YYYY-MM" to the first day of that month, or nil (also outside MIN_YEAR..MAX_YEAR).
 function D.parse_ym(ym)
     local y, m = tostring(ym or ""):match("^(%d%d%d%d)-(%d%d)$")
     if not y then return nil end
     m = tonumber(m)
     if m < 1 or m > 12 then return nil end
-    return D.fmt(tonumber(y), m, 1)
+    -- A year far outside any household's dates would run the 24 queries over a
+    -- window the date helpers cannot format (9999-12 plus a day is year 10000).
+    y = tonumber(y)
+    if y < D.MIN_YEAR or y > D.MAX_YEAR then return nil end
+    return D.fmt(y, m, 1)
 end
 
 -- A quoted ISO date for use inside an MRQL query, or nil when the value is not
@@ -1284,6 +1291,11 @@ FH.rules.PROJECT_OPEN = '(meta.status IS NULL OR meta.status != "done")'
 --   recurring          "birthday" or "yearly": next occurrence is computed in
 --                      Lua from rows fetched whole, so no window query exists
 --   saved              key of the saved query generated from this rule, or nil
+--   overview_only      true for a rule only the list-header overview reads: the
+--                      hub has no section for it (the hub stays at 24 queries)
+--   fold_into          id of another rule of the same carrier and filter whose
+--                      overview query also fetches this rule's rows, so the two
+--                      cost one query together (see FH.rules.folded_query)
 local function rule(r)
     FH.RULES[#FH.RULES + 1] = r
 end
@@ -1317,6 +1329,13 @@ rule({ id = "visit_follow_up", carrier = "visit_log", source = "meta", field = "
     attention = { label = "Follow-up passed" } })
 rule({ id = "itinerary_start", carrier = "itinerary", source = "start_date",
     label = "Itinerary starts", ahead_days = 60 })
+-- Overview-only rules: the list headers show them, the hub does not.
+rule({ id = "contract_renewal", carrier = "contract", source = "meta", field = "renews_on",
+    label = "Renews", ahead_days = 60, filter = FH.rules.CONTRACT_ACTIVE,
+    overview_only = true, fold_into = "contract_cancel_by" })
+rule({ id = "medical_next_due", carrier = "medical_record", source = "meta", field = "next_due",
+    label = "Next due", ahead_days = 60,
+    attention = { back_days = 90, label = "Follow-up overdue" }, overview_only = true })
 
 function FH.rules.get(id)
     for _, r in ipairs(FH.RULES) do
@@ -1406,6 +1425,43 @@ function FH.rules.reach_from(r, today)
     if not r.attention then return today end
     if r.attention.back_days == nil then return nil end
     return FH.dates.add(today, -r.attention.back_days)
+end
+
+-- True when `date` (ISO) lies in the rule's overview window: from its overdue
+-- reach (or today) up to, not including, today plus ahead_days.
+function FH.rules.in_window(r, date, today)
+    local from = FH.rules.reach_from(r, today)
+    if from and date < from then return false end
+    return date < FH.dates.add(today, r.ahead_days)
+end
+
+-- The rules whose rows one query fetches: the host rule, then every rule folded
+-- into it, in table order.
+function FH.rules.fold_group(host)
+    local group = { host }
+    for _, r in ipairs(FH.RULES) do
+        if r.fold_into == host.id then group[#group + 1] = r end
+    end
+    return group
+end
+
+-- One query for a group of rules (FH.rules.fold_group) of the same carrier and
+-- filter: items that fall in the overview window of ANY of them. The caller sorts
+-- the rows into the rules' own sections with FH.rules.in_window. nil before setup.
+function FH.rules.folded_query(group, tax, today)
+    local head = FH.rules.entity_clause(group[1].carrier, tax)
+    if not head then return nil end
+    local parts = { head }
+    if group[1].filter then parts[#parts + 1] = group[1].filter end
+    local alts = {}
+    for _, r in ipairs(group) do
+        if r.carrier ~= group[1].carrier or r.filter ~= group[1].filter then
+            error("folded rules must share a carrier and a filter: " .. r.id)
+        end
+        alts[#alts + 1] = "(" .. date_clause(r, FH.rules.reach_from(r, today), FH.dates.add(today, r.ahead_days)) .. ")"
+    end
+    parts[#parts + 1] = "(" .. table.concat(alts, " OR ") .. ")"
+    return table.concat(parts, " AND ") .. " ORDER BY name ASC"
 end
 
 -- Items whose date has passed, within the rule's attention reach, most overdue
@@ -2131,7 +2187,9 @@ end
 local function empty_taxonomy(previous)
     local tax = {
         version = FH.TAXONOMY_VERSION,
-        plugin_version = FH.VERSION,
+        -- Carried over, and stamped with FH.VERSION only when a run finishes
+        -- phase 2 without a failed carrier (see S.run).
+        plugin_version = type(previous) == "table" and previous.plugin_version or nil,
         groups = {}, notes = {}, resources = {},
         tags = {}, relation_types = {}, saved_queries = {},
     }
@@ -2226,6 +2284,14 @@ function S.run(opts)
             item.entry.error = err
         end
     end
+
+    local carriers_ok = true
+    for _, c in ipairs(report.carriers) do
+        if c.status == "failed" then carriers_ok = false end
+    end
+    -- A run that left a carrier unpatched has not brought the install up to this
+    -- plugin version, so the hub keeps offering setup.
+    if carriers_ok then tax.plugin_version = FH.VERSION end
 
     for _, def in ipairs(FH.SAVED_QUERIES) do
         ledger = ensure_saved_query(def, tax, ledger, opts, report)
@@ -2750,20 +2816,29 @@ end
 
 H.EXTRAS = {}
 
+-- A block shown only while the contract still runs: a missing status counts as
+-- active, an ended or cancelled one has no renewal to announce and no deadline
+-- to remind of.
+function H.while_running(inner)
+    return '[conditional path="status" neq="ended"][conditional path="status" neq="cancelled"]' .. inner
+        .. "[/conditional][/conditional]"
+end
+
 -- Yearly cost (one branch per billing value; a missing billing counts as
--- monthly), renewal, start and the prompt to set a cancel-by date.
+-- monthly), renewal, start and the prompt to set a cancel-by date. The renewal
+-- line and the prompt appear only while the contract is running.
 function H.EXTRAS.contract()
     local yearly = '[conditional path="billing" eq="yearly"]' .. H.money_calc("meta.cost")
         .. '[elseif path="billing" eq="quarterly"]' .. H.money_calc("meta.cost * 4")
         .. "[else]" .. H.money_calc("meta.cost * 12") .. "[/conditional]"
     local items = H.when("cost", "not-empty", '<span class="fh-extra">Yearly cost: ' .. yearly .. "</span>")
-        .. '[conditional path="auto_renews" eq="true"]' .. H.when("renews_on", "not-empty",
+        .. H.while_running('[conditional path="auto_renews" eq="true"]' .. H.when("renews_on", "not-empty",
             '<span class="fh-extra">Renews automatically on ' .. H.meta_inline("renews_on", ' format="date"') .. "</span>")
-        .. "[/conditional]"
+            .. "[/conditional]")
         .. H.when("starts_on", "not-empty", '<span class="fh-extra">Since ' .. H.meta_inline("starts_on", ' format="date"')
             .. " (" .. H.meta_inline("starts_on", ' format="relative"') .. ")</span>")
     return '<p class="fh-extras">' .. items .. "</p>"
-        .. '[conditional path="cancel_by" empty="true"]<p class="fh-notice">Set a cancel-by date to get reminders.</p>[/conditional]'
+        .. H.while_running('[conditional path="cancel_by" empty="true"]<p class="fh-notice">Set a cancel-by date to get reminders.</p>[/conditional]')
 end
 
 function H.EXTRAS.project()
@@ -2817,14 +2892,16 @@ H.SHARE_CAUTION = {
     checklist = '<p class="fh-notice">Add a Todos block to this note to get tick boxes.</p>',
 }
 
--- The private side of a shareable note: crumb, editors, owner, notice.
+-- The private side of a shareable note: crumb, editors, owner, notice. The
+-- public header is read-only, so the inline editors live here: this is the
+-- slot the share page does not render.
 function H.share_sidebar(spec, tax)
     local parts = {
         '<div class="' .. H.family_class(spec) .. '">',
         H.crumb(spec, tax),
     }
-    -- The public header already shows the facts; the sidebar adds only what is private.
     for _, d in ipairs(H.loose_due(spec)) do parts[#parts + 1] = '<p class="fh-muted">' .. d .. "</p>" end
+    parts[#parts + 1] = H.facts_grid(spec)
     parts[#parts + 1] = H.owner_chip(spec)
     parts[#parts + 1] = H.SHARE_NOTICE
     if H.SHARE_CAUTION[spec.key] then parts[#parts + 1] = H.SHARE_CAUTION[spec.key] end
@@ -2989,7 +3066,11 @@ function H.list_header(spec, tax)
             parts[#parts + 1] = '[calendar mrql="' .. filter .. '" date="meta.starts_on" scope="global"]'
         elseif key == "event" then
             parts[#parts + 1] = '[calendar mrql="' .. filter .. '" date="meta.date" scope="global"]'
-        elseif key == "memory" or key == "medical_record" then
+        elseif key == "medical_record" then
+            -- The next-due overview takes the third query of the budget, so the
+            -- "Latest 12" list that Memory has is left to the list below.
+            parts[#parts + 1] = '[calendar mrql="' .. filter .. '" date="meta.date" scope="global"]'
+        elseif key == "memory" then
             parts[#parts + 1] = '[calendar mrql="' .. filter .. '" date="meta.date" scope="global"]'
             parts[#parts + 1] = H.section("Latest 12", "[mrql query='" .. filter
                 .. ' AND meta.date != "" ORDER BY meta.date DESC\' format="list" limit="12" scope="global"]')
@@ -3292,26 +3373,51 @@ function H.list_overview_render(ctx)
     local out = {}
     if spec.key == "contract" then out[#out + 1] = H.contract_summary(spec, tax) end
     for _, rule in ipairs(FH.rules.for_carrier(spec.key)) do
-        local from = FH.rules.reach_from(rule, today)
-        local to = FH.dates.add(today, rule.ahead_days)
-        local items, err = H.run_query(FH.rules.window_query(rule, tax, from, to), 10)
-        if not items then
-            out[#out + 1] = H.notice(rule.label .. " unavailable: " .. err)
-        else
-            local rows = {}
-            for i = 1, math.min(#items, 8) do
-                local item = items[i]
-                local date = H.row_date(rule, item)
-                if date and FH.dates.parse(date) then
-                    local meta_html = '<span class="fh-muted">' .. H.esc(rule.label) .. " " .. H.esc(date) .. "</span>"
-                    rows[#rows + 1] = H.overview_item(spec, item, date, meta_html, FH.dates.countdown(today, date), 30)
+        -- A rule folded into another is fetched by the host rule's query.
+        if not rule.fold_into then
+            local group = FH.rules.fold_group(rule)
+            if #group == 1 then
+                local from = FH.rules.reach_from(rule, today)
+                local to = FH.dates.add(today, rule.ahead_days)
+                local items, err = H.run_query(FH.rules.window_query(rule, tax, from, to), 10)
+                out[#out + 1] = H.rule_section(spec, rule, tax, today, items, err)
+            else
+                -- One query for the whole group; each rule picks its own rows.
+                local items, err = H.run_query(FH.rules.folded_query(group, tax, today), 100)
+                for _, r in ipairs(group) do
+                    local mine = {}
+                    for _, item in ipairs(items or {}) do
+                        local date = H.row_date(r, item)
+                        if date and FH.rules.in_window(r, date, today) then mine[#mine + 1] = item end
+                    end
+                    table.sort(mine, function(x, y)
+                        local dx, dy = H.row_date(r, x), H.row_date(r, y)
+                        if dx ~= dy then return dx < dy end
+                        return tostring(x.name) < tostring(y.name)
+                    end)
+                    out[#out + 1] = H.rule_section(spec, r, tax, today, items and mine, err)
                 end
             end
-            out[#out + 1] = H.overview_section(H.rule_heading(rule), rows,
-                FH.core.mrql_url(FH.rules.all_query(rule, tax)), "Nothing in this window.")
         end
     end
     return table.concat(out)
+end
+
+-- One rule's section of a list overview, from the rows its window holds (nil
+-- items and an error text when the query failed).
+function H.rule_section(spec, rule, tax, today, items, err)
+    if not items then return H.notice(rule.label .. " unavailable: " .. tostring(err)) end
+    local rows = {}
+    for i = 1, math.min(#items, 8) do
+        local item = items[i]
+        local date = H.row_date(rule, item)
+        if date and FH.dates.parse(date) then
+            local meta_html = '<span class="fh-muted">' .. H.esc(rule.label) .. " " .. H.esc(date) .. "</span>"
+            rows[#rows + 1] = H.overview_item(spec, item, date, meta_html, FH.dates.countdown(today, date), 30)
+        end
+    end
+    return H.overview_section(H.rule_heading(rule), rows,
+        FH.core.mrql_url(FH.rules.all_query(rule, tax)), "Nothing in this window.")
 end
 
 function H.guarded(render)
@@ -3352,9 +3458,9 @@ function T.register()
     mah.shortcode({
         name = "list-overview",
         label = "List overview",
-        description = "The overview block of a Family hub list header: what is coming up, what is overdue and what needs attention for one carrier. It runs one rule-driven query per date rule of the carrier (people and events are fetched whole, because their next occurrence is computed here) and links to the full list on the MRQL page. The contract overview adds the active count and the monthly total from one grouped query.",
+        description = "The overview block of a Family hub list header: what is coming up, what is overdue and what needs attention for one carrier. It runs one rule-driven query per date rule of the carrier (people and events are fetched whole, because their next occurrence is computed here) and links to the full list on the MRQL page. The contract overview adds the active count and the monthly total from one grouped query, and lists renewals in the next 60 days from the same query as the cancel-by dates.",
         attrs = {
-            { name = "kind", type = "string", required = true, description = "The carrier key: person, event, trip, contract, vehicle, project, id_document, receipt, visit_log or itinerary." },
+            { name = "kind", type = "string", required = true, description = "The carrier key: person, event, trip, contract, vehicle, project, id_document, receipt, medical_record, visit_log or itinerary." },
         },
         examples = {
             { title = "Vehicles", code = '[plugin:family-hub:list-overview kind="vehicle"]' },
@@ -3485,9 +3591,9 @@ function H.queries(tax, today, opts)
     add("recent_resources", "type = resource AND " .. recent .. " ORDER BY created DESC")
     local default_id = tax and tax.default_resource_category
     if default_id then
-        add("inbox_default", "type = resource AND category = " .. int(default_id) .. " ORDER BY created ASC")
+        add("inbox_default", "type = resource AND category = " .. int(default_id) .. " ORDER BY created DESC")
     end
-    add("inbox_unowned", "type = resource AND owner IS NULL ORDER BY created ASC")
+    add("inbox_unowned", "type = resource AND owner IS NULL ORDER BY created DESC")
 
     -- Notes (6).
     add("itineraries", windowed("itinerary_start"))
@@ -3742,8 +3848,9 @@ function H.model(tax, today, data, opts)
     end
 
     for _, rule in ipairs(FH.RULES) do
+        -- A rule the list overviews own is not a hub section: the hub stays at 24 queries.
         local ahead = opts.ahead or rule.ahead_days
-        for _, row in ipairs(rows(H.RULE_DATA[rule.id])) do
+        for _, row in ipairs(not rule.overview_only and rows(H.RULE_DATA[rule.id]) or {}) do
             if rule.recurring then
                 local nxt, years, yu = occurrence(rule, row, today)
                 if nxt then
@@ -4243,7 +4350,7 @@ function H.sections(tax, m, data, opts)
         if tax.default_resource_category then
             all[#all + 1] = link("/resources?ResourceCategoryId=" .. int(tax.default_resource_category), "All uncategorized files")
         end
-        all[#all + 1] = link(FH.core.mrql_url("type = resource AND owner IS NULL ORDER BY created ASC"), "All files without an owner")
+        all[#all + 1] = link(FH.core.mrql_url("type = resource AND owner IS NULL ORDER BY created DESC"), "All files without an owner")
         body = body .. list(items) .. '<p class="fh-muted">' .. esc(table.concat(more, " ")) .. " " .. table.concat(all, " | ") .. "</p>"
         local trunc = truncation(data, { "inbox_default", "inbox_unowned" },
             { inbox_default = "uncategorized files", inbox_unowned = "files without an owner" })

@@ -49,7 +49,7 @@ for _, q in ipairs(list) do
     count[entity] = count[entity] + 1
     local order = q.query:match(" ORDER BY (.+)$")
     truthy(order, q.key .. " has ORDER BY")
-    if q.key == "recent_resources" or q.key == "recent_notes" then
+    if q.key == "recent_resources" or q.key == "recent_notes" or q.key == "inbox_default" or q.key == "inbox_unowned" then
       eq(order, "created DESC", q.key .. " lists newest first, so a long import keeps the newest")
     elseif q.key == "persons" or q.key == "events" then
       eq(order, "name ASC", q.key .. " are fetched whole and sorted in Lua")
@@ -301,6 +301,35 @@ do
     truthy(at and at > last, "section " .. id .. " in plan order")
     last = at or last
   end
+end
+
+-- ?month= outside the supported years falls back to the current month -------------------
+do
+  local function page_for(month)
+    _G.mah = {
+      util = { today = function() return TODAY end },
+      html_escape = function(s) return s end,
+      log = function() end,
+      db = { mrql_query = function() return { items = {}, rows = {} } end },
+    }
+    local original = FH.setup.status
+    FH.setup.status = function()
+      return { host_ok = true, configured = true, taxonomy = tax, taxonomy_ok = true, problems = {}, outdated = false }
+    end
+    local ok, html = pcall(Hub.page, { query = { month = month } }, "hub")
+    FH.setup.status = original
+    return ok, html
+  end
+  for _, month in ipairs({ "0001-01", "1899-12", "9999-12", "10000-01", "2026-13", "junk" }) do
+    local ok, html = page_for(month)
+    eq(ok, true, "month=" .. month .. " renders instead of erroring")
+    truthy(ok and html:find('data-month="2026-12"', 1, true), "month=" .. month .. " shows the current month")
+    truthy(ok and html:find("December 2026", 1, true), "month=" .. month .. " captions December 2026")
+  end
+  local ok, html = page_for("1900-01")
+  truthy(ok and html:find('data-month="1900-01"', 1, true), "the first supported month is shown")
+  ok, html = page_for("2027-02")
+  truthy(ok and html:find('data-month="2027-02"', 1, true), "an ordinary month is still honoured")
 end
 
 -- Avatar initials take a whole UTF-8 character --------------------------------------------

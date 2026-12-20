@@ -66,7 +66,7 @@ prints the current table.
 | id_document | 1 | 0 | 1 | 1 | 1 | 1 |
 | receipt | 1 | 0 | 1 | 1 | 1 | 1 |
 | contract_document | 1 | 0 | 0 | 0 | 1 | 0 |
-| medical_record | 1 | 0 | 1 | 1 | 3 | 0 |
+| medical_record | 1 | 0 | 1 | 1 | 2 | 1 |
 | manual | 1 | 0 | 0 | 0 | 1 | 0 |
 | keepsake | 1 | 0 | 0 | 0 | 1 | 0 |
 | photo | 2 | 0 | 0 | 0 | 1 | 0 |
@@ -78,9 +78,17 @@ prints the current table.
   Notes list. Institution replaces the Notes list with a "Notes about this"
   `[relations kind="notes"]` section.
 - A list header always carries one count query (`COUNT() AS n`). Trip and Event add
-  a `[calendar]`, Memory and Medical add a `[calendar]` plus a "Latest 12" `[mrql]`,
-  and Project adds a `[chart]`.
+  a `[calendar]`, Memory adds a `[calendar]` plus a "Latest 12" `[mrql]`, Medical
+  adds a `[calendar]`, and Project adds a `[chart]`. Medical has no "Latest 12" so
+  its next-due overview fits the budget of three.
 - Contract and Vehicle list overviews run two queries each (the rule plus the
   monthly-total summary for Contract, two rules for Vehicle). Person, Event, Trip,
-  Project, ID document, Receipt, Visit log and Itinerary run one.
+  Project, ID document, Receipt, Medical record, Visit log and Itinerary run one.
+- The Contract overview lists two date rules, cancel-by and renews-on, from one
+  query: the renewal rule is folded into the cancel-by rule (`fold_into` in
+  `src/13-rules.lua`), and the rows are sorted into their two sections in Lua.
+  A third query would put the contract list header over its budget.
+- The Person footer does not list medical records with a next-due date: it is
+  already at its budget of six query shortcodes, so next-due shows in the Medical
+  list header overview only.
 - Photo detail adds one `[similar]`.

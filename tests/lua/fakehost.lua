@@ -12,7 +12,8 @@ end
 
 local M = {}
 
--- opts: without_saved_queries (an old host), fail_patch_for (carrier name)
+-- opts: without_saved_queries (an old host), fail_patch_for (carrier name),
+-- mrql (function answering mah.db.mrql_query)
 function M.new(opts)
   opts = opts or {}
   local state = {
@@ -64,7 +65,12 @@ function M.new(opts)
     return true
   end
 
-  function mah.db.mrql_query() return { entity_type = "group", mode = "items", items = {} } end
+  -- opts.mrql(query, options) overrides the answer, to model a host whose items
+  -- do or do not carry the additive category keys.
+  function mah.db.mrql_query(query, options)
+    if opts.mrql then return opts.mrql(query, options) end
+    return { entity_type = "group", mode = "items", items = {} }
+  end
 
   local function carrier_api(singular, plural, store)
     mah.db["list_" .. plural] = function(filter) return list(store, filter or {}) end

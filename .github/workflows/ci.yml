@@ -9,6 +9,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The privacy check scans every commit, not just the tip.
+          fetch-depth: 0
       - uses: leafo/gh-actions-lua@v10
         with:
           luaVersion: "5.4"

@@ -154,6 +154,11 @@ eq(D.shift_month("2026-05", 0), "2026-05", "same month")
 eq(D.parse_ym("2026-12"), "2026-12-01", "parse_ym")
 eq(D.parse_ym("2026-13"), nil, "parse_ym rejects month 13")
 eq(D.parse_ym("junk"), nil, "parse_ym rejects junk")
+eq(D.parse_ym("1900-01"), "1900-01-01", "parse_ym accepts the first supported year")
+eq(D.parse_ym("9998-12"), "9998-12-01", "parse_ym accepts the last supported year")
+eq(D.parse_ym("1899-12"), nil, "parse_ym rejects a year before 1900")
+eq(D.parse_ym("9999-01"), nil, "parse_ym rejects 9999, whose month end is year 10000")
+eq(D.parse_ym("0000-06"), nil, "parse_ym rejects year 0")
 
 -- query literals are quoted ISO strings, so injection by a date is impossible
 eq(D.lit("2026-12-20"), '"2026-12-20"', "literal")

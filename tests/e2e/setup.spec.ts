@@ -242,7 +242,7 @@ test('the rules endpoint is for administrators', async () => {
   expect(forbidden.status).toBe(403);
   const ok = await Client.read(await hub.admin.get(api('api/rules'), { today: '2026-12-20' }));
   expect(ok.status).toBe(200);
-  expect(ok.body.rules.length).toBe(11);
+  expect(ok.body.rules.length).toBe(13);
   const bad = await Client.read(await hub.admin.get(api('api/rules'), { today: 'soon' }));
   expect(bad.status).toBe(400);
 });

@@ -48,11 +48,15 @@ local function deferred(text)
   return n
 end
 
--- Queries one list-overview call runs: one per rule, plus the grouped summary a
--- contract list adds. Mirrors H.list_overview_render.
+-- Queries one list-overview call runs: one per rule that is not folded into
+-- another rule's query, plus the grouped summary a contract list adds. Mirrors
+-- H.list_overview_render.
 local function overview_queries(spec, text)
   if plugin_calls(text) == 0 then return 0 end
-  local n = #FH.rules.for_carrier(spec.key)
+  local n = 0
+  for _, r in ipairs(FH.rules.for_carrier(spec.key)) do
+    if not r.fold_into then n = n + 1 end
+  end
   if spec.key == "contract" then n = n + 1 end
   return n
 end
