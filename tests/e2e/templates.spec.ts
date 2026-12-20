@@ -120,20 +120,20 @@ const ROWS: Row[] = [
   { carrier: 'Trip', path: () => `/group?id=${ids.trip}`, facts: ['Destination', 'Porto', 'Starts on', addDays(21), 'starts soon: in 21 days', '6 days long', 'Ends on', addDays(26)] },
   { carrier: 'Event', path: () => `/group?id=${ids.event}`, facts: ['Kind', 'Date', '2015-06-20', 'Location', 'Lakeside Hall', `in ${daysToNext('2015-06-20')} days`] },
   { carrier: 'Project', path: () => `/group?id=${ids.project}`, facts: ['Due', addDays(31), 'in 31 days', 'Budget', 'Spent', 'Remaining budget: 3,800.00'] },
-  { carrier: 'Recipe', share: true, path: () => `/note?id=${ids.recipe}`, facts: ['Servings', '4', 'Prep (minutes)', '10m', 'Cook (minutes)', '20m', 'Course', 'Breakfast', 'Rating', '5/5'] },
+  { carrier: 'Recipe', share: true, path: () => `/note?id=${ids.recipe}`, facts: ['Servings', '4', 'Prep time', '10m', 'Cook time', '20m', 'Course', 'Breakfast', 'Rating', '5/5'] },
   { carrier: 'Checklist', share: true, path: () => `/note?id=${ids.checklist}`, facts: ['Purpose', 'Packing'] },
   { carrier: 'Shopping List', path: () => `/note?id=${ids.shopping}`, facts: ['Store', 'Example Market', 'Add a Todos block'] },
   { carrier: 'Itinerary', share: true, path: () => `/note?id=${ids.itinerary}`, facts: ['Destination', 'Porto', 'Dates', addDays(21), addDays(26)] },
   { carrier: 'House Manual', share: true, path: () => `/note?id=${ids.manual}`, facts: ['Topic', 'Heating'] },
-  { carrier: 'Visit Log', path: () => `/note?id=${ids.visit}`, facts: ['With', 'Dr. Example', 'Follow-up', addDays(14), 'due soon: in 14 days', 'Visit date', addDays(-30), 'Patient or student: Alex Example'] },
+  { carrier: 'Visit Log', path: () => `/note?id=${ids.visit}`, facts: ['With', 'Dr. Example', 'Follow-up', addDays(14), 'due soon: in 14 days', 'Visit date', addDays(-30), 'Patient or student Alex Example'] },
   { carrier: 'Memory', share: true, path: () => `/note?id=${ids.memory}`, facts: ['Date', '2019-08-17', 'Place', 'Lakeside'] },
-  { carrier: 'Gift Idea', path: () => `/note?id=${ids.gift}`, facts: ['Occasion', 'Price', 'For: Alex Example'] },
-  { carrier: 'ID Document', path: () => `/resource?id=${ids.idDoc}`, facts: ['Kind', 'Expires on', addDays(43), 'due soon: in 43 days', 'Holder: Alex Example'] },
-  { carrier: 'Receipt', path: () => `/resource?id=${ids.receipt}`, facts: ['Amount', 'Store', 'Example Store', 'Purchased on', '2026-01-05', 'Warranty until', addDays(80), 'due soon: in 80 days', 'Belongs to: Elm Street'] },
-  { carrier: 'Contract Document', path: () => `/resource?id=${ids.contractDoc}`, facts: ['Provider', 'Example Mutual', 'Signed on', '2020-01-01', 'Belongs to: Home Insurance'] },
-  { carrier: 'Medical Record', path: () => `/resource?id=${ids.medical}`, facts: ['Provider', 'Dr. Example', 'Date', '2025-03-01', 'Next due', addDays(10), 'due soon: in 10 days', 'Patient: Alex Example'] },
-  { carrier: 'Manual', path: () => `/resource?id=${ids.manualRes}`, facts: ['Product', 'Washer', 'Model', 'WX-100', 'Belongs to: Elm Street'] },
-  { carrier: 'Keepsake', path: () => `/resource?id=${ids.keepsake}`, facts: ['Kind', 'Date', '2022-05-01', 'Belongs to: Alex Example'] },
+  { carrier: 'Gift Idea', path: () => `/note?id=${ids.gift}`, facts: ['Occasion', 'Price', 'For Alex Example'] },
+  { carrier: 'ID Document', path: () => `/resource?id=${ids.idDoc}`, facts: ['Kind', 'Expires on', addDays(43), 'due soon: in 43 days', 'Holder Alex Example'] },
+  { carrier: 'Receipt', path: () => `/resource?id=${ids.receipt}`, facts: ['Amount', 'Store', 'Example Store', 'Purchased on', '2026-01-05', 'Warranty until', addDays(80), 'due soon: in 80 days', 'Belongs to Elm Street'] },
+  { carrier: 'Contract Document', path: () => `/resource?id=${ids.contractDoc}`, facts: ['Provider', 'Example Mutual', 'Signed on', '2020-01-01', 'Belongs to Home Insurance'] },
+  { carrier: 'Medical Record', path: () => `/resource?id=${ids.medical}`, facts: ['Provider', 'Dr. Example', 'Date', '2025-03-01', 'Next due', addDays(10), 'due soon: in 10 days', 'Patient Alex Example'] },
+  { carrier: 'Manual', path: () => `/resource?id=${ids.manualRes}`, facts: ['Product', 'Washer', 'Model', 'WX-100', 'Belongs to Elm Street'] },
+  { carrier: 'Keepsake', path: () => `/resource?id=${ids.keepsake}`, facts: ['Kind', 'Date', '2022-05-01', 'Belongs to Alex Example'] },
   { carrier: 'Photo', path: () => `/resource?id=${ids.photo}`, facts: ['Taken on', '2024-07-20', 'Place', 'Beach'] },
 ];
 
@@ -156,7 +156,8 @@ test('a group page shows one relations panel: the footer\'s, not the host\'s', a
   for (const id of [ids.person, ids.vehicle, ids.contract]) {
     await open(page, `/group?id=${id}`);
     await expect(page.locator('details#relations'), `native panel on group ${id}`).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: 'Related' }).or(page.getByRole('tab', { name: 'Relations' })).first()).toBeVisible();
+    // The footer's own relations are there: a tab on a person, a (hidden while empty) section elsewhere.
+    await expect(page.getByRole('tab', { name: 'Relations' }).or(page.locator('.fh-section--footer[aria-label="Related"]'))).toHaveCount(1);
   }
 });
 
@@ -356,12 +357,23 @@ test.describe('hover cards, footers and sidebars', () => {
 
   test('an Institution footer lists the notes linked to it', async () => {
     await open(page, `/group?id=${ids.institution}`);
+    // Nothing is linked yet: the whole section, heading included, stays hidden.
+    const section = page.locator('.fh-section--footer[aria-label="Notes about this"]');
+    await expect(section).toHaveCount(1);
+    await expect(section).toBeHidden();
+    // Link a note to the institution and the section shows with its link.
+    await createNoteFull(hub.admin, { name: 'Open day letter', noteTypeId: tax.notes.memory, groups: [ids.institution] });
+    await open(page, `/group?id=${ids.institution}`);
     await expect(page.getByRole('heading', { name: 'Notes about this' })).toBeVisible();
+    await expect(section.getByRole('link', { name: 'Open day letter' })).toBeVisible();
   });
 
   test('a Photo footer has the similar-photos section', async () => {
     await open(page, `/resource?id=${ids.photo}`);
-    await expect(page.getByRole('heading', { name: 'Similar photos' })).toBeVisible();
+    // The section exists; with no similar photo to list it is hidden, not an empty heading.
+    const section = page.locator('.fh-section--footer[aria-label="Similar photos"]');
+    await expect(section).toHaveCount(1);
+    await expect(section).toBeHidden();
   });
 
   test('a shareable note keeps its crumb, editors, owner and notice in the sidebar', async () => {

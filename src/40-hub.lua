@@ -764,8 +764,7 @@ function H.sections(tax, m, data, opts)
     if opts.mode == "hub" then
         parts[#parts + 1] = '<p>' .. link(H.UPCOMING_PATH, "See the full 12-month list") .. "</p>"
     end
-    parts[#parts + 1] = subheading("Month")
-    parts[#parts + 1] = H.grid_html(m, path)
+    parts[#parts + 1] = '<div class="fh-monthwrap">' .. subheading("Month") .. H.grid_html(m, path) .. "</div>"
     local lead = "Windows: " .. windows_text(opts.ahead) .. ". Today is " .. m.today .. " (the server's date)."
     local coming = '<p class="fh-muted">' .. esc(lead) .. "</p>" .. table.concat(parts)
     local coming_section = section("coming-up", opts.mode == "hub" and "Coming up" or "Upcoming, next 12 months", coming)
@@ -829,7 +828,7 @@ function H.sections(tax, m, data, opts)
                 if i > 5 then break end
                 names[#names + 1] = link(c.url, c.name)
             end
-            parts2[#parts2 + 1] = '<div data-kind="stale"><p><strong>Dates need updating.</strong> '
+            parts2[#parts2 + 1] = '<div class="fh-notice fh-notice--warn" data-kind="stale"><p><strong>Dates need updating.</strong> '
                 .. #m.stale_contracts .. (#m.stale_contracts == 1 and " active contract has" or " active contracts have")
                 .. " a cancel-by and a renewal date that have both passed: " .. table.concat(names, ", ")
                 .. ". They were probably renewed. Roll the dates forward.</p></div>"
@@ -995,7 +994,7 @@ function H.sections(tax, m, data, opts)
             if id then
                 local counts = m.counts[spec.kind]
                 local n = counts and counts.ok and (counts.by_id[id] or 0) or nil
-                tiles[#tiles + 1] = '<li><a class="fh-tile fh-family-' .. spec.family .. '" href="'
+                tiles[#tiles + 1] = '<li><a class="fh-tile fh-family-' .. spec.family .. (n == 0 and " fh-tile--zero" or "") .. '" href="'
                     .. attr(FH.core.list_url(spec, id)) .. '" data-carrier="' .. spec.key .. '">'
                     .. '<span aria-hidden="true">' .. esc(spec.emoji) .. "</span> " .. esc(spec.plural)
                     .. ' <strong>' .. (n ~= nil and int(n) or "?") .. '</strong><span class="fh-sr-only"> items</span></a></li>'
@@ -1120,7 +1119,7 @@ function H.page(ctx, mode)
     if mode == "hub" then
         local jump = {}
         for _, s in ipairs(SKIP_LINKS) do jump[#jump + 1] = "<li>" .. link("#" .. s[1], s[2]) .. "</li>" end
-        parts[#parts + 1] = '<nav aria-label="Jump to a section"><ul class="fh-actions" role="list">' .. table.concat(jump) .. "</ul></nav>"
+        parts[#parts + 1] = '<nav aria-label="Jump to a section"><ul class="fh-actions fh-jump" role="list">' .. table.concat(jump) .. "</ul></nav>"
     else
         parts[#parts + 1] = '<p>' .. link(H.PATH, "Back to the Family hub") .. "</p>"
     end
@@ -1130,8 +1129,9 @@ function H.page(ctx, mode)
         parts[#parts + 1] = '<p class="fh-muted">Showing items for ' .. esc(owner and owner.name or "this person")
             .. ". " .. link(H.hub_url(path, nil, month ~= D.ym(today) and month or nil), "Show everyone") .. ".</p>"
     end
+    parts[#parts + 1] = mode == "hub" and '<div class="fh-hub__grid">' or ""
     for _, html in ipairs(H.sections(tax, m, data, opts)) do parts[#parts + 1] = html end
-    parts[#parts + 1] = "</div>"
+    parts[#parts + 1] = mode == "hub" and "</div></div>" or "</div>"
     return table.concat(parts)
 end
 

@@ -94,6 +94,20 @@ local RULES = {
     { ".fh-btn[aria-current=\"true\"]", "background:var(--fh-info-bg);color:var(--fh-info-ink);border-color:var(--fh-info-ink);font-weight:700" },
     { ".fh-month__day a", "display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" },
     { ".fh-month__day ul", "list-style:none;margin:0;padding:0" },
+    { ".fh-kv", "display:inline-block;white-space:nowrap;margin:0 .9rem 0 0" },
+    { ".fh-kv__k", "font-size:.75rem;color:var(--fh-muted)" },
+    { ".fh-kv__v", "color:var(--fh-ink);font-weight:500" },
+    { ".fh-extras", "display:flex;flex-wrap:wrap;gap:.25rem 1rem;margin:.75rem 0 0;padding-top:.5rem;border-top:1px solid var(--fh-line);font-size:.8125rem;color:var(--fh-muted)" },
+    { ".fh-extra", "display:inline-block" },
+    { ".fh-facts--owner", "margin-top:.75rem" },
+    { ".fh-section--footer:has(> .fh-section__body:empty)", "display:none" },
+    { ".fh-section--footer:has(.mrql-results:empty)", "display:none" },
+    { ".fh-hub .fh-section", "background:var(--fh-surface);border:1px solid var(--fh-line);border-radius:.5rem;padding:.75rem 1rem;margin:0 0 1rem;min-width:0" },
+    { ".fh-hub__grid", "display:block" },
+    { ".fh-jump", "list-style:none;margin:0 0 1rem;padding:0" },
+    { ".fh-jump a", "display:inline-block;border:1px solid var(--fh-line);border-radius:9999px;padding:.15rem .7rem;font-size:.8125rem;background:var(--fh-surface);text-decoration:none" },
+    { ".fh-jump a:hover", "background:var(--fh-soft)" },
+    { ".fh-tile--zero", "opacity:.65;border-left-color:var(--fh-line)" },
     { ".fh-sr-only", "position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0" },
 }
 
@@ -105,6 +119,17 @@ local FORCED = {
     { ".fh-tile", "border-color:CanvasText" },
     { ".fh-notice", "border-color:CanvasText" },
     { ".fh-avatar", "border-color:CanvasText" },
+}
+
+-- Layout of the hub by width. Only the global stylesheet carries these.
+local WIDE = {
+    { ".fh-hub__grid", "column-count:2;column-gap:1rem" },
+    { ".fh-hub__grid > .fh-section", "break-inside:avoid" },
+    { ".fh-hub__grid > #pinned,.fh-hub__grid > #quick-add,.fh-hub__grid > #browse,.fh-hub__grid > #recent", "column-span:all" },
+}
+local NARROW = {
+    { ".fh-monthwrap", "display:none" },
+    { ".fh-hub .fh-section", "padding:.6rem .75rem" },
 }
 
 local FOCUS = "outline:2px solid var(--fh-link);outline-offset:2px"
@@ -139,6 +164,10 @@ function FH.css.base(scope)
             .. scoped(".fh-crumb a:focus-visible", scope) .. "{" .. FOCUS .. "}",
         "@media (forced-colors:active){" .. emit(FORCED, scope) .. "}",
     }
+    if scope == "" then
+        parts[#parts + 1] = "@media (min-width:64rem){" .. emit(WIDE, scope) .. "}"
+        parts[#parts + 1] = "@media (max-width:40rem){" .. emit(NARROW, scope) .. "}"
+    end
     return table.concat(parts, "\n") .. "\n"
 end
 

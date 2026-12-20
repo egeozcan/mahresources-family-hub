@@ -859,8 +859,8 @@ carrier({
     section_config = { metaJson = false },
     fields = {
         F.integer("servings", "Servings", { min = 1, card = true, key_fact = true }),
-        F.integer("prep_minutes", "Prep (minutes)", { min = 0, key_fact = true }),
-        F.integer("cook_minutes", "Cook (minutes)", { min = 0, key_fact = true }),
+        F.integer("prep_minutes", "Prep time", { min = 0, key_fact = true }),
+        F.integer("cook_minutes", "Cook time", { min = 0, key_fact = true }),
         F.enum("course", "Course", {
             opt("starter", "Starter"), opt("main", "Main"), opt("side", "Side"),
             opt("dessert", "Dessert"), opt("baking", "Baking"), opt("breakfast", "Breakfast"),
@@ -1557,6 +1557,20 @@ local RULES = {
     { ".fh-btn[aria-current=\"true\"]", "background:var(--fh-info-bg);color:var(--fh-info-ink);border-color:var(--fh-info-ink);font-weight:700" },
     { ".fh-month__day a", "display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" },
     { ".fh-month__day ul", "list-style:none;margin:0;padding:0" },
+    { ".fh-kv", "display:inline-block;white-space:nowrap;margin:0 .9rem 0 0" },
+    { ".fh-kv__k", "font-size:.75rem;color:var(--fh-muted)" },
+    { ".fh-kv__v", "color:var(--fh-ink);font-weight:500" },
+    { ".fh-extras", "display:flex;flex-wrap:wrap;gap:.25rem 1rem;margin:.75rem 0 0;padding-top:.5rem;border-top:1px solid var(--fh-line);font-size:.8125rem;color:var(--fh-muted)" },
+    { ".fh-extra", "display:inline-block" },
+    { ".fh-facts--owner", "margin-top:.75rem" },
+    { ".fh-section--footer:has(> .fh-section__body:empty)", "display:none" },
+    { ".fh-section--footer:has(.mrql-results:empty)", "display:none" },
+    { ".fh-hub .fh-section", "background:var(--fh-surface);border:1px solid var(--fh-line);border-radius:.5rem;padding:.75rem 1rem;margin:0 0 1rem;min-width:0" },
+    { ".fh-hub__grid", "display:block" },
+    { ".fh-jump", "list-style:none;margin:0 0 1rem;padding:0" },
+    { ".fh-jump a", "display:inline-block;border:1px solid var(--fh-line);border-radius:9999px;padding:.15rem .7rem;font-size:.8125rem;background:var(--fh-surface);text-decoration:none" },
+    { ".fh-jump a:hover", "background:var(--fh-soft)" },
+    { ".fh-tile--zero", "opacity:.65;border-left-color:var(--fh-line)" },
     { ".fh-sr-only", "position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0" },
 }
 
@@ -1568,6 +1582,17 @@ local FORCED = {
     { ".fh-tile", "border-color:CanvasText" },
     { ".fh-notice", "border-color:CanvasText" },
     { ".fh-avatar", "border-color:CanvasText" },
+}
+
+-- Layout of the hub by width. Only the global stylesheet carries these.
+local WIDE = {
+    { ".fh-hub__grid", "column-count:2;column-gap:1rem" },
+    { ".fh-hub__grid > .fh-section", "break-inside:avoid" },
+    { ".fh-hub__grid > #pinned,.fh-hub__grid > #quick-add,.fh-hub__grid > #browse,.fh-hub__grid > #recent", "column-span:all" },
+}
+local NARROW = {
+    { ".fh-monthwrap", "display:none" },
+    { ".fh-hub .fh-section", "padding:.6rem .75rem" },
 }
 
 local FOCUS = "outline:2px solid var(--fh-link);outline-offset:2px"
@@ -1602,6 +1627,10 @@ function FH.css.base(scope)
             .. scoped(".fh-crumb a:focus-visible", scope) .. "{" .. FOCUS .. "}",
         "@media (forced-colors:active){" .. emit(FORCED, scope) .. "}",
     }
+    if scope == "" then
+        parts[#parts + 1] = "@media (min-width:64rem){" .. emit(WIDE, scope) .. "}"
+        parts[#parts + 1] = "@media (max-width:40rem){" .. emit(NARROW, scope) .. "}"
+    end
     return table.concat(parts, "\n") .. "\n"
 end
 
@@ -2596,8 +2625,8 @@ end
 -- The owner as a chip. [using] costs one page query; it is for private slots.
 function H.owner_chip(spec)
     local label = (T.PLAN[spec.key] or {}).owner_label or "Owner"
-    return '<p class="fh-muted">' .. H.esc(label) .. ': [using rel="owner"]<a class="fh-chip" href="[link]">'
-        .. '[property path="Name"]</a>[else]none[/using]</p>'
+    return '<dl class="fh-facts fh-facts--owner">' .. H.fact(label, '[using rel="owner"]<a class="fh-chip" href="[link]">'
+        .. '[property path="Name"]</a>[else]none[/using]') .. "</dl>"
 end
 
 function H.family_class(spec)
@@ -2645,10 +2674,20 @@ function H.fact_value(spec, f)
     return out
 end
 
+-- A fact of the editable header. An empty optional field is left out, so the
+-- card is not a column of dashes; key facts stay so there is a place to type the
+-- value in, and a boolean shows only when it is on.
+function H.fact_row(spec, f)
+    local row = H.fact(f.label, H.fact_value(spec, f))
+    if f.key_fact then return row end
+    if f.type == "boolean" then return H.when(f.key, "eq", row) end
+    return H.when(f.key, "not-empty", row)
+end
+
 function H.facts_grid(spec)
     local rows = {}
     for _, f in ipairs(H.header_fields(spec)) do
-        rows[#rows + 1] = H.fact(f.label, H.fact_value(spec, f))
+        rows[#rows + 1] = H.fact_row(spec, f)
     end
     -- Native dates of the two note types that use them.
     if spec.key == "visit_log" then
@@ -2685,18 +2724,19 @@ function H.EXTRAS.contract()
     local yearly = '[conditional path="billing" eq="yearly"]' .. H.money_calc("meta.cost")
         .. '[elseif path="billing" eq="quarterly"]' .. H.money_calc("meta.cost * 4")
         .. "[else]" .. H.money_calc("meta.cost * 12") .. "[/conditional]"
-    return H.when("cost", "not-empty", '<p class="fh-muted">Yearly cost: ' .. yearly .. "</p>")
+    local items = H.when("cost", "not-empty", '<span class="fh-extra">Yearly cost: ' .. yearly .. "</span>")
         .. '[conditional path="auto_renews" eq="true"]' .. H.when("renews_on", "not-empty",
-            '<p class="fh-muted">Renews automatically on ' .. H.meta_inline("renews_on", ' format="date"') .. ".</p>")
+            '<span class="fh-extra">Renews automatically on ' .. H.meta_inline("renews_on", ' format="date"') .. "</span>")
         .. "[/conditional]"
-        .. H.when("starts_on", "not-empty", '<p class="fh-muted">Since ' .. H.meta_inline("starts_on", ' format="date"')
-            .. " (" .. H.meta_inline("starts_on", ' format="relative"') .. ").</p>")
+        .. H.when("starts_on", "not-empty", '<span class="fh-extra">Since ' .. H.meta_inline("starts_on", ' format="date"')
+            .. " (" .. H.meta_inline("starts_on", ' format="relative"') .. ")</span>")
+    return '<p class="fh-extras">' .. items .. "</p>"
         .. '[conditional path="cancel_by" empty="true"]<p class="fh-notice">Set a cancel-by date to get reminders.</p>[/conditional]'
 end
 
 function H.EXTRAS.project()
-    return H.when("budget", "not-empty", '<p class="fh-muted">Remaining budget: '
-        .. H.money_calc("meta.budget - coalesce(meta.spent, 0)") .. "</p>")
+    return H.when("budget", "not-empty", '<p class="fh-extras"><span class="fh-extra">Remaining budget: '
+        .. H.money_calc("meta.budget - coalesce(meta.spent, 0)") .. "</span></p>")
 end
 
 function H.EXTRAS.shopping_list()
@@ -2750,8 +2790,8 @@ function H.share_sidebar(spec, tax)
     local parts = {
         '<div class="' .. H.family_class(spec) .. '">',
         H.crumb(spec, tax),
-        H.facts_grid(spec),
     }
+    -- The public header already shows the facts; the sidebar adds only what is private.
     for _, d in ipairs(H.loose_due(spec)) do parts[#parts + 1] = '<p class="fh-muted">' .. d .. "</p>" end
     parts[#parts + 1] = H.owner_chip(spec)
     parts[#parts + 1] = H.SHARE_NOTICE
@@ -2770,7 +2810,8 @@ function H.card_item(spec, f)
     if f.type == "enum" and H.has_color(f) then
         return H.when(f.key, "not-empty", value)
     end
-    return H.when(f.key, "not-empty", '<span class="fh-muted">' .. H.esc(f.label) .. "</span> " .. value)
+    return H.when(f.key, "not-empty", '<span class="fh-kv"><span class="fh-kv__k">' .. H.esc(f.label)
+        .. '</span> <span class="fh-kv__v">' .. value .. "</span></span>")
 end
 
 function H.card_items(spec, limit)
@@ -2787,11 +2828,11 @@ function H.card_items(spec, limit)
 end
 
 function H.summary(spec)
-    return '<p class="fh-muted">' .. table.concat(H.card_items(spec, 4), "&ensp;") .. "</p>"
+    return '<p class="fh-muted">' .. table.concat(H.card_items(spec, 4), " ") .. "</p>"
 end
 
 function H.panel_summary(spec)
-    return '<p class="fh-muted">' .. table.concat(H.card_items(spec, 3), "&ensp;") .. "</p>"
+    return '<p class="fh-muted">' .. table.concat(H.card_items(spec, 3), " ") .. "</p>"
 end
 
 function H.hover_card(spec)
@@ -2809,7 +2850,7 @@ end
 function H.row(spec)
     return '<div class="fh-item"><span class="fh-item__main">' .. H.avatar(spec)
         .. ' <a href="[link]">[property path="Name"]</a></span><span class="fh-item__meta">'
-        .. table.concat(H.card_items(spec, 3), "&ensp;") .. "</span></div>"
+        .. table.concat(H.card_items(spec, 3), " ") .. "</span></div>"
 end
 
 function H.lightbox(spec)
@@ -2824,9 +2865,17 @@ end
 -- Detail footers
 -- ---------------------------------------------------------------------------
 
+-- A footer section. Its body is wrapped so the stylesheet can hide the whole
+-- section (heading too) when the body renders nothing: an empty query ends in
+-- an empty [else], and a deferred block that loads nothing is an empty element.
 function H.section(title, body)
-    return '<section class="fh-section" aria-label="' .. H.esc(title) .. '"><h2 class="fh-section__title">'
-        .. H.esc(title) .. "</h2>" .. body .. "</section>"
+    return '<section class="fh-section fh-section--footer" aria-label="' .. H.esc(title) .. '"><h2 class="fh-section__title">'
+        .. H.esc(title) .. '</h2><div class="fh-section__body">' .. body .. "</div></section>"
+end
+
+-- A list query that renders nothing, not a "No results." line, when it is empty.
+function H.quiet_mrql(query, limit)
+    return '[mrql query="' .. query .. '" format="list" limit="' .. limit .. '"][else][/mrql]'
 end
 
 function H.resource_query(tax, key, order)
@@ -2853,12 +2902,12 @@ end
 function H.group_footer(spec)
     local parts = {}
     if spec.key == "institution" then
-        parts[#parts + 1] = H.section("Notes about this", '[relations kind="notes" limit="20"]')
+        parts[#parts + 1] = H.section("Notes about this", '[relations kind="notes" limit="20"][else][/relations]')
     end
-    parts[#parts + 1] = H.section("Related", "[relations]")
-    parts[#parts + 1] = H.section("Documents", '[lazy][mrql query="type = resource ORDER BY created DESC" format="list" limit="10"][/lazy]')
+    parts[#parts + 1] = H.section("Related", "[relations][else][/relations]")
+    parts[#parts + 1] = H.section("Documents", '[lazy]' .. H.quiet_mrql("type = resource ORDER BY created DESC", 10) .. "[/lazy]")
     if spec.key ~= "institution" then
-        parts[#parts + 1] = H.section("Notes", '[lazy][mrql query="type = note ORDER BY created DESC" format="list" limit="10"][/lazy]')
+        parts[#parts + 1] = H.section("Notes", '[lazy]' .. H.quiet_mrql("type = note ORDER BY created DESC", 10) .. "[/lazy]")
     end
     return table.concat(parts)
 end
@@ -4046,8 +4095,7 @@ function H.sections(tax, m, data, opts)
     if opts.mode == "hub" then
         parts[#parts + 1] = '<p>' .. link(H.UPCOMING_PATH, "See the full 12-month list") .. "</p>"
     end
-    parts[#parts + 1] = subheading("Month")
-    parts[#parts + 1] = H.grid_html(m, path)
+    parts[#parts + 1] = '<div class="fh-monthwrap">' .. subheading("Month") .. H.grid_html(m, path) .. "</div>"
     local lead = "Windows: " .. windows_text(opts.ahead) .. ". Today is " .. m.today .. " (the server's date)."
     local coming = '<p class="fh-muted">' .. esc(lead) .. "</p>" .. table.concat(parts)
     local coming_section = section("coming-up", opts.mode == "hub" and "Coming up" or "Upcoming, next 12 months", coming)
@@ -4111,7 +4159,7 @@ function H.sections(tax, m, data, opts)
                 if i > 5 then break end
                 names[#names + 1] = link(c.url, c.name)
             end
-            parts2[#parts2 + 1] = '<div data-kind="stale"><p><strong>Dates need updating.</strong> '
+            parts2[#parts2 + 1] = '<div class="fh-notice fh-notice--warn" data-kind="stale"><p><strong>Dates need updating.</strong> '
                 .. #m.stale_contracts .. (#m.stale_contracts == 1 and " active contract has" or " active contracts have")
                 .. " a cancel-by and a renewal date that have both passed: " .. table.concat(names, ", ")
                 .. ". They were probably renewed. Roll the dates forward.</p></div>"
@@ -4277,7 +4325,7 @@ function H.sections(tax, m, data, opts)
             if id then
                 local counts = m.counts[spec.kind]
                 local n = counts and counts.ok and (counts.by_id[id] or 0) or nil
-                tiles[#tiles + 1] = '<li><a class="fh-tile fh-family-' .. spec.family .. '" href="'
+                tiles[#tiles + 1] = '<li><a class="fh-tile fh-family-' .. spec.family .. (n == 0 and " fh-tile--zero" or "") .. '" href="'
                     .. attr(FH.core.list_url(spec, id)) .. '" data-carrier="' .. spec.key .. '">'
                     .. '<span aria-hidden="true">' .. esc(spec.emoji) .. "</span> " .. esc(spec.plural)
                     .. ' <strong>' .. (n ~= nil and int(n) or "?") .. '</strong><span class="fh-sr-only"> items</span></a></li>'
@@ -4402,7 +4450,7 @@ function H.page(ctx, mode)
     if mode == "hub" then
         local jump = {}
         for _, s in ipairs(SKIP_LINKS) do jump[#jump + 1] = "<li>" .. link("#" .. s[1], s[2]) .. "</li>" end
-        parts[#parts + 1] = '<nav aria-label="Jump to a section"><ul class="fh-actions" role="list">' .. table.concat(jump) .. "</ul></nav>"
+        parts[#parts + 1] = '<nav aria-label="Jump to a section"><ul class="fh-actions fh-jump" role="list">' .. table.concat(jump) .. "</ul></nav>"
     else
         parts[#parts + 1] = '<p>' .. link(H.PATH, "Back to the Family hub") .. "</p>"
     end
@@ -4412,8 +4460,9 @@ function H.page(ctx, mode)
         parts[#parts + 1] = '<p class="fh-muted">Showing items for ' .. esc(owner and owner.name or "this person")
             .. ". " .. link(H.hub_url(path, nil, month ~= D.ym(today) and month or nil), "Show everyone") .. ".</p>"
     end
+    parts[#parts + 1] = mode == "hub" and '<div class="fh-hub__grid">' or ""
     for _, html in ipairs(H.sections(tax, m, data, opts)) do parts[#parts + 1] = html end
-    parts[#parts + 1] = "</div>"
+    parts[#parts + 1] = mode == "hub" and "</div></div>" or "</div>"
     return table.concat(parts)
 end
 

@@ -318,8 +318,8 @@ carrier({
     section_config = { metaJson = false },
     fields = {
         F.integer("servings", "Servings", { min = 1, card = true, key_fact = true }),
-        F.integer("prep_minutes", "Prep (minutes)", { min = 0, key_fact = true }),
-        F.integer("cook_minutes", "Cook (minutes)", { min = 0, key_fact = true }),
+        F.integer("prep_minutes", "Prep time", { min = 0, key_fact = true }),
+        F.integer("cook_minutes", "Cook time", { min = 0, key_fact = true }),
         F.enum("course", "Course", {
             opt("starter", "Starter"), opt("main", "Main"), opt("side", "Side"),
             opt("dessert", "Dessert"), opt("baking", "Baking"), opt("breakfast", "Breakfast"),

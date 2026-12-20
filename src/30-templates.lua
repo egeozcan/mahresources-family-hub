@@ -309,8 +309,8 @@ end
 -- The owner as a chip. [using] costs one page query; it is for private slots.
 function H.owner_chip(spec)
     local label = (T.PLAN[spec.key] or {}).owner_label or "Owner"
-    return '<p class="fh-muted">' .. H.esc(label) .. ': [using rel="owner"]<a class="fh-chip" href="[link]">'
-        .. '[property path="Name"]</a>[else]none[/using]</p>'
+    return '<dl class="fh-facts fh-facts--owner">' .. H.fact(label, '[using rel="owner"]<a class="fh-chip" href="[link]">'
+        .. '[property path="Name"]</a>[else]none[/using]') .. "</dl>"
 end
 
 function H.family_class(spec)
@@ -358,10 +358,20 @@ function H.fact_value(spec, f)
     return out
 end
 
+-- A fact of the editable header. An empty optional field is left out, so the
+-- card is not a column of dashes; key facts stay so there is a place to type the
+-- value in, and a boolean shows only when it is on.
+function H.fact_row(spec, f)
+    local row = H.fact(f.label, H.fact_value(spec, f))
+    if f.key_fact then return row end
+    if f.type == "boolean" then return H.when(f.key, "eq", row) end
+    return H.when(f.key, "not-empty", row)
+end
+
 function H.facts_grid(spec)
     local rows = {}
     for _, f in ipairs(H.header_fields(spec)) do
-        rows[#rows + 1] = H.fact(f.label, H.fact_value(spec, f))
+        rows[#rows + 1] = H.fact_row(spec, f)
     end
     -- Native dates of the two note types that use them.
     if spec.key == "visit_log" then
@@ -398,18 +408,19 @@ function H.EXTRAS.contract()
     local yearly = '[conditional path="billing" eq="yearly"]' .. H.money_calc("meta.cost")
         .. '[elseif path="billing" eq="quarterly"]' .. H.money_calc("meta.cost * 4")
         .. "[else]" .. H.money_calc("meta.cost * 12") .. "[/conditional]"
-    return H.when("cost", "not-empty", '<p class="fh-muted">Yearly cost: ' .. yearly .. "</p>")
+    local items = H.when("cost", "not-empty", '<span class="fh-extra">Yearly cost: ' .. yearly .. "</span>")
         .. '[conditional path="auto_renews" eq="true"]' .. H.when("renews_on", "not-empty",
-            '<p class="fh-muted">Renews automatically on ' .. H.meta_inline("renews_on", ' format="date"') .. ".</p>")
+            '<span class="fh-extra">Renews automatically on ' .. H.meta_inline("renews_on", ' format="date"') .. "</span>")
         .. "[/conditional]"
-        .. H.when("starts_on", "not-empty", '<p class="fh-muted">Since ' .. H.meta_inline("starts_on", ' format="date"')
-            .. " (" .. H.meta_inline("starts_on", ' format="relative"') .. ").</p>")
+        .. H.when("starts_on", "not-empty", '<span class="fh-extra">Since ' .. H.meta_inline("starts_on", ' format="date"')
+            .. " (" .. H.meta_inline("starts_on", ' format="relative"') .. ")</span>")
+    return '<p class="fh-extras">' .. items .. "</p>"
         .. '[conditional path="cancel_by" empty="true"]<p class="fh-notice">Set a cancel-by date to get reminders.</p>[/conditional]'
 end
 
 function H.EXTRAS.project()
-    return H.when("budget", "not-empty", '<p class="fh-muted">Remaining budget: '
-        .. H.money_calc("meta.budget - coalesce(meta.spent, 0)") .. "</p>")
+    return H.when("budget", "not-empty", '<p class="fh-extras"><span class="fh-extra">Remaining budget: '
+        .. H.money_calc("meta.budget - coalesce(meta.spent, 0)") .. "</span></p>")
 end
 
 function H.EXTRAS.shopping_list()
@@ -463,8 +474,8 @@ function H.share_sidebar(spec, tax)
     local parts = {
         '<div class="' .. H.family_class(spec) .. '">',
         H.crumb(spec, tax),
-        H.facts_grid(spec),
     }
+    -- The public header already shows the facts; the sidebar adds only what is private.
     for _, d in ipairs(H.loose_due(spec)) do parts[#parts + 1] = '<p class="fh-muted">' .. d .. "</p>" end
     parts[#parts + 1] = H.owner_chip(spec)
     parts[#parts + 1] = H.SHARE_NOTICE
@@ -483,7 +494,8 @@ function H.card_item(spec, f)
     if f.type == "enum" and H.has_color(f) then
         return H.when(f.key, "not-empty", value)
     end
-    return H.when(f.key, "not-empty", '<span class="fh-muted">' .. H.esc(f.label) .. "</span> " .. value)
+    return H.when(f.key, "not-empty", '<span class="fh-kv"><span class="fh-kv__k">' .. H.esc(f.label)
+        .. '</span> <span class="fh-kv__v">' .. value .. "</span></span>")
 end
 
 function H.card_items(spec, limit)
@@ -500,11 +512,11 @@ function H.card_items(spec, limit)
 end
 
 function H.summary(spec)
-    return '<p class="fh-muted">' .. table.concat(H.card_items(spec, 4), "&ensp;") .. "</p>"
+    return '<p class="fh-muted">' .. table.concat(H.card_items(spec, 4), " ") .. "</p>"
 end
 
 function H.panel_summary(spec)
-    return '<p class="fh-muted">' .. table.concat(H.card_items(spec, 3), "&ensp;") .. "</p>"
+    return '<p class="fh-muted">' .. table.concat(H.card_items(spec, 3), " ") .. "</p>"
 end
 
 function H.hover_card(spec)
@@ -522,7 +534,7 @@ end
 function H.row(spec)
     return '<div class="fh-item"><span class="fh-item__main">' .. H.avatar(spec)
         .. ' <a href="[link]">[property path="Name"]</a></span><span class="fh-item__meta">'
-        .. table.concat(H.card_items(spec, 3), "&ensp;") .. "</span></div>"
+        .. table.concat(H.card_items(spec, 3), " ") .. "</span></div>"
 end
 
 function H.lightbox(spec)
@@ -537,9 +549,17 @@ end
 -- Detail footers
 -- ---------------------------------------------------------------------------
 
+-- A footer section. Its body is wrapped so the stylesheet can hide the whole
+-- section (heading too) when the body renders nothing: an empty query ends in
+-- an empty [else], and a deferred block that loads nothing is an empty element.
 function H.section(title, body)
-    return '<section class="fh-section" aria-label="' .. H.esc(title) .. '"><h2 class="fh-section__title">'
-        .. H.esc(title) .. "</h2>" .. body .. "</section>"
+    return '<section class="fh-section fh-section--footer" aria-label="' .. H.esc(title) .. '"><h2 class="fh-section__title">'
+        .. H.esc(title) .. '</h2><div class="fh-section__body">' .. body .. "</div></section>"
+end
+
+-- A list query that renders nothing, not a "No results." line, when it is empty.
+function H.quiet_mrql(query, limit)
+    return '[mrql query="' .. query .. '" format="list" limit="' .. limit .. '"][else][/mrql]'
 end
 
 function H.resource_query(tax, key, order)
@@ -566,12 +586,12 @@ end
 function H.group_footer(spec)
     local parts = {}
     if spec.key == "institution" then
-        parts[#parts + 1] = H.section("Notes about this", '[relations kind="notes" limit="20"]')
+        parts[#parts + 1] = H.section("Notes about this", '[relations kind="notes" limit="20"][else][/relations]')
     end
-    parts[#parts + 1] = H.section("Related", "[relations]")
-    parts[#parts + 1] = H.section("Documents", '[lazy][mrql query="type = resource ORDER BY created DESC" format="list" limit="10"][/lazy]')
+    parts[#parts + 1] = H.section("Related", "[relations][else][/relations]")
+    parts[#parts + 1] = H.section("Documents", '[lazy]' .. H.quiet_mrql("type = resource ORDER BY created DESC", 10) .. "[/lazy]")
     if spec.key ~= "institution" then
-        parts[#parts + 1] = H.section("Notes", '[lazy][mrql query="type = note ORDER BY created DESC" format="list" limit="10"][/lazy]')
+        parts[#parts + 1] = H.section("Notes", '[lazy]' .. H.quiet_mrql("type = note ORDER BY created DESC", 10) .. "[/lazy]")
     end
     return table.concat(parts)
 end

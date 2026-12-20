@@ -46,7 +46,7 @@ const days = async (key: string) => Number(await item(key).first().getAttribute(
 
 test('the sections appear in plan order, with h2 headings', async () => {
   await page.goto(HUB_PATH);
-  const ids = await page.locator('.fh-hub > section').evaluateAll((els) => els.map((e) => e.id));
+  const ids = await page.locator('.fh-hub section.fh-section').evaluateAll((els) => els.map((e) => e.id));
   expect(ids).toEqual(['pinned', 'quick-add', 'coming-up', 'needs-attention', 'inbox', 'people', 'household', 'shared', 'recent', 'browse']);
   expect(await page.locator('.fh-hub h1').count()).toBe(0);
   await expect(page.locator('h1')).toHaveCount(1);
