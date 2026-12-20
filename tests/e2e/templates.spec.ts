@@ -152,6 +152,14 @@ for (const row of ROWS) {
   });
 }
 
+test('a group page shows one relations panel: the footer\'s, not the host\'s', async () => {
+  for (const id of [ids.person, ids.vehicle, ids.contract]) {
+    await open(page, `/group?id=${id}`);
+    await expect(page.locator('details#relations'), `native panel on group ${id}`).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Related' }).or(page.getByRole('tab', { name: 'Relations' })).first()).toBeVisible();
+  }
+});
+
 test.describe('year_unknown and Feb 29', () => {
   test('year_unknown true: no age, no year, only day and month', async () => {
     const text = await header(`/group?id=${ids.personUnknown}`);
@@ -207,6 +215,17 @@ test.describe('due badges', () => {
       await expect(page.locator('.fh-due')).toHaveCount(1);
     });
   }
+
+  test('a vehicle header shows exactly its two badges, inside the budget of three', async () => {
+    // docs/costs.md and tests/lua/costs_test.lua count two due shortcodes for a
+    // vehicle (inspection and service); the rendered header must agree.
+    await open(page, `/group?id=${ids.vehicle}`);
+    const badges = page.locator('.fh-card').first().locator('.fh-due');
+    await expect(badges).toHaveCount(2);
+    expect(await badges.count()).toBeLessThanOrEqual(3);
+    await expect(badges.nth(0)).toHaveText('due soon: in 20 days');
+    await expect(badges.nth(1)).toHaveText('in 200 days');
+  });
 
   test('a contract with no cancel-by date gets the prompt and no badge', async () => {
     const id = await createGroup(hub.admin, { name: 'No date', categoryId: tax.groups.contract, meta: { status: 'active' } });

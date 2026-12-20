@@ -59,6 +59,11 @@ end
 
 local function due_badges(text) return count(text, "%[plugin:family%-hub:due[%s%]]") end
 
+local function relations_config(spec)
+  local text = spec.section_config and spec.section_config.relations
+  return text
+end
+
 local rows = {}
 for _, spec in ipairs(FH.carriers) do
   local slots = T.for_carrier(spec, tax)
@@ -128,6 +133,16 @@ if f then
   f:close()
   for _, line in ipairs(table_lines()) do
     H.truthy(doc:find(line, 1, true), "docs/costs.md carries: " .. line)
+  end
+end
+
+-- A group carrier's footer renders [relations] itself, so its native relations
+-- panel must be off, or the page shows the same relations twice.
+for _, r in ipairs(rows) do
+  if r.spec.kind == "group" then
+    local sc = relations_config(r.spec)
+    H.eq(sc and sc.state, "off", r.key .. " turns the native relations panel off")
+    H.truthy((r.slots.custom_detail_footer or ""):find("[relations", 1, true), r.key .. " footer renders [relations]")
   end
 end
 

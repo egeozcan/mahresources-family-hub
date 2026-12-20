@@ -6,6 +6,7 @@
 import { test, expect } from '@playwright/test';
 import { startHub, enablePlugin, runSetup, pluginStatus, hostSupportsPlugin, api, Client, Hub } from '../fixtures/hub';
 import { createGroup, createNote, uploadResource, names } from '../fixtures/seed';
+import { pageFor, open } from '../fixtures/pages';
 
 const TODAY = '2026-12-20';
 
@@ -189,4 +190,20 @@ test('an itinerary lands in the right day bucket at both ends of the day', async
   // A one-day window around the 24th takes both ends of that day and nothing else.
   const day = `type = note AND noteType = ${itinerary} AND startDate >= "2026-12-24" AND startDate < "2026-12-25" ORDER BY startDate ASC`;
   expect(await mrql(day)).toEqual(['Itinerary early', 'Itinerary late']);
+});
+
+test('the plugin saved queries are found by the Cmd+K search', async ({ browser }) => {
+  const { ctx, page } = await pageFor(browser, hub);
+  try {
+    await open(page, '/groups');
+    await page.keyboard.press('Control+k');
+    const input = page.getByRole('combobox', { name: 'Search' });
+    await expect(input).toBeVisible();
+    await input.fill('Contracts by cancel-by');
+    const row = page.getByRole('option').filter({ hasText: 'Family: Contracts by cancel-by date' });
+    await expect(row).toBeVisible();
+    await expect(row).toContainText('Saved Query');
+  } finally {
+    await ctx.close();
+  }
 });

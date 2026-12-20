@@ -114,7 +114,15 @@ for _, spec in ipairs(FH.carriers) do
   local decoded = P.decode(text, true)
   eq(decoded.metaJson, false, spec.key .. " hides the raw meta JSON")
 end
-eq(P.decode(FH.schema.section_config(FH.carrier.person)).relations.state, "open", "Person keeps relations open")
+-- A group carrier whose footer renders [relations] switches the native panel off.
+for _, spec in ipairs(FH.carriers) do
+  local relations = P.decode(FH.schema.section_config(spec)).relations
+  if spec.kind == "group" then
+    eq(relations and relations.state, "off", spec.key .. " turns the native relations panel off")
+  else
+    eq(relations, nil, spec.key .. " keeps the native relations")
+  end
+end
 
 -- Sensitive and card-safe fields: nothing sensitive is ever card-safe.
 for _, spec in ipairs(FH.carriers) do
