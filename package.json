@@ -13,6 +13,7 @@
     "test:setup": "playwright test tests/e2e/setup.spec.ts"
   },
   "devDependencies": {
+    "@axe-core/playwright": "~4.11.0",
     "@playwright/test": "~1.61.0",
     "@types/node": "^22.0.0"
   }
