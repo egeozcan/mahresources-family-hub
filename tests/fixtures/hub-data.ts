@@ -43,7 +43,11 @@ export interface Seeded {
 
 /** Starts from a fresh hub: enables the plugin, runs setup, returns the taxonomy. */
 export async function prepare(hub: Hub): Promise<Tax | undefined> {
-  await enablePlugin(hub);
+  try {
+    await enablePlugin(hub);
+  } catch (err) {
+    if (!String(err).includes('already enabled')) throw err;
+  }
   if (!(await hostSupportsPlugin(hub))) return undefined;
   const setup = await runSetup(hub.admin);
   if (!setup.body.ok) throw new Error(`setup failed: ${JSON.stringify(setup.body).slice(0, 500)}`);
