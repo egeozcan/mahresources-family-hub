@@ -1,0 +1,44 @@
+-- Family Hub: a mahresources plugin that provisions a household taxonomy
+-- (group categories, note types, resource categories, relation types, tags and
+-- saved queries), gives each carrier a template set, and serves an overview hub.
+--
+-- This file is generated from src/*.lua by scripts/build.sh. Top-level code in
+-- every source file must be pure: the host runs plugin.lua once at discovery
+-- and again at load, and the two manifests must match. All module state lives in
+-- the FH table, because the plugin VM caps locals per function and upvalues.
+
+plugin = {
+    name = "family-hub",
+    label = "Family hub",
+    version = "0.1.0",
+    description = "Household taxonomy, templates and an overview hub for family notes, documents and plans",
+    api_version = 1,
+    capabilities = { "db:read", "db:write", "kv", "api", "pages", "render", "inject" },
+    settings = {
+        {
+            name = "auto_categorize_photos",
+            type = "boolean",
+            label = "Auto-categorize photos",
+            default = false,
+        },
+    },
+}
+
+FH = FH or {}
+
+-- Constants. The currency and the zone are code-level on purpose: they feed the
+-- generated templates (money formatting, the `tz=` of the built-in age format),
+-- so changing them means editing this file and re-running setup.
+FH.NAME = "family-hub"
+FH.VERSION = "0.1.0"
+FH.CURRENCY = "EUR"
+FH.TZ = "Europe/Berlin"
+
+-- Shape version of what setup stores in kv. Bump when cfg_taxonomy changes shape.
+FH.TAXONOMY_VERSION = 1
+
+-- Names of the host entities setup reads or writes. Kept in one place so a
+-- typo cannot split the plugin and its tests.
+FH.KV_TAXONOMY = "cfg_taxonomy"
+FH.KV_LEDGER = "ledger"
+FH.TOO_OLD = "this mahresources is too old; update it first"
