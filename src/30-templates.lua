@@ -240,7 +240,12 @@ function H.value_editable(_spec, f)
     local t, k = f.type, f.key
     if t == "date" then return '[datetime path="' .. k .. '" editable="true"]' end
     if t == "enum" and k == "status" then return '[pills path="' .. k .. '" editable="true"]' end
-    return '[meta path="' .. k .. '" editable="true"]'
+    local w = '[meta path="' .. k .. '" editable="true"]'
+    -- The inline editor has no format, so a money field names its currency.
+    if f.money then
+        w = w .. ' <span class="fh-muted">' .. FH.CURRENCY .. "</span>"
+    end
+    return w
 end
 
 function H.fact(label, value_html)

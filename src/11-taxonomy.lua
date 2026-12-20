@@ -127,7 +127,7 @@ carrier({
     key = "person", kind = "group", name = "Person", plural = "People",
     emoji = "🧑", family = "people", hub = true,
     description = "A member of the household, a relative or a friend.",
-    section_config = { metaJson = false, relations = { state = "off" } },
+    section_config = { metaJson = false, relations = { state = "off" }, relatedEntities = { state = "collapsed" } },
     fields = {
         F.date("birthday", "Birthday", { card = true, key_fact = true,
             description = "If the birth year is unknown, enter any date and tick the box below. 1904 is a leap year, so February 29 works." }),
@@ -160,7 +160,7 @@ carrier({
     key = "residence", kind = "group", name = "Residence", plural = "Residences",
     emoji = "🏠", family = "household", hub = true,
     description = "A home: where the household lives, or a holiday home.",
-    section_config = { metaJson = false, relations = { state = "off" } },
+    section_config = { metaJson = false, relations = { state = "off" }, relatedEntities = { state = "collapsed" } },
     fields = {
         F.enum("kind", "Kind", {
             opt("apartment", "Apartment"), opt("house", "House"),
@@ -182,7 +182,7 @@ carrier({
     key = "vehicle", kind = "group", name = "Vehicle", plural = "Vehicles",
     emoji = "🚗", family = "household", hub = true,
     description = "A car, bike or other vehicle the household owns.",
-    section_config = { metaJson = false, relations = { state = "off" } },
+    section_config = { metaJson = false, relations = { state = "off" }, relatedEntities = { state = "collapsed" } },
     fields = {
         F.enum("kind", "Kind", {
             opt("car", "Car"), opt("motorbike", "Motorbike"), opt("bike", "Bike"),
@@ -200,7 +200,7 @@ carrier({
     key = "contract", kind = "group", name = "Contract", plural = "Contracts",
     emoji = "📄", family = "admin", hub = true,
     description = "An insurance, utility, subscription or other recurring agreement.",
-    section_config = { metaJson = false, relations = { state = "off" } },
+    section_config = { metaJson = false, relations = { state = "off" }, relatedEntities = { state = "collapsed" } },
     fields = {
         F.enum("kind", "Kind", {
             opt("insurance", "Insurance"), opt("utilities", "Utilities"),
@@ -233,7 +233,7 @@ carrier({
     key = "institution", kind = "group", name = "Institution", plural = "Institutions",
     emoji = "🏛️", family = "admin", hub = false,
     description = "A school, doctor, authority, bank or employer.",
-    section_config = { metaJson = false, relations = { state = "off" } },
+    section_config = { metaJson = false, relations = { state = "off" }, relatedEntities = { state = "collapsed" } },
     fields = {
         F.enum("kind", "Kind", {
             opt("school", "School"), opt("kindergarten", "Kindergarten"), opt("doctor", "Doctor"),
@@ -254,7 +254,7 @@ carrier({
     key = "trip", kind = "group", name = "Trip", plural = "Trips",
     emoji = "✈️", family = "plans", hub = true,
     description = "A journey, from the first idea to the booked plan.",
-    section_config = { metaJson = false, relations = { state = "off" } },
+    section_config = { metaJson = false, relations = { state = "off" }, relatedEntities = { state = "collapsed" } },
     fields = {
         F.enum("status", "Status", {
             opt("idea", "Idea", STATUS_COLORS.grey),
@@ -279,7 +279,7 @@ carrier({
     key = "event", kind = "group", name = "Event", plural = "Events",
     emoji = "🎉", family = "plans", hub = true,
     description = "An anniversary, holiday, party or appointment. Birthdays live on the Person.",
-    section_config = { metaJson = false, relations = { state = "off" } },
+    section_config = { metaJson = false, relations = { state = "off" }, relatedEntities = { state = "collapsed" } },
     fields = {
         F.enum("kind", "Kind", {
             opt("anniversary", "Anniversary"), opt("holiday", "Holiday"), opt("party", "Party"),
@@ -295,7 +295,7 @@ carrier({
     key = "project", kind = "group", name = "Project", plural = "Projects",
     emoji = "🛠️", family = "plans", hub = true,
     description = "Something to get done: renovation, move, a purchase.",
-    section_config = { metaJson = false, relations = { state = "off" } },
+    section_config = { metaJson = false, relations = { state = "off" }, relatedEntities = { state = "collapsed" } },
     fields = {
         F.enum("status", "Status", {
             opt("idea", "Idea", STATUS_COLORS.grey),
