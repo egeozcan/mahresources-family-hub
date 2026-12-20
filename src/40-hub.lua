@@ -906,11 +906,12 @@ function H.sections(tax, m, data, opts)
                 if i > H.LIST_SHOWN then break end
                 local sub = {}
                 local meta = meta_of(row)
-                if carrier == "vehicle" and meta.make_model and meta.make_model ~= "" then sub[#sub + 1] = tostring(meta.make_model) end
+                if carrier == "vehicle" and meta.make_model and meta.make_model ~= "" and meta.make_model ~= row.name then sub[#sub + 1] = tostring(meta.make_model) end
                 if carrier == "residence" and type(meta.kind) == "string" and meta.kind ~= "" then sub[#sub + 1] = (meta.kind:gsub("_", " ")) end
                 if carrier == "contract" then
                     if meta.provider and meta.provider ~= "" then sub[#sub + 1] = tostring(meta.provider) end
                     if type(meta.cost) == "number" then sub[#sub + 1] = string.format("%.2f %s", meta.cost, FH.CURRENCY) end
+                    if meta.status == "ended" or meta.status == "cancelled" then sub[#sub + 1] = tostring(meta.status) end
                 end
                 items[#items + 1] = '<li class="fh-item" data-key="' .. carrier .. ":" .. int(row.id) .. '">'
                     .. '<span class="fh-item__main">' .. link(url_of(row), row.name or "") .. "</span>"

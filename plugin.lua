@@ -1517,7 +1517,7 @@ local RULES = {
     { ".fh-avatar", "display:inline-flex;align-items:center;justify-content:center;width:2.5rem;height:2.5rem;border-radius:9999px;background:var(--fh-soft);border:1px solid var(--fh-line);font-size:1.25rem;line-height:1;flex:none" },
     { ".fh-facts", "display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:.5rem 1rem;margin:.5rem 0 0" },
     { ".fh-fact", "min-width:0" },
-    { ".fh-fact__label", "font-size:.75rem;color:var(--fh-muted);text-transform:none;margin:0" },
+    { ".fh-fact__label", "font-size:.8125rem;color:var(--fh-muted);text-transform:none;margin:0" },
     { ".fh-fact__value", "font-size:.9375rem;color:var(--fh-ink);margin:0;overflow-wrap:anywhere" },
     { ".fh-pill", "display:inline-block;border-radius:9999px;padding:.05rem .6rem;font-size:.75rem;font-weight:600;background:var(--fh-neutral-bg);color:var(--fh-neutral-ink);border:1px solid transparent" },
     { ".fh-pill--ok", "background:var(--fh-ok-bg);color:var(--fh-ok-ink)" },
@@ -1540,7 +1540,7 @@ local RULES = {
     { ".fh-list", "list-style:none;margin:0;padding:0" },
     { ".fh-item", "display:flex;flex-wrap:wrap;align-items:baseline;gap:.25rem .75rem;padding:.35rem 0;border-top:1px solid var(--fh-line)" },
     { ".fh-item:first-child", "border-top:0" },
-    { ".fh-item__main", "flex:1 1 12rem;min-width:0;overflow-wrap:anywhere" },
+    { ".fh-item__main", "flex:1 1 7rem;min-width:0;overflow-wrap:anywhere" },
     { ".fh-item__meta", "display:flex;flex-wrap:wrap;gap:.25rem .5rem;align-items:center;font-size:.8125rem;color:var(--fh-muted)" },
     { ".fh-grid", "display:grid;grid-template-columns:repeat(auto-fill,minmax(10rem,1fr));gap:.5rem" },
     { ".fh-tile", "display:block;border:1px solid var(--fh-line);border-left:4px solid var(--fh-accent);border-radius:.5rem;padding:.5rem .75rem;background:var(--fh-surface);color:var(--fh-ink);text-decoration:none" },
@@ -1557,6 +1557,7 @@ local RULES = {
     { ".fh-btn[aria-current=\"true\"]", "background:var(--fh-info-bg);color:var(--fh-info-ink);border-color:var(--fh-info-ink);font-weight:700" },
     { ".fh-month__day a", "display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" },
     { ".fh-month__day ul", "list-style:none;margin:0;padding:0" },
+    { ".fh-fact__value .fh-muted", "white-space:nowrap" },
     { ".fh-kv", "display:inline-block;white-space:nowrap;margin:0 .9rem 0 0" },
     { ".fh-kv__k", "font-size:.75rem;color:var(--fh-muted)" },
     { ".fh-kv__v", "color:var(--fh-ink);font-weight:500" },
@@ -4248,11 +4249,12 @@ function H.sections(tax, m, data, opts)
                 if i > H.LIST_SHOWN then break end
                 local sub = {}
                 local meta = meta_of(row)
-                if carrier == "vehicle" and meta.make_model and meta.make_model ~= "" then sub[#sub + 1] = tostring(meta.make_model) end
+                if carrier == "vehicle" and meta.make_model and meta.make_model ~= "" and meta.make_model ~= row.name then sub[#sub + 1] = tostring(meta.make_model) end
                 if carrier == "residence" and type(meta.kind) == "string" and meta.kind ~= "" then sub[#sub + 1] = (meta.kind:gsub("_", " ")) end
                 if carrier == "contract" then
                     if meta.provider and meta.provider ~= "" then sub[#sub + 1] = tostring(meta.provider) end
                     if type(meta.cost) == "number" then sub[#sub + 1] = string.format("%.2f %s", meta.cost, FH.CURRENCY) end
+                    if meta.status == "ended" or meta.status == "cancelled" then sub[#sub + 1] = tostring(meta.status) end
                 end
                 items[#items + 1] = '<li class="fh-item" data-key="' .. carrier .. ":" .. int(row.id) .. '">'
                     .. '<span class="fh-item__main">' .. link(url_of(row), row.name or "") .. "</span>"
