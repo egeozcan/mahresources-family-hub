@@ -98,7 +98,10 @@ for _, path in ipairs(files) do
   for line in code:gmatch("[^\n]+") do
     if line:match("^local ") then top_locals = top_locals + 1 end
   end
-  H.truthy(top_locals < 60, path .. " has few top-level locals (" .. top_locals .. ")")
+  -- plugin.lua is the sum of the source files, but each file is its own do-block,
+  -- so only the largest block is live at once; the whole file just stays under 200.
+  local cap = path == "plugin.lua" and 190 or 60
+  H.truthy(top_locals < cap, path .. " has few top-level locals (" .. top_locals .. ")")
 end
 
 -- Every source file is wrapped in a block in the built file.
