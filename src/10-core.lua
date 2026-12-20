@@ -1,0 +1,491 @@
+-- Core helpers: small utilities, an order-preserving JSON encoder, civil-date
+-- math, and the lookups every other part of the plugin shares. Nothing here
+-- touches `mah` at load time.
+
+FH.util = FH.util or {}
+FH.json = FH.json or {}
+FH.dates = FH.dates or {}
+FH.core = FH.core or {}
+
+-- ---------------------------------------------------------------------------
+-- Utilities
+-- ---------------------------------------------------------------------------
+
+function FH.util.trim(s)
+    if s == nil then return "" end
+    return (tostring(s):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+function FH.util.is_empty(s)
+    return s == nil or s == ""
+end
+
+function FH.util.starts_with(s, prefix)
+    return type(s) == "string" and s:sub(1, #prefix) == prefix
+end
+
+function FH.util.copy(t)
+    local out = {}
+    for k, v in pairs(t or {}) do out[k] = v end
+    return out
+end
+
+-- Sorted string keys, so output never depends on Lua's table iteration order.
+function FH.util.sorted_keys(t)
+    local keys = {}
+    for k in pairs(t or {}) do keys[#keys + 1] = k end
+    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+    return keys
+end
+
+function FH.util.contains(list, value)
+    for _, v in ipairs(list or {}) do
+        if v == value then return true end
+    end
+    return false
+end
+
+-- HTML-escapes text. mah.html_escape also escapes square brackets, so data can
+-- never smuggle shortcode syntax into a template. The fallback keeps the unit
+-- tests, which run without a host, honest about the same rule.
+function FH.util.esc(s)
+    s = tostring(s == nil and "" or s)
+    if mah and mah.html_escape then return mah.html_escape(s) end
+    return (s:gsub("[&<>\"'%[%]]", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;",
+        ["'"] = "&#39;", ["["] = "&#91;", ["]"] = "&#93;",
+    }))
+end
+
+-- Percent-encodes a query-string component.
+function FH.util.url_encode(s)
+    return (tostring(s == nil and "" or s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+function FH.util.sha256(s)
+    return mah.util.sha256(s)
+end
+
+-- ---------------------------------------------------------------------------
+-- Order-preserving JSON
+--
+-- mah.json.encode writes object keys in sorted order, which would put a schema's
+-- form fields in alphabetical order. The meta-schema form renders properties in
+-- the order they appear in the JSON text, so schemas are written by this encoder.
+-- An ordered object is made with FH.json.object() and filled with FH.json.set().
+-- Plain tables with string keys encode with sorted keys; tables that have a
+-- positive length encode as arrays, and FH.json.array() marks an empty one.
+-- ---------------------------------------------------------------------------
+
+local ESCAPES = {
+    ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f",
+    ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t",
+}
+
+local function json_string(s)
+    return '"' .. s:gsub('[%c"\\]', function(c)
+        return ESCAPES[c] or string.format("\\u%04x", string.byte(c))
+    end) .. '"'
+end
+
+local function json_number(n)
+    if n ~= n or n == math.huge or n == -math.huge then return "null" end
+    if n == math.floor(n) and math.abs(n) < 1e15 then
+        return string.format("%d", n)
+    end
+    return string.format("%.14g", n)
+end
+
+function FH.json.object()
+    return { __fh_object = true, keys = {}, vals = {} }
+end
+
+function FH.json.array(list)
+    local t = list or {}
+    t.__fh_array = true
+    return t
+end
+
+-- Sets (or replaces) a key on an ordered object, keeping first-set order.
+function FH.json.set(obj, key, value)
+    if value == nil then return obj end
+    if obj.vals[key] == nil then obj.keys[#obj.keys + 1] = key end
+    obj.vals[key] = value
+    return obj
+end
+
+function FH.json.encode(v)
+    local t = type(v)
+    if v == nil then return "null" end
+    if t == "string" then return json_string(v) end
+    if t == "number" then return json_number(v) end
+    if t == "boolean" then return v and "true" or "false" end
+    if t ~= "table" then error("cannot encode " .. t) end
+
+    if v.__fh_object then
+        local parts = {}
+        for _, k in ipairs(v.keys) do
+            parts[#parts + 1] = json_string(k) .. ":" .. FH.json.encode(v.vals[k])
+        end
+        return "{" .. table.concat(parts, ",") .. "}"
+    end
+
+    if v.__fh_array or #v > 0 then
+        local parts = {}
+        for i = 1, #v do parts[i] = FH.json.encode(v[i]) end
+        return "[" .. table.concat(parts, ",") .. "]"
+    end
+
+    local parts = {}
+    for _, k in ipairs(FH.util.sorted_keys(v)) do
+        if k ~= "__fh_array" then
+            parts[#parts + 1] = json_string(tostring(k)) .. ":" .. FH.json.encode(v[k])
+        end
+    end
+    return "{" .. table.concat(parts, ",") .. "}"
+end
+
+-- Canonical form of a JSON text (keys sorted), or the text itself when it does
+-- not decode. Used to compare section configs that a database may re-serialize.
+function FH.json.canonical(text)
+    if text == nil or text == "" then return "" end
+    local ok, decoded = pcall(mah.json.decode, text)
+    if not ok or type(decoded) ~= "table" then return text end
+    local ok2, out = pcall(mah.json.encode, decoded)
+    if not ok2 then return text end
+    return out
+end
+
+-- ---------------------------------------------------------------------------
+-- Civil dates
+--
+-- Lua in the plugin sandbox has no os library, so the plugin carries its own
+-- calendar math (days-from-civil, after Howard Hinnant). Dates are ISO strings
+-- "YYYY-MM-DD"; a datetime-shaped value is read by its first ten characters.
+-- "Today" is passed in by the caller (mah.util.today() in production), which
+-- keeps every function here pure and testable.
+-- ---------------------------------------------------------------------------
+
+local D = FH.dates
+
+-- Machine values of the Residence trash_days enum, indexed from Sunday = 1.
+D.WEEKDAYS = { "sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday" }
+
+local DAYS_IN_MONTH = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 }
+
+function D.is_leap(y)
+    return (y % 4 == 0 and y % 100 ~= 0) or y % 400 == 0
+end
+
+function D.days_in_month(y, m)
+    if m == 2 and D.is_leap(y) then return 29 end
+    return DAYS_IN_MONTH[m]
+end
+
+function D.fmt(y, m, d)
+    return string.format("%04d-%02d-%02d", y, m, d)
+end
+
+-- Parses the leading YYYY-MM-DD of a string. With `lenient_feb29`, Feb 29 is
+-- accepted in any year: a person whose birth year is unknown has a placeholder
+-- year, and the day and month are all that count.
+-- Returns year, month, day (numbers) or nil.
+function D.parse(s, lenient_feb29)
+    if type(s) ~= "string" then return nil end
+    local y, m, d = s:match("^(%d%d%d%d)-(%d%d)-(%d%d)")
+    if not y then return nil end
+    y, m, d = tonumber(y), tonumber(m), tonumber(d)
+    if m < 1 or m > 12 or d < 1 then return nil end
+    local limit = D.days_in_month(y, m)
+    if lenient_feb29 and m == 2 then limit = 29 end
+    if d > limit then return nil end
+    return y, m, d
+end
+
+-- Days since 1970-01-01 for a civil date.
+function D.to_days(y, m, d)
+    if m <= 2 then y = y - 1 end
+    local era = math.floor(y / 400)
+    local yoe = y - era * 400
+    local mp = m + (m > 2 and -3 or 9)
+    local doy = math.floor((153 * mp + 2) / 5) + d - 1
+    local doe = yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy
+    return era * 146097 + doe - 719468
+end
+
+function D.from_days(z)
+    z = z + 719468
+    local era = math.floor(z / 146097)
+    local doe = z - era * 146097
+    local yoe = math.floor((doe - math.floor(doe / 1460) + math.floor(doe / 36524) - math.floor(doe / 146096)) / 365)
+    local y = yoe + era * 400
+    local doy = doe - (365 * yoe + math.floor(yoe / 4) - math.floor(yoe / 100))
+    local mp = math.floor((5 * doy + 2) / 153)
+    local d = doy - math.floor((153 * mp + 2) / 5) + 1
+    local m = mp < 10 and mp + 3 or mp - 9
+    if m <= 2 then y = y + 1 end
+    return y, m, d
+end
+
+-- Day number of an ISO date string, or nil.
+function D.days(iso)
+    local y, m, d = D.parse(iso)
+    if not y then return nil end
+    return D.to_days(y, m, d)
+end
+
+function D.iso(days)
+    return D.fmt(D.from_days(days))
+end
+
+function D.add(iso, n)
+    local z = D.days(iso)
+    if not z then return nil end
+    return D.iso(z + n)
+end
+
+-- Whole days from a to b (positive when b is later), or nil for a bad date.
+function D.diff(a, b)
+    local za, zb = D.days(a), D.days(b)
+    if not za or not zb then return nil end
+    return zb - za
+end
+
+-- 0 = Sunday .. 6 = Saturday.
+function D.weekday(iso)
+    local z = D.days(iso)
+    if not z then return nil end
+    return (z + 4) % 7
+end
+
+function D.weekday_name(iso)
+    local w = D.weekday(iso)
+    if not w then return nil end
+    return D.WEEKDAYS[w + 1]
+end
+
+-- The day and month a yearly date falls on in year `y`. Feb 29 moves to March 1
+-- in a common year, which is also what the host's built-in age format does, so
+-- the hub and a detail page always agree on when someone turns a year older.
+local function occurrence_in(m, d, y)
+    if m == 2 and d == 29 and not D.is_leap(y) then return 3, 1 end
+    return m, d
+end
+
+-- Full years elapsed on `on_iso` since `birth_iso`. nil when the birth year is
+-- unknown (`year_unknown`), when either date is bad, or when the person is not
+-- born yet.
+function D.age_on(birth_iso, on_iso, year_unknown)
+    if year_unknown then return nil end
+    local by, bm, bd = D.parse(birth_iso)
+    local oy, om, od = D.parse(on_iso)
+    if not by or not oy then return nil end
+    local age = oy - by
+    local m, d = occurrence_in(bm, bd, oy)
+    if om < m or (om == m and od < d) then age = age - 1 end
+    if age < 0 then return nil end
+    return age
+end
+
+-- The next date on or after `today_iso` on which a yearly date recurs, and the
+-- number of years since its first occurrence (nil when that is not meaningful).
+function D.next_occurrence(iso, today_iso, ignore_year)
+    local by, bm, bd = D.parse(iso, ignore_year)
+    local ty, tm, td = D.parse(today_iso)
+    if not by or not ty then return nil end
+    local y = ty
+    local m, d = occurrence_in(bm, bd, y)
+    if tm > m or (tm == m and td > d) then
+        y = y + 1
+        m, d = occurrence_in(bm, bd, y)
+    end
+    local years = nil
+    if not ignore_year and y >= by then years = y - by end
+    return D.fmt(y, m, d), years
+end
+
+-- Next birthday and the age turned on it. With `year_unknown` the typed year is
+-- ignored entirely and no age is returned.
+function D.next_birthday(birth_iso, today_iso, year_unknown)
+    local nxt, years = D.next_occurrence(birth_iso, today_iso, year_unknown and true or false)
+    if not nxt then return nil end
+    if year_unknown then return nxt, nil end
+    return nxt, years
+end
+
+-- Days from today to a date (negative when it has passed).
+function D.countdown(today_iso, target_iso)
+    return D.diff(today_iso, target_iso)
+end
+
+-- "today", "tomorrow", "in 12 days", "1 day overdue", "3 days overdue".
+function D.relative_text(days)
+    if days == nil then return "" end
+    if days == 0 then return "today" end
+    if days == 1 then return "tomorrow" end
+    if days > 1 then return string.format("in %d days", days) end
+    if days == -1 then return "1 day overdue" end
+    return string.format("%d days overdue", -days)
+end
+
+-- Coarse grouping for a countdown: overdue, this_week (today through day 6),
+-- this_month (day 7 through 29) and later (day 30 on).
+function D.bucket(days)
+    if days < 0 then return "overdue" end
+    if days <= 6 then return "this_week" end
+    if days <= 29 then return "this_month" end
+    return "later"
+end
+
+-- The half-open interval [from, to) that starts `back` days before today and
+-- ends `ahead` days after it (today is day 0, so ahead = 60 includes day 59).
+function D.window(today_iso, ahead, back)
+    local from = D.add(today_iso, -(back or 0))
+    local to = D.add(today_iso, ahead)
+    return from, to
+end
+
+function D.month_start(iso)
+    local y, m = D.parse(iso)
+    if not y then return nil end
+    return D.fmt(y, m, 1)
+end
+
+function D.month_end_exclusive(iso)
+    local y, m = D.parse(iso)
+    if not y then return nil end
+    return D.add(D.fmt(y, m, D.days_in_month(y, m)), 1)
+end
+
+function D.ym(iso)
+    local y, m = D.parse(iso)
+    if not y then return nil end
+    return string.format("%04d-%02d", y, m)
+end
+
+-- Moves a "YYYY-MM" string by whole months.
+function D.shift_month(ym, delta)
+    local y, m = tostring(ym):match("^(%d%d%d%d)-(%d%d)$")
+    if not y then return nil end
+    local index = tonumber(y) * 12 + (tonumber(m) - 1) + delta
+    return string.format("%04d-%02d", math.floor(index / 12), index % 12 + 1)
+end
+
+D.MIN_YEAR = 1900
+D.MAX_YEAR = 9998
+
+-- "YYYY-MM" to the first day of that month, or nil (also outside MIN_YEAR..MAX_YEAR).
+function D.parse_ym(ym)
+    local y, m = tostring(ym or ""):match("^(%d%d%d%d)-(%d%d)$")
+    if not y then return nil end
+    m = tonumber(m)
+    if m < 1 or m > 12 then return nil end
+    -- A year far outside any household's dates would run the 24 queries over a
+    -- window the date helpers cannot format (9999-12 plus a day is year 10000).
+    y = tonumber(y)
+    if y < D.MIN_YEAR or y > D.MAX_YEAR then return nil end
+    return D.fmt(y, m, 1)
+end
+
+-- A quoted ISO date for use inside an MRQL query, or nil when the value is not
+-- a date. Queries built in Lua inline these instead of $params (an unquoted
+-- param is coerced to a date and matches no meta string), and a value that
+-- parsed as a date cannot carry a quote, so it cannot inject anything.
+function D.lit(iso)
+    local y, m, d = D.parse(iso)
+    if not y then return nil end
+    local rest = iso:sub(11)
+    if rest ~= "" and not rest:match("^[T ]") then return nil end
+    return '"' .. D.fmt(y, m, d) .. '"'
+end
+
+-- ---------------------------------------------------------------------------
+-- Core lookups shared by setup, the templates and the hub
+-- ---------------------------------------------------------------------------
+
+-- The setup cache (ids of everything setup provisioned), or nil before setup.
+function FH.core.taxonomy()
+    local tax = mah.kv.get(FH.KV_TAXONOMY)
+    if type(tax) ~= "table" then return nil end
+    return tax
+end
+
+local KIND_BUCKET = { group = "groups", note = "notes", resource = "resources" }
+FH.core.KIND_BUCKET = KIND_BUCKET
+
+-- Id of a carrier (by its spec key) in a taxonomy table, or nil.
+function FH.core.carrier_id(tax, key)
+    local spec = FH.carrier and FH.carrier[key]
+    if not spec or type(tax) ~= "table" then return nil end
+    local bucket = tax[KIND_BUCKET[spec.kind]]
+    return bucket and bucket[key] or nil
+end
+
+-- True when the principal may administer the plugin. With auth off there is no
+-- principal and everyone is an implicit administrator.
+function FH.core.is_admin(ctx)
+    local p = ctx and ctx.principal
+    if p == nil then return true end
+    return p.isAdmin == true or p.superUser == true
+end
+
+-- Link to the quick-add form of a carrier, preselecting it.
+function FH.core.new_url(spec, id)
+    if spec.kind == "group" then return "/group/new?CategoryId=" .. id end
+    if spec.kind == "note" then return "/note/new?NoteTypeId=" .. id end
+    return "/resource/new?ResourceCategoryId=" .. id
+end
+
+-- Link to the list page filtered to one carrier.
+function FH.core.list_url(spec, id)
+    if spec.kind == "group" then return "/groups?Categories=" .. id end
+    if spec.kind == "note" then return "/notes?NoteTypeId=" .. id end
+    return "/resources?ResourceCategoryId=" .. id
+end
+
+-- Link to the entity's detail page.
+function FH.core.entity_url(kind, id)
+    return "/" .. kind .. "?id=" .. id
+end
+
+-- Link that runs an MRQL query on the /mrql page (it reads ?q= and auto-runs).
+function FH.core.mrql_url(query)
+    return "/mrql?q=" .. FH.util.url_encode(query)
+end
+
+-- Reports which of the host features this plugin needs are missing. The list
+-- calls were added for this plugin; without them setup, the saved queries and
+-- the hub cannot work. Returns ok, missing-list.
+function FH.core.host_check()
+    local missing = {}
+    if mah.db == nil then
+        missing[#missing + 1] = "mah.db"
+    else
+        if mah.db.list_saved_mrql_queries == nil then missing[#missing + 1] = "mah.db.list_saved_mrql_queries" end
+        if mah.db.create_saved_mrql_query == nil then missing[#missing + 1] = "mah.db.create_saved_mrql_query" end
+        if mah.db.list_relation_types == nil then missing[#missing + 1] = "mah.db.list_relation_types" end
+        if mah.db.transaction == nil then missing[#missing + 1] = "mah.db.transaction" end
+    end
+    return #missing == 0, missing
+end
+
+-- Probes the additive mrql_query item keys (categoryId, noteTypeId,
+-- resourceCategoryId) on whatever entities exist. An empty library proves
+-- nothing, so it passes; the first entity that has a carrier but lacks its key
+-- fails the check. Returns ok, missing-key-list.
+function FH.core.probe_item_keys()
+    local missing = {}
+    local checks = {
+        { query = "type = group AND category > 0", key = "categoryId" },
+        { query = "type = note AND noteType > 0", key = "noteTypeId" },
+        { query = "type = resource AND category > 0", key = "resourceCategoryId" },
+    }
+    for _, c in ipairs(checks) do
+        local result = mah.db.mrql_query(c.query, { limit = 1, scope = "global" })
+        local item = result and result.items and result.items[1]
+        if item and item[c.key] == nil then missing[#missing + 1] = c.key end
+    end
+    return #missing == 0, missing
+end
