@@ -41,6 +41,9 @@ eq(S.decide("section_config", "null", "{\"a\":1}", nil, false), "write", "null s
 eq(S.decide("section_config", "{\"b\":2,\"a\":1}", "{\"a\":1,\"b\":2}", nil, false), "unchanged", "re-ordered section config is unchanged")
 eq(S.decide("apply_templates_to_shares", "false", "true", nil, false), "write", "false share flag is empty")
 eq(S.decide("apply_templates_to_shares", "true", "false", nil, false), "kept", "an operator turned sharing on")
+eq(S.decide("apply_templates_to_shares", "false", "true", FH.util.sha256("true"), false), "kept",
+  "an operator's false is honored once the ledger tracks the flag")
+eq(S.decide("apply_templates_to_shares", "false", "true", FH.util.sha256("true"), true), "write", "reset turns it back on")
 
 -- Old host -----------------------------------------------------------------------
 do
@@ -70,6 +73,19 @@ eq(#rows(host, "saved"), 8, "8 saved queries")
 
 local tax = host.kv.cfg_taxonomy
 eq(tax.version, 1, "taxonomy version")
+eq(tax.plugin_version, FH.VERSION, "setup stamps the plugin version")
+eq(S.status({}).outdated, false, "status: just set up is not outdated")
+do
+  local stale = FH.util.copy(host.kv.cfg_taxonomy)
+  stale.plugin_version = "0.0.1"
+  host.kv.cfg_taxonomy = stale
+  eq(S.status({}).outdated, true, "status: an older plugin_version is outdated")
+  stale.plugin_version = nil
+  eq(S.status({}).outdated, true, "status: a taxonomy from before the stamp is outdated")
+  S.run()
+  eq(S.status({}).outdated, false, "status: running setup clears outdated")
+  tax = host.kv.cfg_taxonomy
+end
 eq(tax.groups.person, by_name(host, "category", "Person").id, "person id cached")
 eq(tax.notes.recipe, by_name(host, "note_type", "Recipe").id, "recipe id cached")
 eq(tax.resources.photo, by_name(host, "resource_category", "Photo").id, "photo id cached")
@@ -131,6 +147,16 @@ for _, c in ipairs(kept.carriers) do if c.key == "person" then person_result = c
 truthy(FH.util.contains(person_result.fields.kept, "custom_css"), "the edit is reported as kept")
 eq(kept.summary.kept_fields, 1, "one field kept")
 eq(person_result.status, "unchanged", "a kept field is not an update")
+
+-- An operator's apply_templates_to_shares=false survives a re-run, reset restores it -----------
+do
+  local recipe_row = by_name(host, "note_type", "Recipe")
+  host.stores.note_type[recipe_row.id].apply_templates_to_shares = false
+  S.run()
+  eq(host.stores.note_type[recipe_row.id].apply_templates_to_shares, false, "setup honors an operator's false share flag")
+  S.reset(false)
+  eq(host.stores.note_type[recipe_row.id].apply_templates_to_shares, true, "reset turns the share flag back on")
+end
 
 -- Reset restores it ------------------------------------------------------------------------
 local reset = S.reset(false)

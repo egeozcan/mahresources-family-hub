@@ -77,13 +77,13 @@ Setup needs an administrator. Everyone else sees the hub once it has run; with t
 
 ## Upgrading
 
-Setup is idempotent. Run it again after updating the plugin:
+Setup is idempotent. Run it again after updating the plugin. Setup records the plugin version it ran under, and after an update the hub shows administrators "Family hub was updated; run setup again" with a setup button:
 
 - A re-run with nothing to change changes nothing.
 - The plugin keeps a ledger (in its key-value store) of a hash of every field it wrote. On a re-run it rewrites a field only when the field is empty or still equals what the plugin last wrote. A field you edited is left alone and reported as "kept (customized)".
 - An existing category or note type with the same name that the plugin did not create is adopted: only its empty fields are filled.
 - A saved query you edited is kept. One whose text still equals what the plugin wrote is updated.
-- Reset: `POST /v1/plugins/family-hub/api/reset` (administrator only) rewrites the bundled templates over your edits. With `{"include_schemas": true}` it also rewrites the metadata schemas and the saved queries. Use it to get back to the bundled version.
+- Reset: administrators get a collapsed "Administration" footer at the bottom of the hub with a Reset templates button (it asks to confirm, and a checkbox also resets the field schemas). The same thing as an API call: `POST /v1/plugins/family-hub/api/reset` (administrator only) rewrites the bundled templates over your edits. With `{"include_schemas": true}` it also rewrites the metadata schemas and the saved queries. Use it to get back to the bundled version.
 - If the plugin's key-value store is wiped, the ledger is gone. Every non-empty field then counts as customized, and only Reset applies bundled updates.
 
 ## Feature matrix
@@ -101,7 +101,7 @@ Setup is idempotent. Run it again after updating the plugin:
 | Saved MRQL queries | Eight "Family: ..." queries. |
 | Tags | `important`, `to-file`, `tax`. |
 | `ApplyTemplatesToShares` and custom header CSS | The five shareable note types render a public-safe header on share pages. |
-| Auto-detect rules | Optional: the "Auto-categorize photos" setting files JPEG and HEIC images as Photo. Off by default, and it also catches photographed receipts. |
+| Auto-detect rules | Optional: the "Auto-categorize photos" setting files JPEG and HEIC images as Photo. Off by default, and it also catches photographed receipts. Toggling the setting takes effect on the next setup run, which writes or clears the rules on the Photo category (a rule you edited yourself is kept). |
 | Plugin pages, sidebar injection, kv, plugin API | The hub, the upcoming page, the sidebar block, the ledger, setup and reset. |
 | Native note start and end dates | Itinerary and Visit Log. |
 

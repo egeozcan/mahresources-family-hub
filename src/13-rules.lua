@@ -145,13 +145,21 @@ function FH.rules.coming_up_query(r, tax, today)
     return compose(r, tax, from, to)
 end
 
+-- The earliest date a rule's overdue reach includes, as an ISO string, or nil
+-- when the reach is unbounded (an attention rule with no back_days). A rule with
+-- no attention behavior reaches back no further than today. The hub, the
+-- overdue query and the list overviews all read the reach from here.
+function FH.rules.reach_from(r, today)
+    if not r.attention then return today end
+    if r.attention.back_days == nil then return nil end
+    return FH.dates.add(today, -r.attention.back_days)
+end
+
 -- Items whose date has passed, within the rule's attention reach, most overdue
 -- first. nil for a rule with no attention behavior.
 function FH.rules.overdue_query(r, tax, today)
     if not r.attention then return nil end
-    local from = nil
-    if r.attention.back_days then from = FH.dates.add(today, -r.attention.back_days) end
-    return compose(r, tax, from, today)
+    return compose(r, tax, FH.rules.reach_from(r, today), today)
 end
 
 -- Every item with a date, soonest first: the text of the rule's saved query.

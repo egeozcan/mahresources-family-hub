@@ -41,7 +41,7 @@ recipe, checklist, itinerary, house_manual, memory.
 
 ### kv keys
 
-- `cfg_taxonomy`: `{version, groups{key=id}, notes{key=id}, resources{key=id},
+- `cfg_taxonomy`: `{version, plugin_version (FH.VERSION at the last setup; status.outdated when it differs), groups{key=id}, notes{key=id}, resources{key=id},
   tags{important,to_file,tax}, relation_types{key=id, including back_key},
   saved_queries{key=id}, default_resource_category, setup_at}`. Read it with
   `FH.core.taxonomy()` and look a carrier up with `FH.core.carrier_id(tax, key)`.

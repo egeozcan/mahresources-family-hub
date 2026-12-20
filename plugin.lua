@@ -1398,13 +1398,21 @@ function FH.rules.coming_up_query(r, tax, today)
     return compose(r, tax, from, to)
 end
 
+-- The earliest date a rule's overdue reach includes, as an ISO string, or nil
+-- when the reach is unbounded (an attention rule with no back_days). A rule with
+-- no attention behavior reaches back no further than today. The hub, the
+-- overdue query and the list overviews all read the reach from here.
+function FH.rules.reach_from(r, today)
+    if not r.attention then return today end
+    if r.attention.back_days == nil then return nil end
+    return FH.dates.add(today, -r.attention.back_days)
+end
+
 -- Items whose date has passed, within the rule's attention reach, most overdue
 -- first. nil for a rule with no attention behavior.
 function FH.rules.overdue_query(r, tax, today)
     if not r.attention then return nil end
-    local from = nil
-    if r.attention.back_days then from = FH.dates.add(today, -r.attention.back_days) end
-    return compose(r, tax, from, today)
+    return compose(r, tax, FH.rules.reach_from(r, today), today)
 end
 
 -- Every item with a date, soonest first: the text of the rule's saved query.
@@ -1751,10 +1759,13 @@ end
 -- The ledger rule
 -- ---------------------------------------------------------------------------
 
-local function is_blank(name, value)
+-- The share flag is a boolean the host defaults to false, so a bare "false" is
+-- only "never touched" while the ledger has no entry for it. Once setup has
+-- recorded the field, an operator's false differs from the hash and is kept.
+local function is_blank(name, value, ledger_hash)
     if value == nil or value == "" then return true end
     if name == "section_config" then return value == "null" or value == "{}" end
-    if name == "apply_templates_to_shares" then return value == "false" end
+    if name == "apply_templates_to_shares" then return value == "false" and ledger_hash == nil end
     return false
 end
 
@@ -1775,7 +1786,7 @@ end
 local function decide(name, current, want, ledger_hash, force)
     if canonical(name, current) == canonical(name, want) then return "unchanged" end
     if force then return "write" end
-    if is_blank(name, current) then return "write" end
+    if is_blank(name, current, ledger_hash) then return "write" end
     if ledger_hash ~= nil and ledger_hash == FH.util.sha256(current) then return "write" end
     return "kept"
 end
@@ -2120,6 +2131,7 @@ end
 local function empty_taxonomy(previous)
     local tax = {
         version = FH.TAXONOMY_VERSION,
+        plugin_version = FH.VERSION,
         groups = {}, notes = {}, resources = {},
         tags = {}, relation_types = {}, saved_queries = {},
     }
@@ -2288,6 +2300,9 @@ function S.status(ctx)
         status.problems = FH.core.check_taxonomy(tax)
         status.taxonomy_ok = #status.problems == 0
         status.taxonomy = tax
+        -- Setup stamps the plugin version it ran under; a different one means
+        -- the plugin was updated since and setup should run again.
+        status.outdated = tax.plugin_version ~= FH.VERSION
     end
     return status
 end
@@ -3051,6 +3066,10 @@ function H.due_html(days, warn, soon_label, date_iso)
         .. '">' .. H.esc(text) .. "</span>"
 end
 
+function H.plain_date(date)
+    return '<span class="fh-muted" data-fh-due="none">' .. H.esc(date) .. "</span>"
+end
+
 function H.due_render(ctx)
     local attrs = ctx.attrs or {}
     local today = mah.util.today()
@@ -3076,6 +3095,10 @@ function H.due_render(ctx)
         if not nxt then return "" end
         return H.due_html(FH.dates.countdown(today, nxt), warn, label, nxt)
     end
+
+    -- A Feb 29 in a year that has none passed the lenient parse above (it is
+    -- valid for a yearly date) but cannot be counted down to: show it plainly.
+    if not FH.dates.parse(date) then return H.plain_date(date) end
 
     local until_path = attrs["until"]
     if until_path and until_path ~= "" then
@@ -3127,7 +3150,7 @@ end
 function H.overview_item(spec, item, date, meta_html, days, warn)
     return '<li class="fh-item"><span class="fh-item__main"><a href="' .. FH.core.entity_url(spec.kind, math.floor(item.id)) .. '">'
         .. H.esc(item.name) .. '</a></span><span class="fh-item__meta">' .. meta_html .. " "
-        .. H.due_html(days, warn, nil, date) .. "</span></li>"
+        .. (days ~= nil and H.due_html(days, warn, nil, date) or "") .. "</span></li>"
 end
 
 function H.overview_section(title, items, show_all_url, empty_text)
@@ -3195,8 +3218,11 @@ function H.overview_event(spec, tax, today)
             local when_date
             if H.truthy(meta.yearly) then
                 when_date = FH.dates.next_occurrence(date, today, true)
-            elseif FH.dates.countdown(today, date) >= 0 then
-                when_date = date
+            else
+                -- nil: a Feb 29 in a year without one cannot be counted, so the
+                -- plain date is listed without a badge.
+                local days = FH.dates.countdown(today, date)
+                if days == nil or days >= 0 then when_date = date end
             end
             if when_date then rows[#rows + 1] = { item = item, next = when_date } end
         end
@@ -3266,8 +3292,7 @@ function H.list_overview_render(ctx)
     local out = {}
     if spec.key == "contract" then out[#out + 1] = H.contract_summary(spec, tax) end
     for _, rule in ipairs(FH.rules.for_carrier(spec.key)) do
-        local back = rule.attention and (rule.attention.back_days or 365) or 0
-        local from = FH.dates.add(today, -back)
+        local from = FH.rules.reach_from(rule, today)
         local to = FH.dates.add(today, rule.ahead_days)
         local items, err = H.run_query(FH.rules.window_query(rule, tax, from, to), 10)
         if not items then
@@ -3550,6 +3575,14 @@ end
 
 local function first_word(name)
     return (tostring(name or ""):match("^%S+")) or ""
+end
+
+-- The first UTF-8 character of a string ("" for an empty one), upper-cased only
+-- when it is ASCII: a byte-wise :sub(1, 1) would cut a multi-byte letter in half.
+function H.first_char(s)
+    local ch = tostring(s or ""):match("^[\1-\127\194-\244][\128-\191]*") or ""
+    if #ch == 1 then ch = ch:upper() end
+    return ch
 end
 
 -- id -> carrier spec, per entity kind, from the taxonomy cache.
@@ -4223,7 +4256,7 @@ function H.sections(tax, m, data, opts)
         local items = {}
         for _, p in ipairs(m.people) do
             local emoji = type(p.meta.emoji) == "string" and p.meta.emoji ~= "" and p.meta.emoji or nil
-            local avatar = emoji or first_word(p.name):sub(1, 1):upper()
+            local avatar = emoji or H.first_char(first_word(p.name))
             local facts = {}
             if p.age then facts[#facts + 1] = "age " .. p.age end
             if p.next_birthday then
@@ -4434,6 +4467,49 @@ function H.problems_html(status, is_admin)
     return notice(head .. "Some sections may be incomplete. Ask an administrator to re-run setup.", true)
 end
 
+-- Shown to an administrator when the plugin was updated after setup last ran.
+-- Skipped while the taxonomy-problems notice is up: that one has the button.
+function H.outdated_html(status, is_admin)
+    if not status.outdated or status.taxonomy_ok == false then return "" end
+    if is_admin then
+        return notice("<strong>Family hub was updated; run setup again</strong> to bring the templates, "
+            .. "styles and saved queries up to date. Your own edits are kept.")
+            .. '<p><button type="button" class="fh-btn" id="fh-setup" data-url="/v1/plugins/' .. FH.NAME .. '/api/setup">'
+            .. "Run setup</button> "
+            .. '<span id="fh-setup-status" role="status" aria-live="polite" class="fh-muted"></span></p>' .. H.setup_script()
+    end
+    return notice("Family hub was updated. Ask an administrator to run setup again.")
+end
+
+-- The script behind the reset button: confirm, POST, reload.
+function H.reset_script()
+    return "<script>(function(){var b=document.getElementById('fh-reset');if(!b)return;"
+        .. "var s=document.getElementById('fh-reset-status');var c=document.getElementById('fh-reset-schemas');"
+        .. "b.addEventListener('click',function(){var all=c&&c.checked;"
+        .. "if(!confirm('Reset the bundled templates, styles and layouts? Your edits to them are discarded.'"
+        .. "+(all?' Field schemas and saved queries are rewritten too.':'')))return;"
+        .. "b.disabled=true;s.textContent='Resetting, this takes a few seconds...';"
+        .. "var m=document.querySelector('meta[name=\"csrf-token\"]');"
+        .. "fetch(b.getAttribute('data-url'),{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':m?m.content:''},"
+        .. "body:JSON.stringify({include_schemas:!!all})})"
+        .. ".then(function(r){return r.json().then(function(j){return{ok:r.ok&&j.ok!==false,j:j};});})"
+        .. ".then(function(x){if(x.ok){s.textContent='Done. Reloading...';location.reload();}"
+        .. "else{b.disabled=false;s.textContent='Reset failed: '+(x.j.error||x.j.code||'unknown error');}})"
+        .. ".catch(function(e){b.disabled=false;s.textContent='Reset failed: '+e;});});})();</script>"
+end
+
+-- Administrators only: a collapsed footer with the Reset templates control.
+function H.admin_footer(is_admin)
+    if not is_admin then return "" end
+    return '<details class="fh-admin" id="fh-admin"><summary>Administration</summary>'
+        .. '<p class="fh-muted">Reset rewrites the bundled templates, styles and section layouts over any edits you made to them.</p>'
+        .. '<p><label><input type="checkbox" id="fh-reset-schemas"> also reset field schemas (and saved queries)</label></p>'
+        .. '<p><button type="button" class="fh-btn" id="fh-reset" data-url="/v1/plugins/' .. FH.NAME .. '/api/reset">'
+        .. "Reset templates</button> "
+        .. '<span id="fh-reset-status" role="status" aria-live="polite" class="fh-muted"></span></p></details>'
+        .. H.reset_script()
+end
+
 -- The whole page body for the index (mode "hub") and upcoming pages.
 function H.page(ctx, mode)
     local is_admin = FH.core.is_admin(ctx)
@@ -4464,7 +4540,7 @@ function H.page(ctx, mode)
     local data = H.fetch(H.queries(tax, today, qopts))
     local m = H.model(tax, today, data, { person = person, month = month, ahead = opts.ahead })
 
-    local parts = { style, '<div class="fh-hub">', H.problems_html(status, is_admin) }
+    local parts = { style, '<div class="fh-hub">', H.problems_html(status, is_admin), H.outdated_html(status, is_admin) }
     if mode == "hub" then
         local jump = {}
         for _, s in ipairs(SKIP_LINKS) do jump[#jump + 1] = "<li>" .. link("#" .. s[1], s[2]) .. "</li>" end
@@ -4480,7 +4556,7 @@ function H.page(ctx, mode)
     end
     parts[#parts + 1] = mode == "hub" and '<div class="fh-hub__grid">' or ""
     for _, html in ipairs(H.sections(tax, m, data, opts)) do parts[#parts + 1] = html end
-    parts[#parts + 1] = mode == "hub" and "</div></div>" or "</div>"
+    parts[#parts + 1] = mode == "hub" and "</div>" .. H.admin_footer(is_admin) .. "</div>" or "</div>"
     return table.concat(parts)
 end
 

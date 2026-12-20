@@ -303,4 +303,37 @@ do
   end
 end
 
+-- Avatar initials take a whole UTF-8 character --------------------------------------------
+eq(Hub.first_char("Özlem"), "Ö", "a multi-byte capital is kept whole")
+eq(Hub.first_char("Élodie"), "É", "an accented capital is kept whole")
+eq(Hub.first_char("élodie"), "é", "a multi-byte lowercase letter is not cut or changed")
+eq(Hub.first_char("alex"), "A", "an ASCII letter is upper-cased")
+eq(Hub.first_char("李明"), "李", "a three-byte character is kept whole")
+eq(Hub.first_char(""), "", "an empty name has no initial")
+do
+  _G.mah = { html_escape = function(s) return s end }
+  local m = model({ persons = { person(5, "Özlem Demir", { birthday = "1990-12-24" }) } })
+  local html = table.concat(Hub.sections(tax, m, {}, { path = Hub.PATH, mode = "hub" }))
+  truthy(html:find('aria-hidden="true">Ö</span>', 1, true), "the People avatar shows Ö")
+end
+
+-- Out-of-date setup and the admin footer ------------------------------------------------------
+do
+  _G.mah = {}
+  local admin_html = Hub.outdated_html({ outdated = true, taxonomy_ok = true }, true)
+  truthy(admin_html:find("Family hub was updated; run setup again", 1, true), "admins are told to run setup again")
+  truthy(admin_html:find('id="fh-setup"', 1, true), "with the setup button")
+  local user_html = Hub.outdated_html({ outdated = true, taxonomy_ok = true }, false)
+  eq(user_html:find("fh-setup", 1, true), nil, "others get no button")
+  truthy(user_html:find("administrator", 1, true), "others are told to ask an administrator")
+  eq(Hub.outdated_html({ outdated = false, taxonomy_ok = true }, true), "", "nothing when current")
+  eq(Hub.outdated_html({ outdated = true, taxonomy_ok = false }, true), "", "the problems notice already has the button")
+  local footer = Hub.admin_footer(true)
+  truthy(footer:find('id="fh-reset"', 1, true), "admins get the reset button")
+  truthy(footer:find('id="fh-reset-schemas"', 1, true), "and the schemas checkbox")
+  truthy(footer:find("/api/reset", 1, true), "posting to the reset endpoint")
+  truthy(footer:find("confirm(", 1, true), "behind a confirm")
+  eq(Hub.admin_footer(false), "", "non-admins get no footer")
+end
+
 H.finish()

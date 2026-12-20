@@ -728,6 +728,10 @@ function H.due_html(days, warn, soon_label, date_iso)
         .. '">' .. H.esc(text) .. "</span>"
 end
 
+function H.plain_date(date)
+    return '<span class="fh-muted" data-fh-due="none">' .. H.esc(date) .. "</span>"
+end
+
 function H.due_render(ctx)
     local attrs = ctx.attrs or {}
     local today = mah.util.today()
@@ -753,6 +757,10 @@ function H.due_render(ctx)
         if not nxt then return "" end
         return H.due_html(FH.dates.countdown(today, nxt), warn, label, nxt)
     end
+
+    -- A Feb 29 in a year that has none passed the lenient parse above (it is
+    -- valid for a yearly date) but cannot be counted down to: show it plainly.
+    if not FH.dates.parse(date) then return H.plain_date(date) end
 
     local until_path = attrs["until"]
     if until_path and until_path ~= "" then
@@ -804,7 +812,7 @@ end
 function H.overview_item(spec, item, date, meta_html, days, warn)
     return '<li class="fh-item"><span class="fh-item__main"><a href="' .. FH.core.entity_url(spec.kind, math.floor(item.id)) .. '">'
         .. H.esc(item.name) .. '</a></span><span class="fh-item__meta">' .. meta_html .. " "
-        .. H.due_html(days, warn, nil, date) .. "</span></li>"
+        .. (days ~= nil and H.due_html(days, warn, nil, date) or "") .. "</span></li>"
 end
 
 function H.overview_section(title, items, show_all_url, empty_text)
@@ -872,8 +880,11 @@ function H.overview_event(spec, tax, today)
             local when_date
             if H.truthy(meta.yearly) then
                 when_date = FH.dates.next_occurrence(date, today, true)
-            elseif FH.dates.countdown(today, date) >= 0 then
-                when_date = date
+            else
+                -- nil: a Feb 29 in a year without one cannot be counted, so the
+                -- plain date is listed without a badge.
+                local days = FH.dates.countdown(today, date)
+                if days == nil or days >= 0 then when_date = date end
             end
             if when_date then rows[#rows + 1] = { item = item, next = when_date } end
         end
@@ -943,8 +954,7 @@ function H.list_overview_render(ctx)
     local out = {}
     if spec.key == "contract" then out[#out + 1] = H.contract_summary(spec, tax) end
     for _, rule in ipairs(FH.rules.for_carrier(spec.key)) do
-        local back = rule.attention and (rule.attention.back_days or 365) or 0
-        local from = FH.dates.add(today, -back)
+        local from = FH.rules.reach_from(rule, today)
         local to = FH.dates.add(today, rule.ahead_days)
         local items, err = H.run_query(FH.rules.window_query(rule, tax, from, to), 10)
         if not items then

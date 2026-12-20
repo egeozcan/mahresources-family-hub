@@ -204,6 +204,14 @@ local function first_word(name)
     return (tostring(name or ""):match("^%S+")) or ""
 end
 
+-- The first UTF-8 character of a string ("" for an empty one), upper-cased only
+-- when it is ASCII: a byte-wise :sub(1, 1) would cut a multi-byte letter in half.
+function H.first_char(s)
+    local ch = tostring(s or ""):match("^[\1-\127\194-\244][\128-\191]*") or ""
+    if #ch == 1 then ch = ch:upper() end
+    return ch
+end
+
 -- id -> carrier spec, per entity kind, from the taxonomy cache.
 function H.reverse(tax)
     local rev = { group = {}, note = {}, resource = {} }
@@ -875,7 +883,7 @@ function H.sections(tax, m, data, opts)
         local items = {}
         for _, p in ipairs(m.people) do
             local emoji = type(p.meta.emoji) == "string" and p.meta.emoji ~= "" and p.meta.emoji or nil
-            local avatar = emoji or first_word(p.name):sub(1, 1):upper()
+            local avatar = emoji or H.first_char(first_word(p.name))
             local facts = {}
             if p.age then facts[#facts + 1] = "age " .. p.age end
             if p.next_birthday then
@@ -1086,6 +1094,49 @@ function H.problems_html(status, is_admin)
     return notice(head .. "Some sections may be incomplete. Ask an administrator to re-run setup.", true)
 end
 
+-- Shown to an administrator when the plugin was updated after setup last ran.
+-- Skipped while the taxonomy-problems notice is up: that one has the button.
+function H.outdated_html(status, is_admin)
+    if not status.outdated or status.taxonomy_ok == false then return "" end
+    if is_admin then
+        return notice("<strong>Family hub was updated; run setup again</strong> to bring the templates, "
+            .. "styles and saved queries up to date. Your own edits are kept.")
+            .. '<p><button type="button" class="fh-btn" id="fh-setup" data-url="/v1/plugins/' .. FH.NAME .. '/api/setup">'
+            .. "Run setup</button> "
+            .. '<span id="fh-setup-status" role="status" aria-live="polite" class="fh-muted"></span></p>' .. H.setup_script()
+    end
+    return notice("Family hub was updated. Ask an administrator to run setup again.")
+end
+
+-- The script behind the reset button: confirm, POST, reload.
+function H.reset_script()
+    return "<script>(function(){var b=document.getElementById('fh-reset');if(!b)return;"
+        .. "var s=document.getElementById('fh-reset-status');var c=document.getElementById('fh-reset-schemas');"
+        .. "b.addEventListener('click',function(){var all=c&&c.checked;"
+        .. "if(!confirm('Reset the bundled templates, styles and layouts? Your edits to them are discarded.'"
+        .. "+(all?' Field schemas and saved queries are rewritten too.':'')))return;"
+        .. "b.disabled=true;s.textContent='Resetting, this takes a few seconds...';"
+        .. "var m=document.querySelector('meta[name=\"csrf-token\"]');"
+        .. "fetch(b.getAttribute('data-url'),{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':m?m.content:''},"
+        .. "body:JSON.stringify({include_schemas:!!all})})"
+        .. ".then(function(r){return r.json().then(function(j){return{ok:r.ok&&j.ok!==false,j:j};});})"
+        .. ".then(function(x){if(x.ok){s.textContent='Done. Reloading...';location.reload();}"
+        .. "else{b.disabled=false;s.textContent='Reset failed: '+(x.j.error||x.j.code||'unknown error');}})"
+        .. ".catch(function(e){b.disabled=false;s.textContent='Reset failed: '+e;});});})();</script>"
+end
+
+-- Administrators only: a collapsed footer with the Reset templates control.
+function H.admin_footer(is_admin)
+    if not is_admin then return "" end
+    return '<details class="fh-admin" id="fh-admin"><summary>Administration</summary>'
+        .. '<p class="fh-muted">Reset rewrites the bundled templates, styles and section layouts over any edits you made to them.</p>'
+        .. '<p><label><input type="checkbox" id="fh-reset-schemas"> also reset field schemas (and saved queries)</label></p>'
+        .. '<p><button type="button" class="fh-btn" id="fh-reset" data-url="/v1/plugins/' .. FH.NAME .. '/api/reset">'
+        .. "Reset templates</button> "
+        .. '<span id="fh-reset-status" role="status" aria-live="polite" class="fh-muted"></span></p></details>'
+        .. H.reset_script()
+end
+
 -- The whole page body for the index (mode "hub") and upcoming pages.
 function H.page(ctx, mode)
     local is_admin = FH.core.is_admin(ctx)
@@ -1116,7 +1167,7 @@ function H.page(ctx, mode)
     local data = H.fetch(H.queries(tax, today, qopts))
     local m = H.model(tax, today, data, { person = person, month = month, ahead = opts.ahead })
 
-    local parts = { style, '<div class="fh-hub">', H.problems_html(status, is_admin) }
+    local parts = { style, '<div class="fh-hub">', H.problems_html(status, is_admin), H.outdated_html(status, is_admin) }
     if mode == "hub" then
         local jump = {}
         for _, s in ipairs(SKIP_LINKS) do jump[#jump + 1] = "<li>" .. link("#" .. s[1], s[2]) .. "</li>" end
@@ -1132,7 +1183,7 @@ function H.page(ctx, mode)
     end
     parts[#parts + 1] = mode == "hub" and '<div class="fh-hub__grid">' or ""
     for _, html in ipairs(H.sections(tax, m, data, opts)) do parts[#parts + 1] = html end
-    parts[#parts + 1] = mode == "hub" and "</div></div>" or "</div>"
+    parts[#parts + 1] = mode == "hub" and "</div>" .. H.admin_footer(is_admin) .. "</div>" or "</div>"
     return table.concat(parts)
 end
 

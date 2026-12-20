@@ -92,10 +92,13 @@ end
 -- The ledger rule
 -- ---------------------------------------------------------------------------
 
-local function is_blank(name, value)
+-- The share flag is a boolean the host defaults to false, so a bare "false" is
+-- only "never touched" while the ledger has no entry for it. Once setup has
+-- recorded the field, an operator's false differs from the hash and is kept.
+local function is_blank(name, value, ledger_hash)
     if value == nil or value == "" then return true end
     if name == "section_config" then return value == "null" or value == "{}" end
-    if name == "apply_templates_to_shares" then return value == "false" end
+    if name == "apply_templates_to_shares" then return value == "false" and ledger_hash == nil end
     return false
 end
 
@@ -116,7 +119,7 @@ end
 local function decide(name, current, want, ledger_hash, force)
     if canonical(name, current) == canonical(name, want) then return "unchanged" end
     if force then return "write" end
-    if is_blank(name, current) then return "write" end
+    if is_blank(name, current, ledger_hash) then return "write" end
     if ledger_hash ~= nil and ledger_hash == FH.util.sha256(current) then return "write" end
     return "kept"
 end
@@ -461,6 +464,7 @@ end
 local function empty_taxonomy(previous)
     local tax = {
         version = FH.TAXONOMY_VERSION,
+        plugin_version = FH.VERSION,
         groups = {}, notes = {}, resources = {},
         tags = {}, relation_types = {}, saved_queries = {},
     }
@@ -629,6 +633,9 @@ function S.status(ctx)
         status.problems = FH.core.check_taxonomy(tax)
         status.taxonomy_ok = #status.problems == 0
         status.taxonomy = tax
+        -- Setup stamps the plugin version it ran under; a different one means
+        -- the plugin was updated since and setup should run again.
+        status.outdated = tax.plugin_version ~= FH.VERSION
     end
     return status
 end
