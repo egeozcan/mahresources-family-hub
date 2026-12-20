@@ -130,7 +130,6 @@ local function desired_fields(spec, tax, settings)
         out[#out + 1] = { name = name, value = value }
     end
 
-    add("description", spec.description)
     add("meta_schema", FH.schema.build(spec))
     add("section_config", FH.schema.section_config(spec))
 
@@ -337,6 +336,14 @@ local function apply_carrier(spec, entry, tax, ledger, settings, opts)
         local old = ledger[lkey] or {}
         local patch = {}
         local actions = {}
+        -- The description is written only into an empty one (a fresh shell, or an
+        -- adopted carrier with none): the host's own seeded categories carry
+        -- descriptions of their own, and rewriting those would be noise.
+        local described = false
+        if (current.description or "") == "" and spec.description and spec.description ~= "" then
+            patch.description = spec.description
+            described = true
+        end
         for _, f in ipairs(fields) do
             local force = opts.force_all or (opts.force and opts.force[f.name]) or false
             local action = decide(f.name, field_text(current, f.name), f.value, old[f.name], force)
@@ -355,6 +362,7 @@ local function apply_carrier(spec, entry, tax, ledger, settings, opts)
             current = mah.db[kind.get](entry.id)
         end
         local entry_hashes = FH.util.copy(old)
+        if described then outcome.written[#outcome.written + 1] = "description" end
         for _, f in ipairs(fields) do
             local action = actions[f.name]
             if action == "write" then
@@ -579,10 +587,7 @@ function S.reset(include_schemas)
             force[slot .. "_css"] = true
         end
     end
-    if include_schemas then
-        force.meta_schema = true
-        force.description = true
-    end
+    if include_schemas then force.meta_schema = true end
     return S.run({ mode = "reset", force = force, force_queries = include_schemas and true or false })
 end
 
@@ -626,4 +631,30 @@ function S.status(ctx)
         status.taxonomy = tax
     end
     return status
+end
+
+-- The MRQL text every rule generates for a given day, plus the saved queries'
+-- text, for diagnostics and for the tests that run each one against a real
+-- database. Returns nil before setup has run.
+function S.rules_report(today)
+    local tax = FH.core.taxonomy()
+    if not tax then return nil end
+    local report = { today = today, rules = {}, saved_queries = {} }
+    for _, r in ipairs(FH.RULES) do
+        local item = { id = r.id, carrier = r.carrier, recurring = r.recurring }
+        if r.recurring then
+            item.fetch_all = FH.rules.fetch_all_query(r, tax)
+        else
+            item.coming_up = FH.rules.coming_up_query(r, tax, today)
+            item.overdue = FH.rules.overdue_query(r, tax, today)
+            item.all = FH.rules.all_query(r, tax)
+        end
+        report.rules[#report.rules + 1] = item
+    end
+    for _, def in ipairs(FH.SAVED_QUERIES) do
+        report.saved_queries[#report.saved_queries + 1] = {
+            key = def.key, name = FH.rules.saved_name(def), query = FH.rules.saved_text(def, tax),
+        }
+    end
+    return report
 end

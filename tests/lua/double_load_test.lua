@@ -64,6 +64,7 @@ init()
 truthy(registered.api["POST api/setup"], "POST api/setup")
 truthy(registered.api["POST api/reset"], "POST api/reset")
 truthy(registered.api["GET api/status"], "GET api/status")
+truthy(registered.api["GET api/rules"], "GET api/rules")
 eq(registered.api["POST api/setup"].opts.timeout, 120, "setup declares the 120 second timeout")
 eq(registered.api["POST api/reset"].opts.timeout, 120, "reset declares the 120 second timeout")
 -- init() twice is the host re-registering after a reload.

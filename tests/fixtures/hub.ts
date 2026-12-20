@@ -5,11 +5,19 @@
  *
  * Environment:
  *   MAHRESOURCES_BIN   path of a built mahresources binary (required)
- *   FH_TEST_PG_DSN     optional Postgres DSN of an empty database; the server
- *                      then runs on Postgres instead of ephemeral SQLite
+ *   MAHRESOURCES_CWD   directory the server runs in (it reads templates and public/
+ *                      relative to it); defaults to the binary's own directory
+ *   FH_TEST_PG_CONTAINER  optional name of a running postgres docker container
+ *                      (user postgres, password from FH_TEST_PG_PASSWORD, default
+ *                      "pw"; port from FH_TEST_PG_PORT, default 5432 on
+ *                      127.0.0.1). Each hub then gets its own fresh database
+ *                      there, and runs on Postgres instead of ephemeral SQLite.
+ *   FH_TEST_PG_DSN     optional DSN of one empty Postgres database, for a run of
+ *                      a single spec file without docker (the database is not
+ *                      reset between hubs)
  *   FH_TEST_KEEP_LOGS  set to keep the server log directory after a run
  */
-import { spawn, ChildProcess } from 'child_process';
+import { spawn, execFileSync, ChildProcess } from 'child_process';
 import * as fs from 'fs';
 import * as net from 'net';
 import * as os from 'os';
@@ -141,6 +149,29 @@ export function installPlugin(pluginRoot: string): void {
   if (fs.existsSync(pub)) fs.cpSync(pub, path.join(dest, 'public'), { recursive: true });
 }
 
+/** A fresh Postgres database for one hub, or undefined when running on SQLite. */
+function postgresTarget(): { dsn: string; drop: () => void } | undefined {
+  const container = process.env.FH_TEST_PG_CONTAINER;
+  if (container) {
+    const name = `fh_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+    execFileSync('docker', ['exec', container, 'psql', '-U', 'postgres', '-c', `CREATE DATABASE ${name}`], { stdio: 'pipe' });
+    const password = process.env.FH_TEST_PG_PASSWORD ?? 'pw';
+    const port = process.env.FH_TEST_PG_PORT ?? '5432';
+    return {
+      dsn: `postgres://postgres:${password}@127.0.0.1:${port}/${name}?sslmode=disable`,
+      drop: () => {
+        try {
+          execFileSync('docker', ['exec', container, 'psql', '-U', 'postgres', '-c', `DROP DATABASE IF EXISTS ${name} WITH (FORCE)`], { stdio: 'pipe' });
+        } catch {
+          /* best effort */
+        }
+      },
+    };
+  }
+  if (process.env.FH_TEST_PG_DSN) return { dsn: process.env.FH_TEST_PG_DSN, drop: () => undefined };
+  return undefined;
+}
+
 export async function startHub(opts: StartOptions = {}): Promise<Hub> {
   const bin = binaryPath();
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'fh-hub-'));
@@ -152,7 +183,8 @@ export async function startHub(opts: StartOptions = {}): Promise<Hub> {
   const sharePort = await freePort();
   const baseURL = `http://127.0.0.1:${port}`;
   const shareURL = `http://127.0.0.1:${sharePort}`;
-  const pgDsn = process.env.FH_TEST_PG_DSN;
+  const pg = postgresTarget();
+  const pgDsn = pg?.dsn;
 
   const common = [
     `-bind-address=127.0.0.1:${port}`,
@@ -190,7 +222,7 @@ export async function startHub(opts: StartOptions = {}): Promise<Hub> {
   };
   const proc: ChildProcess = spawn(bin, ['-job-migration-writers-drained', ...args], {
     // The binary reads its templates relative to its own directory.
-    cwd: path.dirname(bin),
+    cwd: process.env.MAHRESOURCES_CWD ?? path.dirname(bin),
     env,
     stdio: ['ignore', logFd, logFd],
   });
@@ -238,12 +270,14 @@ export async function startHub(opts: StartOptions = {}): Promise<Hub> {
           });
         }
         fs.closeSync(logFd);
+        pg?.drop();
         if (!process.env.FH_TEST_KEEP_LOGS) fs.rmSync(work, { recursive: true, force: true });
       },
     };
   } catch (err) {
     proc.kill('SIGKILL');
     fs.closeSync(logFd);
+    pg?.drop();
     throw new Error(`${err}\n--- server log (${logFile}) ---\n${fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').slice(-4000) : ''}`);
   }
 }

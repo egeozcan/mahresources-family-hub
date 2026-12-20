@@ -63,6 +63,25 @@ function init()
         respond(ctx, function() return FH.setup.reset(include) end)
     end, { timeout = 120 })
 
+    -- GET api/rules?today=YYYY-MM-DD: the MRQL every rule generates for that day.
+    -- A diagnostic for administrators; the tests run each query on a real database.
+    mah.api("GET", "api/rules", function(ctx)
+        if not admin_only(ctx) then return end
+        local today = ctx.query and ctx.query.today
+        if type(today) == "table" then today = today[1] end
+        if today == nil or today == "" then today = mah.util.today() end
+        if not FH.dates.parse(today) then
+            api_error(ctx, 400, "today must be YYYY-MM-DD")
+            return
+        end
+        local report = FH.setup.rules_report(today)
+        if not report then
+            api_error(ctx, 409, "setup has not run")
+            return
+        end
+        ctx.json(report)
+    end)
+
     FH.templates.register()
     FH.hub.register()
 end
