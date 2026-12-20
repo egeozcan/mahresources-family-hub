@@ -307,10 +307,14 @@ function H.avatar(spec)
 end
 
 -- The owner as a chip. [using] costs one page query; it is for private slots.
-function H.owner_chip(spec)
+function H.owner_fact(spec)
     local label = (T.PLAN[spec.key] or {}).owner_label or "Owner"
-    return '<dl class="fh-facts fh-facts--owner">' .. H.fact(label, '[using rel="owner"]<a class="fh-chip" href="[link]">'
-        .. '[property path="Name"]</a>[else]none[/using]') .. "</dl>"
+    return H.fact(label, '[using rel="owner"]<a class="fh-chip" href="[link]">'
+        .. '[property path="Name"]</a>[else]none[/using]')
+end
+
+function H.owner_chip(spec)
+    return '<dl class="fh-facts fh-facts--owner">' .. H.owner_fact(spec) .. "</dl>"
 end
 
 function H.family_class(spec)
@@ -368,7 +372,7 @@ function H.fact_row(spec, f)
     return H.when(f.key, "not-empty", row)
 end
 
-function H.facts_grid(spec)
+function H.facts_grid(spec, extra_row)
     local rows = {}
     for _, f in ipairs(H.header_fields(spec)) do
         rows[#rows + 1] = H.fact_row(spec, f)
@@ -380,6 +384,7 @@ function H.facts_grid(spec)
         rows[#rows + 1] = H.fact("Dates", H.when_field("StartDate", '[property path="StartDate" format="date"]'
             .. H.when_field("EndDate", ' to [property path="EndDate" format="date"]')))
     end
+    if extra_row then rows[#rows + 1] = extra_row end
     return '<dl class="fh-facts">' .. table.concat(rows) .. "</dl>"
 end
 
@@ -436,10 +441,10 @@ function H.detail_header(spec, tax)
         '<div class="' .. H.family_class(spec) .. '">',
         H.crumb(spec, tax),
         H.title_row(spec),
-        H.facts_grid(spec),
+        -- The owner is one more fact of the grid, not a line of its own.
+        H.facts_grid(spec, spec.kind ~= "group" and H.owner_fact(spec) or nil),
     }
     if H.EXTRAS[spec.key] and not spec.shareable then parts[#parts + 1] = H.EXTRAS[spec.key]() end
-    if spec.kind ~= "group" then parts[#parts + 1] = H.owner_chip(spec) end
     parts[#parts + 1] = "</div>"
     return table.concat(parts)
 end

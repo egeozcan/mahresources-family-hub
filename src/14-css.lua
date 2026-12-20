@@ -52,7 +52,7 @@ local RULES = {
     { ".fh-crumb a", "color:var(--fh-link);text-decoration:underline" },
     { ".fh-title-row", "display:flex;align-items:center;gap:.75rem;flex-wrap:wrap" },
     { ".fh-avatar", "display:inline-flex;align-items:center;justify-content:center;width:2.5rem;height:2.5rem;border-radius:9999px;background:var(--fh-soft);border:1px solid var(--fh-line);font-size:1.25rem;line-height:1;flex:none" },
-    { ".fh-facts", "display:grid;grid-template-columns:repeat(auto-fill,minmax(11rem,1fr));gap:.5rem 1rem;margin:.5rem 0 0" },
+    { ".fh-facts", "display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:.5rem 1rem;margin:.5rem 0 0" },
     { ".fh-fact", "min-width:0" },
     { ".fh-fact__label", "font-size:.75rem;color:var(--fh-muted);text-transform:none;margin:0" },
     { ".fh-fact__value", "font-size:.9375rem;color:var(--fh-ink);margin:0;overflow-wrap:anywhere" },
@@ -82,7 +82,7 @@ local RULES = {
     { ".fh-grid", "display:grid;grid-template-columns:repeat(auto-fill,minmax(10rem,1fr));gap:.5rem" },
     { ".fh-tile", "display:block;border:1px solid var(--fh-line);border-left:4px solid var(--fh-accent);border-radius:.5rem;padding:.5rem .75rem;background:var(--fh-surface);color:var(--fh-ink);text-decoration:none" },
     { ".fh-tile:hover", "background:var(--fh-soft)" },
-    { ".fh-hub", "color:var(--fh-ink);max-width:72rem" },
+    { ".fh-hub", "color:var(--fh-ink)" },
     { ".fh-section", "margin:0 0 1.5rem" },
     { ".fh-section__title", "font-size:1.125rem;font-weight:700;margin:0 0 .5rem" },
     { ".fh-month", "width:100%;border-collapse:collapse;table-layout:fixed" },
@@ -107,6 +107,7 @@ local RULES = {
     { ".fh-jump", "list-style:none;margin:0 0 1rem;padding:0" },
     { ".fh-jump a", "display:inline-block;border:1px solid var(--fh-line);border-radius:9999px;padding:.15rem .7rem;font-size:.8125rem;background:var(--fh-surface);text-decoration:none" },
     { ".fh-jump a:hover", "background:var(--fh-soft)" },
+    { ".fh-tile strong", "white-space:nowrap;margin-left:.35rem" },
     { ".fh-tile--zero", "opacity:.65;border-left-color:var(--fh-line)" },
     { ".fh-sr-only", "position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0" },
 }
@@ -130,6 +131,10 @@ local WIDE = {
 local NARROW = {
     { ".fh-monthwrap", "display:none" },
     { ".fh-hub .fh-section", "padding:.6rem .75rem" },
+}
+
+local NARROW_ALL = {
+    { ".fh-facts", "grid-template-columns:repeat(2,minmax(0,1fr))" },
 }
 
 local FOCUS = "outline:2px solid var(--fh-link);outline-offset:2px"
@@ -164,6 +169,7 @@ function FH.css.base(scope)
             .. scoped(".fh-crumb a:focus-visible", scope) .. "{" .. FOCUS .. "}",
         "@media (forced-colors:active){" .. emit(FORCED, scope) .. "}",
     }
+    parts[#parts + 1] = "@media (max-width:40rem){" .. emit(NARROW_ALL, scope) .. "}"
     if scope == "" then
         parts[#parts + 1] = "@media (min-width:64rem){" .. emit(WIDE, scope) .. "}"
         parts[#parts + 1] = "@media (max-width:40rem){" .. emit(NARROW, scope) .. "}"

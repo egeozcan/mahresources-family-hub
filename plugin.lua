@@ -1515,7 +1515,7 @@ local RULES = {
     { ".fh-crumb a", "color:var(--fh-link);text-decoration:underline" },
     { ".fh-title-row", "display:flex;align-items:center;gap:.75rem;flex-wrap:wrap" },
     { ".fh-avatar", "display:inline-flex;align-items:center;justify-content:center;width:2.5rem;height:2.5rem;border-radius:9999px;background:var(--fh-soft);border:1px solid var(--fh-line);font-size:1.25rem;line-height:1;flex:none" },
-    { ".fh-facts", "display:grid;grid-template-columns:repeat(auto-fill,minmax(11rem,1fr));gap:.5rem 1rem;margin:.5rem 0 0" },
+    { ".fh-facts", "display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:.5rem 1rem;margin:.5rem 0 0" },
     { ".fh-fact", "min-width:0" },
     { ".fh-fact__label", "font-size:.75rem;color:var(--fh-muted);text-transform:none;margin:0" },
     { ".fh-fact__value", "font-size:.9375rem;color:var(--fh-ink);margin:0;overflow-wrap:anywhere" },
@@ -1545,7 +1545,7 @@ local RULES = {
     { ".fh-grid", "display:grid;grid-template-columns:repeat(auto-fill,minmax(10rem,1fr));gap:.5rem" },
     { ".fh-tile", "display:block;border:1px solid var(--fh-line);border-left:4px solid var(--fh-accent);border-radius:.5rem;padding:.5rem .75rem;background:var(--fh-surface);color:var(--fh-ink);text-decoration:none" },
     { ".fh-tile:hover", "background:var(--fh-soft)" },
-    { ".fh-hub", "color:var(--fh-ink);max-width:72rem" },
+    { ".fh-hub", "color:var(--fh-ink)" },
     { ".fh-section", "margin:0 0 1.5rem" },
     { ".fh-section__title", "font-size:1.125rem;font-weight:700;margin:0 0 .5rem" },
     { ".fh-month", "width:100%;border-collapse:collapse;table-layout:fixed" },
@@ -1570,6 +1570,7 @@ local RULES = {
     { ".fh-jump", "list-style:none;margin:0 0 1rem;padding:0" },
     { ".fh-jump a", "display:inline-block;border:1px solid var(--fh-line);border-radius:9999px;padding:.15rem .7rem;font-size:.8125rem;background:var(--fh-surface);text-decoration:none" },
     { ".fh-jump a:hover", "background:var(--fh-soft)" },
+    { ".fh-tile strong", "white-space:nowrap;margin-left:.35rem" },
     { ".fh-tile--zero", "opacity:.65;border-left-color:var(--fh-line)" },
     { ".fh-sr-only", "position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0" },
 }
@@ -1593,6 +1594,10 @@ local WIDE = {
 local NARROW = {
     { ".fh-monthwrap", "display:none" },
     { ".fh-hub .fh-section", "padding:.6rem .75rem" },
+}
+
+local NARROW_ALL = {
+    { ".fh-facts", "grid-template-columns:repeat(2,minmax(0,1fr))" },
 }
 
 local FOCUS = "outline:2px solid var(--fh-link);outline-offset:2px"
@@ -1627,6 +1632,7 @@ function FH.css.base(scope)
             .. scoped(".fh-crumb a:focus-visible", scope) .. "{" .. FOCUS .. "}",
         "@media (forced-colors:active){" .. emit(FORCED, scope) .. "}",
     }
+    parts[#parts + 1] = "@media (max-width:40rem){" .. emit(NARROW_ALL, scope) .. "}"
     if scope == "" then
         parts[#parts + 1] = "@media (min-width:64rem){" .. emit(WIDE, scope) .. "}"
         parts[#parts + 1] = "@media (max-width:40rem){" .. emit(NARROW, scope) .. "}"
@@ -2623,10 +2629,14 @@ function H.avatar(spec)
 end
 
 -- The owner as a chip. [using] costs one page query; it is for private slots.
-function H.owner_chip(spec)
+function H.owner_fact(spec)
     local label = (T.PLAN[spec.key] or {}).owner_label or "Owner"
-    return '<dl class="fh-facts fh-facts--owner">' .. H.fact(label, '[using rel="owner"]<a class="fh-chip" href="[link]">'
-        .. '[property path="Name"]</a>[else]none[/using]') .. "</dl>"
+    return H.fact(label, '[using rel="owner"]<a class="fh-chip" href="[link]">'
+        .. '[property path="Name"]</a>[else]none[/using]')
+end
+
+function H.owner_chip(spec)
+    return '<dl class="fh-facts fh-facts--owner">' .. H.owner_fact(spec) .. "</dl>"
 end
 
 function H.family_class(spec)
@@ -2684,7 +2694,7 @@ function H.fact_row(spec, f)
     return H.when(f.key, "not-empty", row)
 end
 
-function H.facts_grid(spec)
+function H.facts_grid(spec, extra_row)
     local rows = {}
     for _, f in ipairs(H.header_fields(spec)) do
         rows[#rows + 1] = H.fact_row(spec, f)
@@ -2696,6 +2706,7 @@ function H.facts_grid(spec)
         rows[#rows + 1] = H.fact("Dates", H.when_field("StartDate", '[property path="StartDate" format="date"]'
             .. H.when_field("EndDate", ' to [property path="EndDate" format="date"]')))
     end
+    if extra_row then rows[#rows + 1] = extra_row end
     return '<dl class="fh-facts">' .. table.concat(rows) .. "</dl>"
 end
 
@@ -2752,10 +2763,10 @@ function H.detail_header(spec, tax)
         '<div class="' .. H.family_class(spec) .. '">',
         H.crumb(spec, tax),
         H.title_row(spec),
-        H.facts_grid(spec),
+        -- The owner is one more fact of the grid, not a line of its own.
+        H.facts_grid(spec, spec.kind ~= "group" and H.owner_fact(spec) or nil),
     }
     if H.EXTRAS[spec.key] and not spec.shareable then parts[#parts + 1] = H.EXTRAS[spec.key]() end
-    if spec.kind ~= "group" then parts[#parts + 1] = H.owner_chip(spec) end
     parts[#parts + 1] = "</div>"
     return table.concat(parts)
 end
@@ -4098,7 +4109,7 @@ function H.sections(tax, m, data, opts)
     parts[#parts + 1] = '<div class="fh-monthwrap">' .. subheading("Month") .. H.grid_html(m, path) .. "</div>"
     local lead = "Windows: " .. windows_text(opts.ahead) .. ". Today is " .. m.today .. " (the server's date)."
     local coming = '<p class="fh-muted">' .. esc(lead) .. "</p>" .. table.concat(parts)
-    local coming_section = section("coming-up", opts.mode == "hub" and "Coming up" or "Upcoming, next 12 months", coming)
+    local coming_section = section("coming-up", opts.mode == "hub" and "Coming up" or "Next 12 months", coming)
 
     if opts.mode == "upcoming" then
         out[#out + 1] = coming_section

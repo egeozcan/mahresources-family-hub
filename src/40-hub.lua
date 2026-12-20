@@ -767,7 +767,7 @@ function H.sections(tax, m, data, opts)
     parts[#parts + 1] = '<div class="fh-monthwrap">' .. subheading("Month") .. H.grid_html(m, path) .. "</div>"
     local lead = "Windows: " .. windows_text(opts.ahead) .. ". Today is " .. m.today .. " (the server's date)."
     local coming = '<p class="fh-muted">' .. esc(lead) .. "</p>" .. table.concat(parts)
-    local coming_section = section("coming-up", opts.mode == "hub" and "Coming up" or "Upcoming, next 12 months", coming)
+    local coming_section = section("coming-up", opts.mode == "hub" and "Coming up" or "Next 12 months", coming)
 
     if opts.mode == "upcoming" then
         out[#out + 1] = coming_section
