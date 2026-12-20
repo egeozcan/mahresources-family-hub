@@ -1,0 +1,206 @@
+-- RULES: the one source of truth for every "coming up / needs attention" date.
+-- The hub sections, the list-header overviews and the saved-query texts are all
+-- generated from this table, so they cannot drift apart.
+--
+-- MRQL on meta date strings has two traps: `meta.d < "X"` also matches "" (empty
+-- sorts lowest), and a value like 2026-12-20T10:00 falls outside
+-- `<= "2026-12-20"`. Every date predicate is therefore
+--     meta.x != "" AND meta.x >= "<from>" AND meta.x < "<to, exclusive>"
+-- with the quoted ISO literals computed in Lua (FH.dates.lit). A missing key is
+-- NULL, which the guard also drops.
+
+FH.rules = FH.rules or {}
+FH.RULES = {}
+
+-- A contract with no status counts as active. A plain `!=` would drop NULLs.
+FH.rules.CONTRACT_ACTIVE = '(meta.status IS NULL OR meta.status = "" OR meta.status = "active")'
+-- A project with no status is still open.
+FH.rules.PROJECT_OPEN = '(meta.status IS NULL OR meta.status != "done")'
+
+-- Rule fields:
+--   id, carrier        stable id; carrier key from FH.carrier
+--   source             "meta" (a meta key in `field`) or "start_date" (the
+--                      note's native StartDate)
+--   field              meta key (source = "meta")
+--   label              short human name of the date, for section rows
+--   ahead_days         Coming up window, in days from today
+--   attention          nil, or { back_days = n|nil, label = "..." }: dates that
+--                      have passed belong under Needs attention; back_days limits
+--                      how far back (nil = no limit)
+--   filter             extra MRQL conjunct, or nil
+--   recurring          "birthday" or "yearly": next occurrence is computed in
+--                      Lua from rows fetched whole, so no window query exists
+--   saved              key of the saved query generated from this rule, or nil
+local function rule(r)
+    FH.RULES[#FH.RULES + 1] = r
+end
+
+rule({ id = "person_birthday", carrier = "person", source = "meta", field = "birthday",
+    label = "Birthday", ahead_days = 60, recurring = "birthday" })
+rule({ id = "event_date", carrier = "event", source = "meta", field = "date",
+    label = "Event", ahead_days = 60, recurring = "yearly" })
+rule({ id = "trip_start", carrier = "trip", source = "meta", field = "starts_on",
+    label = "Trip starts", ahead_days = 60, saved = "trips_start" })
+rule({ id = "contract_cancel_by", carrier = "contract", source = "meta", field = "cancel_by",
+    label = "Cancel by", ahead_days = 60,
+    attention = { back_days = 30, label = "Cancel-by date passed" },
+    filter = FH.rules.CONTRACT_ACTIVE, saved = "contracts_cancel_by" })
+rule({ id = "vehicle_inspection", carrier = "vehicle", source = "meta", field = "next_inspection",
+    label = "Inspection", ahead_days = 60,
+    attention = { label = "Inspection overdue" }, saved = "vehicles_inspection" })
+rule({ id = "vehicle_service", carrier = "vehicle", source = "meta", field = "next_service",
+    label = "Service", ahead_days = 60,
+    attention = { label = "Service overdue" } })
+rule({ id = "project_due", carrier = "project", source = "meta", field = "due",
+    label = "Due", ahead_days = 60,
+    attention = { label = "Project overdue" }, filter = FH.rules.PROJECT_OPEN })
+rule({ id = "id_expiry", carrier = "id_document", source = "meta", field = "expires_on",
+    label = "Expires", ahead_days = 180,
+    attention = { label = "Expired" }, saved = "id_documents_expiry" })
+rule({ id = "warranty_end", carrier = "receipt", source = "meta", field = "warranty_until",
+    label = "Warranty ends", ahead_days = 90, saved = "receipts_warranty" })
+rule({ id = "visit_follow_up", carrier = "visit_log", source = "meta", field = "follow_up",
+    label = "Follow-up", ahead_days = 60,
+    attention = { label = "Follow-up passed" } })
+rule({ id = "itinerary_start", carrier = "itinerary", source = "start_date",
+    label = "Itinerary starts", ahead_days = 60 })
+
+function FH.rules.get(id)
+    for _, r in ipairs(FH.RULES) do
+        if r.id == id then return r end
+    end
+    return nil
+end
+
+-- All rules of one carrier, in table order.
+function FH.rules.for_carrier(key)
+    local out = {}
+    for _, r in ipairs(FH.RULES) do
+        if r.carrier == key then out[#out + 1] = r end
+    end
+    return out
+end
+
+local function int(n)
+    return string.format("%d", n)
+end
+
+-- "type = group AND category = 5": the entity-type and carrier prefix of every
+-- query. `tax` is the cfg_taxonomy table. Returns nil when the carrier has no id
+-- yet (setup has not run).
+function FH.rules.entity_clause(carrier_key, tax)
+    local spec = FH.carrier[carrier_key]
+    local id = FH.core.carrier_id(tax, carrier_key)
+    if not spec or not id then return nil end
+    if spec.kind == "group" then return "type = group AND category = " .. int(id) end
+    if spec.kind == "note" then return "type = note AND noteType = " .. int(id) end
+    return "type = resource AND category = " .. int(id)
+end
+
+-- The MRQL operand that reads a rule's date.
+local function date_operand(r)
+    if r.source == "start_date" then return "startDate" end
+    return "meta." .. r.field
+end
+
+-- The text of a rule's date predicate. With `from` and `to_exclusive` (ISO
+-- strings) it is a window; with either nil that side is open. The empty-string
+-- guard applies to meta dates only: a native StartDate is a real datetime or
+-- NULL, and NULL fails every comparison.
+local function date_clause(r, from, to_exclusive)
+    local op = date_operand(r)
+    local parts = {}
+    if r.source == "meta" then parts[#parts + 1] = op .. ' != ""' end
+    if from then
+        local lit = FH.dates.lit(from)
+        if not lit then error("bad window start: " .. tostring(from)) end
+        parts[#parts + 1] = op .. " >= " .. lit
+    end
+    if to_exclusive then
+        local lit = FH.dates.lit(to_exclusive)
+        if not lit then error("bad window end: " .. tostring(to_exclusive)) end
+        parts[#parts + 1] = op .. " < " .. lit
+    end
+    if r.source ~= "meta" and #parts == 0 then parts[1] = op .. " IS NOT NULL" end
+    return table.concat(parts, " AND ")
+end
+
+local function compose(r, tax, from, to_exclusive, order)
+    local head = FH.rules.entity_clause(r.carrier, tax)
+    if not head then return nil end
+    local parts = { head }
+    if r.filter then parts[#parts + 1] = r.filter end
+    parts[#parts + 1] = date_clause(r, from, to_exclusive)
+    return table.concat(parts, " AND ") .. " ORDER BY " .. date_operand(r) .. " " .. (order or "ASC")
+end
+
+-- Items of the rule whose date falls in [from, to_exclusive), soonest first.
+function FH.rules.window_query(r, tax, from, to_exclusive)
+    return compose(r, tax, from, to_exclusive)
+end
+
+-- Items of the rule due in its Coming up window starting today.
+function FH.rules.coming_up_query(r, tax, today)
+    local from, to = FH.dates.window(today, r.ahead_days)
+    return compose(r, tax, from, to)
+end
+
+-- Items whose date has passed, within the rule's attention reach, most overdue
+-- first. nil for a rule with no attention behavior.
+function FH.rules.overdue_query(r, tax, today)
+    if not r.attention then return nil end
+    local from = nil
+    if r.attention.back_days then from = FH.dates.add(today, -r.attention.back_days) end
+    return compose(r, tax, from, today)
+end
+
+-- Every item with a date, soonest first: the text of the rule's saved query.
+function FH.rules.all_query(r, tax)
+    return compose(r, tax, nil, nil)
+end
+
+-- A carrier fetched whole, for the rules whose next occurrence Lua computes.
+function FH.rules.fetch_all_query(r, tax)
+    local head = FH.rules.entity_clause(r.carrier, tax)
+    if not head then return nil end
+    return head .. " ORDER BY name ASC"
+end
+
+-- ---------------------------------------------------------------------------
+-- Saved queries. Names are prefixed "Family: ". None takes params: an unquoted
+-- ISO date param is coerced to a date and silently matches no meta string.
+-- A saved query names exactly one entity type, because MRQL needs one.
+-- ---------------------------------------------------------------------------
+
+FH.SAVED_PREFIX = "Family: "
+
+FH.SAVED_QUERIES = {
+    { key = "contracts_cancel_by", name = "Contracts by cancel-by date", rule = "contract_cancel_by",
+        description = "Active contracts that have a cancel-by date, soonest first." },
+    { key = "id_documents_expiry", name = "ID documents by expiry", rule = "id_expiry",
+        description = "ID documents that have an expiry date, soonest first." },
+    { key = "receipts_warranty", name = "Receipts by warranty end", rule = "warranty_end",
+        description = "Receipts that have a warranty end date, soonest first." },
+    { key = "vehicles_inspection", name = "Vehicles by next inspection", rule = "vehicle_inspection",
+        description = "Vehicles that have a next-inspection date, soonest first." },
+    { key = "trips_start", name = "Trips by start date", rule = "trip_start",
+        description = "Trips that have a start date, soonest first." },
+    { key = "to_file_resources", name = "Things to file: resources", entity = "resource", tag = "to-file",
+        description = "Resources tagged to-file." },
+    { key = "to_file_notes", name = "Things to file: notes", entity = "note", tag = "to-file",
+        description = "Notes tagged to-file." },
+    { key = "tax_resources", name = "Tax documents: resources", entity = "resource", tag = "tax",
+        description = "Resources tagged tax." },
+}
+
+function FH.rules.saved_name(def)
+    return FH.SAVED_PREFIX .. def.name
+end
+
+-- The MRQL text of a saved query, or nil when the carrier it needs has no id yet.
+function FH.rules.saved_text(def, tax)
+    if def.rule then
+        return FH.rules.all_query(FH.rules.get(def.rule), tax)
+    end
+    return "type = " .. def.entity .. ' AND tags = "' .. def.tag .. '" ORDER BY created DESC'
+end

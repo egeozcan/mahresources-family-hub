@@ -1,0 +1,601 @@
+-- The taxonomy: 23 carriers (8 group categories, 8 note types, 7 resource
+-- categories) with their meta fields, plus the relation types, tags and saved
+-- query definitions. Everything is data. Setup turns each carrier spec into a
+-- MetaSchema, a SectionConfig and (through FH.templates) its template slots.
+--
+-- Carrier spec shape, shared with the template and hub code:
+--   key          snake_case, unique across all kinds; the key in cfg_taxonomy
+--   kind         "group" | "note" | "resource"
+--   name         exact host name ("Gift Idea")
+--   plural       display plural ("Gift ideas")
+--   emoji        default avatar glyph
+--   family       accent family: "people" | "household" | "admin" | "plans"
+--   description  one sentence, written to the host entity
+--   fields       ordered array of field specs (below)
+--   hub          true when the hub reads this carrier
+--   shareable    notes only: ApplyTemplatesToShares is on
+--   section_config  table, or nil
+--
+-- Field spec shape:
+--   key, label, type          type: string | date | boolean | number | integer
+--                             | uri | email | enum | array_enum | object
+--                             | array_object
+--   format       display hint for templates: date | currency | link | email
+--                | pill | pills | bool | text (derived when omitted)
+--   options      enum / array_enum: array of { value, label, color }
+--   fields       object / array_object: nested field specs
+--   card         true when the field is safe on hover cards, summaries, list
+--                cells and MRQL cards
+--   key_fact     true when the detail header's fact grid leads with it
+--   sensitive    true for fields that appear only on the detail page and never
+--                on a share-eligible header
+--   description  help text written into the schema
+--   min, max, max_length   schema constraints
+
+FH.fields = FH.fields or {}
+-- Data tables are rebuilt on every load, so running plugin.lua twice (discovery,
+-- then load) never appends to them twice.
+FH.carriers = {}
+FH.carrier = {}
+FH.schema = FH.schema or {}
+
+local F = FH.fields
+
+-- ---------------------------------------------------------------------------
+-- Field constructors
+-- ---------------------------------------------------------------------------
+
+local function field(key, label, ftype, o)
+    local f = { key = key, label = label, type = ftype }
+    for k, v in pairs(o or {}) do f[k] = v end
+    return f
+end
+
+-- An enum option. Machine values are stable snake_case; labels are display text.
+function F.opt(value, label, color)
+    return { value = value, label = label, color = color }
+end
+
+function F.string(key, label, o) return field(key, label, "string", o) end
+function F.date(key, label, o) return field(key, label, "date", o) end
+function F.boolean(key, label, o) return field(key, label, "boolean", o) end
+function F.integer(key, label, o) return field(key, label, "integer", o) end
+function F.uri(key, label, o) return field(key, label, "uri", o) end
+function F.email(key, label, o) return field(key, label, "email", o) end
+function F.enum(key, label, options, o)
+    local f = field(key, label, "enum", o)
+    f.options = options
+    return f
+end
+function F.array_enum(key, label, options, o)
+    local f = field(key, label, "array_enum", o)
+    f.options = options
+    return f
+end
+function F.object(key, label, fields, o)
+    local f = field(key, label, "object", o)
+    f.fields = fields
+    return f
+end
+function F.array_object(key, label, fields, o)
+    local f = field(key, label, "array_object", o)
+    f.fields = fields
+    return f
+end
+
+-- Money is a number of the plugin currency, never negative.
+function F.money(key, label, o)
+    local f = field(key, label, "number", o)
+    f.money = true
+    f.min = 0
+    f.description = f.description or (FH.CURRENCY)
+    return f
+end
+
+local opt = F.opt
+
+local STATUS_COLORS = {
+    grey = "#57534e",
+    blue = "#1d4ed8",
+    amber = "#b45309",
+    green = "#15803d",
+    red = "#b91c1c",
+}
+FH.STATUS_COLORS = STATUS_COLORS
+
+-- ---------------------------------------------------------------------------
+-- Carrier definitions
+-- ---------------------------------------------------------------------------
+
+local function carrier(spec)
+    FH.carriers[#FH.carriers + 1] = spec
+    FH.carrier[spec.key] = spec
+end
+
+local WEEKDAY_OPTIONS = {
+    opt("monday", "Monday"), opt("tuesday", "Tuesday"), opt("wednesday", "Wednesday"),
+    opt("thursday", "Thursday"), opt("friday", "Friday"), opt("saturday", "Saturday"),
+    opt("sunday", "Sunday"),
+}
+FH.WEEKDAY_OPTIONS = WEEKDAY_OPTIONS
+
+-- Groups ---------------------------------------------------------------------
+
+carrier({
+    key = "person", kind = "group", name = "Person", plural = "People",
+    emoji = "🧑", family = "people", hub = true,
+    description = "A member of the household, a relative or a friend.",
+    section_config = { metaJson = false, relations = { state = "open" } },
+    fields = {
+        F.date("birthday", "Birthday", { card = true, key_fact = true,
+            description = "If the birth year is unknown, enter any date and tick the box below. 1904 is a leap year, so February 29 works." }),
+        F.boolean("year_unknown", "Birth year unknown", { description = "Hides the age and ignores the year typed above." }),
+        F.enum("role", "Role", {
+            opt("parent", "Parent"), opt("child", "Child"), opt("partner", "Partner"),
+            opt("grandparent", "Grandparent"), opt("relative", "Relative"),
+            opt("friend", "Friend"), opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+        F.string("emoji", "Emoji", { max_length = 16, card = true, description = "Shown as the avatar." }),
+        F.string("phone", "Phone", { card = true }),
+        F.email("email", "Email", { card = true }),
+        F.object("health", "Health", {
+            F.string("allergies", "Allergies", { sensitive = true }),
+            F.enum("blood_type", "Blood type", {
+                opt("a_pos", "A+"), opt("a_neg", "A-"), opt("b_pos", "B+"), opt("b_neg", "B-"),
+                opt("ab_pos", "AB+"), opt("ab_neg", "AB-"), opt("o_pos", "O+"), opt("o_neg", "O-"),
+            }, { sensitive = true }),
+            F.string("insurer", "Health insurer"),
+            F.string("insurance_number", "Insurance number", { sensitive = true }),
+        }, { sensitive = true }),
+        F.object("sizes", "Sizes", {
+            F.string("clothing", "Clothing size"),
+            F.string("shoe", "Shoe size"),
+        }),
+    },
+})
+
+carrier({
+    key = "residence", kind = "group", name = "Residence", plural = "Residences",
+    emoji = "🏠", family = "household", hub = true,
+    description = "A home: where the household lives, or a holiday home.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("kind", "Kind", {
+            opt("apartment", "Apartment"), opt("house", "House"),
+            opt("holiday_home", "Holiday home"), opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+        F.string("address", "Address", { card = true, key_fact = true }),
+        F.string("landlord", "Landlord"),
+        F.string("landlord_phone", "Landlord phone"),
+        F.date("moved_in", "Moved in", { key_fact = true }),
+        F.string("wifi_name", "Wi-Fi name"),
+        F.array_enum("trash_days", "Bin days", WEEKDAY_OPTIONS, { description = "The weekdays the bins go out." }),
+        F.string("electricity_meter", "Electricity meter", { sensitive = true }),
+        F.string("gas_meter", "Gas meter", { sensitive = true }),
+        F.string("water_meter", "Water meter", { sensitive = true }),
+    },
+})
+
+carrier({
+    key = "vehicle", kind = "group", name = "Vehicle", plural = "Vehicles",
+    emoji = "🚗", family = "household", hub = true,
+    description = "A car, bike or other vehicle the household owns.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("kind", "Kind", {
+            opt("car", "Car"), opt("motorbike", "Motorbike"), opt("bike", "Bike"),
+            opt("e_bike", "E-bike"), opt("scooter", "Scooter"), opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+        F.string("make_model", "Make and model", { card = true, key_fact = true }),
+        F.string("plate", "Plate", { card = true, key_fact = true }),
+        F.string("vin", "VIN", { sensitive = true }),
+        F.date("next_inspection", "Next inspection", { card = true, key_fact = true }),
+        F.date("next_service", "Next service", { key_fact = true }),
+    },
+})
+
+carrier({
+    key = "contract", kind = "group", name = "Contract", plural = "Contracts",
+    emoji = "📄", family = "admin", hub = true,
+    description = "An insurance, utility, subscription or other recurring agreement.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("kind", "Kind", {
+            opt("insurance", "Insurance"), opt("utilities", "Utilities"),
+            opt("internet_phone", "Internet & phone"), opt("streaming", "Streaming"),
+            opt("membership", "Membership"), opt("loan", "Loan"), opt("rent", "Rent"),
+            opt("other", "Other"),
+        }, { card = true }),
+        F.enum("status", "Status", {
+            opt("active", "Active", STATUS_COLORS.green),
+            opt("cancelled", "Cancelled", STATUS_COLORS.amber),
+            opt("ended", "Ended", STATUS_COLORS.grey),
+        }, { card = true, key_fact = true, description = "A contract with no status counts as active." }),
+        F.string("provider", "Provider", { card = true, key_fact = true }),
+        F.string("customer_number", "Customer number", { sensitive = true }),
+        F.money("cost", "Cost", { card = true, key_fact = true,
+            description = FH.CURRENCY .. ", per billing period." }),
+        F.enum("billing", "Billing", {
+            opt("monthly", "Monthly"), opt("quarterly", "Quarterly"), opt("yearly", "Yearly"),
+        }, { key_fact = true, description = "A contract with no billing period counts as monthly." }),
+        F.date("starts_on", "Starts on"),
+        F.date("renews_on", "Renews on", { key_fact = true }),
+        F.boolean("auto_renews", "Renews automatically"),
+        F.date("cancel_by", "Cancel by", { card = true, key_fact = true,
+            description = "The last day to cancel. Reminders and the hub use this date." }),
+        F.uri("portal_url", "Customer portal"),
+    },
+})
+
+carrier({
+    key = "institution", kind = "group", name = "Institution", plural = "Institutions",
+    emoji = "🏛️", family = "admin", hub = false,
+    description = "A school, doctor, authority, bank or employer.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("kind", "Kind", {
+            opt("school", "School"), opt("kindergarten", "Kindergarten"), opt("doctor", "Doctor"),
+            opt("dentist", "Dentist"), opt("hospital", "Hospital"), opt("authority", "Authority"),
+            opt("bank", "Bank"), opt("employer", "Employer"), opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+        F.string("contact_person", "Contact person", { card = true }),
+        F.string("phone", "Phone", { card = true, key_fact = true }),
+        F.email("email", "Email"),
+        F.uri("website", "Website"),
+        F.string("address", "Address", { key_fact = true }),
+        F.string("opening_hours", "Opening hours"),
+        F.string("client_number", "Client number", { sensitive = true }),
+    },
+})
+
+carrier({
+    key = "trip", kind = "group", name = "Trip", plural = "Trips",
+    emoji = "✈️", family = "plans", hub = true,
+    description = "A journey, from the first idea to the booked plan.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("status", "Status", {
+            opt("idea", "Idea", STATUS_COLORS.grey),
+            opt("planned", "Planned", STATUS_COLORS.blue),
+            opt("booked", "Booked", STATUS_COLORS.green),
+            opt("done", "Done", STATUS_COLORS.grey),
+        }, { card = true, key_fact = true }),
+        F.string("destination", "Destination", { card = true, key_fact = true }),
+        F.date("starts_on", "Starts on", { card = true, key_fact = true }),
+        F.date("ends_on", "Ends on", { key_fact = true }),
+        F.money("budget", "Budget", { key_fact = true }),
+        F.money("spent", "Spent", { key_fact = true }),
+        F.array_object("bookings", "Bookings", {
+            F.string("what", "What"),
+            F.string("code", "Booking code", { sensitive = true }),
+            F.uri("url", "Link"),
+        }, { sensitive = true }),
+    },
+})
+
+carrier({
+    key = "event", kind = "group", name = "Event", plural = "Events",
+    emoji = "🎉", family = "plans", hub = true,
+    description = "An anniversary, holiday, party or appointment. Birthdays live on the Person.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("kind", "Kind", {
+            opt("anniversary", "Anniversary"), opt("holiday", "Holiday"), opt("party", "Party"),
+            opt("appointment", "Appointment"), opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+        F.date("date", "Date", { card = true, key_fact = true }),
+        F.boolean("yearly", "Repeats every year"),
+        F.string("location", "Location", { card = true, key_fact = true }),
+    },
+})
+
+carrier({
+    key = "project", kind = "group", name = "Project", plural = "Projects",
+    emoji = "🛠️", family = "plans", hub = true,
+    description = "Something to get done: renovation, move, a purchase.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("status", "Status", {
+            opt("idea", "Idea", STATUS_COLORS.grey),
+            opt("active", "Active", STATUS_COLORS.blue),
+            opt("paused", "Paused", STATUS_COLORS.amber),
+            opt("done", "Done", STATUS_COLORS.green),
+        }, { card = true, key_fact = true }),
+        F.date("due", "Due", { card = true, key_fact = true }),
+        F.money("budget", "Budget", { key_fact = true }),
+        F.money("spent", "Spent", { key_fact = true }),
+    },
+})
+
+-- Notes ------------------------------------------------------------------------
+
+carrier({
+    key = "recipe", kind = "note", name = "Recipe", plural = "Recipes",
+    emoji = "🍳", family = "household", hub = true, shareable = true,
+    description = "A dish: ingredients and steps.",
+    section_config = { metaJson = false },
+    fields = {
+        F.integer("servings", "Servings", { min = 1, card = true, key_fact = true }),
+        F.integer("prep_minutes", "Prep (minutes)", { min = 0, key_fact = true }),
+        F.integer("cook_minutes", "Cook (minutes)", { min = 0, key_fact = true }),
+        F.enum("course", "Course", {
+            opt("starter", "Starter"), opt("main", "Main"), opt("side", "Side"),
+            opt("dessert", "Dessert"), opt("baking", "Baking"), opt("breakfast", "Breakfast"),
+            opt("drink", "Drink"), opt("snack", "Snack"),
+        }, { card = true, key_fact = true }),
+        F.uri("source_url", "Source"),
+        F.integer("rating", "Rating", { min = 1, max = 5, card = true, key_fact = true,
+            description = "1 to 5." }),
+    },
+})
+
+carrier({
+    key = "checklist", kind = "note", name = "Checklist", plural = "Checklists",
+    emoji = "✅", family = "household", hub = false, shareable = true,
+    description = "A list to tick off: packing, cleaning, moving, a routine.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("purpose", "Purpose", {
+            opt("packing", "Packing"), opt("cleaning", "Cleaning"), opt("moving", "Moving"),
+            opt("routine", "Routine"), opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+    },
+})
+
+carrier({
+    key = "shopping_list", kind = "note", name = "Shopping List", plural = "Shopping lists",
+    emoji = "🛒", family = "household", hub = false, shareable = false,
+    description = "What to buy. Anyone with a share link to a shared list can tick items.",
+    section_config = { metaJson = false },
+    fields = {
+        F.string("store", "Store", { card = true, key_fact = true }),
+    },
+})
+
+carrier({
+    key = "itinerary", kind = "note", name = "Itinerary", plural = "Itineraries",
+    emoji = "🧭", family = "plans", hub = true, shareable = true,
+    description = "A day-by-day plan for a trip. The dates are the note's own start and end.",
+    section_config = { metaJson = false },
+    fields = {
+        F.string("destination", "Destination", { card = true, key_fact = true }),
+    },
+})
+
+carrier({
+    key = "house_manual", kind = "note", name = "House Manual", plural = "House manuals",
+    emoji = "📘", family = "household", hub = false, shareable = true,
+    description = "How things work at home: Wi-Fi, heating, appliances, waste, emergencies.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("topic", "Topic", {
+            opt("wifi", "Wi-Fi"), opt("heating", "Heating"), opt("appliances", "Appliances"),
+            opt("waste", "Waste"), opt("emergency", "Emergency"), opt("guests", "Guests"),
+            opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+    },
+})
+
+carrier({
+    key = "visit_log", kind = "note", name = "Visit Log", plural = "Visit logs",
+    emoji = "🩺", family = "people", hub = true, shareable = false,
+    description = "Notes from a visit to a doctor, school or authority. The visit date is the note's own start.",
+    section_config = { metaJson = false },
+    fields = {
+        F.string("with", "With", { card = true, key_fact = true, description = "Doctor, teacher, caseworker." }),
+        F.enum("kind", "Kind", {
+            opt("doctor", "Doctor"), opt("dentist", "Dentist"), opt("school", "School"),
+            opt("authority", "Authority"), opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+        F.date("follow_up", "Follow-up", { card = true, key_fact = true,
+            description = "The hub reminds you when this date comes up or has passed." }),
+    },
+})
+
+carrier({
+    key = "memory", kind = "note", name = "Memory", plural = "Memories",
+    emoji = "💭", family = "people", hub = false, shareable = true,
+    description = "Something worth remembering: a day, a saying, a milestone.",
+    section_config = { metaJson = false },
+    fields = {
+        F.date("date", "Date", { card = true, key_fact = true }),
+        F.string("place", "Place", { card = true, key_fact = true }),
+    },
+})
+
+carrier({
+    key = "gift_idea", kind = "note", name = "Gift Idea", plural = "Gift ideas",
+    emoji = "🎁", family = "people", hub = false, shareable = false,
+    description = "An idea for a present. The recipient is the owner.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("occasion", "Occasion", {
+            opt("birthday", "Birthday"), opt("christmas", "Christmas"),
+            opt("anniversary", "Anniversary"), opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+        F.money("price", "Price", { card = true, key_fact = true }),
+        F.enum("status", "Status", {
+            opt("idea", "Idea", STATUS_COLORS.grey),
+            opt("bought", "Bought", STATUS_COLORS.blue),
+            opt("given", "Given", STATUS_COLORS.green),
+        }, { card = true, key_fact = true }),
+        F.uri("url", "Link"),
+    },
+})
+
+-- Resources --------------------------------------------------------------------
+
+carrier({
+    key = "id_document", kind = "resource", name = "ID Document", plural = "ID documents",
+    emoji = "🪪", family = "admin", hub = true,
+    description = "A passport, ID card, licence or permit. The holder is the owner.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("kind", "Kind", {
+            opt("passport", "Passport"), opt("id_card", "ID card"),
+            opt("driving_licence", "Driving licence"), opt("residence_permit", "Residence permit"),
+            opt("health_card", "Health card"), opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+        F.string("number", "Number", { sensitive = true }),
+        F.date("expires_on", "Expires on", { card = true, key_fact = true }),
+        F.string("issued_by", "Issued by"),
+    },
+})
+
+carrier({
+    key = "receipt", kind = "resource", name = "Receipt", plural = "Receipts",
+    emoji = "🧾", family = "admin", hub = true,
+    description = "Proof of purchase, with the warranty end where there is one.",
+    section_config = { metaJson = false },
+    fields = {
+        F.money("amount", "Amount", { card = true, key_fact = true }),
+        F.string("store", "Store", { card = true, key_fact = true }),
+        F.date("purchased_on", "Purchased on", { card = true, key_fact = true }),
+        F.date("warranty_until", "Warranty until", { card = true, key_fact = true }),
+    },
+})
+
+carrier({
+    key = "contract_document", kind = "resource", name = "Contract Document", plural = "Contract documents",
+    emoji = "📑", family = "admin", hub = false,
+    description = "The signed paper behind a contract.",
+    section_config = { metaJson = false },
+    fields = {
+        F.string("provider", "Provider", { card = true, key_fact = true }),
+        F.date("signed_on", "Signed on", { card = true, key_fact = true }),
+    },
+})
+
+carrier({
+    key = "medical_record", kind = "resource", name = "Medical Record", plural = "Medical records",
+    emoji = "🏥", family = "people", hub = false,
+    description = "A report, prescription, vaccination or lab result. Treat as private.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("kind", "Kind", {
+            opt("report", "Report"), opt("prescription", "Prescription"),
+            opt("vaccination", "Vaccination"), opt("lab_result", "Lab result"),
+            opt("referral", "Referral"), opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+        F.string("provider", "Provider", { card = true, key_fact = true }),
+        F.date("date", "Date", { card = true, key_fact = true }),
+        F.date("next_due", "Next due", { key_fact = true,
+            description = "A booster, follow-up or refill." }),
+    },
+})
+
+carrier({
+    key = "manual", kind = "resource", name = "Manual", plural = "Manuals",
+    emoji = "📖", family = "household", hub = false,
+    description = "An appliance or product manual.",
+    section_config = { metaJson = false },
+    fields = {
+        F.string("product", "Product", { card = true, key_fact = true }),
+        F.string("model", "Model", { card = true, key_fact = true }),
+        F.string("serial_number", "Serial number", { sensitive = true }),
+    },
+})
+
+carrier({
+    key = "keepsake", kind = "resource", name = "Keepsake", plural = "Keepsakes",
+    emoji = "🎨", family = "people", hub = false,
+    description = "Artwork, a school report, a certificate.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("kind", "Kind", {
+            opt("artwork", "Artwork"), opt("school_report", "School report"),
+            opt("certificate", "Certificate"), opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+        F.date("date", "Date", { card = true, key_fact = true }),
+    },
+})
+
+carrier({
+    key = "photo", kind = "resource", name = "Photo", plural = "Photos",
+    emoji = "🖼️", family = "people", hub = false,
+    description = "A family photo.",
+    section_config = { metaJson = false },
+    fields = {
+        F.date("taken_on", "Taken on", { card = true, key_fact = true }),
+        F.string("place", "Place", { card = true, key_fact = true }),
+    },
+})
+
+-- Photos are categorized by content type only when the operator opts in: the
+-- rule would also catch photographed receipts. Priority 1 keeps it behind any
+-- rule the operator wrote.
+FH.PHOTO_AUTO_DETECT = '{"contentTypes":["image/jpeg","image/heic","image/heif"],"priority":1}'
+
+-- ---------------------------------------------------------------------------
+-- Display format derivation and card fields
+-- ---------------------------------------------------------------------------
+
+local DERIVED_FORMAT = {
+    date = "date", uri = "link", email = "email", enum = "pill",
+    array_enum = "pills", boolean = "bool", number = "number", integer = "number",
+}
+
+local function derive(fields)
+    for _, f in ipairs(fields) do
+        if not f.format then
+            f.format = (f.money and "currency") or DERIVED_FORMAT[f.type] or "text"
+        end
+        if f.fields then derive(f.fields) end
+    end
+end
+for _, spec in ipairs(FH.carriers) do derive(spec.fields) end
+
+-- Top-level fields of a carrier that are safe to show on cards.
+function FH.carrier_card_fields(spec)
+    local out = {}
+    for _, f in ipairs(spec.fields) do
+        if f.card and not f.sensitive then out[#out + 1] = f end
+    end
+    return out
+end
+
+-- Top-level fields the detail header's fact grid leads with.
+function FH.carrier_key_facts(spec)
+    local out = {}
+    for _, f in ipairs(spec.fields) do
+        if f.key_fact then out[#out + 1] = f end
+    end
+    return out
+end
+
+-- The field spec for a meta key, or nil.
+function FH.carrier_field(spec, key)
+    for _, f in ipairs(spec.fields) do
+        if f.key == key then return f end
+    end
+    return nil
+end
+
+-- ---------------------------------------------------------------------------
+-- Relation types, tags and saved query definitions
+-- ---------------------------------------------------------------------------
+
+-- Relation types between group categories. `key` names the forward type in
+-- cfg_taxonomy.relation_types; `back_key` names its reverse. A type whose
+-- reverse has the same name is self-inverse ("partner of").
+FH.RELATION_TYPES = {
+    { key = "parent_of", name = "parent of", from = "person", to = "person", back_key = "child_of", back_name = "child of" },
+    { key = "partner_of", name = "partner of", from = "person", to = "person", back_key = "partner_of", back_name = "partner of" },
+    { key = "sibling_of", name = "sibling of", from = "person", to = "person", back_key = "sibling_of", back_name = "sibling of" },
+    { key = "lives_in", name = "lives in", from = "person", to = "residence", back_key = "residents", back_name = "residents" },
+    { key = "drives", name = "drives", from = "person", to = "vehicle", back_key = "driven_by", back_name = "driven by" },
+    { key = "travels_on", name = "travels on", from = "person", to = "trip", back_key = "travelers", back_name = "travelers" },
+    { key = "attends", name = "attends", from = "person", to = "institution", back_key = "attended_by", back_name = "attended by" },
+    { key = "takes_part_in", name = "takes part in", from = "person", to = "event", back_key = "participants", back_name = "participants" },
+    { key = "covers_residence", name = "covers", from = "contract", to = "residence", back_key = "covered_by_residence", back_name = "covered by" },
+    { key = "covers_vehicle", name = "covers", from = "contract", to = "vehicle", back_key = "covered_by_vehicle", back_name = "covered by" },
+    { key = "covers_person", name = "covers", from = "contract", to = "person", back_key = "covered_by_person", back_name = "covered by" },
+    { key = "improves", name = "improves", from = "project", to = "residence", back_key = "improved_by", back_name = "improved by" },
+}
+
+-- Each tag has one defined use. `key` is the cfg_taxonomy.tags key.
+FH.TAGS = {
+    { key = "important", name = "important", description = "Pinned on the Family hub." },
+    { key = "to_file", name = "to-file", description = "Needs filing; listed under Needs attention on the Family hub." },
+    { key = "tax", name = "tax", description = "Relevant for the tax return." },
+}

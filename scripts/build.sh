@@ -34,7 +34,11 @@ trap 'rm -f "$tmp"' EXIT
   for f in src/*.lua; do
     echo
     echo "-- ===== $f ====="
+    # Each file is its own block, so its top-level locals never collide with a
+    # sibling's and never add up against the VM's 200-locals-per-function cap.
+    echo "do"
     cat "$f"
+    echo "end"
   done
 } > "$tmp"
 

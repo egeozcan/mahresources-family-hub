@@ -120,7 +120,7 @@ eq(D.next_birthday("not a date", "2026-12-20"), nil, "bad birthday has no next o
 eq(D.next_occurrence("2019-06-01", "2026-12-20"), "2027-06-01", "yearly event next year")
 eq(D.next_occurrence("2019-06-01", "2026-06-01"), "2026-06-01", "yearly event today")
 eq(D.next_occurrence("2020-02-29", "2026-12-20"), "2027-03-01", "yearly Feb 29 event")
-local occ, years = D.next_occurrence("2019-06-01", "2026-12-20")
+local _, years = D.next_occurrence("2019-06-01", "2026-12-20")
 eq(years, 8, "years since the first occurrence")
 
 -- countdown text and buckets -----------------------------------------------------------

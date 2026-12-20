@@ -2,6 +2,7 @@
 -- Family Hub, a mahresources plugin. AGPL-3.0-or-later, see LICENSE.
 
 -- ===== src/00-manifest.lua =====
+do
 -- Family Hub: a mahresources plugin that provisions a household taxonomy
 -- (group categories, note types, resource categories, relation types, tags and
 -- saved queries), gives each carrier a template set, and serves an overview hub.
@@ -46,8 +47,10 @@ FH.TAXONOMY_VERSION = 1
 FH.KV_TAXONOMY = "cfg_taxonomy"
 FH.KV_LEDGER = "ledger"
 FH.TOO_OLD = "this mahresources is too old; update it first"
+end
 
 -- ===== src/10-core.lua =====
+do
 -- Core helpers: small utilities, an order-preserving JSON encoder, civil-date
 -- math, and the lookups every other part of the plugin shares. Nothing here
 -- touches `mah` at load time.
@@ -531,4 +534,1837 @@ function FH.core.probe_item_keys()
         if item and item[c.key] == nil then missing[#missing + 1] = c.key end
     end
     return #missing == 0, missing
+end
+end
+
+-- ===== src/11-taxonomy.lua =====
+do
+-- The taxonomy: 23 carriers (8 group categories, 8 note types, 7 resource
+-- categories) with their meta fields, plus the relation types, tags and saved
+-- query definitions. Everything is data. Setup turns each carrier spec into a
+-- MetaSchema, a SectionConfig and (through FH.templates) its template slots.
+--
+-- Carrier spec shape, shared with the template and hub code:
+--   key          snake_case, unique across all kinds; the key in cfg_taxonomy
+--   kind         "group" | "note" | "resource"
+--   name         exact host name ("Gift Idea")
+--   plural       display plural ("Gift ideas")
+--   emoji        default avatar glyph
+--   family       accent family: "people" | "household" | "admin" | "plans"
+--   description  one sentence, written to the host entity
+--   fields       ordered array of field specs (below)
+--   hub          true when the hub reads this carrier
+--   shareable    notes only: ApplyTemplatesToShares is on
+--   section_config  table, or nil
+--
+-- Field spec shape:
+--   key, label, type          type: string | date | boolean | number | integer
+--                             | uri | email | enum | array_enum | object
+--                             | array_object
+--   format       display hint for templates: date | currency | link | email
+--                | pill | pills | bool | text (derived when omitted)
+--   options      enum / array_enum: array of { value, label, color }
+--   fields       object / array_object: nested field specs
+--   card         true when the field is safe on hover cards, summaries, list
+--                cells and MRQL cards
+--   key_fact     true when the detail header's fact grid leads with it
+--   sensitive    true for fields that appear only on the detail page and never
+--                on a share-eligible header
+--   description  help text written into the schema
+--   min, max, max_length   schema constraints
+
+FH.fields = FH.fields or {}
+-- Data tables are rebuilt on every load, so running plugin.lua twice (discovery,
+-- then load) never appends to them twice.
+FH.carriers = {}
+FH.carrier = {}
+FH.schema = FH.schema or {}
+
+local F = FH.fields
+
+-- ---------------------------------------------------------------------------
+-- Field constructors
+-- ---------------------------------------------------------------------------
+
+local function field(key, label, ftype, o)
+    local f = { key = key, label = label, type = ftype }
+    for k, v in pairs(o or {}) do f[k] = v end
+    return f
+end
+
+-- An enum option. Machine values are stable snake_case; labels are display text.
+function F.opt(value, label, color)
+    return { value = value, label = label, color = color }
+end
+
+function F.string(key, label, o) return field(key, label, "string", o) end
+function F.date(key, label, o) return field(key, label, "date", o) end
+function F.boolean(key, label, o) return field(key, label, "boolean", o) end
+function F.integer(key, label, o) return field(key, label, "integer", o) end
+function F.uri(key, label, o) return field(key, label, "uri", o) end
+function F.email(key, label, o) return field(key, label, "email", o) end
+function F.enum(key, label, options, o)
+    local f = field(key, label, "enum", o)
+    f.options = options
+    return f
+end
+function F.array_enum(key, label, options, o)
+    local f = field(key, label, "array_enum", o)
+    f.options = options
+    return f
+end
+function F.object(key, label, fields, o)
+    local f = field(key, label, "object", o)
+    f.fields = fields
+    return f
+end
+function F.array_object(key, label, fields, o)
+    local f = field(key, label, "array_object", o)
+    f.fields = fields
+    return f
+end
+
+-- Money is a number of the plugin currency, never negative.
+function F.money(key, label, o)
+    local f = field(key, label, "number", o)
+    f.money = true
+    f.min = 0
+    f.description = f.description or (FH.CURRENCY)
+    return f
+end
+
+local opt = F.opt
+
+local STATUS_COLORS = {
+    grey = "#57534e",
+    blue = "#1d4ed8",
+    amber = "#b45309",
+    green = "#15803d",
+    red = "#b91c1c",
+}
+FH.STATUS_COLORS = STATUS_COLORS
+
+-- ---------------------------------------------------------------------------
+-- Carrier definitions
+-- ---------------------------------------------------------------------------
+
+local function carrier(spec)
+    FH.carriers[#FH.carriers + 1] = spec
+    FH.carrier[spec.key] = spec
+end
+
+local WEEKDAY_OPTIONS = {
+    opt("monday", "Monday"), opt("tuesday", "Tuesday"), opt("wednesday", "Wednesday"),
+    opt("thursday", "Thursday"), opt("friday", "Friday"), opt("saturday", "Saturday"),
+    opt("sunday", "Sunday"),
+}
+FH.WEEKDAY_OPTIONS = WEEKDAY_OPTIONS
+
+-- Groups ---------------------------------------------------------------------
+
+carrier({
+    key = "person", kind = "group", name = "Person", plural = "People",
+    emoji = "🧑", family = "people", hub = true,
+    description = "A member of the household, a relative or a friend.",
+    section_config = { metaJson = false, relations = { state = "open" } },
+    fields = {
+        F.date("birthday", "Birthday", { card = true, key_fact = true,
+            description = "If the birth year is unknown, enter any date and tick the box below. 1904 is a leap year, so February 29 works." }),
+        F.boolean("year_unknown", "Birth year unknown", { description = "Hides the age and ignores the year typed above." }),
+        F.enum("role", "Role", {
+            opt("parent", "Parent"), opt("child", "Child"), opt("partner", "Partner"),
+            opt("grandparent", "Grandparent"), opt("relative", "Relative"),
+            opt("friend", "Friend"), opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+        F.string("emoji", "Emoji", { max_length = 16, card = true, description = "Shown as the avatar." }),
+        F.string("phone", "Phone", { card = true }),
+        F.email("email", "Email", { card = true }),
+        F.object("health", "Health", {
+            F.string("allergies", "Allergies", { sensitive = true }),
+            F.enum("blood_type", "Blood type", {
+                opt("a_pos", "A+"), opt("a_neg", "A-"), opt("b_pos", "B+"), opt("b_neg", "B-"),
+                opt("ab_pos", "AB+"), opt("ab_neg", "AB-"), opt("o_pos", "O+"), opt("o_neg", "O-"),
+            }, { sensitive = true }),
+            F.string("insurer", "Health insurer"),
+            F.string("insurance_number", "Insurance number", { sensitive = true }),
+        }, { sensitive = true }),
+        F.object("sizes", "Sizes", {
+            F.string("clothing", "Clothing size"),
+            F.string("shoe", "Shoe size"),
+        }),
+    },
+})
+
+carrier({
+    key = "residence", kind = "group", name = "Residence", plural = "Residences",
+    emoji = "🏠", family = "household", hub = true,
+    description = "A home: where the household lives, or a holiday home.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("kind", "Kind", {
+            opt("apartment", "Apartment"), opt("house", "House"),
+            opt("holiday_home", "Holiday home"), opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+        F.string("address", "Address", { card = true, key_fact = true }),
+        F.string("landlord", "Landlord"),
+        F.string("landlord_phone", "Landlord phone"),
+        F.date("moved_in", "Moved in", { key_fact = true }),
+        F.string("wifi_name", "Wi-Fi name"),
+        F.array_enum("trash_days", "Bin days", WEEKDAY_OPTIONS, { description = "The weekdays the bins go out." }),
+        F.string("electricity_meter", "Electricity meter", { sensitive = true }),
+        F.string("gas_meter", "Gas meter", { sensitive = true }),
+        F.string("water_meter", "Water meter", { sensitive = true }),
+    },
+})
+
+carrier({
+    key = "vehicle", kind = "group", name = "Vehicle", plural = "Vehicles",
+    emoji = "🚗", family = "household", hub = true,
+    description = "A car, bike or other vehicle the household owns.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("kind", "Kind", {
+            opt("car", "Car"), opt("motorbike", "Motorbike"), opt("bike", "Bike"),
+            opt("e_bike", "E-bike"), opt("scooter", "Scooter"), opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+        F.string("make_model", "Make and model", { card = true, key_fact = true }),
+        F.string("plate", "Plate", { card = true, key_fact = true }),
+        F.string("vin", "VIN", { sensitive = true }),
+        F.date("next_inspection", "Next inspection", { card = true, key_fact = true }),
+        F.date("next_service", "Next service", { key_fact = true }),
+    },
+})
+
+carrier({
+    key = "contract", kind = "group", name = "Contract", plural = "Contracts",
+    emoji = "📄", family = "admin", hub = true,
+    description = "An insurance, utility, subscription or other recurring agreement.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("kind", "Kind", {
+            opt("insurance", "Insurance"), opt("utilities", "Utilities"),
+            opt("internet_phone", "Internet & phone"), opt("streaming", "Streaming"),
+            opt("membership", "Membership"), opt("loan", "Loan"), opt("rent", "Rent"),
+            opt("other", "Other"),
+        }, { card = true }),
+        F.enum("status", "Status", {
+            opt("active", "Active", STATUS_COLORS.green),
+            opt("cancelled", "Cancelled", STATUS_COLORS.amber),
+            opt("ended", "Ended", STATUS_COLORS.grey),
+        }, { card = true, key_fact = true, description = "A contract with no status counts as active." }),
+        F.string("provider", "Provider", { card = true, key_fact = true }),
+        F.string("customer_number", "Customer number", { sensitive = true }),
+        F.money("cost", "Cost", { card = true, key_fact = true,
+            description = FH.CURRENCY .. ", per billing period." }),
+        F.enum("billing", "Billing", {
+            opt("monthly", "Monthly"), opt("quarterly", "Quarterly"), opt("yearly", "Yearly"),
+        }, { key_fact = true, description = "A contract with no billing period counts as monthly." }),
+        F.date("starts_on", "Starts on"),
+        F.date("renews_on", "Renews on", { key_fact = true }),
+        F.boolean("auto_renews", "Renews automatically"),
+        F.date("cancel_by", "Cancel by", { card = true, key_fact = true,
+            description = "The last day to cancel. Reminders and the hub use this date." }),
+        F.uri("portal_url", "Customer portal"),
+    },
+})
+
+carrier({
+    key = "institution", kind = "group", name = "Institution", plural = "Institutions",
+    emoji = "🏛️", family = "admin", hub = false,
+    description = "A school, doctor, authority, bank or employer.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("kind", "Kind", {
+            opt("school", "School"), opt("kindergarten", "Kindergarten"), opt("doctor", "Doctor"),
+            opt("dentist", "Dentist"), opt("hospital", "Hospital"), opt("authority", "Authority"),
+            opt("bank", "Bank"), opt("employer", "Employer"), opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+        F.string("contact_person", "Contact person", { card = true }),
+        F.string("phone", "Phone", { card = true, key_fact = true }),
+        F.email("email", "Email"),
+        F.uri("website", "Website"),
+        F.string("address", "Address", { key_fact = true }),
+        F.string("opening_hours", "Opening hours"),
+        F.string("client_number", "Client number", { sensitive = true }),
+    },
+})
+
+carrier({
+    key = "trip", kind = "group", name = "Trip", plural = "Trips",
+    emoji = "✈️", family = "plans", hub = true,
+    description = "A journey, from the first idea to the booked plan.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("status", "Status", {
+            opt("idea", "Idea", STATUS_COLORS.grey),
+            opt("planned", "Planned", STATUS_COLORS.blue),
+            opt("booked", "Booked", STATUS_COLORS.green),
+            opt("done", "Done", STATUS_COLORS.grey),
+        }, { card = true, key_fact = true }),
+        F.string("destination", "Destination", { card = true, key_fact = true }),
+        F.date("starts_on", "Starts on", { card = true, key_fact = true }),
+        F.date("ends_on", "Ends on", { key_fact = true }),
+        F.money("budget", "Budget", { key_fact = true }),
+        F.money("spent", "Spent", { key_fact = true }),
+        F.array_object("bookings", "Bookings", {
+            F.string("what", "What"),
+            F.string("code", "Booking code", { sensitive = true }),
+            F.uri("url", "Link"),
+        }, { sensitive = true }),
+    },
+})
+
+carrier({
+    key = "event", kind = "group", name = "Event", plural = "Events",
+    emoji = "🎉", family = "plans", hub = true,
+    description = "An anniversary, holiday, party or appointment. Birthdays live on the Person.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("kind", "Kind", {
+            opt("anniversary", "Anniversary"), opt("holiday", "Holiday"), opt("party", "Party"),
+            opt("appointment", "Appointment"), opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+        F.date("date", "Date", { card = true, key_fact = true }),
+        F.boolean("yearly", "Repeats every year"),
+        F.string("location", "Location", { card = true, key_fact = true }),
+    },
+})
+
+carrier({
+    key = "project", kind = "group", name = "Project", plural = "Projects",
+    emoji = "🛠️", family = "plans", hub = true,
+    description = "Something to get done: renovation, move, a purchase.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("status", "Status", {
+            opt("idea", "Idea", STATUS_COLORS.grey),
+            opt("active", "Active", STATUS_COLORS.blue),
+            opt("paused", "Paused", STATUS_COLORS.amber),
+            opt("done", "Done", STATUS_COLORS.green),
+        }, { card = true, key_fact = true }),
+        F.date("due", "Due", { card = true, key_fact = true }),
+        F.money("budget", "Budget", { key_fact = true }),
+        F.money("spent", "Spent", { key_fact = true }),
+    },
+})
+
+-- Notes ------------------------------------------------------------------------
+
+carrier({
+    key = "recipe", kind = "note", name = "Recipe", plural = "Recipes",
+    emoji = "🍳", family = "household", hub = true, shareable = true,
+    description = "A dish: ingredients and steps.",
+    section_config = { metaJson = false },
+    fields = {
+        F.integer("servings", "Servings", { min = 1, card = true, key_fact = true }),
+        F.integer("prep_minutes", "Prep (minutes)", { min = 0, key_fact = true }),
+        F.integer("cook_minutes", "Cook (minutes)", { min = 0, key_fact = true }),
+        F.enum("course", "Course", {
+            opt("starter", "Starter"), opt("main", "Main"), opt("side", "Side"),
+            opt("dessert", "Dessert"), opt("baking", "Baking"), opt("breakfast", "Breakfast"),
+            opt("drink", "Drink"), opt("snack", "Snack"),
+        }, { card = true, key_fact = true }),
+        F.uri("source_url", "Source"),
+        F.integer("rating", "Rating", { min = 1, max = 5, card = true, key_fact = true,
+            description = "1 to 5." }),
+    },
+})
+
+carrier({
+    key = "checklist", kind = "note", name = "Checklist", plural = "Checklists",
+    emoji = "✅", family = "household", hub = false, shareable = true,
+    description = "A list to tick off: packing, cleaning, moving, a routine.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("purpose", "Purpose", {
+            opt("packing", "Packing"), opt("cleaning", "Cleaning"), opt("moving", "Moving"),
+            opt("routine", "Routine"), opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+    },
+})
+
+carrier({
+    key = "shopping_list", kind = "note", name = "Shopping List", plural = "Shopping lists",
+    emoji = "🛒", family = "household", hub = false, shareable = false,
+    description = "What to buy. Anyone with a share link to a shared list can tick items.",
+    section_config = { metaJson = false },
+    fields = {
+        F.string("store", "Store", { card = true, key_fact = true }),
+    },
+})
+
+carrier({
+    key = "itinerary", kind = "note", name = "Itinerary", plural = "Itineraries",
+    emoji = "🧭", family = "plans", hub = true, shareable = true,
+    description = "A day-by-day plan for a trip. The dates are the note's own start and end.",
+    section_config = { metaJson = false },
+    fields = {
+        F.string("destination", "Destination", { card = true, key_fact = true }),
+    },
+})
+
+carrier({
+    key = "house_manual", kind = "note", name = "House Manual", plural = "House manuals",
+    emoji = "📘", family = "household", hub = false, shareable = true,
+    description = "How things work at home: Wi-Fi, heating, appliances, waste, emergencies.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("topic", "Topic", {
+            opt("wifi", "Wi-Fi"), opt("heating", "Heating"), opt("appliances", "Appliances"),
+            opt("waste", "Waste"), opt("emergency", "Emergency"), opt("guests", "Guests"),
+            opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+    },
+})
+
+carrier({
+    key = "visit_log", kind = "note", name = "Visit Log", plural = "Visit logs",
+    emoji = "🩺", family = "people", hub = true, shareable = false,
+    description = "Notes from a visit to a doctor, school or authority. The visit date is the note's own start.",
+    section_config = { metaJson = false },
+    fields = {
+        F.string("with", "With", { card = true, key_fact = true, description = "Doctor, teacher, caseworker." }),
+        F.enum("kind", "Kind", {
+            opt("doctor", "Doctor"), opt("dentist", "Dentist"), opt("school", "School"),
+            opt("authority", "Authority"), opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+        F.date("follow_up", "Follow-up", { card = true, key_fact = true,
+            description = "The hub reminds you when this date comes up or has passed." }),
+    },
+})
+
+carrier({
+    key = "memory", kind = "note", name = "Memory", plural = "Memories",
+    emoji = "💭", family = "people", hub = false, shareable = true,
+    description = "Something worth remembering: a day, a saying, a milestone.",
+    section_config = { metaJson = false },
+    fields = {
+        F.date("date", "Date", { card = true, key_fact = true }),
+        F.string("place", "Place", { card = true, key_fact = true }),
+    },
+})
+
+carrier({
+    key = "gift_idea", kind = "note", name = "Gift Idea", plural = "Gift ideas",
+    emoji = "🎁", family = "people", hub = false, shareable = false,
+    description = "An idea for a present. The recipient is the owner.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("occasion", "Occasion", {
+            opt("birthday", "Birthday"), opt("christmas", "Christmas"),
+            opt("anniversary", "Anniversary"), opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+        F.money("price", "Price", { card = true, key_fact = true }),
+        F.enum("status", "Status", {
+            opt("idea", "Idea", STATUS_COLORS.grey),
+            opt("bought", "Bought", STATUS_COLORS.blue),
+            opt("given", "Given", STATUS_COLORS.green),
+        }, { card = true, key_fact = true }),
+        F.uri("url", "Link"),
+    },
+})
+
+-- Resources --------------------------------------------------------------------
+
+carrier({
+    key = "id_document", kind = "resource", name = "ID Document", plural = "ID documents",
+    emoji = "🪪", family = "admin", hub = true,
+    description = "A passport, ID card, licence or permit. The holder is the owner.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("kind", "Kind", {
+            opt("passport", "Passport"), opt("id_card", "ID card"),
+            opt("driving_licence", "Driving licence"), opt("residence_permit", "Residence permit"),
+            opt("health_card", "Health card"), opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+        F.string("number", "Number", { sensitive = true }),
+        F.date("expires_on", "Expires on", { card = true, key_fact = true }),
+        F.string("issued_by", "Issued by"),
+    },
+})
+
+carrier({
+    key = "receipt", kind = "resource", name = "Receipt", plural = "Receipts",
+    emoji = "🧾", family = "admin", hub = true,
+    description = "Proof of purchase, with the warranty end where there is one.",
+    section_config = { metaJson = false },
+    fields = {
+        F.money("amount", "Amount", { card = true, key_fact = true }),
+        F.string("store", "Store", { card = true, key_fact = true }),
+        F.date("purchased_on", "Purchased on", { card = true, key_fact = true }),
+        F.date("warranty_until", "Warranty until", { card = true, key_fact = true }),
+    },
+})
+
+carrier({
+    key = "contract_document", kind = "resource", name = "Contract Document", plural = "Contract documents",
+    emoji = "📑", family = "admin", hub = false,
+    description = "The signed paper behind a contract.",
+    section_config = { metaJson = false },
+    fields = {
+        F.string("provider", "Provider", { card = true, key_fact = true }),
+        F.date("signed_on", "Signed on", { card = true, key_fact = true }),
+    },
+})
+
+carrier({
+    key = "medical_record", kind = "resource", name = "Medical Record", plural = "Medical records",
+    emoji = "🏥", family = "people", hub = false,
+    description = "A report, prescription, vaccination or lab result. Treat as private.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("kind", "Kind", {
+            opt("report", "Report"), opt("prescription", "Prescription"),
+            opt("vaccination", "Vaccination"), opt("lab_result", "Lab result"),
+            opt("referral", "Referral"), opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+        F.string("provider", "Provider", { card = true, key_fact = true }),
+        F.date("date", "Date", { card = true, key_fact = true }),
+        F.date("next_due", "Next due", { key_fact = true,
+            description = "A booster, follow-up or refill." }),
+    },
+})
+
+carrier({
+    key = "manual", kind = "resource", name = "Manual", plural = "Manuals",
+    emoji = "📖", family = "household", hub = false,
+    description = "An appliance or product manual.",
+    section_config = { metaJson = false },
+    fields = {
+        F.string("product", "Product", { card = true, key_fact = true }),
+        F.string("model", "Model", { card = true, key_fact = true }),
+        F.string("serial_number", "Serial number", { sensitive = true }),
+    },
+})
+
+carrier({
+    key = "keepsake", kind = "resource", name = "Keepsake", plural = "Keepsakes",
+    emoji = "🎨", family = "people", hub = false,
+    description = "Artwork, a school report, a certificate.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("kind", "Kind", {
+            opt("artwork", "Artwork"), opt("school_report", "School report"),
+            opt("certificate", "Certificate"), opt("other", "Other"),
+        }, { card = true, key_fact = true }),
+        F.date("date", "Date", { card = true, key_fact = true }),
+    },
+})
+
+carrier({
+    key = "photo", kind = "resource", name = "Photo", plural = "Photos",
+    emoji = "🖼️", family = "people", hub = false,
+    description = "A family photo.",
+    section_config = { metaJson = false },
+    fields = {
+        F.date("taken_on", "Taken on", { card = true, key_fact = true }),
+        F.string("place", "Place", { card = true, key_fact = true }),
+    },
+})
+
+-- Photos are categorized by content type only when the operator opts in: the
+-- rule would also catch photographed receipts. Priority 1 keeps it behind any
+-- rule the operator wrote.
+FH.PHOTO_AUTO_DETECT = '{"contentTypes":["image/jpeg","image/heic","image/heif"],"priority":1}'
+
+-- ---------------------------------------------------------------------------
+-- Display format derivation and card fields
+-- ---------------------------------------------------------------------------
+
+local DERIVED_FORMAT = {
+    date = "date", uri = "link", email = "email", enum = "pill",
+    array_enum = "pills", boolean = "bool", number = "number", integer = "number",
+}
+
+local function derive(fields)
+    for _, f in ipairs(fields) do
+        if not f.format then
+            f.format = (f.money and "currency") or DERIVED_FORMAT[f.type] or "text"
+        end
+        if f.fields then derive(f.fields) end
+    end
+end
+for _, spec in ipairs(FH.carriers) do derive(spec.fields) end
+
+-- Top-level fields of a carrier that are safe to show on cards.
+function FH.carrier_card_fields(spec)
+    local out = {}
+    for _, f in ipairs(spec.fields) do
+        if f.card and not f.sensitive then out[#out + 1] = f end
+    end
+    return out
+end
+
+-- Top-level fields the detail header's fact grid leads with.
+function FH.carrier_key_facts(spec)
+    local out = {}
+    for _, f in ipairs(spec.fields) do
+        if f.key_fact then out[#out + 1] = f end
+    end
+    return out
+end
+
+-- The field spec for a meta key, or nil.
+function FH.carrier_field(spec, key)
+    for _, f in ipairs(spec.fields) do
+        if f.key == key then return f end
+    end
+    return nil
+end
+
+-- ---------------------------------------------------------------------------
+-- Relation types, tags and saved query definitions
+-- ---------------------------------------------------------------------------
+
+-- Relation types between group categories. `key` names the forward type in
+-- cfg_taxonomy.relation_types; `back_key` names its reverse. A type whose
+-- reverse has the same name is self-inverse ("partner of").
+FH.RELATION_TYPES = {
+    { key = "parent_of", name = "parent of", from = "person", to = "person", back_key = "child_of", back_name = "child of" },
+    { key = "partner_of", name = "partner of", from = "person", to = "person", back_key = "partner_of", back_name = "partner of" },
+    { key = "sibling_of", name = "sibling of", from = "person", to = "person", back_key = "sibling_of", back_name = "sibling of" },
+    { key = "lives_in", name = "lives in", from = "person", to = "residence", back_key = "residents", back_name = "residents" },
+    { key = "drives", name = "drives", from = "person", to = "vehicle", back_key = "driven_by", back_name = "driven by" },
+    { key = "travels_on", name = "travels on", from = "person", to = "trip", back_key = "travelers", back_name = "travelers" },
+    { key = "attends", name = "attends", from = "person", to = "institution", back_key = "attended_by", back_name = "attended by" },
+    { key = "takes_part_in", name = "takes part in", from = "person", to = "event", back_key = "participants", back_name = "participants" },
+    { key = "covers_residence", name = "covers", from = "contract", to = "residence", back_key = "covered_by_residence", back_name = "covered by" },
+    { key = "covers_vehicle", name = "covers", from = "contract", to = "vehicle", back_key = "covered_by_vehicle", back_name = "covered by" },
+    { key = "covers_person", name = "covers", from = "contract", to = "person", back_key = "covered_by_person", back_name = "covered by" },
+    { key = "improves", name = "improves", from = "project", to = "residence", back_key = "improved_by", back_name = "improved by" },
+}
+
+-- Each tag has one defined use. `key` is the cfg_taxonomy.tags key.
+FH.TAGS = {
+    { key = "important", name = "important", description = "Pinned on the Family hub." },
+    { key = "to_file", name = "to-file", description = "Needs filing; listed under Needs attention on the Family hub." },
+    { key = "tax", name = "tax", description = "Relevant for the tax return." },
+}
+end
+
+-- ===== src/12-schema.lua =====
+do
+-- MetaSchema and SectionConfig generation from carrier specs.
+--
+-- Properties are written in field order (the meta form renders them in the order
+-- they appear in the JSON text), through the order-preserving encoder in
+-- FH.json. Date fields are plain {"type":"string","format":"date"} so the form
+-- stores YYYY-MM-DD; enums are labeled (`oneOf` of const and title) so the
+-- detail view shows pills; money is a non-negative number.
+
+local J = FH.json
+
+local function enum_one_of(options)
+    local list = {}
+    for _, o in ipairs(options) do
+        local item = J.object()
+        J.set(item, "const", o.value)
+        J.set(item, "title", o.label)
+        J.set(item, "x-color", o.color)
+        list[#list + 1] = item
+    end
+    return J.array(list)
+end
+
+local property
+
+local function properties_of(fields)
+    local props = J.object()
+    for _, f in ipairs(fields) do J.set(props, f.key, property(f)) end
+    return props
+end
+
+-- The JSON Schema node for one field spec, as an ordered object.
+function property(f)
+    local node = J.object()
+    local t = f.type
+    if t == "string" then
+        J.set(node, "type", "string")
+    elseif t == "date" then
+        J.set(node, "type", "string")
+        J.set(node, "format", "date")
+    elseif t == "uri" then
+        J.set(node, "type", "string")
+        J.set(node, "format", "uri")
+    elseif t == "email" then
+        J.set(node, "type", "string")
+        J.set(node, "format", "email")
+    elseif t == "boolean" then
+        J.set(node, "type", "boolean")
+    elseif t == "number" then
+        J.set(node, "type", "number")
+    elseif t == "integer" then
+        J.set(node, "type", "integer")
+    elseif t == "enum" then
+        J.set(node, "type", "string")
+    elseif t == "array_enum" then
+        J.set(node, "type", "array")
+    elseif t == "object" then
+        J.set(node, "type", "object")
+    elseif t == "array_object" then
+        J.set(node, "type", "array")
+    else
+        error("unknown field type " .. tostring(t) .. " for " .. tostring(f.key))
+    end
+
+    J.set(node, "title", f.label)
+    J.set(node, "description", f.description)
+    J.set(node, "minimum", f.min)
+    J.set(node, "maximum", f.max)
+    J.set(node, "maxLength", f.max_length)
+
+    if t == "enum" then
+        J.set(node, "oneOf", enum_one_of(f.options))
+    elseif t == "array_enum" then
+        J.set(node, "uniqueItems", true)
+        local items = J.object()
+        J.set(items, "type", "string")
+        J.set(items, "oneOf", enum_one_of(f.options))
+        J.set(node, "items", items)
+    elseif t == "object" then
+        J.set(node, "properties", properties_of(f.fields))
+    elseif t == "array_object" then
+        local items = J.object()
+        J.set(items, "type", "object")
+        J.set(items, "properties", properties_of(f.fields))
+        J.set(node, "items", items)
+    end
+    return node
+end
+
+-- The carrier's MetaSchema as JSON text.
+function FH.schema.build(spec)
+    local root = J.object()
+    J.set(root, "type", "object")
+    J.set(root, "properties", properties_of(spec.fields))
+    return J.encode(root)
+end
+
+-- The carrier's SectionConfig as JSON text, or "" when it has none.
+function FH.schema.section_config(spec)
+    if spec.section_config == nil then return "" end
+    return J.encode(spec.section_config)
+end
+end
+
+-- ===== src/13-rules.lua =====
+do
+-- RULES: the one source of truth for every "coming up / needs attention" date.
+-- The hub sections, the list-header overviews and the saved-query texts are all
+-- generated from this table, so they cannot drift apart.
+--
+-- MRQL on meta date strings has two traps: `meta.d < "X"` also matches "" (empty
+-- sorts lowest), and a value like 2026-12-20T10:00 falls outside
+-- `<= "2026-12-20"`. Every date predicate is therefore
+--     meta.x != "" AND meta.x >= "<from>" AND meta.x < "<to, exclusive>"
+-- with the quoted ISO literals computed in Lua (FH.dates.lit). A missing key is
+-- NULL, which the guard also drops.
+
+FH.rules = FH.rules or {}
+FH.RULES = {}
+
+-- A contract with no status counts as active. A plain `!=` would drop NULLs.
+FH.rules.CONTRACT_ACTIVE = '(meta.status IS NULL OR meta.status = "" OR meta.status = "active")'
+-- A project with no status is still open.
+FH.rules.PROJECT_OPEN = '(meta.status IS NULL OR meta.status != "done")'
+
+-- Rule fields:
+--   id, carrier        stable id; carrier key from FH.carrier
+--   source             "meta" (a meta key in `field`) or "start_date" (the
+--                      note's native StartDate)
+--   field              meta key (source = "meta")
+--   label              short human name of the date, for section rows
+--   ahead_days         Coming up window, in days from today
+--   attention          nil, or { back_days = n|nil, label = "..." }: dates that
+--                      have passed belong under Needs attention; back_days limits
+--                      how far back (nil = no limit)
+--   filter             extra MRQL conjunct, or nil
+--   recurring          "birthday" or "yearly": next occurrence is computed in
+--                      Lua from rows fetched whole, so no window query exists
+--   saved              key of the saved query generated from this rule, or nil
+local function rule(r)
+    FH.RULES[#FH.RULES + 1] = r
+end
+
+rule({ id = "person_birthday", carrier = "person", source = "meta", field = "birthday",
+    label = "Birthday", ahead_days = 60, recurring = "birthday" })
+rule({ id = "event_date", carrier = "event", source = "meta", field = "date",
+    label = "Event", ahead_days = 60, recurring = "yearly" })
+rule({ id = "trip_start", carrier = "trip", source = "meta", field = "starts_on",
+    label = "Trip starts", ahead_days = 60, saved = "trips_start" })
+rule({ id = "contract_cancel_by", carrier = "contract", source = "meta", field = "cancel_by",
+    label = "Cancel by", ahead_days = 60,
+    attention = { back_days = 30, label = "Cancel-by date passed" },
+    filter = FH.rules.CONTRACT_ACTIVE, saved = "contracts_cancel_by" })
+rule({ id = "vehicle_inspection", carrier = "vehicle", source = "meta", field = "next_inspection",
+    label = "Inspection", ahead_days = 60,
+    attention = { label = "Inspection overdue" }, saved = "vehicles_inspection" })
+rule({ id = "vehicle_service", carrier = "vehicle", source = "meta", field = "next_service",
+    label = "Service", ahead_days = 60,
+    attention = { label = "Service overdue" } })
+rule({ id = "project_due", carrier = "project", source = "meta", field = "due",
+    label = "Due", ahead_days = 60,
+    attention = { label = "Project overdue" }, filter = FH.rules.PROJECT_OPEN })
+rule({ id = "id_expiry", carrier = "id_document", source = "meta", field = "expires_on",
+    label = "Expires", ahead_days = 180,
+    attention = { label = "Expired" }, saved = "id_documents_expiry" })
+rule({ id = "warranty_end", carrier = "receipt", source = "meta", field = "warranty_until",
+    label = "Warranty ends", ahead_days = 90, saved = "receipts_warranty" })
+rule({ id = "visit_follow_up", carrier = "visit_log", source = "meta", field = "follow_up",
+    label = "Follow-up", ahead_days = 60,
+    attention = { label = "Follow-up passed" } })
+rule({ id = "itinerary_start", carrier = "itinerary", source = "start_date",
+    label = "Itinerary starts", ahead_days = 60 })
+
+function FH.rules.get(id)
+    for _, r in ipairs(FH.RULES) do
+        if r.id == id then return r end
+    end
+    return nil
+end
+
+-- All rules of one carrier, in table order.
+function FH.rules.for_carrier(key)
+    local out = {}
+    for _, r in ipairs(FH.RULES) do
+        if r.carrier == key then out[#out + 1] = r end
+    end
+    return out
+end
+
+local function int(n)
+    return string.format("%d", n)
+end
+
+-- "type = group AND category = 5": the entity-type and carrier prefix of every
+-- query. `tax` is the cfg_taxonomy table. Returns nil when the carrier has no id
+-- yet (setup has not run).
+function FH.rules.entity_clause(carrier_key, tax)
+    local spec = FH.carrier[carrier_key]
+    local id = FH.core.carrier_id(tax, carrier_key)
+    if not spec or not id then return nil end
+    if spec.kind == "group" then return "type = group AND category = " .. int(id) end
+    if spec.kind == "note" then return "type = note AND noteType = " .. int(id) end
+    return "type = resource AND category = " .. int(id)
+end
+
+-- The MRQL operand that reads a rule's date.
+local function date_operand(r)
+    if r.source == "start_date" then return "startDate" end
+    return "meta." .. r.field
+end
+
+-- The text of a rule's date predicate. With `from` and `to_exclusive` (ISO
+-- strings) it is a window; with either nil that side is open. The empty-string
+-- guard applies to meta dates only: a native StartDate is a real datetime or
+-- NULL, and NULL fails every comparison.
+local function date_clause(r, from, to_exclusive)
+    local op = date_operand(r)
+    local parts = {}
+    if r.source == "meta" then parts[#parts + 1] = op .. ' != ""' end
+    if from then
+        local lit = FH.dates.lit(from)
+        if not lit then error("bad window start: " .. tostring(from)) end
+        parts[#parts + 1] = op .. " >= " .. lit
+    end
+    if to_exclusive then
+        local lit = FH.dates.lit(to_exclusive)
+        if not lit then error("bad window end: " .. tostring(to_exclusive)) end
+        parts[#parts + 1] = op .. " < " .. lit
+    end
+    if r.source ~= "meta" and #parts == 0 then parts[1] = op .. " IS NOT NULL" end
+    return table.concat(parts, " AND ")
+end
+
+local function compose(r, tax, from, to_exclusive, order)
+    local head = FH.rules.entity_clause(r.carrier, tax)
+    if not head then return nil end
+    local parts = { head }
+    if r.filter then parts[#parts + 1] = r.filter end
+    parts[#parts + 1] = date_clause(r, from, to_exclusive)
+    return table.concat(parts, " AND ") .. " ORDER BY " .. date_operand(r) .. " " .. (order or "ASC")
+end
+
+-- Items of the rule whose date falls in [from, to_exclusive), soonest first.
+function FH.rules.window_query(r, tax, from, to_exclusive)
+    return compose(r, tax, from, to_exclusive)
+end
+
+-- Items of the rule due in its Coming up window starting today.
+function FH.rules.coming_up_query(r, tax, today)
+    local from, to = FH.dates.window(today, r.ahead_days)
+    return compose(r, tax, from, to)
+end
+
+-- Items whose date has passed, within the rule's attention reach, most overdue
+-- first. nil for a rule with no attention behavior.
+function FH.rules.overdue_query(r, tax, today)
+    if not r.attention then return nil end
+    local from = nil
+    if r.attention.back_days then from = FH.dates.add(today, -r.attention.back_days) end
+    return compose(r, tax, from, today)
+end
+
+-- Every item with a date, soonest first: the text of the rule's saved query.
+function FH.rules.all_query(r, tax)
+    return compose(r, tax, nil, nil)
+end
+
+-- A carrier fetched whole, for the rules whose next occurrence Lua computes.
+function FH.rules.fetch_all_query(r, tax)
+    local head = FH.rules.entity_clause(r.carrier, tax)
+    if not head then return nil end
+    return head .. " ORDER BY name ASC"
+end
+
+-- ---------------------------------------------------------------------------
+-- Saved queries. Names are prefixed "Family: ". None takes params: an unquoted
+-- ISO date param is coerced to a date and silently matches no meta string.
+-- A saved query names exactly one entity type, because MRQL needs one.
+-- ---------------------------------------------------------------------------
+
+FH.SAVED_PREFIX = "Family: "
+
+FH.SAVED_QUERIES = {
+    { key = "contracts_cancel_by", name = "Contracts by cancel-by date", rule = "contract_cancel_by",
+        description = "Active contracts that have a cancel-by date, soonest first." },
+    { key = "id_documents_expiry", name = "ID documents by expiry", rule = "id_expiry",
+        description = "ID documents that have an expiry date, soonest first." },
+    { key = "receipts_warranty", name = "Receipts by warranty end", rule = "warranty_end",
+        description = "Receipts that have a warranty end date, soonest first." },
+    { key = "vehicles_inspection", name = "Vehicles by next inspection", rule = "vehicle_inspection",
+        description = "Vehicles that have a next-inspection date, soonest first." },
+    { key = "trips_start", name = "Trips by start date", rule = "trip_start",
+        description = "Trips that have a start date, soonest first." },
+    { key = "to_file_resources", name = "Things to file: resources", entity = "resource", tag = "to-file",
+        description = "Resources tagged to-file." },
+    { key = "to_file_notes", name = "Things to file: notes", entity = "note", tag = "to-file",
+        description = "Notes tagged to-file." },
+    { key = "tax_resources", name = "Tax documents: resources", entity = "resource", tag = "tax",
+        description = "Resources tagged tax." },
+}
+
+function FH.rules.saved_name(def)
+    return FH.SAVED_PREFIX .. def.name
+end
+
+-- The MRQL text of a saved query, or nil when the carrier it needs has no id yet.
+function FH.rules.saved_text(def, tax)
+    if def.rule then
+        return FH.rules.all_query(FH.rules.get(def.rule), tax)
+    end
+    return "type = " .. def.entity .. ' AND tags = "' .. def.tag .. '" ORDER BY created DESC'
+end
+end
+
+-- ===== src/14-css.lua =====
+do
+-- The Family Hub stylesheet.
+--
+-- One stylesheet, generated here and written into every provisioned carrier's
+-- custom_css. The host emits a category's CSS once per page with no plugin VM
+-- call, and the CSS survives a disabled plugin. The hub and the upcoming page
+-- inline the same text. Shareable note types additionally carry a copy scoped
+-- under `.fh-share` in custom_header_css, because a share page applies only the
+-- header and its CSS.
+--
+-- Class vocabulary (templates and the hub use these, nothing else):
+--   fh-card            a soft card; add fh-family-people|household|admin|plans
+--                      for the accent stripe
+--   fh-crumb           breadcrumb line above a header
+--   fh-title-row       avatar + title/line row inside a header
+--   fh-avatar          round avatar (emoji or initials)
+--   fh-facts           definition list grid; each fh-fact holds
+--                      fh-fact__label (dt) and fh-fact__value (dd)
+--   fh-pill            status pill; add fh-pill--ok|warn|bad|info|neutral
+--   fh-due             countdown badge; add fh-due--soon|overdue|ok|none
+--   fh-chip            small category chip
+--   fh-muted           secondary text
+--   fh-actions         row of links; fh-btn is a link styled as a button
+--   fh-notice          a boxed note; add fh-notice--warn for cautions
+--   fh-list            plain list of fh-item rows (fh-item__main, fh-item__meta)
+--   fh-grid            responsive grid of fh-tile blocks
+--   fh-hub             hub page root; fh-section is one section, fh-section__title
+--   fh-month           month grid table of the hub; fh-month__day, --today, --other
+--   fh-sr-only         visually hidden text
+-- Colors are CSS custom properties on :root (or on .fh-share when scoped). The
+-- host UI is light-only, so there is no prefers-color-scheme block; forced-colors
+-- gets real borders so nothing depends on a background tint. Color is never the
+-- only signal: pills and badges carry text.
+
+FH.css = FH.css or {}
+
+local VARS = [[
+--fh-ink:#1c1917;--fh-muted:#57534e;--fh-line:#d6d3d1;--fh-surface:#ffffff;--fh-soft:#f5f5f4;
+--fh-accent:#57534e;--fh-link:#1d4ed8;
+--fh-people:#be185d;--fh-household:#0f766e;--fh-admin:#1d4ed8;--fh-plans:#b45309;
+--fh-ok-bg:#dcfce7;--fh-ok-ink:#14532d;--fh-warn-bg:#fef3c7;--fh-warn-ink:#78350f;
+--fh-bad-bg:#fee2e2;--fh-bad-ink:#7f1d1d;--fh-info-bg:#dbeafe;--fh-info-ink:#1e3a8a;
+--fh-neutral-bg:#e7e5e4;--fh-neutral-ink:#292524;]]
+
+-- {selector, declarations}. One simple selector per entry so scoping is mechanical.
+local RULES = {
+    { ".fh-card", "background:var(--fh-surface);color:var(--fh-ink);border:1px solid var(--fh-line);border-left:4px solid var(--fh-accent);border-radius:.5rem;padding:.75rem 1rem;margin:0 0 1rem" },
+    { ".fh-family-people", "--fh-accent:var(--fh-people)" },
+    { ".fh-family-household", "--fh-accent:var(--fh-household)" },
+    { ".fh-family-admin", "--fh-accent:var(--fh-admin)" },
+    { ".fh-family-plans", "--fh-accent:var(--fh-plans)" },
+    { ".fh-crumb", "font-size:.8125rem;color:var(--fh-muted);margin:0 0 .5rem" },
+    { ".fh-crumb a", "color:var(--fh-link);text-decoration:underline" },
+    { ".fh-title-row", "display:flex;align-items:center;gap:.75rem;flex-wrap:wrap" },
+    { ".fh-avatar", "display:inline-flex;align-items:center;justify-content:center;width:2.5rem;height:2.5rem;border-radius:9999px;background:var(--fh-soft);border:1px solid var(--fh-line);font-size:1.25rem;line-height:1;flex:none" },
+    { ".fh-facts", "display:grid;grid-template-columns:repeat(auto-fill,minmax(11rem,1fr));gap:.5rem 1rem;margin:.5rem 0 0" },
+    { ".fh-fact", "min-width:0" },
+    { ".fh-fact__label", "font-size:.75rem;color:var(--fh-muted);text-transform:none;margin:0" },
+    { ".fh-fact__value", "font-size:.9375rem;color:var(--fh-ink);margin:0;overflow-wrap:anywhere" },
+    { ".fh-pill", "display:inline-block;border-radius:9999px;padding:.05rem .6rem;font-size:.75rem;font-weight:600;background:var(--fh-neutral-bg);color:var(--fh-neutral-ink);border:1px solid transparent" },
+    { ".fh-pill--ok", "background:var(--fh-ok-bg);color:var(--fh-ok-ink)" },
+    { ".fh-pill--warn", "background:var(--fh-warn-bg);color:var(--fh-warn-ink)" },
+    { ".fh-pill--bad", "background:var(--fh-bad-bg);color:var(--fh-bad-ink)" },
+    { ".fh-pill--info", "background:var(--fh-info-bg);color:var(--fh-info-ink)" },
+    { ".fh-pill--neutral", "background:var(--fh-neutral-bg);color:var(--fh-neutral-ink)" },
+    { ".fh-due", "display:inline-block;border-radius:.375rem;padding:.05rem .5rem;font-size:.75rem;font-weight:600;background:var(--fh-neutral-bg);color:var(--fh-neutral-ink);border:1px solid transparent" },
+    { ".fh-due--ok", "background:var(--fh-info-bg);color:var(--fh-info-ink)" },
+    { ".fh-due--soon", "background:var(--fh-warn-bg);color:var(--fh-warn-ink)" },
+    { ".fh-due--overdue", "background:var(--fh-bad-bg);color:var(--fh-bad-ink)" },
+    { ".fh-due--none", "background:var(--fh-neutral-bg);color:var(--fh-neutral-ink)" },
+    { ".fh-chip", "display:inline-block;border:1px solid var(--fh-line);border-radius:.375rem;padding:0 .4rem;font-size:.75rem;color:var(--fh-muted);background:var(--fh-soft)" },
+    { ".fh-muted", "color:var(--fh-muted)" },
+    { ".fh-actions", "display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.5rem 0 0" },
+    { ".fh-btn", "display:inline-block;border:1px solid var(--fh-line);border-radius:.375rem;padding:.25rem .75rem;font-size:.875rem;color:var(--fh-link);background:var(--fh-surface);text-decoration:none" },
+    { ".fh-btn:hover", "background:var(--fh-soft)" },
+    { ".fh-notice", "border:1px solid var(--fh-line);border-left:4px solid var(--fh-admin);border-radius:.375rem;background:var(--fh-soft);color:var(--fh-ink);padding:.5rem .75rem;margin:.5rem 0;font-size:.875rem" },
+    { ".fh-notice--warn", "border-left-color:var(--fh-plans);background:var(--fh-warn-bg);color:var(--fh-warn-ink)" },
+    { ".fh-list", "list-style:none;margin:0;padding:0" },
+    { ".fh-item", "display:flex;flex-wrap:wrap;align-items:baseline;gap:.25rem .75rem;padding:.35rem 0;border-top:1px solid var(--fh-line)" },
+    { ".fh-item:first-child", "border-top:0" },
+    { ".fh-item__main", "flex:1 1 12rem;min-width:0;overflow-wrap:anywhere" },
+    { ".fh-item__meta", "display:flex;flex-wrap:wrap;gap:.25rem .5rem;align-items:center;font-size:.8125rem;color:var(--fh-muted)" },
+    { ".fh-grid", "display:grid;grid-template-columns:repeat(auto-fill,minmax(10rem,1fr));gap:.5rem" },
+    { ".fh-tile", "display:block;border:1px solid var(--fh-line);border-left:4px solid var(--fh-accent);border-radius:.5rem;padding:.5rem .75rem;background:var(--fh-surface);color:var(--fh-ink);text-decoration:none" },
+    { ".fh-tile:hover", "background:var(--fh-soft)" },
+    { ".fh-hub", "color:var(--fh-ink);max-width:72rem" },
+    { ".fh-section", "margin:0 0 1.5rem" },
+    { ".fh-section__title", "font-size:1.125rem;font-weight:700;margin:0 0 .5rem" },
+    { ".fh-month", "width:100%;border-collapse:collapse;table-layout:fixed" },
+    { ".fh-month__day", "border:1px solid var(--fh-line);vertical-align:top;padding:.25rem;height:4rem;font-size:.8125rem" },
+    { ".fh-month__day--today", "background:var(--fh-info-bg);color:var(--fh-info-ink);font-weight:700" },
+    { ".fh-month__day--other", "background:var(--fh-soft);color:var(--fh-muted)" },
+    { ".fh-sr-only", "position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0" },
+}
+
+local FORCED = {
+    { ".fh-pill", "border-color:CanvasText" },
+    { ".fh-due", "border-color:CanvasText" },
+    { ".fh-chip", "border-color:CanvasText" },
+    { ".fh-card", "border-color:CanvasText" },
+    { ".fh-tile", "border-color:CanvasText" },
+    { ".fh-notice", "border-color:CanvasText" },
+    { ".fh-avatar", "border-color:CanvasText" },
+}
+
+local FOCUS = "outline:2px solid var(--fh-link);outline-offset:2px"
+
+-- Selector for a rule under an optional scope (".fh-share"). A scoped rule
+-- matches both a descendant and the scope element itself when the selector is a
+-- single class, because a share header's wrapper carries both classes.
+local function scoped(selector, scope)
+    if scope == "" then return selector end
+    local out = scope .. " " .. selector
+    if selector:match("^%.[%w_-]+$") then out = out .. "," .. scope .. selector end
+    return out
+end
+
+local function emit(rules, scope)
+    local lines = {}
+    for _, r in ipairs(rules) do
+        lines[#lines + 1] = scoped(r[1], scope) .. "{" .. r[2] .. "}"
+    end
+    return table.concat(lines, "\n")
+end
+
+-- The base stylesheet. `scope` is "" for the global one, or ".fh-share".
+function FH.css.base(scope)
+    scope = scope or ""
+    local root = scope == "" and ":root" or scope
+    local parts = {
+        "/* family-hub:css:v1 */",
+        root .. "{" .. VARS:gsub("\n", "") .. "}",
+        emit(RULES, scope),
+        scoped(".fh-btn:focus-visible", scope) .. "," .. scoped(".fh-tile:focus-visible", scope) .. ","
+            .. scoped(".fh-crumb a:focus-visible", scope) .. "{" .. FOCUS .. "}",
+        "@media (forced-colors:active){" .. emit(FORCED, scope) .. "}",
+    }
+    return table.concat(parts, "\n") .. "\n"
+end
+
+-- The CSS written to a carrier's custom_css. Carrier-specific CSS from the
+-- template builder (FH.templates.for_carrier returns it as custom_css) is
+-- appended by setup after this text.
+function FH.css.build(_spec)
+    return FH.css.base("")
+end
+
+-- The CSS written to a shareable note type's custom_header_css: the same rules,
+-- scoped under .fh-share.
+function FH.css.share(_spec)
+    return FH.css.base(".fh-share")
+end
+end
+
+-- ===== src/20-setup.lua =====
+do
+-- Setup: provisioning of the taxonomy, with an ownership-safe ledger.
+--
+-- Two phases, because templates bake in other carriers' ids:
+--   1. find-or-create the 23 carrier shells (name and description), the tags and
+--      the relation types, and cache every id in kv (cfg_taxonomy);
+--   2. generate each carrier's fields with all ids known and write them through
+--      the ledger rule, one transaction per carrier.
+-- Saved queries are created last, through the same ledger rule.
+--
+-- The ledger (kv key "ledger") stores, per carrier field, the sha256 of the value
+-- as read back after the plugin wrote it. Postgres re-serializes JSONB, so the
+-- hash must be of what the database returns, not of what was sent. A field is
+-- written only when it is empty or its current hash still equals the ledger
+-- hash; otherwise an operator edited it and setup reports it as kept.
+
+FH.setup = FH.setup or {}
+
+local S = FH.setup
+
+-- Per-kind access to the host's taxonomy functions.
+local KINDS = {
+    group = {
+        bucket = "groups", label = "category", ledger = "category",
+        list = "list_categories", get = "get_category", create = "create_category", patch = "patch_category",
+    },
+    note = {
+        bucket = "notes", label = "note type", ledger = "note_type",
+        list = "list_note_types", get = "get_note_type", create = "create_note_type", patch = "patch_note_type",
+    },
+    resource = {
+        bucket = "resources", label = "resource category", ledger = "resource_category",
+        list = "list_resource_categories", get = "get_resource_category",
+        create = "create_resource_category", patch = "patch_resource_category",
+    },
+}
+S.KINDS = KINDS
+
+-- The template slots a carrier may carry (each also has a companion `<slot>_css`),
+-- by kind. FH.templates.for_carrier may return only these names, plus `custom_css`.
+local COMMON_SLOTS = {
+    "custom_header", "custom_detail_title", "custom_detail_description", "custom_card_title",
+    "custom_card_description", "custom_detail_footer", "custom_sidebar", "custom_summary",
+    "custom_avatar", "custom_hover_card", "custom_panel_summary", "custom_list_header",
+    "custom_list_footer", "custom_mrql_result", "custom_entity_picker_result",
+}
+local SLOTS_BY_KIND = {
+    group = { "custom_own_entities" },
+    note = {},
+    resource = { "custom_preview", "custom_detail_preview", "custom_card_preview", "custom_lightbox", "custom_cell" },
+}
+
+-- Set of allowed slot field names for a kind, including the `_css` companions.
+local function allowed_slots(kind)
+    local set = { custom_css = true }
+    local function add(name)
+        set[name] = true
+        set[name .. "_css"] = true
+    end
+    for _, n in ipairs(COMMON_SLOTS) do add(n) end
+    for _, n in ipairs(SLOTS_BY_KIND[kind]) do add(n) end
+    return set
+end
+S.allowed_slots = allowed_slots
+
+local function int(n)
+    return string.format("%d", n)
+end
+
+-- ---------------------------------------------------------------------------
+-- Finding things by exact name
+-- ---------------------------------------------------------------------------
+
+-- The host's name filter is a substring match, so ask for a page and compare
+-- exactly, paging until a short page ends the list.
+local function find_exact(list_fn, name, extra)
+    local offset = 0
+    while true do
+        local filter = { name = name, limit = 100, offset = offset }
+        for k, v in pairs(extra or {}) do filter[k] = v end
+        local rows, err = list_fn(filter)
+        if err then return nil, err end
+        rows = rows or {}
+        for _, row in ipairs(rows) do
+            if row.name == name then return row end
+        end
+        if #rows < 100 or offset >= 9900 then return nil end
+        offset = offset + 100
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- The ledger rule
+-- ---------------------------------------------------------------------------
+
+local function is_blank(name, value)
+    if value == nil or value == "" then return true end
+    if name == "section_config" then return value == "null" or value == "{}" end
+    if name == "apply_templates_to_shares" then return value == "false" end
+    return false
+end
+
+local function canonical(name, value)
+    if name == "section_config" then return FH.json.canonical(value) end
+    return value
+end
+
+-- A field's value as the string the ledger hashes.
+local function field_text(entity, name)
+    local v = entity[name]
+    if type(v) == "boolean" then return v and "true" or "false" end
+    if v == nil then return "" end
+    return tostring(v)
+end
+
+-- Decides what to do with one field. Returns "write", "unchanged" or "kept".
+local function decide(name, current, want, ledger_hash, force)
+    if canonical(name, current) == canonical(name, want) then return "unchanged" end
+    if force then return "write" end
+    if is_blank(name, current) then return "write" end
+    if ledger_hash ~= nil and ledger_hash == FH.util.sha256(current) then return "write" end
+    return "kept"
+end
+S.decide = decide
+
+-- The managed fields of a carrier: an ordered array of { name, value } where
+-- value is the bundled text ("true"/"false" for the share flag).
+local function desired_fields(spec, tax, settings)
+    local out = {}
+    local function add(name, value)
+        out[#out + 1] = { name = name, value = value }
+    end
+
+    add("description", spec.description)
+    add("meta_schema", FH.schema.build(spec))
+    add("section_config", FH.schema.section_config(spec))
+
+    local slots = {}
+    if FH.templates and FH.templates.for_carrier then
+        slots = FH.templates.for_carrier(spec, tax) or {}
+    end
+    local allowed = allowed_slots(spec.kind)
+
+    -- Base stylesheet first, then whatever the template builder adds.
+    local css = FH.css.build(spec)
+    if type(slots.custom_css) == "string" and slots.custom_css ~= "" then
+        css = css .. slots.custom_css
+    end
+    add("custom_css", css)
+
+    if spec.kind == "note" then
+        add("apply_templates_to_shares", spec.shareable and "true" or "false")
+        if spec.shareable then
+            local share = FH.css.share(spec)
+            if type(slots.custom_header_css) == "string" and slots.custom_header_css ~= "" then
+                share = share .. slots.custom_header_css
+            end
+            add("custom_header_css", share)
+        end
+    end
+    if spec.key == "photo" then
+        add("auto_detect_rules", settings.auto_categorize_photos and FH.PHOTO_AUTO_DETECT or "")
+    end
+
+    local ignored = {}
+    local handled = { custom_css = true, custom_header_css = spec.kind == "note" and spec.shareable }
+    for _, name in ipairs(FH.util.sorted_keys(slots)) do
+        local value = slots[name]
+        if not allowed[name] then
+            ignored[#ignored + 1] = name
+        elseif not handled[name] then
+            if type(value) == "string" then add(name, value) else ignored[#ignored + 1] = name end
+        end
+    end
+    return out, ignored
+end
+
+-- ---------------------------------------------------------------------------
+-- Phase 1: shells, tags, relation types
+-- ---------------------------------------------------------------------------
+
+local function ensure_carrier_shell(spec, tax, report)
+    local kind = KINDS[spec.kind]
+    local bucket = tax[kind.bucket]
+    local entry = { key = spec.key, kind = spec.kind, name = spec.name }
+
+    local existing = nil
+    local cached = bucket[spec.key]
+    if cached then
+        existing = mah.db[kind.get](cached)
+        if not existing then bucket[spec.key] = nil end
+    end
+    if not existing then
+        local found, ferr = find_exact(mah.db[kind.list], spec.name)
+        if ferr then
+            entry.status = "failed"
+            entry.error = "looking up " .. kind.label .. " " .. spec.name .. ": " .. tostring(ferr)
+            report.carriers[#report.carriers + 1] = entry
+            return nil
+        end
+        existing = found
+        if existing then entry.adopted = true end
+    end
+    if not existing then
+        local created, cerr = mah.db[kind.create]({ name = spec.name, description = spec.description })
+        if not created then
+            entry.status = "failed"
+            entry.error = "creating " .. kind.label .. " " .. spec.name .. ": " .. tostring(cerr)
+            report.carriers[#report.carriers + 1] = entry
+            return nil
+        end
+        existing = created
+        entry.created = true
+    end
+    bucket[spec.key] = existing.id
+    entry.id = existing.id
+    report.carriers[#report.carriers + 1] = entry
+    return entry
+end
+
+local function ensure_tags(tax, report)
+    for _, def in ipairs(FH.TAGS) do
+        local found = nil
+        local cached = tax.tags[def.key]
+        if cached then found = mah.db.get_tag(cached) end
+        local lookup_failed = false
+        if not found then
+            local row, ferr = find_exact(mah.db.list_tags, def.name)
+            if ferr then
+                lookup_failed = true
+                report.errors[#report.errors + 1] = "looking up tag " .. def.name .. ": " .. tostring(ferr)
+            end
+            found = row
+        end
+        local created = false
+        if not found and not lookup_failed then
+            local made, cerr = mah.db.create_tag({ name = def.name, description = def.description })
+            if made then
+                found = made
+                created = true
+            else
+                report.errors[#report.errors + 1] = "creating tag " .. def.name .. ": " .. tostring(cerr)
+            end
+        end
+        if found then
+            tax.tags[def.key] = found.id
+            report.tags[#report.tags + 1] = { key = def.key, name = def.name, id = found.id, created = created }
+        end
+    end
+end
+
+-- Finds a relation type by its exact name and category pair.
+local function find_relation_type(name, from_id, to_id)
+    local offset = 0
+    while true do
+        local rows, err = mah.db.list_relation_types({ name = name, limit = 100, offset = offset })
+        if err then return nil, err end
+        rows = rows or {}
+        for _, row in ipairs(rows) do
+            if row.name == name and row.from_category_id == from_id and row.to_category_id == to_id then
+                return row
+            end
+        end
+        if #rows < 100 or offset >= 9900 then return nil end
+        offset = offset + 100
+    end
+end
+
+local function ensure_relation_types(tax, report)
+    for _, def in ipairs(FH.RELATION_TYPES) do
+        local from_id = tax.groups[def.from]
+        local to_id = tax.groups[def.to]
+        local entry = { key = def.key, name = def.name, from = def.from, to = def.to }
+        if not from_id or not to_id then
+            entry.status = "skipped"
+            entry.error = "needs the " .. def.from .. " and " .. def.to .. " categories"
+        else
+            local found, ferr = find_relation_type(def.name, from_id, to_id)
+            if ferr then
+                entry.status = "failed"
+                entry.error = tostring(ferr)
+            else
+                if not found then
+                    local made, cerr = mah.db.create_relation_type({
+                        name = def.name,
+                        from_category = from_id,
+                        to_category = to_id,
+                        reverse_name = def.back_name,
+                    })
+                    if made then
+                        found = made
+                        entry.status = "created"
+                    else
+                        entry.status = "failed"
+                        entry.error = tostring(cerr)
+                    end
+                else
+                    entry.status = "unchanged"
+                end
+                if found then
+                    tax.relation_types[def.key] = found.id
+                    entry.id = found.id
+                    if def.back_key ~= def.key then
+                        local back = found.back_relation_id
+                        if not back then
+                            local row = find_relation_type(def.back_name, to_id, from_id)
+                            back = row and row.id
+                        end
+                        if back then tax.relation_types[def.back_key] = back end
+                    end
+                end
+            end
+        end
+        report.relation_types[#report.relation_types + 1] = entry
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- Phase 2: fields, through the ledger
+-- ---------------------------------------------------------------------------
+
+local function ledger_key(spec, id)
+    return KINDS[spec.kind].ledger .. ":" .. int(id)
+end
+
+-- Applies a carrier's managed fields inside one transaction. Returns the
+-- carrier's result entry changes and the new ledger table, or nil, error.
+local function apply_carrier(spec, entry, tax, ledger, settings, opts)
+    local kind = KINDS[spec.kind]
+    local lkey = ledger_key(spec, entry.id)
+    local fields, ignored = desired_fields(spec, tax, settings)
+    local outcome = { written = {}, kept = {}, unchanged = {}, ignored = ignored }
+    local new_ledger = nil
+
+    local ok, err = mah.db.transaction(function()
+        local current = mah.db[kind.get](entry.id)
+        if not current then error("the " .. kind.label .. " disappeared during setup") end
+        local old = ledger[lkey] or {}
+        local patch = {}
+        local actions = {}
+        for _, f in ipairs(fields) do
+            local force = opts.force_all or (opts.force and opts.force[f.name]) or false
+            local action = decide(f.name, field_text(current, f.name), f.value, old[f.name], force)
+            actions[f.name] = action
+            if action == "write" then
+                if f.name == "apply_templates_to_shares" then
+                    patch[f.name] = f.value == "true"
+                else
+                    patch[f.name] = f.value
+                end
+            end
+        end
+        if next(patch) ~= nil then
+            local res, perr = mah.db[kind.patch](entry.id, patch)
+            if not res then error("patching " .. spec.name .. ": " .. tostring(perr)) end
+            current = mah.db[kind.get](entry.id)
+        end
+        local entry_hashes = FH.util.copy(old)
+        for _, f in ipairs(fields) do
+            local action = actions[f.name]
+            if action == "write" then
+                outcome.written[#outcome.written + 1] = f.name
+                entry_hashes[f.name] = FH.util.sha256(field_text(current, f.name))
+            elseif action == "unchanged" then
+                outcome.unchanged[#outcome.unchanged + 1] = f.name
+                entry_hashes[f.name] = FH.util.sha256(field_text(current, f.name))
+            else
+                outcome.kept[#outcome.kept + 1] = f.name
+            end
+        end
+        new_ledger = FH.util.copy(ledger)
+        new_ledger[lkey] = entry_hashes
+        mah.kv.set(FH.KV_LEDGER, new_ledger)
+    end)
+    if not ok then return nil, tostring(err) end
+    return outcome, nil, new_ledger
+end
+
+-- ---------------------------------------------------------------------------
+-- Saved queries
+-- ---------------------------------------------------------------------------
+
+local function ensure_saved_query(def, tax, ledger, opts, report)
+    local entry = { key = def.key, name = FH.rules.saved_name(def) }
+    local text = FH.rules.saved_text(def, tax)
+    if not text then
+        entry.status = "skipped"
+        entry.error = "its carrier has no id yet"
+        report.saved_queries[#report.saved_queries + 1] = entry
+        return ledger
+    end
+
+    local rows, lerr = mah.db.list_saved_mrql_queries({ name = entry.name, limit = 100 })
+    if lerr then
+        entry.status = "failed"
+        entry.error = tostring(lerr)
+        report.saved_queries[#report.saved_queries + 1] = entry
+        return ledger
+    end
+    local found = nil
+    for _, row in ipairs(rows or {}) do
+        if row.name == entry.name then found = row end
+    end
+
+    local function remember(id)
+        local back = mah.db.get_saved_mrql_query(id)
+        local out = FH.util.copy(ledger)
+        out["saved_query:" .. int(id)] = { query = FH.util.sha256(back and back.query or "") }
+        mah.kv.set(FH.KV_LEDGER, out)
+        tax.saved_queries[def.key] = id
+        entry.id = id
+        return out
+    end
+
+    if not found then
+        local made, cerr = mah.db.create_saved_mrql_query({ name = entry.name, query = text, description = def.description })
+        if not made then
+            entry.status = "failed"
+            entry.error = tostring(cerr)
+        else
+            entry.status = "created"
+            ledger = remember(made.id)
+        end
+    else
+        local old = ledger["saved_query:" .. int(found.id)] or {}
+        local action = decide("query", found.query or "", text, old.query, opts.force_queries)
+        if action == "unchanged" then
+            entry.status = "unchanged"
+            ledger = remember(found.id)
+        elseif action == "write" then
+            local res, uerr = mah.db.update_saved_mrql_query(found.id, { query = text, description = def.description })
+            if res then
+                entry.status = "updated"
+                ledger = remember(found.id)
+            else
+                entry.status = "failed"
+                entry.error = tostring(uerr)
+            end
+        else
+            entry.status = "kept"
+            entry.note = "edited by an operator"
+            tax.saved_queries[def.key] = found.id
+            entry.id = found.id
+        end
+    end
+    report.saved_queries[#report.saved_queries + 1] = entry
+    return ledger
+end
+
+-- ---------------------------------------------------------------------------
+-- Entry points
+-- ---------------------------------------------------------------------------
+
+local function empty_taxonomy(previous)
+    local tax = {
+        version = FH.TAXONOMY_VERSION,
+        groups = {}, notes = {}, resources = {},
+        tags = {}, relation_types = {}, saved_queries = {},
+    }
+    if type(previous) == "table" then
+        for _, bucket in ipairs({ "groups", "notes", "resources", "tags", "relation_types", "saved_queries" }) do
+            for k, v in pairs(previous[bucket] or {}) do tax[bucket][k] = v end
+        end
+    end
+    return tax
+end
+
+local function plugin_settings()
+    return { auto_categorize_photos = mah.get_setting("auto_categorize_photos") == true }
+end
+
+-- Counts carrier outcomes into a summary table.
+local function summarize(report)
+    local s = { created = 0, updated = 0, unchanged = 0, failed = 0, kept_fields = 0 }
+    for _, c in ipairs(report.carriers) do
+        if c.status == "failed" then
+            s.failed = s.failed + 1
+        elseif c.created then
+            s.created = s.created + 1
+        elseif c.fields and #c.fields.written > 0 then
+            s.updated = s.updated + 1
+        else
+            s.unchanged = s.unchanged + 1
+        end
+        if c.fields then s.kept_fields = s.kept_fields + #c.fields.kept end
+    end
+    for _, q in ipairs(report.saved_queries) do
+        if q.status == "failed" then s.failed = s.failed + 1 end
+        if q.status == "kept" then s.kept_fields = s.kept_fields + 1 end
+    end
+    for _, r in ipairs(report.relation_types) do
+        if r.status == "failed" then s.failed = s.failed + 1 end
+    end
+    s.failed = s.failed + #report.errors
+    return s
+end
+
+-- Runs setup. `opts`: force_all (rewrite every managed field), force (set of
+-- field names to rewrite), force_queries (rewrite saved queries).
+-- Returns the result table; result.ok is false when anything failed, and
+-- result.code is "host_too_old" when the host lacks what the plugin needs.
+function S.run(opts)
+    opts = opts or {}
+    local started = mah.util.now()
+
+    local ok, missing = FH.core.host_check()
+    if not ok then
+        return { ok = false, code = "host_too_old", error = FH.TOO_OLD, missing = missing }
+    end
+    local keys_ok, key_missing = FH.core.probe_item_keys()
+    if not keys_ok then
+        return { ok = false, code = "host_too_old", error = FH.TOO_OLD, missing = key_missing }
+    end
+
+    local report = {
+        ok = true,
+        mode = opts.mode or "setup",
+        carriers = {}, tags = {}, relation_types = {}, saved_queries = {}, errors = {}, notes = {},
+    }
+    local settings = plugin_settings()
+    local tax = empty_taxonomy(mah.kv.get(FH.KV_TAXONOMY))
+    local ledger = mah.kv.get(FH.KV_LEDGER)
+    if type(ledger) ~= "table" then ledger = {} end
+
+    -- Phase 1.
+    local entries = {}
+    for _, spec in ipairs(FH.carriers) do
+        local entry = ensure_carrier_shell(spec, tax, report)
+        if entry then entries[#entries + 1] = { spec = spec, entry = entry } end
+    end
+    ensure_tags(tax, report)
+    ensure_relation_types(tax, report)
+
+    local default_rc = find_exact(mah.db.list_resource_categories, "Default")
+    tax.default_resource_category = default_rc and default_rc.id or nil
+    tax.setup_at = mah.util.now_iso()
+    mah.kv.set(FH.KV_TAXONOMY, tax)
+
+    -- Phase 2.
+    for _, item in ipairs(entries) do
+        local outcome, err, new_ledger = apply_carrier(item.spec, item.entry, tax, ledger, settings, opts)
+        if outcome then
+            item.entry.status = item.entry.created and "created" or (#outcome.written > 0 and "updated" or "unchanged")
+            item.entry.fields = outcome
+            ledger = new_ledger
+        else
+            item.entry.status = "failed"
+            item.entry.error = err
+        end
+    end
+
+    for _, def in ipairs(FH.SAVED_QUERIES) do
+        ledger = ensure_saved_query(def, tax, ledger, opts, report)
+    end
+    mah.kv.set(FH.KV_TAXONOMY, tax)
+
+    report.summary = summarize(report)
+    report.ok = report.summary.failed == 0
+    report.duration_ms = math.floor((mah.util.now() - started) * 1000)
+    if not report.ok then
+        report.notes[#report.notes + 1] = "Some items failed. Re-run setup: it finds what already exists."
+    end
+    return report
+end
+
+-- Rewrites the bundled templates, styles and section layouts, discarding
+-- operator edits to them. With include_schemas it also rewrites the meta schemas
+-- and the saved queries.
+function S.reset(include_schemas)
+    local force = {
+        section_config = true, custom_css = true, custom_header_css = true, apply_templates_to_shares = true,
+    }
+    for _, slot in ipairs(COMMON_SLOTS) do
+        force[slot] = true
+        force[slot .. "_css"] = true
+    end
+    for _, list in pairs(SLOTS_BY_KIND) do
+        for _, slot in ipairs(list) do
+            force[slot] = true
+            force[slot .. "_css"] = true
+        end
+    end
+    if include_schemas then
+        force.meta_schema = true
+        force.description = true
+    end
+    return S.run({ mode = "reset", force = force, force_queries = include_schemas and true or false })
+end
+
+-- Checks that every id cached in cfg_taxonomy still resolves. Returns a list of
+-- human-readable problems (empty when the taxonomy is intact).
+function FH.core.check_taxonomy(tax)
+    local problems = {}
+    if type(tax) ~= "table" then return { "setup has not run" } end
+    for _, spec in ipairs(FH.carriers) do
+        local kind = KINDS[spec.kind]
+        local id = tax[kind.bucket] and tax[kind.bucket][spec.key]
+        if not id then
+            problems[#problems + 1] = spec.name .. " (" .. kind.label .. ") is missing"
+        elseif not mah.db[kind.get](id) then
+            problems[#problems + 1] = spec.name .. " (" .. kind.label .. ") was deleted"
+        end
+    end
+    for _, def in ipairs(FH.TAGS) do
+        local id = tax.tags and tax.tags[def.key]
+        if not id or not mah.db.get_tag(id) then
+            problems[#problems + 1] = "tag " .. def.name .. " is missing"
+        end
+    end
+    return problems
+end
+
+-- What the hub and the API's status endpoint need to know.
+function S.status(ctx)
+    local ok, missing = FH.core.host_check()
+    local status = {
+        version = FH.VERSION,
+        host_ok = ok,
+        host_missing = missing,
+        is_admin = FH.core.is_admin(ctx),
+    }
+    local tax = FH.core.taxonomy()
+    status.configured = tax ~= nil
+    if ok and tax then
+        status.problems = FH.core.check_taxonomy(tax)
+        status.taxonomy_ok = #status.problems == 0
+        status.taxonomy = tax
+    end
+    return status
+end
+end
+
+-- ===== src/30-templates.lua =====
+do
+-- Template generation (lane B).
+--
+-- Contract with setup (src/20-setup.lua):
+--
+--   FH.templates.for_carrier(spec, tax) -> table
+--     spec  the carrier spec (see src/11-taxonomy.lua)
+--     tax   the cfg_taxonomy table (ids of every carrier, tag and relation type)
+--     Returns a table whose keys are host template slot field names and whose
+--     values are template text, for example custom_header, custom_summary,
+--     custom_avatar, custom_hover_card, custom_list_header, custom_panel_summary,
+--     custom_mrql_result, custom_detail_footer, custom_sidebar (all kinds) and
+--     custom_cell, custom_lightbox (resources). A `_css` companion of any slot is
+--     allowed (custom_header_css). Two keys are special: `custom_css` is appended
+--     after the base stylesheet FH.css.build(spec), and `custom_header_css` of a
+--     shareable note type is appended after FH.css.share(spec). Unknown slot names
+--     are ignored and reported by setup. The function is pure: it reads only its
+--     arguments, so setup can call it for all 23 carriers in one request.
+--
+--   FH.templates.register()
+--     Called from init(). Registers the plugin shortcodes (mah.shortcode, each
+--     with label, description, attrs, examples and notes).
+
+FH.templates = FH.templates or {}
+
+function FH.templates.for_carrier(_spec, _tax)
+    return {}
+end
+
+function FH.templates.register()
+end
+end
+
+-- ===== src/40-hub.lua =====
+do
+-- The hub (lane C): the index and upcoming pages, quick add, browse, and the
+-- sidebar block.
+--
+-- Contract with init (src/90-init.lua):
+--
+--   FH.hub.register()
+--     Called from init(). Registers mah.page("index", ...) and the context page
+--     "upcoming", and mah.inject("sidebar_top", ...). It reads the setup cache
+--     with FH.core.taxonomy() and the date rules from FH.RULES.
+
+FH.hub = FH.hub or {}
+
+function FH.hub.register()
+end
+end
+
+-- ===== src/90-init.lua =====
+do
+-- init() is the only entry point the host calls at load. Everything it registers
+-- is defined by the modules above; this file only wires them together.
+
+-- Writes a JSON error body with a status code.
+local function api_error(ctx, status, message, extra)
+    ctx.status(status)
+    local body = { ok = false, error = message }
+    for k, v in pairs(extra or {}) do body[k] = v end
+    ctx.json(body)
+end
+
+local function admin_only(ctx)
+    if FH.core.is_admin(ctx) then return true end
+    api_error(ctx, 403, "setting up Family hub requires an administrator")
+    return false
+end
+
+-- Runs a setup-style function and answers with its result. A host that is too old
+-- answers 409 with code "host_too_old"; an unexpected error answers 500 with its
+-- message (the caller is an administrator).
+local function respond(ctx, run)
+    local ok, result = pcall(run)
+    if not ok then
+        mah.log("error", "family-hub setup failed", { error = tostring(result) })
+        api_error(ctx, 500, "setup failed: " .. tostring(result))
+        return
+    end
+    if result.code == "host_too_old" then
+        ctx.status(409)
+    end
+    ctx.json(result)
+end
+
+local function request_flag(ctx, name)
+    if ctx.body == nil or ctx.body == "" then return false end
+    local ok, decoded = pcall(mah.json.decode, ctx.body)
+    return ok and type(decoded) == "table" and decoded[name] == true
+end
+
+function init()
+    -- GET api/status: what the hub needs to decide between the setup call to
+    -- action, the working hub and the "update the host" notice. Any signed-in user.
+    mah.api("GET", "api/status", function(ctx)
+        local ok, result = pcall(FH.setup.status, ctx)
+        if not ok then
+            api_error(ctx, 500, "status failed: " .. tostring(result))
+            return
+        end
+        ctx.json(result)
+    end)
+
+    -- POST api/setup: idempotent provisioning. Administrators only.
+    mah.api("POST", "api/setup", function(ctx)
+        if not admin_only(ctx) then return end
+        respond(ctx, function() return FH.setup.run({ mode = "setup" }) end)
+    end, { timeout = 120 })
+
+    -- POST api/reset: rewrite the bundled templates over operator edits. The body
+    -- {"include_schemas": true} also rewrites meta schemas and saved queries.
+    mah.api("POST", "api/reset", function(ctx)
+        if not admin_only(ctx) then return end
+        local include = request_flag(ctx, "include_schemas")
+        respond(ctx, function() return FH.setup.reset(include) end)
+    end, { timeout = 120 })
+
+    FH.templates.register()
+    FH.hub.register()
+end
 end
