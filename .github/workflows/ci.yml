@@ -1,0 +1,22 @@
+name: ci
+on:
+  push:
+  pull_request:
+jobs:
+  lua:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leafo/gh-actions-lua@v10
+        with:
+          luaVersion: "5.4"
+      - uses: leafo/gh-actions-luarocks@v4
+      - run: luarocks install luacheck
+      - name: plugin.lua is up to date
+        run: sh scripts/build.sh --check
+      - name: luacheck
+        run: luacheck plugin.lua src tests/lua
+      - name: Lua unit tests
+        run: sh scripts/test-lua.sh
+      - name: privacy check
+        run: sh scripts/check-privacy.sh
