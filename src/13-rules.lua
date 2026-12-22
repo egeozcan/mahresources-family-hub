@@ -17,6 +17,17 @@ FH.rules.CONTRACT_ACTIVE = '(meta.status IS NULL OR meta.status = "" OR meta.sta
 -- A project with no status is still open.
 FH.rules.PROJECT_OPEN = '(meta.status IS NULL OR meta.status != "done")'
 
+-- A to-do with no status is still open.
+FH.rules.TODO_OPEN = '(meta.status IS NULL OR meta.status != "done")'
+
+-- How often an event comes back, or nil. Events written before 0.2 carry a
+-- `yearly` checkbox; setup rewrites it to `repeats`, and until then it counts.
+function FH.rules.event_repeats(meta)
+    if type(meta.repeats) == "string" and meta.repeats ~= "" then return meta.repeats end
+    if meta.yearly == true or meta.yearly == "true" then return "yearly" end
+    return nil
+end
+
 -- Rule fields:
 --   id, carrier        stable id; carrier key from FH.carrier
 --   source             "meta" (a meta key in `field`) or "start_date" (the
@@ -28,7 +39,7 @@ FH.rules.PROJECT_OPEN = '(meta.status IS NULL OR meta.status != "done")'
 --                      have passed belong under Needs attention; back_days limits
 --                      how far back (nil = no limit)
 --   filter             extra MRQL conjunct, or nil
---   recurring          "birthday" or "yearly": next occurrence is computed in
+--   recurring          "birthday" or "event": next occurrence is computed in
 --                      Lua from rows fetched whole, so no window query exists
 --   saved              key of the saved query generated from this rule, or nil
 --   overview_only      true for a rule only the list-header overview reads: the
@@ -43,7 +54,10 @@ end
 rule({ id = "person_birthday", carrier = "person", source = "meta", field = "birthday",
     label = "Birthday", ahead_days = 60, recurring = "birthday" })
 rule({ id = "event_date", carrier = "event", source = "meta", field = "date",
-    label = "Event", ahead_days = 60, recurring = "yearly" })
+    label = "Event", ahead_days = 60, recurring = "event" })
+rule({ id = "todo_due", carrier = "todo", source = "meta", field = "due",
+    label = "Due", ahead_days = 60,
+    attention = { label = "To-do overdue" }, filter = FH.rules.TODO_OPEN, saved = "todos_open" })
 rule({ id = "trip_start", carrier = "trip", source = "meta", field = "starts_on",
     label = "Trip starts", ahead_days = 60, saved = "trips_start" })
 rule({ id = "contract_cancel_by", carrier = "contract", source = "meta", field = "cancel_by",
@@ -232,6 +246,8 @@ end
 FH.SAVED_PREFIX = "Family: "
 
 FH.SAVED_QUERIES = {
+    { key = "todos_open", name = "Open to-dos by due date", rule = "todo_due",
+        description = "To-dos that are not done and have a due date, soonest first." },
     { key = "contracts_cancel_by", name = "Contracts by cancel-by date", rule = "contract_cancel_by",
         description = "Active contracts that have a cancel-by date, soonest first." },
     { key = "id_documents_expiry", name = "ID documents by expiry", rule = "id_expiry",

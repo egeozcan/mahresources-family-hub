@@ -315,6 +315,58 @@ function D.next_birthday(birth_iso, today_iso, year_unknown)
     return nxt, years
 end
 
+-- ---------------------------------------------------------------------------
+-- Repeats. A repeating date is its first day plus a frequency, so an occurrence
+-- never drifts: "monthly" on the 31st is the 30th in June and the 31st again in
+-- July. Yearly keeps the birthday rule (Feb 29 is March 1 in a common year).
+-- ---------------------------------------------------------------------------
+
+D.REPEAT_DAYS = { daily = 1, weekly = 7, biweekly = 14 }
+
+-- The first occurrence of a repeating date on or after `from_iso`. A frequency
+-- that is nil, "" or unknown does not repeat: the date itself, or nil once it has
+-- passed.
+function D.next_repeat(start_iso, freq, from_iso)
+    local start, from = D.days(start_iso), D.days(from_iso)
+    if not start or not from then return nil end
+    if start >= from then return D.iso(start) end
+    local step = D.REPEAT_DAYS[freq]
+    if step then
+        return D.iso(start + math.ceil((from - start) / step) * step)
+    end
+    if freq == "monthly" then
+        local _, _, day = D.parse(start_iso)
+        local y, m = D.parse(from_iso)
+        for _ = 1, 2 do
+            local candidate = D.fmt(y, m, math.min(day, D.days_in_month(y, m)))
+            if D.days(candidate) >= from then return candidate end
+            m = m + 1
+            if m > 12 then y, m = y + 1, 1 end
+        end
+    end
+    if freq == "yearly" then return (D.next_occurrence(start_iso, from_iso, false)) end
+    return nil
+end
+
+-- Every occurrence of a date in [from, to_exclusive), oldest first.
+function D.occurrences(start_iso, freq, from_iso, to_exclusive)
+    local out = {}
+    local to = D.days(to_exclusive)
+    local at = D.next_repeat(start_iso, freq, from_iso)
+    while at and to and D.days(at) < to and #out < 400 do
+        out[#out + 1] = at
+        at = D.next_repeat(start_iso, freq, D.add(at, 1))
+    end
+    return out
+end
+
+-- The Monday of the week a date lies in.
+function D.week_start(iso)
+    local w = D.weekday(iso)
+    if not w then return nil end
+    return D.add(iso, -((w + 6) % 7))
+end
+
 -- Days from today to a date (negative when it has passed).
 function D.countdown(today_iso, target_iso)
     return D.diff(today_iso, target_iso)

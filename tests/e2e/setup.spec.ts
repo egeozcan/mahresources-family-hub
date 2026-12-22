@@ -71,7 +71,7 @@ test('an administrator provisions the whole taxonomy in one request', async () =
   expect(status, JSON.stringify(body).slice(0, 2000)).toBe(200);
   expect(body.ok, JSON.stringify(body.errors) + JSON.stringify(body.summary)).toBe(true);
   expect(body.summary.failed).toBe(0);
-  expect(body.carriers).toHaveLength(23);
+  expect(body.carriers).toHaveLength(25);
   // About 50 small writes: well under the 120 s endpoint deadline.
   expect(wall, `setup took ${wall} ms`).toBeLessThan(15_000);
   console.log(`setup: ${wall} ms wall, ${body.duration_ms} ms in the plugin, summary ${JSON.stringify(body.summary)}`);
@@ -147,7 +147,7 @@ test('a re-run is a no-op', async () => {
   expect(body.ok).toBe(true);
   expect(body.summary.created).toBe(0);
   expect(body.summary.updated).toBe(0);
-  expect(body.summary.unchanged).toBe(23);
+  expect(body.summary.unchanged).toBe(25);
   expect(body.summary.kept_fields).toBe(0);
   for (const q of body.saved_queries) expect(q.status, q.key).toBe('unchanged');
   for (const t of body.tags) expect(t.created, t.name).toBe(false);

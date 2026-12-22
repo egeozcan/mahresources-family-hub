@@ -1,4 +1,4 @@
--- The taxonomy: 23 carriers (8 group categories, 8 note types, 7 resource
+-- The taxonomy: 25 carriers (8 group categories, 10 note types, 7 resource
 -- categories) with their meta fields, plus the relation types, tags and saved
 -- query definitions. Everything is data. Setup turns each carrier spec into a
 -- MetaSchema, a SectionConfig and (through FH.templates) its template slots.
@@ -118,6 +118,14 @@ local WEEKDAY_OPTIONS = {
     opt("sunday", "Sunday"),
 }
 FH.WEEKDAY_OPTIONS = WEEKDAY_OPTIONS
+
+-- How often a dated entry comes back. The values are the frequencies of
+-- FH.dates.next_repeat.
+local REPEAT_OPTIONS = {
+    opt("weekly", "Every week"), opt("biweekly", "Every 2 weeks"), opt("monthly", "Every month"),
+    opt("yearly", "Every year"),
+}
+FH.REPEAT_OPTIONS = REPEAT_OPTIONS
 
 -- Groups ---------------------------------------------------------------------
 -- Every group carrier turns the host's native Relations panel off because its
@@ -278,15 +286,18 @@ carrier({
 carrier({
     key = "event", kind = "group", name = "Event", plural = "Events",
     emoji = "🎉", family = "plans", hub = true,
-    description = "An anniversary, holiday, party or appointment. Birthdays live on the Person.",
+    description = "An appointment, a practice, a shift, a party or a holiday. The owner is the person it is about. Birthdays live on the Person.",
     section_config = { metaJson = false, relations = { state = "off" }, relatedEntities = { state = "collapsed" } },
     fields = {
         F.enum("kind", "Kind", {
-            opt("anniversary", "Anniversary"), opt("holiday", "Holiday"), opt("party", "Party"),
-            opt("appointment", "Appointment"), opt("other", "Other"),
+            opt("appointment", "Appointment"), opt("activity", "Activity"), opt("shift", "Work or shift"),
+            opt("party", "Party"), opt("holiday", "Holiday"), opt("anniversary", "Anniversary"),
+            opt("other", "Other"),
         }, { card = true, key_fact = true }),
         F.date("date", "Date", { card = true, key_fact = true }),
-        F.boolean("yearly", "Repeats every year"),
+        F.string("time", "Time", { max_length = 5, card = true, key_fact = true, description = "24-hour clock, for example 15:30. Leave empty for an all-day event." }),
+        F.date("ends_on", "Last day", { key_fact = true, description = "Only for an event of several days." }),
+        F.enum("repeats", "Repeats", REPEAT_OPTIONS, { key_fact = true, description = "Counted from the date above." }),
         F.string("location", "Location", { card = true, key_fact = true }),
     },
 })
@@ -310,6 +321,41 @@ carrier({
 })
 
 -- Notes ------------------------------------------------------------------------
+
+carrier({
+    key = "todo", kind = "note", name = "To-do", plural = "To-dos",
+    emoji = "☑️", family = "household", hub = true, shareable = false,
+    description = "One job for one person. The owner is whoever does it.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("status", "Status", {
+            opt("open", "Open", STATUS_COLORS.blue),
+            opt("done", "Done", STATUS_COLORS.green),
+        }, { card = true, key_fact = true, description = "A to-do with no status counts as open." }),
+        F.date("due", "Due", { card = true, key_fact = true }),
+        F.enum("repeats", "Repeats", {
+            opt("daily", "Every day"), opt("weekly", "Every week"), opt("biweekly", "Every 2 weeks"),
+            opt("monthly", "Every month"), opt("yearly", "Every year"),
+        }, { card = true, key_fact = true, description = "Ticking it off on the hub moves the due date to the next one." }),
+        F.date("done_on", "Last done", { key_fact = true }),
+    },
+})
+
+carrier({
+    key = "week_plan", kind = "note", name = "Week Plan", plural = "Week plans",
+    emoji = "🗓️", family = "plans", hub = false, shareable = false,
+    description = "The dinners of one week, and a few lines about how it went. The Week page of the hub writes it.",
+    section_config = { metaJson = false },
+    fields = {
+        F.date("week_of", "Week of", { card = true, key_fact = true, description = "The Monday of the week." }),
+        F.object("dinners", "Dinners", {
+            F.string("monday", "Monday"), F.string("tuesday", "Tuesday"), F.string("wednesday", "Wednesday"),
+            F.string("thursday", "Thursday"), F.string("friday", "Friday"), F.string("saturday", "Saturday"),
+            F.string("sunday", "Sunday"),
+        }, { key_fact = true, description = "A dinner named like a recipe links to that recipe." }),
+        F.date("reviewed_on", "Reviewed on"),
+    },
+})
 
 carrier({
     key = "recipe", kind = "note", name = "Recipe", plural = "Recipes",

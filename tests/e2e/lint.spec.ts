@@ -1,5 +1,5 @@
 /**
- * Every generated template slot of all 23 carriers lints clean through the
+ * Every generated template slot of all 25 carriers lints clean through the
  * host's own lint tool (the same one generation runs and the MCP server
  * exposes), with zero errors and zero warnings. Also checks the structural
  * rules of the plan: no Alpine, lazy, reload or action on the surfaces that
@@ -74,8 +74,8 @@ test('the lint control: a broken template is reported', async () => {
   expect(dirty(res)).toBe(true);
 });
 
-test('all 23 carriers were provisioned with templates', () => {
-  expect(rows).toHaveLength(23);
+test('all 25 carriers were provisioned with templates', () => {
+  expect(rows).toHaveLength(25);
   for (const r of rows) expect(r.row.CustomHeader, r.name).toBeTruthy();
 });
 

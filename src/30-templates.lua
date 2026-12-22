@@ -7,7 +7,7 @@
 --     tax   the cfg_taxonomy table (ids of every carrier, tag and relation type)
 --     Returns a table whose keys are host template slot field names and whose
 --     values are template text. The function is pure: it reads only its
---     arguments, so setup can call it for all 23 carriers in one request.
+--     arguments, so setup can call it for all 25 carriers in one request.
 --
 --   FH.templates.register()
 --     Called from init(). Registers the plugin shortcodes `due` and
@@ -90,12 +90,17 @@ T.PLAN = {
         due = { { path = "starts_on", warn = 60, until_path = "ends_on", soon_label = "starts soon" } },
     },
     event = {
-        due = { { path = "date", warn = 30, repeat_yearly = true, repeat_when = "yearly", soon_label = "coming up" } },
+        due = { { path = "date", warn = 30, repeat_path = "repeats", soon_label = "coming up" } },
     },
     project = {
         due = { { path = "due", warn = 30, unless = { path = "status", value = "done" } } },
     },
     recipe = {},
+    todo = {
+        owner_label = "Who",
+        due = { { path = "due", warn = 7, unless = { path = "status", value = "done" } } },
+    },
+    week_plan = {},
     checklist = {},
     shopping_list = {},
     itinerary = {
@@ -158,7 +163,7 @@ function H.due_code(d)
     if d.field then attrs[#attrs + 1] = { "field", d.field } end
     attrs[#attrs + 1] = { "warn", tostring(d.warn or 30) }
     if d.repeat_yearly then attrs[#attrs + 1] = { "repeat", "yearly" } end
-    if d.repeat_when then attrs[#attrs + 1] = { "repeat-when", d.repeat_when } end
+    if d.repeat_path then attrs[#attrs + 1] = { "repeat-path", d.repeat_path } end
     if d.until_path then attrs[#attrs + 1] = { "until", d.until_path } end
     if d.soon_label then attrs[#attrs + 1] = { "soon-label", d.soon_label } end
     local code = "[plugin:family-hub:due" .. H.attr_string(attrs) .. "]"
@@ -777,6 +782,14 @@ function H.due_render(ctx)
     -- valid for a yearly date) but cannot be counted down to: show it plainly.
     if not FH.dates.parse(date) then return H.plain_date(date) end
 
+    -- A date that repeats by a frequency in the meta counts down to its next one.
+    if attrs["repeat-path"] and attrs["repeat-path"] ~= "" then
+        local freq = H.lookup(ctx.value or {}, attrs["repeat-path"])
+        if freq == nil or freq == "" then freq = FH.rules.event_repeats(ctx.value or {}) end
+        local nxt = freq and FH.dates.next_repeat(date, freq, today) or date
+        return H.due_html(FH.dates.countdown(today, nxt), warn, label, nxt)
+    end
+
     local until_path = attrs["until"]
     if until_path and until_path ~= "" then
         local fin = H.lookup(ctx.value or {}, until_path)
@@ -882,7 +895,7 @@ function H.overview_person(spec, tax, today)
     return H.overview_section("Upcoming birthdays", out, nil, "No birthdays recorded yet.")
 end
 
--- Events: yearly ones recur, one-off ones count only while ahead.
+-- Events: repeating ones recur, one-off ones count only while ahead.
 function H.overview_event(spec, tax, today)
     local rule = FH.rules.get("event_date")
     local items, err = H.run_query(FH.rules.fetch_all_query(rule, tax), 100)
@@ -893,8 +906,11 @@ function H.overview_event(spec, tax, today)
         local date = type(meta.date) == "string" and meta.date:sub(1, 10) or nil
         if date and FH.dates.parse(date, true) then
             local when_date
-            if H.truthy(meta.yearly) then
+            local freq = FH.rules.event_repeats(meta)
+            if freq == "yearly" then
                 when_date = FH.dates.next_occurrence(date, today, true)
+            elseif freq then
+                when_date = FH.dates.next_repeat(date, freq, today)
             else
                 -- nil: a Feb 29 in a year without one cannot be counted, so the
                 -- plain date is listed without a badge.
@@ -1036,6 +1052,7 @@ function T.register()
             { name = "warn", type = "number", required = false, default = "30", description = "Days before the date from which the badge reads due soon." },
             { name = "repeat", type = "string", required = false, description = "yearly counts down to the next day and month, ignoring the year (birthdays, anniversaries). Feb 29 falls on March 1 in common years." },
             { name = "repeat-when", type = "string", required = false, description = "A Meta path of a boolean; repeat applies only when it is true." },
+            { name = "repeat-path", type = "string", required = false, description = "A Meta path of a frequency (weekly, biweekly, monthly or yearly). The badge counts down to the next occurrence; an empty frequency is a single date." },
             { name = "until", type = "string", required = false, description = "A Meta path of an end date. Shows ongoing between the two dates, the length in days, and a check-dates warning when the end is before the start." },
             { name = "soon-label", type = "string", required = false, default = "due soon", description = "The words before the countdown while the date is inside the warn window." },
         },

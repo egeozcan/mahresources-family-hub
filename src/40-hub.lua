@@ -259,7 +259,7 @@ function H.make_item(rule, row, date, days, owners)
     return item
 end
 
--- A birthday or yearly event as an item for the occurrence on `date`.
+-- A birthday or event as an item for the occurrence on `date`.
 local function recurring_item(rule, row, date, days, years, year_unknown)
     local spec = FH.carrier[rule.carrier]
     local item = {
@@ -283,7 +283,25 @@ local function recurring_item(rule, row, date, days, years, year_unknown)
     return item
 end
 
--- The next occurrence of a birthday or yearly event on or after `from_iso`.
+-- How many days one occurrence of an event covers: 1 without a usable last day.
+function H.event_length(meta)
+    local span = D.diff(iso_day(meta.date), iso_day(meta.ends_on))
+    if not span or span < 0 or span > 366 then return 1 end
+    return span + 1
+end
+
+-- "15:30" from an event's time field, or nil for an all-day event.
+function H.event_time(meta)
+    if type(meta.time) ~= "string" then return nil end
+    local h, m = meta.time:match("^%s*(%d%d?):(%d%d)%s*$")
+    if not h or tonumber(h) > 23 or tonumber(m) > 59 then return nil end
+    return string.format("%02d:%02d", tonumber(h), tonumber(m))
+end
+
+-- The next occurrence of a birthday or event on or after `from_iso`: its date, the
+-- years since the first one (birthdays and yearly events), and whether the birth
+-- year is unknown. An event of several days that is still running counts from its
+-- first day, which then lies before `from_iso`.
 local function occurrence(rule, row, from_iso)
     local meta = meta_of(row)
     if rule.recurring == "birthday" then
@@ -295,9 +313,12 @@ local function occurrence(rule, row, from_iso)
     end
     local date = iso_day(meta.date)
     if not date then return nil end
-    if not truthy(meta.yearly) then return date, nil, false end
-    local nxt, years = D.next_occurrence(date, from_iso, false)
-    if nxt and D.diff(nxt, date) > 0 then return date, nil, false end
+    local freq = FH.rules.event_repeats(meta)
+    local length = H.event_length(meta)
+    local nxt = D.next_repeat(date, freq, D.add(from_iso, 1 - length))
+    if not nxt and not freq then nxt = date end
+    local years = nil
+    if nxt and freq == "yearly" then years = D.parse(nxt) - D.parse(date) end
     return nxt, years, false
 end
 

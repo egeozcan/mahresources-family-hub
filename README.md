@@ -10,7 +10,7 @@ All screenshots in this repository show fictional data.
 
 Running setup creates, in one go:
 
-- 23 carriers: 8 group categories, 8 note types and 7 resource categories (table below). Each has a metadata schema, a section layout and a full set of display templates (detail header, card summary, avatar, hover card, list header and more), all generated from one table in the plugin.
+- 25 carriers: 8 group categories, 8 note types and 7 resource categories (table below). Each has a metadata schema, a section layout and a full set of display templates (detail header, card summary, avatar, hover card, list header and more), all generated from one table in the plugin.
 - Relation types between the group categories (parent of, partner of, lives in, drives, covers and others), each with its inverse.
 - Three functional tags: `important` (the hub's Pinned section), `to-file` (the hub's Needs attention and a saved query) and `tax` (a saved query and a Browse tile).
 - Eight saved MRQL queries named "Family: ..." (contracts by cancel-by date, ID documents by expiry, receipts by warranty end, vehicles by inspection, trips by start, things to file, tax documents). They take no parameters and are found by the Cmd+K search.
@@ -92,7 +92,7 @@ Setup is idempotent. Run it again after updating the plugin. Setup records the p
 | --- | --- |
 | Metadata schemas with enums, dates, money | Every carrier. Dates, statuses and money drive badges, the hub and the saved queries. |
 | Section configuration | Metadata JSON hidden on all carriers. The native Relations panel is off on group carriers because their footer renders `[relations]`. |
-| Template slots (header, sidebar, summary, avatar, hover card, panel summary, MRQL result, cell, lightbox, list header, detail footer) | Generated for all 23 carriers. |
+| Template slots (header, sidebar, summary, avatar, hover card, panel summary, MRQL result, cell, lightbox, list header, detail footer) | Generated for all 25 carriers. |
 | Inline editing (`[meta editable]`, `[pills]`, `[datetime]`) | The facts grid of every detail header. The five shareable note types keep their editors in the sidebar, because their public header is read-only. |
 | `[mrql]`, `[lazy]`, `[tabs]`, `[similar]` | Detail footers (documents, notes, photos, ID documents). |
 | `[relations]` and typed relation types | Group footers and the Person tabs. |
@@ -117,7 +117,7 @@ Query cost of each generated slot is in [docs/costs.md](docs/costs.md).
 - Version-aware expiry is v2. A replaced passport keeps its old `expires_on` until someone edits it.
 - Attention is pull-only. There are no notifications or schedules; the hub helps only when someone opens it.
 - Money is formatted as EUR and the time zone for ages is Europe/Berlin. Both are constants at the top of `src/00-manifest.lua`. Change them, rebuild and re-run setup.
-- Notes and files outside the 23 carriers have no breadcrumb. The Inbox section and the sidebar block are the way back to the hub.
+- Notes and files outside the 25 carriers have no breadcrumb. The Inbox section and the sidebar block are the way back to the hub.
 
 ### Deliberate omissions
 

@@ -1,7 +1,7 @@
 -- Setup: provisioning of the taxonomy, with an ownership-safe ledger.
 --
 -- Two phases, because templates bake in other carriers' ids:
---   1. find-or-create the 23 carrier shells (name and description), the tags and
+--   1. find-or-create the 25 carrier shells (name and description), the tags and
 --      the relation types, and cache every id in kv (cfg_taxonomy);
 --   2. generate each carrier's fields with all ids known and write them through
 --      the ledger rule, one transaction per carrier.

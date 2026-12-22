@@ -368,6 +368,58 @@ function D.next_birthday(birth_iso, today_iso, year_unknown)
     return nxt, years
 end
 
+-- ---------------------------------------------------------------------------
+-- Repeats. A repeating date is its first day plus a frequency, so an occurrence
+-- never drifts: "monthly" on the 31st is the 30th in June and the 31st again in
+-- July. Yearly keeps the birthday rule (Feb 29 is March 1 in a common year).
+-- ---------------------------------------------------------------------------
+
+D.REPEAT_DAYS = { daily = 1, weekly = 7, biweekly = 14 }
+
+-- The first occurrence of a repeating date on or after `from_iso`. A frequency
+-- that is nil, "" or unknown does not repeat: the date itself, or nil once it has
+-- passed.
+function D.next_repeat(start_iso, freq, from_iso)
+    local start, from = D.days(start_iso), D.days(from_iso)
+    if not start or not from then return nil end
+    if start >= from then return D.iso(start) end
+    local step = D.REPEAT_DAYS[freq]
+    if step then
+        return D.iso(start + math.ceil((from - start) / step) * step)
+    end
+    if freq == "monthly" then
+        local _, _, day = D.parse(start_iso)
+        local y, m = D.parse(from_iso)
+        for _ = 1, 2 do
+            local candidate = D.fmt(y, m, math.min(day, D.days_in_month(y, m)))
+            if D.days(candidate) >= from then return candidate end
+            m = m + 1
+            if m > 12 then y, m = y + 1, 1 end
+        end
+    end
+    if freq == "yearly" then return (D.next_occurrence(start_iso, from_iso, false)) end
+    return nil
+end
+
+-- Every occurrence of a date in [from, to_exclusive), oldest first.
+function D.occurrences(start_iso, freq, from_iso, to_exclusive)
+    local out = {}
+    local to = D.days(to_exclusive)
+    local at = D.next_repeat(start_iso, freq, from_iso)
+    while at and to and D.days(at) < to and #out < 400 do
+        out[#out + 1] = at
+        at = D.next_repeat(start_iso, freq, D.add(at, 1))
+    end
+    return out
+end
+
+-- The Monday of the week a date lies in.
+function D.week_start(iso)
+    local w = D.weekday(iso)
+    if not w then return nil end
+    return D.add(iso, -((w + 6) % 7))
+end
+
 -- Days from today to a date (negative when it has passed).
 function D.countdown(today_iso, target_iso)
     return D.diff(today_iso, target_iso)
@@ -546,7 +598,7 @@ end
 
 -- ===== src/11-taxonomy.lua =====
 do
--- The taxonomy: 23 carriers (8 group categories, 8 note types, 7 resource
+-- The taxonomy: 25 carriers (8 group categories, 10 note types, 7 resource
 -- categories) with their meta fields, plus the relation types, tags and saved
 -- query definitions. Everything is data. Setup turns each carrier spec into a
 -- MetaSchema, a SectionConfig and (through FH.templates) its template slots.
@@ -666,6 +718,14 @@ local WEEKDAY_OPTIONS = {
     opt("sunday", "Sunday"),
 }
 FH.WEEKDAY_OPTIONS = WEEKDAY_OPTIONS
+
+-- How often a dated entry comes back. The values are the frequencies of
+-- FH.dates.next_repeat.
+local REPEAT_OPTIONS = {
+    opt("weekly", "Every week"), opt("biweekly", "Every 2 weeks"), opt("monthly", "Every month"),
+    opt("yearly", "Every year"),
+}
+FH.REPEAT_OPTIONS = REPEAT_OPTIONS
 
 -- Groups ---------------------------------------------------------------------
 -- Every group carrier turns the host's native Relations panel off because its
@@ -826,15 +886,18 @@ carrier({
 carrier({
     key = "event", kind = "group", name = "Event", plural = "Events",
     emoji = "🎉", family = "plans", hub = true,
-    description = "An anniversary, holiday, party or appointment. Birthdays live on the Person.",
+    description = "An appointment, a practice, a shift, a party or a holiday. The owner is the person it is about. Birthdays live on the Person.",
     section_config = { metaJson = false, relations = { state = "off" }, relatedEntities = { state = "collapsed" } },
     fields = {
         F.enum("kind", "Kind", {
-            opt("anniversary", "Anniversary"), opt("holiday", "Holiday"), opt("party", "Party"),
-            opt("appointment", "Appointment"), opt("other", "Other"),
+            opt("appointment", "Appointment"), opt("activity", "Activity"), opt("shift", "Work or shift"),
+            opt("party", "Party"), opt("holiday", "Holiday"), opt("anniversary", "Anniversary"),
+            opt("other", "Other"),
         }, { card = true, key_fact = true }),
         F.date("date", "Date", { card = true, key_fact = true }),
-        F.boolean("yearly", "Repeats every year"),
+        F.string("time", "Time", { max_length = 5, card = true, key_fact = true, description = "24-hour clock, for example 15:30. Leave empty for an all-day event." }),
+        F.date("ends_on", "Last day", { key_fact = true, description = "Only for an event of several days." }),
+        F.enum("repeats", "Repeats", REPEAT_OPTIONS, { key_fact = true, description = "Counted from the date above." }),
         F.string("location", "Location", { card = true, key_fact = true }),
     },
 })
@@ -858,6 +921,41 @@ carrier({
 })
 
 -- Notes ------------------------------------------------------------------------
+
+carrier({
+    key = "todo", kind = "note", name = "To-do", plural = "To-dos",
+    emoji = "☑️", family = "household", hub = true, shareable = false,
+    description = "One job for one person. The owner is whoever does it.",
+    section_config = { metaJson = false },
+    fields = {
+        F.enum("status", "Status", {
+            opt("open", "Open", STATUS_COLORS.blue),
+            opt("done", "Done", STATUS_COLORS.green),
+        }, { card = true, key_fact = true, description = "A to-do with no status counts as open." }),
+        F.date("due", "Due", { card = true, key_fact = true }),
+        F.enum("repeats", "Repeats", {
+            opt("daily", "Every day"), opt("weekly", "Every week"), opt("biweekly", "Every 2 weeks"),
+            opt("monthly", "Every month"), opt("yearly", "Every year"),
+        }, { card = true, key_fact = true, description = "Ticking it off on the hub moves the due date to the next one." }),
+        F.date("done_on", "Last done", { key_fact = true }),
+    },
+})
+
+carrier({
+    key = "week_plan", kind = "note", name = "Week Plan", plural = "Week plans",
+    emoji = "🗓️", family = "plans", hub = false, shareable = false,
+    description = "The dinners of one week, and a few lines about how it went. The Week page of the hub writes it.",
+    section_config = { metaJson = false },
+    fields = {
+        F.date("week_of", "Week of", { card = true, key_fact = true, description = "The Monday of the week." }),
+        F.object("dinners", "Dinners", {
+            F.string("monday", "Monday"), F.string("tuesday", "Tuesday"), F.string("wednesday", "Wednesday"),
+            F.string("thursday", "Thursday"), F.string("friday", "Friday"), F.string("saturday", "Saturday"),
+            F.string("sunday", "Sunday"),
+        }, { key_fact = true, description = "A dinner named like a recipe links to that recipe." }),
+        F.date("reviewed_on", "Reviewed on"),
+    },
+})
 
 carrier({
     key = "recipe", kind = "note", name = "Recipe", plural = "Recipes",
@@ -1277,6 +1375,17 @@ FH.rules.CONTRACT_ACTIVE = '(meta.status IS NULL OR meta.status = "" OR meta.sta
 -- A project with no status is still open.
 FH.rules.PROJECT_OPEN = '(meta.status IS NULL OR meta.status != "done")'
 
+-- A to-do with no status is still open.
+FH.rules.TODO_OPEN = '(meta.status IS NULL OR meta.status != "done")'
+
+-- How often an event comes back, or nil. Events written before 0.2 carry a
+-- `yearly` checkbox; setup rewrites it to `repeats`, and until then it counts.
+function FH.rules.event_repeats(meta)
+    if type(meta.repeats) == "string" and meta.repeats ~= "" then return meta.repeats end
+    if meta.yearly == true or meta.yearly == "true" then return "yearly" end
+    return nil
+end
+
 -- Rule fields:
 --   id, carrier        stable id; carrier key from FH.carrier
 --   source             "meta" (a meta key in `field`) or "start_date" (the
@@ -1288,7 +1397,7 @@ FH.rules.PROJECT_OPEN = '(meta.status IS NULL OR meta.status != "done")'
 --                      have passed belong under Needs attention; back_days limits
 --                      how far back (nil = no limit)
 --   filter             extra MRQL conjunct, or nil
---   recurring          "birthday" or "yearly": next occurrence is computed in
+--   recurring          "birthday" or "event": next occurrence is computed in
 --                      Lua from rows fetched whole, so no window query exists
 --   saved              key of the saved query generated from this rule, or nil
 --   overview_only      true for a rule only the list-header overview reads: the
@@ -1303,7 +1412,10 @@ end
 rule({ id = "person_birthday", carrier = "person", source = "meta", field = "birthday",
     label = "Birthday", ahead_days = 60, recurring = "birthday" })
 rule({ id = "event_date", carrier = "event", source = "meta", field = "date",
-    label = "Event", ahead_days = 60, recurring = "yearly" })
+    label = "Event", ahead_days = 60, recurring = "event" })
+rule({ id = "todo_due", carrier = "todo", source = "meta", field = "due",
+    label = "Due", ahead_days = 60,
+    attention = { label = "To-do overdue" }, filter = FH.rules.TODO_OPEN, saved = "todos_open" })
 rule({ id = "trip_start", carrier = "trip", source = "meta", field = "starts_on",
     label = "Trip starts", ahead_days = 60, saved = "trips_start" })
 rule({ id = "contract_cancel_by", carrier = "contract", source = "meta", field = "cancel_by",
@@ -1492,6 +1604,8 @@ end
 FH.SAVED_PREFIX = "Family: "
 
 FH.SAVED_QUERIES = {
+    { key = "todos_open", name = "Open to-dos by due date", rule = "todo_due",
+        description = "To-dos that are not done and have a due date, soonest first." },
     { key = "contracts_cancel_by", name = "Contracts by cancel-by date", rule = "contract_cancel_by",
         description = "Active contracts that have a cancel-by date, soonest first." },
     { key = "id_documents_expiry", name = "ID documents by expiry", rule = "id_expiry",
@@ -1719,12 +1833,396 @@ function FH.css.share(_spec)
 end
 end
 
+-- ===== src/16-capture.lua =====
+do
+-- Quick capture: one typed line to a dated, assigned entry.
+--
+--   FH.capture.parse(text, { today = "YYYY-MM-DD", people = { { id, name } } })
+--     -> { kind, title, date, time, repeats, person_id, person_name, items }
+--
+-- Pure. The capture box shows the result before anything is saved and lets the
+-- reader change the kind, so a wrong guess costs one tap. The parser prefers
+-- leaving a word in the title over removing one it is not sure about.
+--
+-- kind: "todo", "event", "shopping", "memory" or "gift_idea".
+-- Dates are read day first ("14.1.", "14/1/2027"), as the hub's users write them.
+
+FH.capture = FH.capture or {}
+local C = FH.capture
+local D = FH.dates
+
+C.KINDS = {
+    { key = "todo", label = "To-do" },
+    { key = "event", label = "Event" },
+    { key = "shopping", label = "Shopping" },
+    { key = "memory", label = "Memory" },
+    { key = "gift_idea", label = "Gift idea" },
+}
+
+local MONTHS = {
+    jan = 1, january = 1, feb = 2, february = 2, mar = 3, march = 3, apr = 4, april = 4, may = 5,
+    jun = 6, june = 6, jul = 7, july = 7, aug = 8, august = 8, sep = 9, sept = 9, september = 9,
+    oct = 10, october = 10, nov = 11, november = 11, dec = 12, december = 12,
+}
+
+-- Machine weekday names and their abbreviations, 0 = Sunday.
+local WEEKDAYS = {
+    sunday = 0, sun = 0, monday = 1, mon = 1, tuesday = 2, tue = 2, tues = 2, wednesday = 3, wed = 3,
+    thursday = 4, thu = 4, thur = 4, thurs = 4, friday = 5, fri = 5, saturday = 6, sat = 6,
+}
+-- Abbreviations that are also ordinary words count only after "on", "by", "next"...
+local AMBIGUOUS_DAY = { sun = true, sat = true, mon = true, wed = true }
+
+local NUMBERS = { a = 1, one = 1, two = 2, three = 3, four = 4, five = 5, six = 6 }
+
+-- Words that may introduce a date or a time and go with it when it is removed.
+local LEAD_WORDS = { on = true, by = true, before = true, at = true, ["until"] = true, due = true, from = true, this = true }
+
+local function squeeze(s)
+    return FH.util.trim((s:gsub("%s+", " ")))
+end
+
+-- Splits a line into words, keeping each word's spelling and a lower-case key
+-- without the punctuation around it.
+local function words_of(text)
+    local out = {}
+    for raw in text:gmatch("%S+") do
+        local key = raw:lower():gsub("^[%(%[\"']+", ""):gsub("[%)%]\"',;:!%?]+$", "")
+        out[#out + 1] = { raw = raw, key = key }
+    end
+    return out
+end
+
+local function ymd(y, m, d)
+    if m < 1 or m > 12 or d < 1 or d > D.days_in_month(y, m) then return nil end
+    return D.fmt(y, m, d)
+end
+
+-- A day and month with no year is the next one: "3 January" typed in December.
+local function upcoming(m, d, today)
+    local y = D.parse(today)
+    for offset = 0, 4 do
+        local iso = ymd(y + offset, m, d)
+        if iso and D.diff(today, iso) >= 0 then return iso end
+    end
+    return nil
+end
+
+local function full_year(text)
+    local y = tonumber(text)
+    if #text == 2 then return 2000 + y end
+    if #text == 4 then return y end
+    return nil
+end
+
+-- The date a word (or two, or three) at position i names: iso, words used,
+-- certain. An uncertain hit (a bare weekday abbreviation) needs a lead word.
+local function date_at(w, i, today)
+    local key = w[i].key
+    local k2 = w[i + 1] and w[i + 1].key or ""
+    local k3 = w[i + 2] and w[i + 2].key or ""
+
+    if key == "today" or key == "tonight" then return today, 1, true end
+    if key == "tomorrow" then return D.add(today, 1), 1, true end
+    if key == "day" and k2 == "after" and k3 == "tomorrow" then return D.add(today, 2), 3, true end
+    if key == "next" and k2 == "week" then return D.add(D.week_start(today), 7), 2, true end
+    if key == "next" and k2 == "month" then return D.month_end_exclusive(today), 2, true end
+    if key == "this" and k2 == "weekend" or key == "at" and k2 == "the" and k3 == "weekend" then
+        return D.next_repeat(D.add(D.week_start(today), 5), "weekly", today), key == "at" and 3 or 2, true
+    end
+    if key == "in" then
+        local n = tonumber(k2:match("^%d+$")) or NUMBERS[k2]
+        if n and n <= 366 then
+            if k3:match("^days?$") then return D.add(today, n), 3, true end
+            if k3:match("^weeks?$") then return D.add(today, 7 * n), 3, true end
+            if k3:match("^months?$") and n <= 24 then
+                local y, m, d = D.parse(today)
+                local index = y * 12 + m - 1 + n
+                y, m = math.floor(index / 12), index % 12 + 1
+                return D.fmt(y, m, math.min(d, D.days_in_month(y, m))), 3, true
+            end
+        end
+    end
+
+    -- "friday", "next friday": the coming one; "next" skips one that is in this week.
+    local skip = key == "next" and 1 or 0
+    local day = WEEKDAYS[skip == 1 and k2 or key]
+    if day then
+        local ahead = (day - D.weekday(today)) % 7
+        if ahead == 0 then ahead = 7 end
+        local iso = D.add(today, ahead)
+        if skip == 1 and D.week_start(iso) == D.week_start(today) then iso = D.add(iso, 7) end
+        return iso, 1 + skip, skip == 1 or not AMBIGUOUS_DAY[key]
+    end
+
+    if key:match("^%d%d%d%d%-%d%d%-%d%d$") and D.parse(key) then return key, 1, true end
+
+    -- 14.1. | 14.01.2027 | 14/1 | 14/1/27. "14.1" without the last dot is a number.
+    local raw = w[i].raw:gsub("^%(", ""):gsub("[%),;:!%?]+$", "")
+    local d, m, y = raw:match("^(%d%d?)[%./](%d%d?)[%./](%d%d%d?%d?)$")
+    if d and full_year(y) then
+        local iso = ymd(full_year(y), tonumber(m), tonumber(d))
+        if iso then return iso, 1, true end
+    end
+    d, m = raw:match("^(%d%d?)%.(%d%d?)%.$")
+    if not d then d, m = raw:match("^(%d%d?)/(%d%d?)$") end
+    if d and tonumber(m) >= 1 and tonumber(m) <= 12 then
+        local iso = upcoming(tonumber(m), tonumber(d), today)
+        if iso then return iso, 1, true end
+    end
+
+    -- "14 January", "14th Jan 2027", "January 14"
+    local num = key:match("^(%d%d?)%.?$") or key:match("^(%d%d?)[snrt][tdh]$")
+    local month, used = nil, 2
+    if num then
+        month = MONTHS[(k2:gsub("%.$", ""))]
+    elseif MONTHS[(key:gsub("%.$", ""))] then
+        num = k2:match("^(%d%d?)$") or k2:match("^(%d%d?)[snrt][tdh]$")
+        month = num and MONTHS[(key:gsub("%.$", ""))]
+    end
+    if num and month then
+        if k3:match("^20%d%d$") then
+            local iso = ymd(tonumber(k3), month, tonumber(num))
+            if iso then return iso, 3, true end
+        end
+        local iso = upcoming(month, tonumber(num), today)
+        if iso then return iso, used, true end
+    end
+    return nil
+end
+
+-- A clock time at position i: "15:30", "3pm", "3:30 pm", "at 9", "9 o'clock".
+local function time_at(w, i)
+    local key = w[i].key
+    local k2 = w[i + 1] and w[i + 1].key or ""
+    local h, m, half = key:match("^(%d%d?):(%d%d)([ap]?m?)$")
+    if not h then h, half = key:match("^(%d%d?)([ap]m)$") end
+    if not h and k2 == "o'clock" then h = key:match("^(%d%d?)$") end
+    if not h and i > 1 and w[i - 1].key == "at" then h = key:match("^(%d%d?)$") end
+    if not h then return nil end
+    local used = k2 == "o'clock" and 2 or 1
+    if (half == nil or half == "") and (k2 == "am" or k2 == "pm") then half, used = k2, 2 end
+    h, m = tonumber(h), tonumber(m or 0)
+    if half == "am" or half == "pm" then
+        if h < 1 or h > 12 then return nil end
+        h = h % 12 + (half == "pm" and 12 or 0)
+    end
+    if h > 23 or m > 59 then return nil end
+    return string.format("%02d:%02d", h, m), used
+end
+
+-- "every week", "every 2 weeks", "every other week", "every Tuesday", "weekly".
+-- Returns the frequency, the words used and, for a weekday, its first date.
+local ADVERBS = { daily = "daily", weekly = "weekly", fortnightly = "biweekly", monthly = "monthly", yearly = "yearly" }
+local UNITS = { day = "daily", week = "weekly", month = "monthly", year = "yearly", fortnight = "biweekly" }
+local function repeat_at(w, i, today)
+    local key = w[i].key
+    if ADVERBS[key] then return ADVERBS[key], 1 end
+    if key ~= "every" and key ~= "each" then return nil end
+    local k2 = w[i + 1] and w[i + 1].key or ""
+    local k3 = w[i + 2] and w[i + 2].key or ""
+    if UNITS[k2] then return UNITS[k2], 2 end
+    local other = k2 == "other" or k2 == "second" or k2 == "2" or k2 == "two"
+    if other and (k3 == "week" or k3 == "weeks") then return "biweekly", 3 end
+    local day = WEEKDAYS[other and k3 or k2]
+    if day then
+        local iso = D.add(today, (day - D.weekday(today)) % 7)
+        return other and "biweekly" or "weekly", other and 3 or 2, iso
+    end
+    return nil
+end
+
+-- The person whose name starts with this word, when exactly one does.
+local function person_named(people, key)
+    key = key:gsub("^@", ""):gsub("'s$", ""):gsub("\226\128\153s$", "")
+    if #key < 2 then return nil end
+    local hit = nil
+    for _, p in ipairs(people or {}) do
+        local first = tostring(p.name or ""):match("^%S+")
+        if first and first:lower() == key then
+            if hit then return nil end
+            hit = p
+        end
+    end
+    return hit
+end
+
+-- Who has to do it. Only forms that hand a job over count and are taken out of
+-- the title: "Jonas: ...", "... (Jonas)", "@Jonas", "Jonas has to ...". A name
+-- inside the sentence ("call Theo's teacher") is part of what has to be done.
+local HANDOVER = { ["to"] = 1, ["should"] = 1, ["must"] = 1 }
+local function assignee(w, people)
+    for i, word in ipairs(w) do
+        if word.raw:match("^@") or word.raw:match("^%(.+%)[%.,]?$") then
+            local p = person_named(people, word.key)
+            if p then return p, i, 1 end
+        end
+    end
+    if w[1] and #w > 1 then
+        local p = person_named(people, w[1].key)
+        if p and w[1].raw:match(":$") then return p, 1, 1 end
+        if p and HANDOVER[w[2].key] and #w > 2 then return p, 1, 2 end
+        if p and #w > 3 and (w[2].key == "has" or w[2].key == "needs") and w[3].key == "to" then return p, 1, 3 end
+    end
+    return nil
+end
+
+-- The first person mentioned anywhere, and left in the text.
+local function mentioned(w, people)
+    for _, word in ipairs(w) do
+        local p = person_named(people, word.key)
+        if p then return p end
+    end
+    return nil
+end
+C.mentioned = function(text, people) return mentioned(words_of(text), people) end
+
+local EVENT_WORDS = {
+    appointment = true, party = true, concert = true, meeting = true, birthday = true, dentist = true,
+    doctor = true, checkup = true, ["check-up"] = true, practice = true, training = true, lesson = true,
+    visit = true, dinner = true, lunch = true, brunch = true, wedding = true, holiday = true, holidays = true,
+    recital = true, match = true, competition = true, shift = true, shifts = true, nights = true, playdate = true,
+}
+local SAID = { said = true, says = true, asked = true, laughed = true, whispered = true }
+
+-- What a line is, from its first words. Returns the kind and the text without
+-- the words that only said what it is.
+local function classify(text)
+    local lower = text:lower()
+    for _, p in ipairs({
+        { "^shopping:%s*", "shopping" }, { "^memory:%s*", "memory" }, { "^gift idea:?%s*", "gift_idea" },
+        { "^gift:%s*", "gift_idea" }, { "^gift for%s+", "gift_idea" }, { "^present for%s+", "gift_idea" },
+        { "^to%-?do:%s*", "todo" }, { "^event:%s*", "event" },
+        { "^we%s+are%s+out%s+of%s+", "shopping" }, { "^we're%s+out%s+of%s+", "shopping" },
+        { "^out%s+of%s+", "shopping" }, { "^we%s+need%s+", "shopping" }, { "^buy%s+", "shopping" },
+    }) do
+        local _, stop = lower:find(p[1])
+        if stop and stop < #text then return p[2], text:sub(stop + 1), true end
+    end
+    return nil, text, false
+end
+
+-- "milk, eggs and bread" to three items.
+function C.items(text)
+    local out = {}
+    text = text:gsub("%s+[aA][nN][dD]%s+", ","):gsub("[;\n]", ",")
+    for part in text:gmatch("[^,]+") do
+        part = squeeze(part):gsub("%.$", "")
+        if part ~= "" then out[#out + 1] = part end
+    end
+    return out
+end
+
+local function cut(w, i, used)
+    -- Take the word that introduced the date with it, unless that empties the line.
+    local first = i
+    if i > 1 and LEAD_WORDS[w[i - 1].key] then first = i - 1 end
+    for _ = first, i + used - 1 do table.remove(w, first) end
+    return first
+end
+
+local function join(w)
+    local parts = {}
+    for _, word in ipairs(w) do parts[#parts + 1] = word.raw end
+    return (squeeze(table.concat(parts, " ")):gsub("[%s,;:%-]+$", ""):gsub("^[%s,;:%-]+", ""))
+end
+
+function C.parse(text, opts)
+    local today, people = opts.today, opts.people or {}
+    text = squeeze(tostring(text or ""))
+    local out = { title = text }
+    local kind, rest, explicit = classify(text)
+    local all = words_of(rest)
+
+    -- A memory keeps every word: "yesterday" and "14:00" are part of the story.
+    local quoted = rest:find('"', 1, true) or rest:find("\226\128\156", 1, true)
+    local speaks = false
+    for i = 1, math.min(3, #all) do speaks = speaks or SAID[all[i].key] or false end
+    if kind == "memory" or (not kind and speaks and mentioned(all, people)) or (not kind and quoted and speaks) then
+        out.kind, out.title, out.date = "memory", rest, today
+        local p = mentioned(all, people)
+        if p then out.person_id, out.person_name = p.id, p.name end
+        return out
+    end
+    if kind == "shopping" then
+        out.kind, out.items = "shopping", C.items(rest)
+        out.title = table.concat(out.items, ", ")
+        return out
+    end
+    if kind == "gift_idea" then
+        local p = mentioned(all, people)
+        if p then
+            out.person_id, out.person_name = p.id, p.name
+            if all[1] and person_named(people, all[1].key) == p and #all > 1 then table.remove(all, 1) end
+        end
+        out.kind, out.title = "gift_idea", join(all)
+        return out
+    end
+
+    local w = all
+    local who, at, used = assignee(w, people)
+    if who then
+        for _ = 1, used do table.remove(w, at) end
+        out.person_id, out.person_name = who.id, who.name
+    end
+
+    -- The repeat first: "every Tuesday" holds a weekday that is not a single date.
+    for i = 1, #w do
+        local freq, n, first = repeat_at(w, i, today)
+        if freq and #w > n then
+            out.repeats, out.date = freq, first
+            cut(w, i, n)
+            break
+        end
+    end
+    local deadline = false
+    for i = 1, #w do
+        local iso, n, certain = date_at(w, i, today)
+        local lead = i > 1 and w[i - 1].key or ""
+        if iso and (certain or LEAD_WORDS[lead]) and #w > n then
+            out.date = iso
+            deadline = lead == "by" or lead == "before" or lead == "until" or lead == "due"
+            cut(w, i, n)
+            break
+        end
+    end
+    for i = 1, #w do
+        local t, n = time_at(w, i)
+        if t and #w > n then
+            out.time = t
+            cut(w, i, n)
+            break
+        end
+    end
+
+    out.title = join(w)
+    if out.title == "" then out.title = rest end
+    if not kind then
+        local eventful = out.time ~= nil and not deadline
+        if out.date and not deadline and not eventful then
+            for _, word in ipairs(w) do eventful = eventful or EVENT_WORDS[word.key] or false end
+        end
+        kind = eventful and "event" or "todo"
+    end
+    out.kind = kind
+    if out.time and not out.date then out.date = today end
+    if out.repeats and not out.date then out.date = today end
+    -- An event is about someone, so a name in it says whose it is.
+    if kind == "event" and not out.person_id then
+        local p = mentioned(w, people)
+        if p then out.person_id, out.person_name = p.id, p.name end
+    end
+    out.explicit = explicit or nil
+    return out
+end
+end
+
 -- ===== src/20-setup.lua =====
 do
 -- Setup: provisioning of the taxonomy, with an ownership-safe ledger.
 --
 -- Two phases, because templates bake in other carriers' ids:
---   1. find-or-create the 23 carrier shells (name and description), the tags and
+--   1. find-or-create the 25 carrier shells (name and description), the tags and
 --      the relation types, and cache every id in kv (cfg_taxonomy);
 --   2. generate each carrier's fields with all ids known and write them through
 --      the ledger rule, one transaction per carrier.
@@ -2411,7 +2909,7 @@ do
 --     tax   the cfg_taxonomy table (ids of every carrier, tag and relation type)
 --     Returns a table whose keys are host template slot field names and whose
 --     values are template text. The function is pure: it reads only its
---     arguments, so setup can call it for all 23 carriers in one request.
+--     arguments, so setup can call it for all 25 carriers in one request.
 --
 --   FH.templates.register()
 --     Called from init(). Registers the plugin shortcodes `due` and
@@ -2494,12 +2992,17 @@ T.PLAN = {
         due = { { path = "starts_on", warn = 60, until_path = "ends_on", soon_label = "starts soon" } },
     },
     event = {
-        due = { { path = "date", warn = 30, repeat_yearly = true, repeat_when = "yearly", soon_label = "coming up" } },
+        due = { { path = "date", warn = 30, repeat_path = "repeats", soon_label = "coming up" } },
     },
     project = {
         due = { { path = "due", warn = 30, unless = { path = "status", value = "done" } } },
     },
     recipe = {},
+    todo = {
+        owner_label = "Who",
+        due = { { path = "due", warn = 7, unless = { path = "status", value = "done" } } },
+    },
+    week_plan = {},
     checklist = {},
     shopping_list = {},
     itinerary = {
@@ -2562,7 +3065,7 @@ function H.due_code(d)
     if d.field then attrs[#attrs + 1] = { "field", d.field } end
     attrs[#attrs + 1] = { "warn", tostring(d.warn or 30) }
     if d.repeat_yearly then attrs[#attrs + 1] = { "repeat", "yearly" } end
-    if d.repeat_when then attrs[#attrs + 1] = { "repeat-when", d.repeat_when } end
+    if d.repeat_path then attrs[#attrs + 1] = { "repeat-path", d.repeat_path } end
     if d.until_path then attrs[#attrs + 1] = { "until", d.until_path } end
     if d.soon_label then attrs[#attrs + 1] = { "soon-label", d.soon_label } end
     local code = "[plugin:family-hub:due" .. H.attr_string(attrs) .. "]"
@@ -3181,6 +3684,14 @@ function H.due_render(ctx)
     -- valid for a yearly date) but cannot be counted down to: show it plainly.
     if not FH.dates.parse(date) then return H.plain_date(date) end
 
+    -- A date that repeats by a frequency in the meta counts down to its next one.
+    if attrs["repeat-path"] and attrs["repeat-path"] ~= "" then
+        local freq = H.lookup(ctx.value or {}, attrs["repeat-path"])
+        if freq == nil or freq == "" then freq = FH.rules.event_repeats(ctx.value or {}) end
+        local nxt = freq and FH.dates.next_repeat(date, freq, today) or date
+        return H.due_html(FH.dates.countdown(today, nxt), warn, label, nxt)
+    end
+
     local until_path = attrs["until"]
     if until_path and until_path ~= "" then
         local fin = H.lookup(ctx.value or {}, until_path)
@@ -3286,7 +3797,7 @@ function H.overview_person(spec, tax, today)
     return H.overview_section("Upcoming birthdays", out, nil, "No birthdays recorded yet.")
 end
 
--- Events: yearly ones recur, one-off ones count only while ahead.
+-- Events: repeating ones recur, one-off ones count only while ahead.
 function H.overview_event(spec, tax, today)
     local rule = FH.rules.get("event_date")
     local items, err = H.run_query(FH.rules.fetch_all_query(rule, tax), 100)
@@ -3297,8 +3808,11 @@ function H.overview_event(spec, tax, today)
         local date = type(meta.date) == "string" and meta.date:sub(1, 10) or nil
         if date and FH.dates.parse(date, true) then
             local when_date
-            if H.truthy(meta.yearly) then
+            local freq = FH.rules.event_repeats(meta)
+            if freq == "yearly" then
                 when_date = FH.dates.next_occurrence(date, today, true)
+            elseif freq then
+                when_date = FH.dates.next_repeat(date, freq, today)
             else
                 -- nil: a Feb 29 in a year without one cannot be counted, so the
                 -- plain date is listed without a badge.
@@ -3440,6 +3954,7 @@ function T.register()
             { name = "warn", type = "number", required = false, default = "30", description = "Days before the date from which the badge reads due soon." },
             { name = "repeat", type = "string", required = false, description = "yearly counts down to the next day and month, ignoring the year (birthdays, anniversaries). Feb 29 falls on March 1 in common years." },
             { name = "repeat-when", type = "string", required = false, description = "A Meta path of a boolean; repeat applies only when it is true." },
+            { name = "repeat-path", type = "string", required = false, description = "A Meta path of a frequency (weekly, biweekly, monthly or yearly). The badge counts down to the next occurrence; an empty frequency is a single date." },
             { name = "until", type = "string", required = false, description = "A Meta path of an end date. Shows ongoing between the two dates, the length in days, and a check-dates warning when the end is before the start." },
             { name = "soon-label", type = "string", required = false, default = "due soon", description = "The words before the countdown while the date is inside the warn window." },
         },
@@ -3738,7 +4253,7 @@ function H.make_item(rule, row, date, days, owners)
     return item
 end
 
--- A birthday or yearly event as an item for the occurrence on `date`.
+-- A birthday or event as an item for the occurrence on `date`.
 local function recurring_item(rule, row, date, days, years, year_unknown)
     local spec = FH.carrier[rule.carrier]
     local item = {
@@ -3762,7 +4277,25 @@ local function recurring_item(rule, row, date, days, years, year_unknown)
     return item
 end
 
--- The next occurrence of a birthday or yearly event on or after `from_iso`.
+-- How many days one occurrence of an event covers: 1 without a usable last day.
+function H.event_length(meta)
+    local span = D.diff(iso_day(meta.date), iso_day(meta.ends_on))
+    if not span or span < 0 or span > 366 then return 1 end
+    return span + 1
+end
+
+-- "15:30" from an event's time field, or nil for an all-day event.
+function H.event_time(meta)
+    if type(meta.time) ~= "string" then return nil end
+    local h, m = meta.time:match("^%s*(%d%d?):(%d%d)%s*$")
+    if not h or tonumber(h) > 23 or tonumber(m) > 59 then return nil end
+    return string.format("%02d:%02d", tonumber(h), tonumber(m))
+end
+
+-- The next occurrence of a birthday or event on or after `from_iso`: its date, the
+-- years since the first one (birthdays and yearly events), and whether the birth
+-- year is unknown. An event of several days that is still running counts from its
+-- first day, which then lies before `from_iso`.
 local function occurrence(rule, row, from_iso)
     local meta = meta_of(row)
     if rule.recurring == "birthday" then
@@ -3774,9 +4307,12 @@ local function occurrence(rule, row, from_iso)
     end
     local date = iso_day(meta.date)
     if not date then return nil end
-    if not truthy(meta.yearly) then return date, nil, false end
-    local nxt, years = D.next_occurrence(date, from_iso, false)
-    if nxt and D.diff(nxt, date) > 0 then return date, nil, false end
+    local freq = FH.rules.event_repeats(meta)
+    local length = H.event_length(meta)
+    local nxt = D.next_repeat(date, freq, D.add(from_iso, 1 - length))
+    if not nxt and not freq then nxt = date end
+    local years = nil
+    if nxt and freq == "yearly" then years = D.parse(nxt) - D.parse(date) end
     return nxt, years, false
 end
 

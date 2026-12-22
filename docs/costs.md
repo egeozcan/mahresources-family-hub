@@ -55,6 +55,8 @@ prints the current table.
 | trip | 3 | 2 | 1 | 1 | 2 | 1 |
 | event | 3 | 2 | 1 | 1 | 2 | 1 |
 | project | 3 | 2 | 1 | 1 | 2 | 1 |
+| todo | 1 | 0 | 1 | 1 | 1 | 1 |
+| week_plan | 1 | 0 | 0 | 0 | 1 | 0 |
 | recipe | 1 | 0 | 0 | 0 | 1 | 0 |
 | checklist | 1 | 0 | 0 | 0 | 1 | 0 |
 | shopping_list | 1 | 0 | 0 | 0 | 1 | 0 |

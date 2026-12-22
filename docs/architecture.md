@@ -82,7 +82,7 @@ rule under `.fh-share` and uses no `url()`, `@import` or color-scheme query.
 
 ## Setup
 
-Phase 1 finds or creates the 23 shells, tags and relation types (by exact name
+Phase 1 finds or creates the 25 shells, tags and relation types (by exact name
 and category pair) and caches ids in `cfg_taxonomy`. Phase 2 patches each
 carrier in one `mah.db.transaction`, ledger update included. Saved queries come
 last. A host without `list_saved_mrql_queries` or `list_relation_types` is

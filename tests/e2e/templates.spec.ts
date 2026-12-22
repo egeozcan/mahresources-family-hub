@@ -138,8 +138,8 @@ const ROWS: Row[] = [
   { carrier: 'Photo', path: () => `/resource?id=${ids.photo}`, facts: ['Taken on', '2024-07-20', 'Place', 'Beach'] },
 ];
 
-test('the plan covers all 23 carriers', () => {
-  expect(ROWS).toHaveLength(23);
+test('the plan covers all 25 carriers', () => {
+  expect(ROWS).toHaveLength(25);
 });
 
 for (const row of ROWS) {

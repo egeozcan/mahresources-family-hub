@@ -165,7 +165,7 @@ test('recently added lists new notes and files', async () => {
 test('browse has a tile with a count for every carrier, zero included', async () => {
   await page.goto(HUB_PATH);
   const tiles = page.locator('#browse a.fh-tile');
-  await expect(tiles).toHaveCount(23);
+  await expect(tiles).toHaveCount(25);
   await expect(page.locator('#browse a[data-carrier="person"]')).toContainText('3');
   await expect(page.locator('#browse a[data-carrier="checklist"] strong')).toHaveText('0');
   await expect(page.locator('#browse a[data-carrier="medical_record"] strong')).toHaveText('0');
