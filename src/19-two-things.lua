@@ -42,7 +42,7 @@ end
 -- An event, and what is to do for it
 -- ---------------------------------------------------------------------------
 
-local PREPARES = set_of("pack ask study bring buy book practise practice revise order call find remind wrap bake print")
+local PREPARES = set_of("get need pack ask study bring buy book practise practice revise order call find remind wrap bake print")
 local OWN_WORK = set_of("study practise practice revise pack bring")
 
 -- "Theo swimming tomorrow, pack towel", "Lena test Tuesday, study Sunday": the event, and the job with its own day.
@@ -52,11 +52,19 @@ local function and_job(text, opts)
     local w = words_of(job)
     if not w[2] or not PREPARES[w[1].key] or #words_of(event) < 2 then return nil end
     local read = C.parse(event, with(opts, { apart_once = true }))
+    -- "Lasagne Monday, buy mince": a dinner, and what is missing for it.
+    if read.kind == "dinner" and read.date and not read.more and not read.repeats and (w[1].key == "buy" or w[1].key == "get" or w[1].key == "need") then
+        local buys = C.parse(job, with(opts, { kind = "shopping", single = true }))
+        if buys.kind ~= "shopping" or buys.job or #buys.items == 0 then return nil end
+        read.more, read.split = { buys }, true
+        return read
+    end
     if read.kind ~= "event" or not read.date or read.more or read.also or read.repeats or read.hint or read.date < opts.today then return nil end
     local todo = C.parse(job, with(opts, { kind = "todo", single = true }))
     if todo.kind ~= "todo" or todo.more or todo.also or todo.repeats or todo.time then return nil end
     -- What is taken along is for that day. Anything else has its day in the line or none.
     if not todo.date and (w[1].key == "pack" or w[1].key == "bring") then todo.date = read.date end
+    if not todo.date and w[1].key == "buy" and read.date > opts.today then todo.date = D.add(read.date, -1) end
     if todo.date and todo.date > read.date then return nil end
     -- "Theo fever, call school" is for today. "Dentist Friday, call Helga" may have nothing to do with it.
     if w[1].key == "call" then
@@ -109,7 +117,24 @@ end
 local BORN = set_of("birthday birthdays bday born anniversary holiday holidays ferien")
 -- "Parents' evening next week" stands on the Monday until somebody says which day, "movie this weekend" on the
 -- Saturday, and "concert in March" on none.
+local ENDS = set_of("no not stop stops skip skips pause cancel cancelled without off")
+-- A job for some time in that week or month has until its end: the last day of the month, and the Friday, when
+-- offices still answer.
+local function until_then(read, w, lower)
+    if #w > 12 or lower:find("%safter%s") or lower:find("%sfrom%s") or lower:find("%sbefore%s") or lower:find("%sby%s") or lower:find("%sstart") or lower:find("%suntil%s") then return end
+    for _, word in ipairs(w) do if ENDS[word.key] then return end end
+    if lower:find("%snext%s+week%s") and D.weekday(read.date) == 1 then read.date = D.add(read.date, 4)
+    elseif read.date:sub(-2) == "01" and (lower:find("%snext%s+month%s$") or lower:find("%sin%s+%a+%s$") and R.MONTHS[lower:match("%sin%s+(%a+)%s$")]) then
+        read.date = D.add(D.add(read.date, 32):sub(1, 8) .. "01", -1)
+    end
+end
+
 local function vague(read, text, opts)
+    if read.kind == "todo" and read.date and not (read.also or read.repeats or read.more or read.time or opts.day) then
+        local w = words_of(text)
+        for _, word in ipairs(w) do if R.WEEKDAYS[word.key] or word.key:find("%d") then return end end
+        return until_then(read, w, " " .. text:lower():gsub("[%.!]+$", "") .. " ")
+    end
     if read.kind ~= "event" or not read.date or read.also or read.repeats or read.ends_on or read.more or opts.day then return end
     local w, lower = words_of(text), " " .. text:lower():gsub("[%.!]+$", "") .. " "
     for _, word in ipairs(w) do if BORN[word.key] or R.WEEKDAYS[word.key] or word.key:find("%d") and not word.key:find(":") or word.key == "first" or word.key == "last" or word.key == "end" or word.key == "beginning" then return end end
@@ -197,4 +222,12 @@ function C.parse(text, opts)
     everybody(read, text, opts)
     vague(read, text, opts)
     return read
+end
+
+-- An event with its job, or a dinner with what is to buy, is no list of lines.
+local apart = C.apart
+function C.apart(text, opts)
+    local two = type(text) == "string" and #text < 200 and opts.people and and_job(text, opts) or nil
+    if two and (two.kind == "dinner" or text:lower():find(",%s*call%s")) then return nil end
+    return apart(text, opts)
 end

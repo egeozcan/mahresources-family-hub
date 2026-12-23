@@ -142,14 +142,25 @@
   }
   // The line she types goes up to the top then: what it is read as stands under it, and both are
   // to be seen above the keyboard.
+  // Some browsers lay the keyboard over the page, others make the whole window smaller.
   let keyboard = false;
+  let tall = innerHeight;
+  let wide = innerWidth;
+  function raiseLine() {
+    const line = document.activeElement?.closest('#fh-capture-text, [data-fh-reads] [name=text]');
+    if (line) scrollBy({ top: line.getBoundingClientRect().top - (view?.offsetTop ?? 0) - 110, behavior: 'instant' });
+  }
   view?.addEventListener('resize', () => {
     aboveKeyboard();
-    const open = innerHeight - view.height > 120 && (view.scale ?? 1) <= 1.01;
-    const line = document.activeElement?.closest('#fh-capture-text, [data-fh-reads] [name=text]');
-    if (open && !keyboard && line) scrollBy({ top: line.getBoundingClientRect().top - view.offsetTop - 110, behavior: 'instant' });
+    // Turned round, or another window.
+    if (innerWidth !== wide) [tall, wide] = [innerHeight, innerWidth];
+    tall = Math.max(tall, innerHeight);
+    const open = tall - view.height > 120 && (view.scale ?? 1) <= 1.01;
+    if (open && !keyboard) raiseLine();
     keyboard = open;
   });
+  // The next line, with the keyboard still there.
+  root.addEventListener('focusin', () => { if (keyboard) requestAnimationFrame(raiseLine); });
   view?.addEventListener('scroll', aboveKeyboard);
 
   // Whether the mouse went to the box. One that was there already, where a row was ticked,

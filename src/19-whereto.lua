@@ -75,6 +75,9 @@ local function goes(text, read, opts)
     return there
 end
 
+local WITH_OTHERS = { "is%s+at", "is%s+with", "is%s+coming", "comes%s+to", "comes%s+for", "comes%s+with", "goes%s+home", "goes%s+with", "goes%s+%a+ing", "eats%s+at", "eats%s+with", "eats%s+lunch", "plays%s+at", "plays%s+with",
+    "stays%s+at", "stays%s+with", "spends", "meets", "gets%s+picked", "gets%s+fetched", "gets%s+collected", "is%s+picked", "is%s+fetched", "is%s+collected", "has%s+lunch", "has%s+a%s+playdate" }
+
 -- "Ben to us on Friday", "Mia over on Saturday": who comes.
 local function comes(text, read, opts)
     if read.kind ~= "todo" or read.explicit or read.more or not (read.date or opts.day) then return nil end
@@ -89,6 +92,7 @@ local function comes(text, read, opts)
     local lower = " " .. flat(text) .. " "
     -- "Ben's mum over on Friday", "Jonas WFH Friday"
     if w[3] and w[3].key == "over" and w[1].key:find("'s$") or w[2].key == "wfh" then return C.parse(text, with(opts, { kind = "event", placed = true })) end
+    for _, says in ipairs(WITH_OTHERS) do if lower:find("^%s%S+%s+" .. says .. "%s") then return C.parse(text, with(opts, { kind = "event", placed = true })) end end
     if lower:find("%ssleep[sing]*%s+over%s") or lower:find("%sstay[sing]*%s+over%s") or lower:find("%sis%s+visiting%s") then return C.parse(text, with(opts, { kind = "event", placed = true })) end
     return nil
 end
@@ -203,6 +207,11 @@ function C.parse(text, opts)
     local w = words_of(text)
     local instead = goes(text, read, opts) or comes(text, read, opts) or a_wish(text, read, opts)
     if instead then return instead end
+    -- "Jonas could you get bread on the way home": the list is everybody's.
+    if read.kind == "shopping" and not read.hint and w[4] and (w[2].key == "can" or w[2].key == "could" or w[2].key == "please" or w[2].key == "would") then
+        local buyer = C.person_named(opts.people, (w[1].key:gsub(",$", "")))
+        if buyer then read.hint = "The list is for everybody: that " .. (buyer.short or buyer.name:match("^%S+")) .. " buys it is not noted." end
+    end
     -- "Theo to Ben's Monday, Jonas picks him up 18:00": the first of the two.
     if read.more and read.kind == "todo" and not opts.single then
         local first = text:match("^([^,]+),")
@@ -223,6 +232,8 @@ function C.parse(text, opts)
     -- "Jonas Tuesday 6-14" is his shift, and not called Jonas.
     local p = read.kind == "event" and read.time_to and read.person_id and C.person_named(opts.people, read.title:lower())
     if p and p.id == read.person_id and not (p.birthday and D.age_on(p.birthday, opts.today, false) < 18) then read.title = "work shift" end
+    -- "Jonas has Friday off"
+    if read.kind == "event" then read.title = read.title:gsub("^(%S+)%s+has%s+off$", "%1 off") end
     -- The day that was read stands behind the name already: "New Year's Eve party 31 Dec".
     if read.kind == "event" and read.date then
         local before, tail = read.title:match("^(.+%S)%s+(%d%d?%s+%a+)$")

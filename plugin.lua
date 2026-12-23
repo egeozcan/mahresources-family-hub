@@ -7318,6 +7318,35 @@ local IS_ON = { "%s+is%s+on%s+()", "%s+will%s+be%s+on%s+()", "%s+takes%s+place%s
 local PLEASE = { "[,%.;!]%s+please%s+()", "[,%.;!]%s+pls%s+()", "[,%.;!]%s+bitte%s+()", "[,%.;!]%s+kindly%s+()", "[,%.;!]%s+()rsvp%s" }
 local WITH_THEM = { bring = true, pack = true, wear = true }
 
+local function has_day(text, today)
+    local w = R.words_of(text)
+    for i = 1, #w do if R.date_at(w, i, today) then return true end end
+    return false
+end
+
+-- "On 14 January the first grade visits the fire station. Please give them a packed lunch. Return the slip by 8
+-- January.": the first sentence is what it is called, and the one with a day of its own what is to do. nil for less.
+local function by_sentence(line, today)
+    local all, from = {}, 1
+    for at, stop in line:gmatch("%a%a()[%.!]+%s+()%u") do
+        all[#all + 1] = line:sub(from, at - 1)
+        from = stop
+    end
+    all[#all + 1] = line:sub(from)
+    if #all < 2 or #line < 90 or not has_day(all[1], today) or select(2, all[1]:gsub("%S+", "")) < 5 then return nil end
+    local out = { line = all[1] }
+    for i = 2, #all do
+        local bare = trim((all[i]:gsub("^[pP]lease%s+", ""):gsub("[%s!%.]+$", "")))
+        local w = R.words_of(bare)
+        if w[2] and WITH_THEM[w[1].key] and not has_day(bare, today) then
+            out.bring = out.bring or (w[1].key == "wear" and "wear " or "") .. bare:gsub("^%a+%s+", "")
+        elseif not out.job and w[2] and has_day(bare, today) and (C.starts_job(w) or w[1].key == "return" or w[1].key == "rsvp" or w[1].key == "hand") then
+            out.job = bare
+        end
+    end
+    return out
+end
+
 -- What a message in one line says: { line, note, job, bring, location }, the line to read in its
 -- place, the whole message for the description, what is asked for besides, what to bring and where
 -- it is. nil when it is an ordinary line.
@@ -7341,7 +7370,9 @@ function C.message(text, people, today)
         end
     end
     local greeted, line = rest ~= text, rest
-    for _, words in ipairs(PLEASE) do
+    local parts = by_sentence(rest, today)
+    if parts then line, out.job, out.bring = parts.line, parts.job, parts.bring end
+    for _, words in ipairs(parts and {} or PLEASE) do
         local from, _, to = line:lower():find(words)
         local job = from and from > 3 and not out.job and not out.bring and trim((line:sub(to):gsub("[%s!%.]+$", ""))) or ""
         local w = R.words_of(job)
@@ -10012,7 +10043,7 @@ end
 -- An event, and what is to do for it
 -- ---------------------------------------------------------------------------
 
-local PREPARES = set_of("pack ask study bring buy book practise practice revise order call find remind wrap bake print")
+local PREPARES = set_of("get need pack ask study bring buy book practise practice revise order call find remind wrap bake print")
 local OWN_WORK = set_of("study practise practice revise pack bring")
 
 -- "Theo swimming tomorrow, pack towel", "Lena test Tuesday, study Sunday": the event, and the job with its own day.
@@ -10022,11 +10053,19 @@ local function and_job(text, opts)
     local w = words_of(job)
     if not w[2] or not PREPARES[w[1].key] or #words_of(event) < 2 then return nil end
     local read = C.parse(event, with(opts, { apart_once = true }))
+    -- "Lasagne Monday, buy mince": a dinner, and what is missing for it.
+    if read.kind == "dinner" and read.date and not read.more and not read.repeats and (w[1].key == "buy" or w[1].key == "get" or w[1].key == "need") then
+        local buys = C.parse(job, with(opts, { kind = "shopping", single = true }))
+        if buys.kind ~= "shopping" or buys.job or #buys.items == 0 then return nil end
+        read.more, read.split = { buys }, true
+        return read
+    end
     if read.kind ~= "event" or not read.date or read.more or read.also or read.repeats or read.hint or read.date < opts.today then return nil end
     local todo = C.parse(job, with(opts, { kind = "todo", single = true }))
     if todo.kind ~= "todo" or todo.more or todo.also or todo.repeats or todo.time then return nil end
     -- What is taken along is for that day. Anything else has its day in the line or none.
     if not todo.date and (w[1].key == "pack" or w[1].key == "bring") then todo.date = read.date end
+    if not todo.date and w[1].key == "buy" and read.date > opts.today then todo.date = D.add(read.date, -1) end
     if todo.date and todo.date > read.date then return nil end
     -- "Theo fever, call school" is for today. "Dentist Friday, call Helga" may have nothing to do with it.
     if w[1].key == "call" then
@@ -10079,7 +10118,24 @@ end
 local BORN = set_of("birthday birthdays bday born anniversary holiday holidays ferien")
 -- "Parents' evening next week" stands on the Monday until somebody says which day, "movie this weekend" on the
 -- Saturday, and "concert in March" on none.
+local ENDS = set_of("no not stop stops skip skips pause cancel cancelled without off")
+-- A job for some time in that week or month has until its end: the last day of the month, and the Friday, when
+-- offices still answer.
+local function until_then(read, w, lower)
+    if #w > 12 or lower:find("%safter%s") or lower:find("%sfrom%s") or lower:find("%sbefore%s") or lower:find("%sby%s") or lower:find("%sstart") or lower:find("%suntil%s") then return end
+    for _, word in ipairs(w) do if ENDS[word.key] then return end end
+    if lower:find("%snext%s+week%s") and D.weekday(read.date) == 1 then read.date = D.add(read.date, 4)
+    elseif read.date:sub(-2) == "01" and (lower:find("%snext%s+month%s$") or lower:find("%sin%s+%a+%s$") and R.MONTHS[lower:match("%sin%s+(%a+)%s$")]) then
+        read.date = D.add(D.add(read.date, 32):sub(1, 8) .. "01", -1)
+    end
+end
+
 local function vague(read, text, opts)
+    if read.kind == "todo" and read.date and not (read.also or read.repeats or read.more or read.time or opts.day) then
+        local w = words_of(text)
+        for _, word in ipairs(w) do if R.WEEKDAYS[word.key] or word.key:find("%d") then return end end
+        return until_then(read, w, " " .. text:lower():gsub("[%.!]+$", "") .. " ")
+    end
     if read.kind ~= "event" or not read.date or read.also or read.repeats or read.ends_on or read.more or opts.day then return end
     local w, lower = words_of(text), " " .. text:lower():gsub("[%.!]+$", "") .. " "
     for _, word in ipairs(w) do if BORN[word.key] or R.WEEKDAYS[word.key] or word.key:find("%d") and not word.key:find(":") or word.key == "first" or word.key == "last" or word.key == "end" or word.key == "beginning" then return end end
@@ -10168,6 +10224,14 @@ function C.parse(text, opts)
     vague(read, text, opts)
     return read
 end
+
+-- An event with its job, or a dinner with what is to buy, is no list of lines.
+local apart = C.apart
+function C.apart(text, opts)
+    local two = type(text) == "string" and #text < 200 and opts.people and and_job(text, opts) or nil
+    if two and (two.kind == "dinner" or text:lower():find(",%s*call%s")) then return nil end
+    return apart(text, opts)
+end
 end
 
 -- ===== src/19-whereto.lua =====
@@ -10249,6 +10313,9 @@ local function goes(text, read, opts)
     return there
 end
 
+local WITH_OTHERS = { "is%s+at", "is%s+with", "is%s+coming", "comes%s+to", "comes%s+for", "comes%s+with", "goes%s+home", "goes%s+with", "goes%s+%a+ing", "eats%s+at", "eats%s+with", "eats%s+lunch", "plays%s+at", "plays%s+with",
+    "stays%s+at", "stays%s+with", "spends", "meets", "gets%s+picked", "gets%s+fetched", "gets%s+collected", "is%s+picked", "is%s+fetched", "is%s+collected", "has%s+lunch", "has%s+a%s+playdate" }
+
 -- "Ben to us on Friday", "Mia over on Saturday": who comes.
 local function comes(text, read, opts)
     if read.kind ~= "todo" or read.explicit or read.more or not (read.date or opts.day) then return nil end
@@ -10263,6 +10330,7 @@ local function comes(text, read, opts)
     local lower = " " .. flat(text) .. " "
     -- "Ben's mum over on Friday", "Jonas WFH Friday"
     if w[3] and w[3].key == "over" and w[1].key:find("'s$") or w[2].key == "wfh" then return C.parse(text, with(opts, { kind = "event", placed = true })) end
+    for _, says in ipairs(WITH_OTHERS) do if lower:find("^%s%S+%s+" .. says .. "%s") then return C.parse(text, with(opts, { kind = "event", placed = true })) end end
     if lower:find("%ssleep[sing]*%s+over%s") or lower:find("%sstay[sing]*%s+over%s") or lower:find("%sis%s+visiting%s") then return C.parse(text, with(opts, { kind = "event", placed = true })) end
     return nil
 end
@@ -10377,6 +10445,11 @@ function C.parse(text, opts)
     local w = words_of(text)
     local instead = goes(text, read, opts) or comes(text, read, opts) or a_wish(text, read, opts)
     if instead then return instead end
+    -- "Jonas could you get bread on the way home": the list is everybody's.
+    if read.kind == "shopping" and not read.hint and w[4] and (w[2].key == "can" or w[2].key == "could" or w[2].key == "please" or w[2].key == "would") then
+        local buyer = C.person_named(opts.people, (w[1].key:gsub(",$", "")))
+        if buyer then read.hint = "The list is for everybody: that " .. (buyer.short or buyer.name:match("^%S+")) .. " buys it is not noted." end
+    end
     -- "Theo to Ben's Monday, Jonas picks him up 18:00": the first of the two.
     if read.more and read.kind == "todo" and not opts.single then
         local first = text:match("^([^,]+),")
@@ -10397,6 +10470,8 @@ function C.parse(text, opts)
     -- "Jonas Tuesday 6-14" is his shift, and not called Jonas.
     local p = read.kind == "event" and read.time_to and read.person_id and C.person_named(opts.people, read.title:lower())
     if p and p.id == read.person_id and not (p.birthday and D.age_on(p.birthday, opts.today, false) < 18) then read.title = "work shift" end
+    -- "Jonas has Friday off"
+    if read.kind == "event" then read.title = read.title:gsub("^(%S+)%s+has%s+off$", "%1 off") end
     -- The day that was read stands behind the name already: "New Year's Eve party 31 Dec".
     if read.kind == "event" and read.date then
         local before, tail = read.title:match("^(.+%S)%s+(%d%d?%s+%a+)$")
@@ -13030,6 +13105,11 @@ local function reading(args, env)
     local read = FH.capture.parse(moves and moves.text or text, opts)
     if opts.in_place then read = FH.asks.in_place(read, opts, env) end
     read = FH.week.for_many(on_the_day(moves and moves.text or text, read, opts) or read, text, opts, env)
+    -- "Haircut Saturday 11", under Sunday: as in the box, the hour goes with the day that is named.
+    if opts.day and not kind and read.hint and read.hint:find("not read as a day", 1, true) and text:find("%s%d%d?$") then
+        local hub = FH.capture.parse(text, { today = env.today, people = env.people, me = opts.me })
+        if hub.date and hub.time and not hub.hint then read = FH.capture.parse(text:gsub("%d%d?$", hub.time, 1), opts) end
+    end
     if cell and not kind then read = FH.capture.in_cell(read, text, cell, opts) end
     -- "Away until Sunday", under Friday: these days.
     local what, last_day = nil, nil
@@ -13383,6 +13463,19 @@ local function bare_title(read, env)
     return table.concat(words, " ")
 end
 
+-- The buttons with who may do it, or nil.
+function A.may_do(id, read, env)
+    local whose, gets, takers = {}, FH.capture.receivers(read, env.people), FH.hub.takers(env)
+    -- Who types it is asked for first.
+    for i, p in ipairs(takers) do if env.me and p.id == env.me.id then table.insert(takers, 1, table.remove(takers, i)) end end
+    for _, p in ipairs(takers) do
+        if not gets[p.id] then whose[#whose + 1] = { label = p.short, op = { op = "move", rule = "todo_due", id = id, person_id = p.id, span = "every" } } end
+    end
+    if #whose == 0 then return nil end
+    if not next(gets) then whose[#whose + 1] = { label = "All of us", op = { op = "move", rule = "todo_due", id = id, with = FH.rules.ALL_OF_US, span = "every" } } end
+    return whose
+end
+
 local function save(read, args, env, alone)
     if read.title == "" and read.kind == "memory" and #A.resource_ids(args.resource_ids) > 0 then return FH.memories.photos_only(env, read, args) end
     if read.title == "" then A.fail(read.kind == "recipe" and "What is the dish called? Write its name behind “recipe”." or "Type a few words first.") end
@@ -13474,17 +13567,7 @@ local function save(read, args, env, alone)
     local when, who = when_text(read, env), who_text(read, env)
     local whose = nil
     if alone and read.kind == "todo" and #days == 1 and not read.person_id and not read.with and not other and not tostring(args.touched or ""):find("person_id", 1, true) then
-        whose = {}
-        local gets = FH.capture.receivers(read, env.people)
-        local takers = FH.hub.takers(env)
-        -- Who types it is asked for first.
-        for i, p in ipairs(takers) do if env.me and p.id == env.me.id then table.insert(takers, 1, table.remove(takers, i)) end end
-        for _, p in ipairs(takers) do
-            if not gets[p.id] then whose[#whose + 1] = { label = p.short, op = { op = "move", rule = "todo_due", id = row.id, person_id = p.id, span = "every" } } end
-        end
-        if #whose == 0 then whose = nil elseif not next(gets) then
-            whose[#whose + 1] = { label = "All of us", op = { op = "move", rule = "todo_due", id = row.id, with = FH.rules.ALL_OF_US, span = "every" } }
-        end
+        whose = A.may_do(row.id, read, env)
         if whose and read.no_verb and not (read.thing or read.may_be_gift or with) and (args.touched or "") == "" then
             whose[#whose + 1] = { label = "Make it an event", op = { op = "turn_into", carrier = "todo", id = row.id } }
         end
@@ -13705,6 +13788,11 @@ A.op("capture", function(args, env)
         local ask = not offer and part.saved_as and FH.asks.already(part, env, part.saved_as) or nil
         if ask then said[#said + 1], offer = FH.util.trim(ask.text), ask.offer end
     end
+    -- "Theo ill, call school": the one job among them is asked for as it is when it stands alone.
+    local jobs = {}
+    for _, part in ipairs(others) do if part.kind == "todo" and part.saved_as and not part.person_id and not part.with then jobs[#jobs + 1] = part end end
+    local whose = not offer and #jobs == 1 and A.may_do(jobs[1].saved_as, jobs[1], env) or nil
+    if whose then said[#said + 1], offer = "Whose job is “" .. A.brief(jobs[1].title) .. "”?", { choices = whose } end
     return { message = FH.util.trim(table.concat(said, " ")), undo = undo, offer = offer }
 end)
 

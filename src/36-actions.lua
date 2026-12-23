@@ -289,6 +289,11 @@ local function reading(args, env)
     local read = FH.capture.parse(moves and moves.text or text, opts)
     if opts.in_place then read = FH.asks.in_place(read, opts, env) end
     read = FH.week.for_many(on_the_day(moves and moves.text or text, read, opts) or read, text, opts, env)
+    -- "Haircut Saturday 11", under Sunday: as in the box, the hour goes with the day that is named.
+    if opts.day and not kind and read.hint and read.hint:find("not read as a day", 1, true) and text:find("%s%d%d?$") then
+        local hub = FH.capture.parse(text, { today = env.today, people = env.people, me = opts.me })
+        if hub.date and hub.time and not hub.hint then read = FH.capture.parse(text:gsub("%d%d?$", hub.time, 1), opts) end
+    end
     if cell and not kind then read = FH.capture.in_cell(read, text, cell, opts) end
     -- "Away until Sunday", under Friday: these days.
     local what, last_day = nil, nil
@@ -642,6 +647,19 @@ local function bare_title(read, env)
     return table.concat(words, " ")
 end
 
+-- The buttons with who may do it, or nil.
+function A.may_do(id, read, env)
+    local whose, gets, takers = {}, FH.capture.receivers(read, env.people), FH.hub.takers(env)
+    -- Who types it is asked for first.
+    for i, p in ipairs(takers) do if env.me and p.id == env.me.id then table.insert(takers, 1, table.remove(takers, i)) end end
+    for _, p in ipairs(takers) do
+        if not gets[p.id] then whose[#whose + 1] = { label = p.short, op = { op = "move", rule = "todo_due", id = id, person_id = p.id, span = "every" } } end
+    end
+    if #whose == 0 then return nil end
+    if not next(gets) then whose[#whose + 1] = { label = "All of us", op = { op = "move", rule = "todo_due", id = id, with = FH.rules.ALL_OF_US, span = "every" } } end
+    return whose
+end
+
 local function save(read, args, env, alone)
     if read.title == "" and read.kind == "memory" and #A.resource_ids(args.resource_ids) > 0 then return FH.memories.photos_only(env, read, args) end
     if read.title == "" then A.fail(read.kind == "recipe" and "What is the dish called? Write its name behind “recipe”." or "Type a few words first.") end
@@ -733,17 +751,7 @@ local function save(read, args, env, alone)
     local when, who = when_text(read, env), who_text(read, env)
     local whose = nil
     if alone and read.kind == "todo" and #days == 1 and not read.person_id and not read.with and not other and not tostring(args.touched or ""):find("person_id", 1, true) then
-        whose = {}
-        local gets = FH.capture.receivers(read, env.people)
-        local takers = FH.hub.takers(env)
-        -- Who types it is asked for first.
-        for i, p in ipairs(takers) do if env.me and p.id == env.me.id then table.insert(takers, 1, table.remove(takers, i)) end end
-        for _, p in ipairs(takers) do
-            if not gets[p.id] then whose[#whose + 1] = { label = p.short, op = { op = "move", rule = "todo_due", id = row.id, person_id = p.id, span = "every" } } end
-        end
-        if #whose == 0 then whose = nil elseif not next(gets) then
-            whose[#whose + 1] = { label = "All of us", op = { op = "move", rule = "todo_due", id = row.id, with = FH.rules.ALL_OF_US, span = "every" } }
-        end
+        whose = A.may_do(row.id, read, env)
         if whose and read.no_verb and not (read.thing or read.may_be_gift or with) and (args.touched or "") == "" then
             whose[#whose + 1] = { label = "Make it an event", op = { op = "turn_into", carrier = "todo", id = row.id } }
         end
@@ -964,6 +972,11 @@ A.op("capture", function(args, env)
         local ask = not offer and part.saved_as and FH.asks.already(part, env, part.saved_as) or nil
         if ask then said[#said + 1], offer = FH.util.trim(ask.text), ask.offer end
     end
+    -- "Theo ill, call school": the one job among them is asked for as it is when it stands alone.
+    local jobs = {}
+    for _, part in ipairs(others) do if part.kind == "todo" and part.saved_as and not part.person_id and not part.with then jobs[#jobs + 1] = part end end
+    local whose = not offer and #jobs == 1 and A.may_do(jobs[1].saved_as, jobs[1], env) or nil
+    if whose then said[#said + 1], offer = "Whose job is “" .. A.brief(jobs[1].title) .. "”?", { choices = whose } end
     return { message = FH.util.trim(table.concat(said, " ")), undo = undo, offer = offer }
 end)
 

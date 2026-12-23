@@ -106,6 +106,35 @@ local IS_ON = { "%s+is%s+on%s+()", "%s+will%s+be%s+on%s+()", "%s+takes%s+place%s
 local PLEASE = { "[,%.;!]%s+please%s+()", "[,%.;!]%s+pls%s+()", "[,%.;!]%s+bitte%s+()", "[,%.;!]%s+kindly%s+()", "[,%.;!]%s+()rsvp%s" }
 local WITH_THEM = { bring = true, pack = true, wear = true }
 
+local function has_day(text, today)
+    local w = R.words_of(text)
+    for i = 1, #w do if R.date_at(w, i, today) then return true end end
+    return false
+end
+
+-- "On 14 January the first grade visits the fire station. Please give them a packed lunch. Return the slip by 8
+-- January.": the first sentence is what it is called, and the one with a day of its own what is to do. nil for less.
+local function by_sentence(line, today)
+    local all, from = {}, 1
+    for at, stop in line:gmatch("%a%a()[%.!]+%s+()%u") do
+        all[#all + 1] = line:sub(from, at - 1)
+        from = stop
+    end
+    all[#all + 1] = line:sub(from)
+    if #all < 2 or #line < 90 or not has_day(all[1], today) or select(2, all[1]:gsub("%S+", "")) < 5 then return nil end
+    local out = { line = all[1] }
+    for i = 2, #all do
+        local bare = trim((all[i]:gsub("^[pP]lease%s+", ""):gsub("[%s!%.]+$", "")))
+        local w = R.words_of(bare)
+        if w[2] and WITH_THEM[w[1].key] and not has_day(bare, today) then
+            out.bring = out.bring or (w[1].key == "wear" and "wear " or "") .. bare:gsub("^%a+%s+", "")
+        elseif not out.job and w[2] and has_day(bare, today) and (C.starts_job(w) or w[1].key == "return" or w[1].key == "rsvp" or w[1].key == "hand") then
+            out.job = bare
+        end
+    end
+    return out
+end
+
 -- What a message in one line says: { line, note, job, bring, location }, the line to read in its
 -- place, the whole message for the description, what is asked for besides, what to bring and where
 -- it is. nil when it is an ordinary line.
@@ -129,7 +158,9 @@ function C.message(text, people, today)
         end
     end
     local greeted, line = rest ~= text, rest
-    for _, words in ipairs(PLEASE) do
+    local parts = by_sentence(rest, today)
+    if parts then line, out.job, out.bring = parts.line, parts.job, parts.bring end
+    for _, words in ipairs(parts and {} or PLEASE) do
         local from, _, to = line:lower():find(words)
         local job = from and from > 3 and not out.job and not out.bring and trim((line:sub(to):gsub("[%s!%.]+$", ""))) or ""
         local w = R.words_of(job)

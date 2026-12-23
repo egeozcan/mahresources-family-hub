@@ -2242,7 +2242,7 @@ do
 
   -- Two things in one line.
   r = send({ op = "capture", text = "Lena dentist Monday 9:00, call the plumber Tuesday" })
-  eq(r.message, "Event “dentist” added for Lena, Mon 28 Dec 09:00. To-do “call the plumber” added, Tue 29 Dec.", "both are saved")
+  eq(r.message, "Event “dentist” added for Lena, Mon 28 Dec 09:00. To-do “call the plumber” added, Tue 29 Dec. Whose job is “call the plumber”?", "both are saved, and the job is asked for")
   eq(#r.undo.ops, 2, "and undone together")
   r = send({ op = "capture", text = "tacos Friday and pizza Saturday" })
   eq(r.message, "Dinner: tacos on Fri 25 Dec, pizza on Sat 26 Dec. No recipe yet: tacos and pizza.", "two dinners of a week")

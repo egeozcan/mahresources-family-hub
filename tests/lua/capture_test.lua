@@ -168,7 +168,7 @@ for _, c in ipairs({
   { "Jonas off Friday", "event | Jonas off | 2026-12-25 | - | - | Jonas" },
   { "Theo no school Friday", "event | Theo no school | 2026-12-25 | - | - | Theo" },
   -- days and hours that were dropped without a word
-  { "renew passport in March", "todo | renew passport | 2027-03-01 | - | - | -" },
+  { "renew passport in March", "todo | renew passport | 2027-03-31 | - | - | -" },
   { "book flights in march 2028", "todo | book flights | 2028-03-01 | - | - | -" },
   { "wrap the presents in December", "todo | wrap the presents | 2026-12-22 | - | - | -" },
   { "drive Lena to the eye clinic thursday 10", "event | drive Lena to the eye clinic | 2026-12-24 | 10:00 | - | Lena" },
@@ -652,7 +652,7 @@ do
     ["party Saturday 3pm to 5pm"] = "event | party | 2026-12-26 | 15:00 | 17:00 | -",
     ["party Saturday 11 to 1pm"] = "event | party | 2026-12-26 | 11:00 | 13:00 | -",
     ["dentist Sat 11"] = "event | dentist | 2026-12-26 | 11:00 | - | -",
-    ["paediatrician called, vaccination in March"] = "todo | paediatrician called, vaccination | 2027-03-01 | - | - | -",
+    ["paediatrician called, vaccination in March"] = "todo | paediatrician called, vaccination | 2027-03-31 | - | - | -",
     ["swimming bag for Theo every Friday"] = "todo | swimming bag for Theo | 2026-12-25 | - | - | -",
     ["present for Theo by Friday"] = "todo | present for Theo | 2026-12-25 | - | - | -",
     ["buy boots for Theo Friday"] = "todo | buy boots for Theo | 2026-12-25 | - | - | -",
@@ -1009,6 +1009,10 @@ do
     ["Theo's passport number C01X00T47"] = "note | Theo's passport number C01X00T47 | - | - | Theo", ["Theo weighs 21 kilos"] = "note | Theo weighs 21 kilos | - | - | Theo",
     ["who can take Lena on Thursday"] = "todo | who can take Lena | 2026-12-24 | - | -", ["text Emma's mum re Saturday"] = "todo | text Emma's mum about Saturday | - | - | -",
     ["Theo dentist fri 330pm"] = "event | Theo dentist | 2026-12-25 | 15:30 | Theo", ["Helga can't on Wednesday"] = "event | Helga can't | 2026-12-23 | - | Helga",
+    ["Theo is at Emil's on Thursday"] = "event | Theo is at Emil's | 2026-12-24 | - | Theo", ["Theo goes home with Emil on Thursday"] = "event | Theo goes home with Emil | 2026-12-24 | - | Theo",
+    ["Anna comes for lunch tomorrow"] = "event | Anna comes for lunch | 2026-12-23 | - | -", ["Lena eats at Anna's tomorrow"] = "event | Lena eats at Anna's | 2026-12-23 | - | Lena",
+    ["Theo ill, call school"] = "event | Theo ill | 2026-12-22 | - | Theo + todo | call school (Theo ill) | 2026-12-22 | - | -", ["Jonas has Friday off"] = "event | Jonas off | 2026-12-25 | - | Jonas",
+    ["passport photos next week"] = "todo | passport photos | 2027-01-01 | - | -", ["service the boiler in February"] = "todo | service the boiler | 2027-02-28 | - | -",
     ["Jonas N Wed"] = "event | Jonas night shift | 2026-12-23 | - | Jonas", ["Jonas Tuesday 6-14"] = "event | work shift | 2026-12-29 | 06:00 | Jonas",
     ["New Year's Eve party at the Millers 31 Dec 19:00"] = "event | New Year's Eve party at the Millers | 2026-12-31 | 19:00 | -",
     ["call the plumber and Theo has a dentist appointment on Friday"] = "todo | call the plumber | - | - | - + event | Theo has a dentist appointment | 2026-12-25 | - | Theo",
@@ -1021,6 +1025,11 @@ do
     end
     eq(table.concat(got, " + "), want, text)
   end
+  local slip = FH.capture.message("Dear parents, on Thursday 14 January from 8:30 to 12:00 the first grade visits the fire station. Please pack a lunch. Return the slip by 8 January.", {}, "2026-12-22")
+  eq(slip.line .. " / " .. slip.bring .. " / " .. slip.job, "on Thursday 14 January from 8:30 to 12:00 the first grade visits the fire station / a lunch / Return the slip by 8 January", "its first sentence is the name")
+  local meal = read("lasagne Monday, buy mince")
+  eq(meal.kind .. " " .. meal.title .. " " .. meal.date .. " " .. meal.more[1].kind .. " " .. meal.more[1].items[1], "dinner lasagne 2026-12-28 shopping mince", "a dinner, and what is missing for it")
+  truthy(read("Jonas could you get bread on the way home").hint:find("Jonas", 1, true), "who buys it is not noted, and it says so")
   local shop = read("we need milk and eggs and Theo needs new gym shoes")
   eq(table.concat(shop.items, "+") .. " " .. shop.job, "milk+eggs Theo needs new gym shoes", "the second sentence is not sold")
   for text, word in pairs({ ["Theo dentist Friday 25:00"] = "25:00", ["return the parcel tomorrow before 6"] = "before 6", ["Theo dentist Freitag"] = "Freitag" }) do

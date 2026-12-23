@@ -1349,3 +1349,19 @@ test('who takes a child in turns, and what a series is from now on, are typed in
   expect((await (await hub.admin.get('/v1/note', { id: chore })).json()).OwnerId).toBe(seeded!.ids.jonas);
   await expect(box()).toHaveValue('');
 });
+
+test('with the keyboard of a phone open, the line and what it is read as are to be seen', async () => {
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(HUB_PATH);
+  await box().click();
+  // Where the browser makes the window smaller for it.
+  await page.setViewportSize({ width: 390, height: 460 });
+  await expect.poll(async () => Math.round((await box().boundingBox())!.y)).toBeLessThan(130);
+  await box().fill('paint the birdhouse on Saturday');
+  await expect(says()).toContainText('birdhouse');
+  await expect(says()).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('#fh-capture-change')).toBeInViewport({ ratio: 1 });
+  await box().fill('');
+  await page.setViewportSize(size);
+});
