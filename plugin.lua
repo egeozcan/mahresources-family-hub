@@ -10390,7 +10390,7 @@ function C.parse(text, opts)
     if read.kind == "todo" and w[1] and w[1].key == "who" and read.person_id then
         local name = read.person_name:match("^%S+")
         if not read.title:lower():find(name:lower(), 1, true) then read.title = read.title .. " " .. name end
-        read.person_id, read.person_name = nil, nil
+        read.person_id, read.person_name, read.unsure, read.may_be_past = nil, nil, nil, nil
     end
     -- "Helga can't on Wednesday" is news of that day.
     if read.kind == "todo" and read.date and read.person_id and w[2] and flat(read.title):find("^%S+%s+can'?n?o?t'?%s*%(?%a*%)?$") then return whole(text, with(opts, { kind = "event" })) end
