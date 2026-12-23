@@ -878,7 +878,7 @@ test('a present is a gift idea, a job for one tap, and stands under the birthday
   await expect(page).toHaveURL(new RegExp(`/group\\?id=${seeded!.ids.jonas}`));
   await page.goto(HUB_PATH);
   await box().fill('buy Lena a chalk bag');
-  await expect(says()).toHaveText('Not sure: To-do: buy Lena a chalk bag · for Lena, nobody’s job yet');
+  await expect(says()).toHaveText('To-do: buy Lena a chalk bag · for Lena, nobody’s job yet');
   await page.locator('.fh-kind--maybe', { hasText: 'Gift idea' }).click();
   await expect(says()).toHaveText('Gift idea: chalk bag · Lena');
   await box().fill('');

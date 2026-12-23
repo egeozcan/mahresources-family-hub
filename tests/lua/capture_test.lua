@@ -1641,6 +1641,11 @@ do
     ["Theo called broccoli tiny trees at dinner"] = "memory Theo called broccoli tiny trees at dinner 2026-12-22", ["quote Theo: clouds are sky pillows"] = "memory quote Theo: clouds are sky pillows 2026-12-22",
     ["Lena got a B in maths"] = "memory Lena got a B in maths 2026-12-22", ["Oskar caught a mouse today"] = "memory Oskar caught a mouse today 2026-12-22",
     ["Theo has a temperature"] = "event Theo has a temperature 2026-12-22", ["Theo off school today"] = "event Theo off school 2026-12-22", ["Jonas off work Friday"] = "event Jonas off work 2026-12-25",
+    ["Anna and Tom for dinner Saturday"] = "event Anna and Tom for dinner 2026-12-26", ["neighbours for dinner Saturday"] = "event neighbours for dinner 2026-12-26", ["anna over for dinner friday"] = "event anna over for dinner 2026-12-25", ["Oma for lunch Sunday"] = "event Oma for lunch 2026-12-27",
+    ["the Bergers for dinner Sunday"] = "event the Bergers for dinner 2026-12-27", ["bibimbap for dinner Sunday"] = "dinner bibimbap 2026-12-27", ["Shepherd's pie for dinner Friday"] = "dinner Shepherd's pie 2026-12-25",
+    ["babysitter Friday until 23:00"] = "event babysitter until 23:00 2026-12-25", ["Lena at Mia's until 18:00"] = "event Lena at Mia's until 18:00 2026-12-22", ["babysitter Friday 19:00 until 23:00"] = "event babysitter 2026-12-25 19:00", ["return books until 18:00 Friday"] = "todo return books 2026-12-25 18:00",
+    ["gym class Theo on Mondays"] = "event gym class Theo 2026-12-28 weekly", ["Theo picked up by Jonas on Wednesdays"] = "event Theo picked up by Jonas 2026-12-23 weekly", ["Theo swimming bag every Monday"] = "todo Theo swimming bag 2026-12-28 weekly",
+    ["toilet paper asap"] = "shopping toilet paper nil", ["we have no milk left"] = "shopping milk nil", ["a4 paper"] = "shopping a4 paper nil",
     ["Theo lost his jacket"] = "todo Theo lost his jacket nil", ["Jonas called the insurance about the car"] = "todo Jonas called the insurance about the car nil",
   }) do eq((read(text)), want, text) end
   local function hints(text)
@@ -1648,7 +1653,10 @@ do
     return tostring(r.dish) .. " " .. tostring(r.books) .. " " .. tostring(r.thing)
   end
   eq(hints("spaghetti") .. " / " .. hints("dentist") .. " / " .. hints("dishes") .. " / " .. hints("bike pump"), "true nil true / nil true nil / nil nil nil / nil nil true", "a dinner, something with a day, a chore, or a thing to buy")
+  local letter = "Dear parents, the climbing club closes at 16:00 on Fridays from now on, please bring 15 euros for the new ropes by 11 January and tell us whether your child takes part in the trip to the big hall in spring"
+  eq((read(letter)):match("^%S+") .. " " .. tostring(select(2, read(letter)).repeats), "note nil", "a letter is kept with every word, and is no rhythm")
   -- Under a day of the plan
+  eq((read("friday dentist 9:00", "2026-12-22")), "event dentist 2026-12-25 09:00", "the day that is named")
   eq((read("pasta", "2026-12-25")), "dinner pasta 2026-12-25", "what there is that day")
   eq((read("fish fingers for dinner", "2026-12-25")), "dinner fish fingers 2026-12-25", "and so said")
   eq((read("rice", "2026-12-25")), "shopping rice nil", "nobody eats only that")

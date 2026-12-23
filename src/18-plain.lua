@@ -78,13 +78,116 @@ end
 
 local HAPPENS = { "first day at .*school$", "first day at kita$", "first day at nursery$", "first day at work$", "last day at .*school$", "last day of school$" }
 
+-- "Anna and Tom for dinner Saturday", "the neighbours for lunch": who eats, and not what.
+local GUESTS = set_of("friends friend neighbours neighbors neighbour neighbor guests visitors family grandparents parents in-laws inlaws cousins colleagues everyone everybody mum mom dad mama papa aunt auntie uncle "
+    .. "grandma granny gran nana oma omi grandpa grandad granddad gramps opa")
+-- First names as typed without a capital: the common ones, because "bibimbap" has none, either.
+local CALLED = set_of("anna tom ben emma mia max paul peter sarah sara laura julia lisa marie sophie sofia lukas lucas felix leon noah finn jan tim nina eva maria martin michael mike chris christian thomas "
+    .. "daniel david alex alexander andrea andreas stefan stephan markus mark simon kate katie james john jane jack harry oliver charlie george emily olivia lily ella grace alice lucy hannah hanna johanna katharina "
+    .. "claudia susanne sabine petra monika karin birgit heike anja tanja silke frank bernd uwe klaus hans karl fritz otto robert bob bill rob steve sam matt matthew luke adam ali mehmet ayse elif deniz pedro ana joao")
+local MEAL = set_of("dinner lunch brunch breakfast supper coffee cake")
+local function guests(w, opts)
+    for i = 2, #w do
+        if w[i].key == "for" and w[i + 1] and MEAL[w[i + 1].key] then
+            local last = w[i - 1].key == "over" and i - 2 or i - 1
+            if last < 1 or last > 5 then return false end
+            local first, sure = (w[1].key == "the" or w[1].key == "our") and 2 or 1, last < i - 1
+            if first > last then return false end
+            for k = first, last do
+                local key = w[k].key
+                local known = C.person_named(opts.people, key) or C.FAMILY[key] or GUESTS[key] or CALLED[key] or first == 2 and k == last and w[k].raw:find("^%u%l+s$")
+                if not (known or key == "and" or key == "&" or sure and w[k].raw:find("^%u")) then return false end
+            end
+            return true
+        end
+    end
+    return false
+end
+
+-- "Babysitter Friday until 23:00", "Lena at Mia's until 18:00": the line without its end, and those words. nil
+-- where it says when it begins, or the end is a day.
+local ENDS = set_of("until till til 'til")
+local function until_time(w, opts)
+    for i = 2, #w - 1 do
+        if ENDS[w[i].key] and not date_at(w, i + 1, opts.today) then
+            local iso, n = R.time_at(w, i + 1)
+            if not iso and w[i + 1].key == "noon" then iso, n = "12:00", 1 end
+            if not iso then return nil end
+            local rest, words = {}, {}
+            for k, word in ipairs(w) do
+                local to = k >= i and k < i + 1 + n and words or rest
+                to[#to + 1] = word.raw
+            end
+            return table.concat(rest, " "), (table.concat(words, " "):gsub("[,;%.]+$", ""))
+        end
+    end
+    return nil
+end
+
+-- "Gym class Theo on Mondays", "Theo picked up by Helga on Wednesdays": it takes place every week.
+local LESSON = set_of("class classes lesson lessons course club training practice rehearsal")
+local function regular(title, people)
+    local w = words_of(title)
+    if #w < 2 or #w > 5 or C.begins_job(w) and not LESSON[w[#w].key] then return false end
+    for i = 2, #w - 1 do if w[i].key == "up" and w[i + 1].key == "by" or w[i + 1].key == "by" and (w[i].key == "collected" or w[i].key == "fetched") then return true end end
+    while #w > 1 and C.person_named(people, w[#w].key) do table.remove(w) end
+    local key = w[#w].key
+    return LESSON[key] or C.is_event(key) or C.GOES[key] or C.SPORTS[key] or false
+end
+
+-- What needs no "Not sure": "Theo says the moon looks like a banana", "we baked cookies with Helga".
+local SAYS = set_of("says said asked thinks thought called told")
+local function clear_moment(w, people)
+    if not w[3] then return false end
+    if C.person_named(people, w[1].key) and SAYS[w[2].key] then return true end
+    return w[1].key == "we" and (w[2].key:find("%a%aed$") ~= nil or DID[w[2].key] or w[2].key == "saw" or w[2].key == "went" or w[2].key == "had" or w[2].key == "ate") or false
+end
+
 local whole = C.parse
 function C.parse(text, opts)
+    if not (opts.kind or opts.photos) and opts.people then
+        text = tostring(text or "")
+        -- "We have no milk left", "toilet paper asap"
+        text = text:gsub("^[wW]e%s+have%s+no%s+(%S.-%s+left)", "no %1"):gsub("[,%s]+[aA][sS][aA][pP](%p*)$", "%1")
+        local w = #text < 200 and not text:find("\n") and words_of(text) or {}
+        -- "Friday dentist 9:00", typed under Tuesday.
+        if opts.day and #w > 2 and R.WEEKDAYS[w[1].key] and C.says_time(text) then text = text:gsub("^%s*%S+%s+", "") .. " " .. w[1].raw end
+        local rest, words = until_time(w, opts)
+        local first = rest and rest ~= "" and not C.says_time(rest) and whole(text, opts)
+        if first and first.kind == "event" and first.time and not (first.time_to or first.more or first.also) then
+            local begun = as("event", rest, opts)
+            if not (begun.time or begun.more or begun.also or begun.hint) then
+                begun.date = begun.date or opts.today
+                begun.title = begun.title .. " " .. words
+                begun.hint, begun.unread = "When does it begin? “" .. words .. "” stays in the name until then.", "time"
+                return begun
+            end
+        end
+    end
     local read = whole(text, opts)
     if opts.kind or opts.photos or not opts.people or read.explicit or read.more or not read.title then return read end
     text = tostring(text or "")
     local w, lower = words_of(text), text:lower():gsub("[%s%.!]+$", "")
     if #w == 0 or lower:find("%?") then return read end
+    if (read.kind == "dinner" or read.kind == "todo") and not read.repeats and guests(w, opts) then
+        local seen = as("event", text, opts)
+        if not seen.title:lower():find("for%s+%a+$") then
+            local meal = lower:match("%sfor%s+(%a+)")
+            seen.title = (seen.title:gsub("%s+[fF]or$", "")) .. " for " .. meal
+        end
+        seen.date = seen.date or opts.today
+        return seen
+    end
+    -- A letter in one breath: the day in it is no rhythm of anything.
+    if #text > 150 and not text:find("\n") and (read.kind == "todo" or read.kind == "event") and read.repeats and select(2, text:gsub("%s", "")) > 25 then
+        local seen = as("note", text, opts)
+        seen.guess = true
+        return seen
+    end
+    if read.kind == "memory" then
+        if read.guess and (clear_moment(w, opts.people) or told(w, opts.people)) then read.sure = true end
+        return read
+    end
     if read.kind == "shopping" then
         -- "Fish fingers for dinner" is tonight's; "buy fish for dinner" and "rolls, cheese for dinner" are not.
         local dish = lower:match("^(.+)%s+for%s+dinner$")
@@ -123,7 +226,7 @@ function C.parse(text, opts)
     if read.repeats then
         -- "Cleaning lady every other Tuesday" comes; nobody ticks that.
         local title = words_of(read.title)
-        if #title > 0 and #title < 4 and not C.begins_job(title) and C.HELPS[title[#title].key] then return as("event", text, opts) end
+        if #title > 0 and #title < 4 and not C.begins_job(title) and (C.HELPS[title[#title].key]) or not read.time and read.repeats ~= "daily" and read.repeats ~= "weekdays" and regular(read.title, opts.people) then return as("event", text, opts) end
         return read
     end
     if read.date then
@@ -148,7 +251,11 @@ function C.parse(text, opts)
         end
     end
     if opts.day and read.date ~= opts.today then return read end
-    if told(w, opts.people) and not (read.date and read.date > opts.today) then return as("memory", text, opts) end
+    if told(w, opts.people) and not (read.date and read.date > opts.today) then
+        local seen = as("memory", text, opts)
+        seen.guess, seen.sure = true, true
+        return seen
+    end
     if read.date or read.time then return read end
     if to_keep(w) or where_it_is(w, opts.people) or a_code(w) then
         local seen = as("note", text, opts)

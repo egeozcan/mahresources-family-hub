@@ -2702,7 +2702,7 @@ do
   end
 
   -- A guess says so, and its other kind is known.
-  for text, want in pairs({ ["asdf"] = "true shopping", ["friday"] = "true event", ["bike pump"] = "true shopping", ["theo's scarf is at school"] = "true note", ["call the plumber"] = "false ", ["dentist lena friday 3pm"] = "false ", ["buy milk"] = "false " }) do
+  for text, want in pairs({ ["asdf"] = "true shopping", ["friday"] = "true event", ["bike pump"] = "false shopping", ["tax return"] = "false shopping", ["present for Emil"] = "false shopping", ["Lena got an A in maths"] = "false ", ["we baked cookies with Helga"] = "false ", ["theo's scarf is at school"] = "true note", ["call the plumber"] = "false ", ["dentist lena friday 3pm"] = "false ", ["buy milk"] = "false " }) do
     seen = parse(text)
     eq(tostring(seen.says:find("Not sure: ", 1, true) == 1) .. " " .. seen.other, want, "sure or not: " .. text)
   end

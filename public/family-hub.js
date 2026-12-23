@@ -668,7 +668,8 @@
     const added = at.there && target && [...target.closest('.fh-week__col')?.querySelectorAll('[data-key]') ?? []].find((row) => !at.there.has(row.dataset.key));
     if (added) {
       added.classList.add('fh-item--new');
-      target = added.querySelector('.fh-item__main a') ?? target;
+      // Not on its link: the host opens the card of an entry that has the focus, over the days around it.
+      target = added.querySelector('.fh-pop--quiet > summary, .fh-item__main a') ?? target;
     }
     if (!target && at.section) {
       const section = document.getElementById(at.section);

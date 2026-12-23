@@ -660,7 +660,7 @@ function K.cancelled(read, env, text)
     local said, sure = " " .. title .. " ", false
     for _, words in ipairs(OFF) do sure = sure or words ~= " off " and not words:find("postponed", 1, true) and said:sub(-#words) == words or false end
     -- "No climbing tomorrow", "Lena not climbing tomorrow": with its day there is no doubt either, but "next week" has seven.
-    if not sure and read.date and not tostring(text):lower():find("%sweek%s*%p*$") then sure = title:find("^no%s") ~= nil or title:find("^skip%s") ~= nil or title:find("%snot%s+%S+$") ~= nil end
+    if not sure and read.date and not tostring(text):lower():find("%sweek%s*%p*$") then sure = title:find("^no%s") ~= nil or title:find("^%S+%s+no%s+%S+$") ~= nil and FH.capture.person_named(env.people, title:match("^%S+")) ~= nil or title:find("^skip%s") ~= nil or title:find("%snot%s+%S+$") ~= nil end
     -- "Climbing cancelled this week" is the one that is still to come this week.
     local week = read.kind == "todo" and not read.date and tostring(text):lower():find("%sthis%s+week%p*$") ~= nil
     if week then

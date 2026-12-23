@@ -2839,11 +2839,13 @@ function A.parse(ctx)
     -- A fact and a wish said in so many words are what they are, whatever else is offered.
     local lower = tostring(args.text):lower()
     local plain = read.kind == "note" or read.kind == "gift_idea" and (lower:find("%swould%s") or lower:find("%swants?%s") or lower:find("%swish") or lower:find("%sdream"))
+    -- "Tax return", "present for Emil": the job is by far the likelier one, and the other kind stays marked.
+    if read.kind == "todo" and (other == "gift_idea" or other == "shopping" and read.title:find("%S%s+%S")) then plain = true end
     if other ~= "" and not plain and not U.positive_int(args.photos) then line = "Not sure: " .. line end
     local ticked = {}
     for i, p in ipairs(read.about or {}) do ticked[i] = U.int(p.id) end
     ctx.json({
-        ok = true, kind = read.kind, other = other, near = read.short and "shopping" or "", ask = ask, title = read.title, date = read.date or "", time = read.time or "", time_to = read.time_to or "",
+        ok = true, kind = read.kind, other = other, near = read.dish and "dinner" or read.books and "event" or read.short and "shopping" or "", ask = ask, title = read.title, date = read.date or "", time = read.time or "", time_to = read.time_to or "",
         unread = read.unread or "", repeats = read.repeats or "", until_day = read.until_day or "", ends_on = read.kind == "event" and read.ends_on or "", person_id = read.with == FH.rules.ALL_OF_US and "all" or read.person_id and U.int(read.person_id) or "",
         says = line, hint = read.hint or "", rows = read.rows, apart = read.apart or "", person_ids = table.concat(ticked, ","), said_day = read.said_day or "", left_out = read.left_out or "", day = read.day or "", day_from = read.day_from or "", day_words = read.day_words or "", said = read.said or "",
         event = (read.event or read.no_event or {}).title or "", event_id = (read.event or read.no_event) and U.int((read.event or read.no_event).id) or nil, event_off = read.no_event and true or nil,
