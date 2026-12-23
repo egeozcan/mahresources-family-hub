@@ -2164,7 +2164,7 @@ test('the Add of a day reads an hour, a round that is off or moved, and asks at 
   await expect(status()).toContainText('19:00');
   await add.locator('summary').first().click();
   await line.fill('trampoline moved to friday');
-  await expect(says).toContainText('Move Trampoline: Wed');
+  await expect(says).toContainText('only this time, instead of Wed');
   await line.fill('trampoline cancelled');
   await expect(says).toContainText('Skip Trampoline');
   await page.keyboard.press('Enter');
