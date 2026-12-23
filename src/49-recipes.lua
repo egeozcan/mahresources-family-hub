@@ -1120,7 +1120,13 @@ function W.near(dish, recipes)
         end
         if all then exact[#exact + 1] = row elseif almost then close[#close + 1] = row elseif inside and named > 1 then within[#within + 1] = row end
     end
-    return #exact > 0 and exact or #close > 0 and close or within
+    if #exact + #close + #within > 0 or #words > 1 then return #exact > 0 and exact or #close > 0 and close or within end
+    -- "Pas", where one recipe alone begins so.
+    local begun = {}
+    for _, row in ipairs(recipes) do
+        if (row.name or ""):lower():sub(1, #words[1]) == words[1] then begun[#begun + 1] = row end
+    end
+    return #begun == 1 and begun or within
 end
 
 -- Whom a dinner may not agree with, from its name and its ingredients.

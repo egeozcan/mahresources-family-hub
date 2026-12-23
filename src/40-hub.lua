@@ -2180,7 +2180,7 @@ function H.today_html(m, data, env)
     local err = section_error(data, { "persons", "events", "todos", "trips", "residences" }) or ""
     local cols = {}
     -- Read by the rows below: who is somewhere else at that time.
-    env.agenda = H.spread(m.days, env.people)
+    env.agenda, env.day_items = H.spread(m.days, env.people), m.days
     -- What is nobody's yet first: somebody has to decide. Your own stand in your day by name.
     local own, open, theirs = {}, {}, {}
     for _, row in ipairs(m.todos_undated) do

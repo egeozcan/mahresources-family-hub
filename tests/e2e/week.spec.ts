@@ -630,13 +630,18 @@ test('a recipe with a new name stays planned, and one begun is not lost', async 
   const form = page.locator('#recipe-form');
   await page.goto(WEEK);
   await expect(form.getByLabel('Name of the dish')).toHaveValue('vegetable CURRY');
+  // It waits behind its button, and does not stand in the way.
+  await expect(form).toBeHidden();
+  await page.getByText('Unfinished recipe: vegetable CURRY', { exact: true }).click();
   await form.getByRole('button', { name: 'Discard it' }).click();
+  await expect(page.locator('#week-recipe-open')).toHaveText('Write down a recipe');
   await form.getByLabel('Name of the dish').fill('Leek pie');
   await form.getByLabel('Ingredients, one per line').fill('3 leeks');
   await page.goto(HUB_PATH);
   await page.goto(WEEK);
   await expect(form.getByLabel('Ingredients, one per line')).toHaveValue('3 leeks');
   await expect(form).toContainText('You had begun this one. It is not saved yet.');
+  await page.locator('#week-recipe-open').click();
   expect((await new AxeBuilder({ page }).include('#week-recipe').analyze()).violations).toEqual([]);
   await form.getByRole('button', { name: 'Discard it' }).click();
   await expect(form.getByLabel('Name of the dish')).toHaveValue('');

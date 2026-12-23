@@ -19946,7 +19946,7 @@ function H.today_html(m, data, env)
     local err = section_error(data, { "persons", "events", "todos", "trips", "residences" }) or ""
     local cols = {}
     -- Read by the rows below: who is somewhere else at that time.
-    env.agenda = H.spread(m.days, env.people)
+    env.agenda, env.day_items = H.spread(m.days, env.people), m.days
     -- What is nobody's yet first: somebody has to decide. Your own stand in your day by name.
     local own, open, theirs = {}, {}, {}
     for _, row in ipairs(m.todos_undated) do
@@ -22263,7 +22263,13 @@ function W.near(dish, recipes)
         end
         if all then exact[#exact + 1] = row elseif almost then close[#close + 1] = row elseif inside and named > 1 then within[#within + 1] = row end
     end
-    return #exact > 0 and exact or #close > 0 and close or within
+    if #exact + #close + #within > 0 or #words > 1 then return #exact > 0 and exact or #close > 0 and close or within end
+    -- "Pas", where one recipe alone begins so.
+    local begun = {}
+    for _, row in ipairs(recipes) do
+        if (row.name or ""):lower():sub(1, #words[1]) == words[1] then begun[#begun + 1] = row end
+    end
+    return #begun == 1 and begun or within
 end
 
 -- Whom a dinner may not agree with, from its name and its ingredients.
@@ -27715,7 +27721,7 @@ function W.cook_html(view, day, dish)
     if day.iso < env.today or #home < 2 or #home > 6 or bare == "" or W.link_of(dish) or W.cooked(bare) == false then return "" end
     local _, now = W.who_cooks(dish, env.people)
     for i, p in ipairs(home) do
-        local busy = W.busy_cook(env, view.items or env.agenda, day.iso, p)
+        local busy = W.busy_cook(env, view.items or env.day_items, day.iso, p)
         out[i] = U.action(p.short, { op = "dinners", week = view.monday, [day.key] = p.short == now and bare or bare .. " (" .. p.short .. " cooks)", ["was_" .. day.key] = dish }, {
             name = "cooks " .. bare, pressed = p.short == now,
             html = FH.util.esc(p.short) .. (busy and " <small>" .. FH.util.esc(busy) .. "</small>" or "") })
@@ -30110,7 +30116,7 @@ FH.css.add([[
 button.fh-buy__tick{cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 button.fh-buy__tick:hover{background:var(--fh-soft)}
 .fh-buy__box{flex:none;width:1.6rem;height:1.6rem;border:2px solid #57534e;border-radius:.4rem;background:var(--fh-surface);box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center}
-.fh-buy__text{min-width:0;overflow-wrap:anywhere}
+.fh-buy__text{flex:1;min-width:0;overflow-wrap:anywhere}
 .fh-buy--waits .fh-buy__box{border-style:dashed}
 .fh-buy--new{animation:fh-buy-new 6s ease-in}
 @keyframes fh-buy-new{from{background:var(--fh-info-bg)}}

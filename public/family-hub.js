@@ -2205,7 +2205,13 @@
       if (!words || form.dataset.dirty || other) continue;
       fieldsOf(form).forEach((el) => { el.value = words[el.name] ?? el.value; });
       form.dataset.dirty = '1';
-      form.closest('details').open = true;
+      const around = form.closest('details');
+      // What was begun waits behind its button: she may have come for something else.
+      if (words.was === undefined && !around.open) {
+        const button = around.querySelector('summary');
+        button.dataset.fhLabel ??= button.textContent;
+        button.textContent = `Unfinished recipe${words.name?.trim() ? `: ${words.name.trim()}` : ''}`;
+      } else around.open = true;
       for (const fold of form.querySelectorAll('details')) fold.open = !!words.photos || fieldsOf(form).some((el) => el.value && fold.contains(el));
       const told = form.querySelector('.fh-draft');
       told.querySelector('p').textContent = `${words.was === undefined ? 'You had begun this one. It is' : 'You had begun to change this. It is'} not saved yet.${words.photos ? ` Add the ${words.photos === '1' ? 'photo' : 'photos'} again.` : ''}`;
@@ -2221,6 +2227,8 @@
     form.reset();
     delete form.dataset.dirty;
     dropForm(form);
+    const button = form.closest('details').querySelector('summary');
+    button.textContent = button.dataset.fhLabel ?? button.textContent;
     fieldsOf(form)[0].focus();
   });
   fillForms();

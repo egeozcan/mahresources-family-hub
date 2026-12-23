@@ -66,7 +66,7 @@ function W.cook_html(view, day, dish)
     if day.iso < env.today or #home < 2 or #home > 6 or bare == "" or W.link_of(dish) or W.cooked(bare) == false then return "" end
     local _, now = W.who_cooks(dish, env.people)
     for i, p in ipairs(home) do
-        local busy = W.busy_cook(env, view.items or env.agenda, day.iso, p)
+        local busy = W.busy_cook(env, view.items or env.day_items, day.iso, p)
         out[i] = U.action(p.short, { op = "dinners", week = view.monday, [day.key] = p.short == now and bare or bare .. " (" .. p.short .. " cooks)", ["was_" .. day.key] = dish }, {
             name = "cooks " .. bare, pressed = p.short == now,
             html = FH.util.esc(p.short) .. (busy and " <small>" .. FH.util.esc(busy) .. "</small>" or "") })

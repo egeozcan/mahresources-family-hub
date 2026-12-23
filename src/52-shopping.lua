@@ -1287,7 +1287,7 @@ FH.css.add([[
 button.fh-buy__tick{cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 button.fh-buy__tick:hover{background:var(--fh-soft)}
 .fh-buy__box{flex:none;width:1.6rem;height:1.6rem;border:2px solid #57534e;border-radius:.4rem;background:var(--fh-surface);box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center}
-.fh-buy__text{min-width:0;overflow-wrap:anywhere}
+.fh-buy__text{flex:1;min-width:0;overflow-wrap:anywhere}
 .fh-buy--waits .fh-buy__box{border-style:dashed}
 .fh-buy--new{animation:fh-buy-new 6s ease-in}
 @keyframes fh-buy-new{from{background:var(--fh-info-bg)}}
