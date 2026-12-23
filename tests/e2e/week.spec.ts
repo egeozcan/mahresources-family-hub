@@ -3415,7 +3415,7 @@ test('somebody else drives this once, a whole week of dishes changes hands, and 
   const pots = await createNote(hub.admin, { name: 'Scour the pots', noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', due: today, repeats: 'daily' } });
   const sweep = await createNote(hub.admin, { name: 'Sweep the porch', noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', due: today, repeats: 'daily' } });
   await page.goto(`${WEEK}?week=${at(0)}`);
-  await openPop('Change: Bouldering');
+  await page.getByLabel('Change: Bouldering').first().click();
   const pop = page.locator('.fh-pop[open]');
   await pop.getByRole('group', { name: 'This time with' }).getByRole('button', { name: 'Mira' }).click();
   await expect(status()).toContainText('with Mira');
