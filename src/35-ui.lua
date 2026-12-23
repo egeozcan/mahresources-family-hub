@@ -239,7 +239,10 @@ function U.capture_box(people)
         kinds[#kinds + 1] = '<label class="fh-kind"><input type="radio" name="kind" value="' .. k.key .. '"> <span>'
             .. esc(k.label) .. "</span></label>"
     end
-    for _, o in ipairs(FH.REPEAT_OPTIONS) do repeats[#repeats + 1] = U.option(o.value, o.label) end
+    for _, o in ipairs(FH.REPEAT_OPTIONS) do
+        repeats[#repeats + 1] = U.option(o.value, o.label)
+        if o.value == "weekdays" then repeats[#repeats + 1] = U.option("school_days", "Every school day") end
+    end
     return '<form class="fh-capture" id="fh-capture" data-fh-form="capture" autocomplete="off">'
         .. '<label class="fh-capture__label" for="fh-capture-text">What do you want to remember?</label>'
         .. '<div class="fh-capture__line"><input class="fh-input" id="fh-capture-text" name="text" maxlength="1000" required '

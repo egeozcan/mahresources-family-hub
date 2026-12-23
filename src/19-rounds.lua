@@ -340,7 +340,7 @@ local function but_holidays(text)
             for _, between in ipairs({ "%s+", "%s+in%s+", "%s+on%s+", "%s+during%s+", "%s+for%s+" }) do
                 for _, article in ipairs({ "the%s+", "" }) do
                     local from, to = (text:lower() .. " "):find(",?%s+" .. lead .. between .. article .. which .. "holidays?[%s%p]")
-                    if from then return text:sub(1, from - 1) .. text:sub(to), which:find("^[pb]") == nil end
+                    if from then return text:sub(1, from - 1) .. text:sub(to), which:find("^[pb]") == nil, which:find("^school") ~= nil end
                 end
             end
         end
@@ -353,10 +353,12 @@ function C.parse(text, opts)
     for _, words in ipairs(LAST_DAY) do text = text:gsub(words, "monthly on the 31st") end
     if #text < 300 and not text:find("\n") then text = begins_with(every_time(text)) end
     if opts.people and not opts.photos and #text < 300 and not text:find("\n") then
-        local bare, school = but_holidays(text)
+        local bare, school, by_name = but_holidays(text)
         local seen = bare and C.parse(bare, opts)
         if seen and seen.repeats and not seen.more and (seen.kind == "event" or seen.kind == "todo") then
-            seen.hint, seen.but_school = C.HOLIDAYS, school
+            -- The school holidays stand on the calendar (src/51-no-school.lua); the hub knows no others.
+            -- "Bins every Wednesday except holidays" are hardly those.
+            if by_name or school and seen.kind == "event" then seen.but_school, seen.school_days = true, true else seen.hint = C.HOLIDAYS end
             return seen
         end
     end

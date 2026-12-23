@@ -402,7 +402,8 @@ local function reading(args, env)
     if touched.time then read.time = args.time ~= "" and args.time or nil end
     if touched.time_to then read.time_to = args.time_to ~= "" and args.time_to or nil end
     if touched.repeats then
-        read.repeats = args.repeats ~= "" and args.repeats or nil
+        read.school_days = args.repeats == A.SCHOOL_DAYS or nil
+        read.repeats = args.repeats == A.SCHOOL_DAYS and "weekdays" or args.repeats ~= "" and args.repeats or nil
         if not read.repeats then read.also, read.until_day = nil, nil end
         -- "School run Mon-Fri", on every weekday: each of them is one day.
         if read.week and read.repeats then read.ends_on = nil end
@@ -515,6 +516,9 @@ local function in_full(read, text)
 end
 
 local CREATE = {}
+
+-- "Every school day" among the rhythms of a form: every weekday, with `school_days` in the meta.
+A.SCHOOL_DAYS = "school_days"
 
 -- The days that a new series leaves out ("except 5 January"), of the rounds of this entry: crossed out in the week like
 -- any that is skipped.
@@ -722,13 +726,26 @@ local function save(read, args, env, alone)
         first, days[1] = read.date, read.date or false
     end
     local twice = #days == 1 and entered_already(read, env)
-    for _, iso in ipairs(days) do
+    -- Of several weekdays each leaves out its own days without school.
+    local each, own_skips, begins = #days > 1 and read.school_days and read.repeats and true or false, read.skips, nil
+    for i, iso in ipairs(days) do
         read.title, read.date = title, iso or nil
+        if each then
+            read.also, read.school_off, read.skips = nil, nil, own_skips
+            FH.away.leave_out(read, args, env)
+            days[i] = read.date
+            if not begins or read.date < begins then begins = read.date end
+        end
         entity, row, message = CREATE[read.kind](read, args, env)
         undo[#undo + 1] = read.undo or { op = "remove", kind = entity, id = row.id, carrier = read.kind }
         made[#made + 1] = row.id
         read.saved_as = #days == 1 and row.id or nil
         for _, op in ipairs(FH.away.remember_off(read, entity, row.id, env)) do undo[#undo + 1] = op end
+    end
+    if begins then
+        first, also = begins, {}
+        for _, iso in ipairs(days) do if iso ~= begins then also[#also + 1] = iso end end
+        read.also = also
     end
     -- "Early instead of late": the late shift goes, and one Undo brings it back.
     local was = read.shift_there
@@ -805,9 +822,13 @@ local function save(read, args, env, alone)
             owner_id = read.person_id, with = read.with, company = FH.rules.company(read.with, env.people), repeats = read.repeats }
         local names, child = FH.hub.who_goes(item, env)
         if names and not tostring(args.touched or ""):find("person_id", 1, true) or child and names then
-            whose, asks = names, child and " Who goes along?" or FH.capture.comes_home(read.title) and " Who is at home?" or " Who goes?"
+            whose, asks = { unpack(names) }, child and " Who goes along?" or FH.capture.comes_home(read.title) and " Who is at home?" or " Who goes?"
         end
     end
+    -- A lesson comes in the school holidays, too, unless she says so: for good, with one tap.
+    local term = alone and not twice and not with and (not other or whose or ask and ask.begins) and FH.away.term_offer(read, made, first, env) or nil
+    if term and ask then other = { choices = { other, term } } elseif term and whose then whose[#whose + 1] = term elseif term then other, asks = term, term.text end
+    if term then term.text = nil end
     local weekly = alone and #days > 1 and not other and not with and A.each_week({ kind = read.kind, date = first, also = also, repeats = read.repeats }, args) or nil
     if weekly then other = { label = weekly, op = { op = "each_week", carrier = read.kind, ids = made } } end
     local event = read.kind == "event" and #days == 1 and { id = row.id, name = read.title, ownerId = read.person_id, meta = read.made } or nil
@@ -2215,6 +2236,16 @@ local function about(rule, kind, row, args, env)
     local name = args.name ~= nil and A.text(args.name) or row.name
     if name == "" then A.fail("It needs a name.") end
     local freq = FH.rules.event_repeats(meta)
+    -- "Every school day" is every weekday, and none in the holidays.
+    local term, on_school_days = nil, FH.away.on_school_days(meta)
+    if args.repeats == A.SCHOOL_DAYS then term, args.repeats = true, "weekdays"
+    elseif args.term == "1" then term = true
+    elseif args.term ~= nil then term = false
+    -- "Every weekday" is no school day any more; every Tuesday in term time is one also every other week.
+    elseif args.repeats ~= nil and on_school_days then
+        term = true
+        if freq == "weekdays" then term = false end
+    end
     if args.repeats ~= nil and args.repeats ~= (freq or "") then
         if meta.round_of and args.repeats ~= "" then A.fail("This stands in for one time of something that repeats. Change how often it comes on another of its days.") end
         freq = one_of(args.repeats, FH.REPEAT_OPTIONS)
@@ -2255,6 +2286,17 @@ local function about(rule, kind, row, args, env)
         changes.repeats_until = last or A.NONE
         if freq then parts[#parts + 1] = last and ("until " .. D.short(last, env.today)) or "without an end" end
     end
+    local off, free = nil, ""
+    if freq and term ~= nil and (term ~= on_school_days or changes.repeats) then
+        if term ~= on_school_days then
+            if freq ~= "weekdays" then parts[#parts + 1] = term and "not in the school holidays" or "in the school holidays as well"
+            elseif #parts > 0 then parts[1] = term and "every school day" or parts[1]
+            else parts[1] = term and "every school day" or "every weekday" end
+        end
+        off, free = FH.away.set_term(kind, row, term, changes, env)
+    elseif not freq and on_school_days then
+        off = FH.away.set_term(kind, row, false, changes, env)
+    end
     if #parts == 0 and name == row.name then return nil end
     -- Of "every 2 weeks" nobody knows which week.
     local nxt = freq and changes.repeats and freq ~= "daily" and freq ~= "weekdays" and D.parse(meta[rule.field]) and D.parse(first)
@@ -2268,7 +2310,7 @@ local function about(rule, kind, row, args, env)
         row.name = name
     end
     return { message = A.brief(name) .. ": " .. (#parts > 0 and table.concat(parts, ", ") or "renamed") .. "." .. (open and (" " .. (first:sub(1, 10) == env.today and "Still due today" or open .. " is still open") .. ", then " .. D.short(nxt, env.today) .. ".")
-        or nxt and (" Next: " .. (first:sub(1, 10) == env.today and "today, then " or "") .. D.short(nxt, env.today) .. ".") or ""), undo = undo }
+        or nxt and (" Next: " .. (first:sub(1, 10) == env.today and "today, then " or "") .. D.short(nxt, env.today) .. ".") or "") .. free, undo = undo, off = off }
 end
 
 -- Two changes of one row, one after the other, are one undo: within a transaction the
@@ -2290,6 +2332,16 @@ local function one_undo(first, second)
     return first
 end
 A.one_undo = one_undo
+
+-- Adds `undo` to `ops`. What was changed before already, such as the holidays that remember each of these lessons, has one
+-- undo, back to how it was before the first.
+function A.join_undo(ops, undo)
+    for _, op in ipairs(undo.op == "undo_all" and undo.ops or { undo }) do
+        local there = nil
+        for _, known in ipairs(ops) do if known.op == "restore" and op.op == "restore" and known.kind == op.kind and known.id == op.id then there = known end end
+        if there then one_undo(there, op) else ops[#ops + 1] = op end
+    end
+end
 
 -- They take turns, and `who` has the round of args.first_on: whose the one is that is due now,
 -- the others behind it, and that in words.
@@ -2363,7 +2415,7 @@ local function moved(rule, kind, row, args, env)
     if out and whole then
         local undo = out.undo
         if undo.op == "undo_all" then undo.ops[#undo.ops] = one_undo(whole.undo, undo.ops[#undo.ops]) else undo = one_undo(whole.undo, undo) end
-        whole = { message = whole.message .. " " .. out.message, undo = undo, url = out.url }
+        whole = { message = whole.message .. " " .. out.message, undo = undo, url = out.url, off = whole.off }
     end
     out = whole or out
     if begins then out.message = A.brief(row.name) .. ": " .. begins end
@@ -2387,6 +2439,12 @@ local function moved(rule, kind, row, args, env)
         out.undo = one_undo(split.undo, out.undo)
         if split.copy then out.undo = { op = "undo_all", ops = { split.copy, out.undo } } end
     end
+    -- The holidays remember what they leave out.
+    if out.off and #out.off > 0 then
+        trips = trips or {}
+        for i, op in ipairs(out.off) do table.insert(trips, i, op) end
+    end
+    out.off = nil
     -- That of the entry itself is the last one: more may be put into it.
     if trips and #trips > 0 then
         for _, op in ipairs(out.undo.op == "undo_all" and out.undo.ops or { out.undo }) do trips[#trips + 1] = op end
@@ -2557,15 +2615,27 @@ local function same_elsewhere(rule, row, before, args, env)
         local meta = type(other.meta) == "table" and other.meta or {}
         local at = D.parse(meta[rule.field]) and D.weekday(meta[rule.field])
         if other.id ~= row.id and other.name == before.name and meta.repeats == "weekly" and (not meta.series or meta.series ~= row.meta.series) and at and at ~= day and (other.ownerId or 0) == (before.owner or 0) then
-            local round = D.next_round(meta[rule.field]:sub(1, 10), "weekly", env.today, meta.skips, meta.repeats_until)
-            if round and not (stops and D.parse(meta.repeats_until) and D.diff(meta.repeats_until, stops) >= 0) then
-                offers[#offers + 1] = { label = (args.gone_for_good and "Remove " or stops and "Stop " or "") .. D.long(round):match("^%S+") .. " as well",
+            -- From the same week on as this one.
+            local since = A.date(args.since) or A.date(args.only)
+            local from = (timed or given) and since and since > env.today and since or env.today
+            local round = D.next_round(meta[rule.field]:sub(1, 10), "weekly", from, meta.skips, meta.repeats_until)
+            local change = { time = timed and args.time or nil, time_to = timed and args.time_to or nil, person_id = given and args.person_id or nil, with = given and args.with or nil, third = given and args.third or nil, name = named and A.text(args.name) or nil }
+            local so = not ends and A.is_so(other, change)
+            if round and not so and not (stops and D.parse(meta.repeats_until) and D.diff(meta.repeats_until, stops) >= 0) then
+                offers[#offers + 1] = { round = round, label = (args.gone_for_good and "Remove " or stops and "Stop " or "") .. D.long(round):match("^%S+") .. " as well",
                     op = args.paused and { op = "skip_until", rule = rule.id, id = other.id, date = args.paused.date, from = args.paused.from } or args.turned and { op = "turn_into", carrier = rule.carrier, id = other.id } or args.gone_for_good and { op = "delete", carrier = rule.carrier, id = other.id } or
                         stops and { op = "move", rule = rule.id, id = other.id, repeats_until = D.diff(round, stops) >= 0 and stops or round }
-                        or { op = "move", rule = rule.id, id = other.id, only = (timed or given) and round or nil, span = (timed or given) and "every" or nil, person_id = given and args.person_id or nil, with = given and args.with or nil, third = given and args.third or nil, time = timed and args.time or nil, time_to = timed and args.time_to or nil, name = named and A.text(args.name) or nil } }
-                stays[#stays + 1] = D.long(round):match("^%S+")
+                        or { op = "move", rule = rule.id, id = other.id, only = (timed or given) and round or nil, span = (timed or given) and "every" or nil, person_id = change.person_id, with = change.with, third = change.third, time = change.time, time_to = change.time_to, name = change.name, since = from ~= env.today and from or nil } }
             end
         end
+    end
+    table.sort(offers, function(a, b) return a.round < b.round end)
+    for i, one in ipairs(offers) do stays[i], one.round = D.long(one.round):match("^%S+"), nil end
+    -- Those at once, and then one by one.
+    if #offers > 1 and not ends then
+        local ops, short = {}, {}
+        for i, one in ipairs(offers) do ops[i], short[i] = one.op, stays[i]:sub(1, 3) end
+        table.insert(offers, 1, { label = FH.shopping.names(short) .. " as well", op = { op = "each_day", ops = ops, days = FH.shopping.names(short) } })
     end
     -- Second, so that nobody believes both have changed.
     return #offers > 0 and { choices = offers } or nil, #stays > 0 and (" " .. FH.shopping.names(stays) .. (#stays == 1 and " stays" or " stay") .. " as before.") or ""
@@ -2604,7 +2674,7 @@ local function onwards(out, rule, kind, parts, shift, now, env)
             done, more = pcall(A.OPS.delete, { carrier = rule.carrier, id = other.id, part = true }, env)
         else
             local args = { op = "move", rule = rule.id, id = other.id, span = "every", date = shift ~= 0 and D.add(other.meta[rule.field], shift) or nil, shifts = shift ~= 0 and i < #parts and shift or nil }
-            for _, k in ipairs(now.span == "every" and { "time", "time_to", "person_id", "takes", "with", "third", "name", "location", "repeats" } or { "name", "location", "repeats" }) do args[k] = now[k] end
+            for _, k in ipairs(now.span == "every" and { "time", "time_to", "person_id", "takes", "with", "third", "name", "location", "repeats", "term" } or { "name", "location", "repeats", "term" }) do args[k] = now[k] end
             done, more = pcall(moved, rule, kind, A.entry(kind, other.id, rule.carrier, env.tax), args, env)
         end
         if done then
@@ -2743,6 +2813,8 @@ end
 A.op("move", function(args, env)
     if A.bin_round(args) then return A.OPS.bins({ id = args.id, date = A.bin_round(args), change = args }, env) end
     local rule, _, kind = rule_of(args, "move")
+    if args.span == "all" then return A.on_all_days(rule, kind, args, env) end
+    args.all = nil
     local row = A.entry(kind, args.id, rule.carrier, env.tax)
     local now, from, old = {}, row.meta[rule.field], row.meta
     for k, v in pairs(args) do now[k] = v end
@@ -2848,6 +2920,22 @@ A.op("from_now_on", function(args, env)
     undo[#undo + 1] = A.OPS.delete({ carrier = rule.carrier, id = row.id }, env).undo
     return { message = out.message, undo = { op = "undo_all", ops = undo }, url = FH.core.entity_url(kind, U.int(series.id)),
         offer = event and (A.move_too(nil, before, round, D.diff(round, row.meta.date), env) or A.moved_along(series, row, env)) or nil }
+end)
+
+-- "Who takes Theo?" - nobody needs to: a club at school, or one he walks to with a friend. It is not asked any more.
+A.op("goes_alone", function(args, env)
+    local ops, first = {}, nil
+    for i, id in ipairs({ args.id, unpack(type(args.also) == "table" and args.also or {}) }) do
+        if i > 7 then A.fail("That cannot be done from here.") end
+        local row = A.entry("group", id, "event", env.tax)
+        -- What it is by now, when it was changed on the way.
+        for _, part in ipairs((row.meta.series or "") ~= "" and A.parts_from(FH.rules.get("event_date"), "group", row.id, env) or { row }) do
+            ops[#ops + 1] = A.set_meta("group", part, { goes_alone = true })
+        end
+        first = first or row
+    end
+    local who = FH.hub.person_in(env, first.ownerId)
+    return { message = A.brief(first.name) .. ": nobody needs to take " .. (who and who.short or "anybody") .. ". It is not asked any more.", undo = #ops == 1 and ops[1] or { op = "undo_all", ops = ops } }
 end)
 
 A.op("contract_cancelled", function(args, env)
@@ -3051,7 +3139,7 @@ function A.parse(ctx)
     for i, p in ipairs(read.about or {}) do ticked[i] = U.int(p.id) end
     ctx.json({
         ok = true, kind = read.kind, other = other, near = read.dish and "dinner" or read.books and "event" or (read.short or read.may_buy) and "shopping" or "", ask = ask, title = read.title, date = read.date or "", time = read.time or "", time_to = read.time_to or "",
-        unread = read.unread or "", repeats = read.repeats or "", until_day = read.until_day or "", ends_on = read.kind == "event" and read.ends_on or "", person_id = read.with == FH.rules.ALL_OF_US and "all" or read.person_id and U.int(read.person_id) or "",
+        unread = read.unread or "", repeats = read.repeats == "weekdays" and read.school_days and A.SCHOOL_DAYS or read.repeats or "", until_day = read.until_day or "", ends_on = read.kind == "event" and read.ends_on or "", person_id = read.with == FH.rules.ALL_OF_US and "all" or read.person_id and U.int(read.person_id) or "",
         says = line, hint = read.hint or "", rows = read.rows, apart = read.apart or "", person_ids = table.concat(ticked, ","), said_day = read.said_day or "", left_out = read.left_out or "", day = read.day or "", day_from = read.day_from or "", day_words = read.day_words or "", said = read.said or "",
         event = (read.event or read.no_event or {}).title or "", event_id = (read.event or read.no_event) and U.int((read.event or read.no_event).id) or nil, event_off = read.no_event and true or nil,
     })

@@ -2126,6 +2126,67 @@ test('school holidays pause the lessons of the children, and an event can get a 
   expect(errors).toEqual([]);
 });
 
+test('a new hour is for all days of a club or for one, a lesson is off in the holidays for good, and nobody needs to take him', async () => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const small = await createGroup(hub.admin, { name: 'Pim Example', categoryId: tax!.groups.person, meta: { role: 'child', birthday: `${Number(today.slice(0, 4)) - 6}-01-02` } });
+  const week = addDays(monday, 56);
+  for (const n of [0, 2, 4]) {
+    await createGroup(hub.admin, { name: 'Unicycle club', categoryId: tax!.groups.event, ownerId: small, meta: { date: addDays(monday, 7 + n), time: '14:00', time_to: '15:00', repeats: 'weekly' } });
+  }
+  await page.goto(`${WEEK}?week=${week}`);
+  const rows = page.locator('.fh-week .fh-item', { hasText: 'Unicycle club' });
+  await expect(rows).toHaveCount(3);
+  const open = async () => {
+    await rows.first().getByLabel('Change: Unicycle club').click();
+    const pop = page.locator('.fh-pop[open]');
+    const more = pop.locator('.fh-change');
+    if (await more.count() && !(await more.evaluate((el) => (el as HTMLDetailsElement).open))) await more.locator('> summary').click();
+    return pop;
+  };
+  let pop = await open();
+  const each = pop.getByRole('button', { name: 'Mon, Wed and Fri from now on' });
+  await expect(pop.getByRole('button', { name: 'Only Mon from now on' })).toBeVisible();
+  // Another day is for one of them.
+  await pop.getByLabel('Day', { exact: true }).fill(addDays(week, 1));
+  await expect(each).toBeHidden();
+  await pop.getByLabel('Day', { exact: true }).fill(week);
+  await expect(each).toBeVisible();
+  await pop.getByLabel('Time', { exact: true }).fill('14:30');
+  await each.click();
+  await expect(status()).toContainText('Unicycle club: at 14:30 on Mon, Wed and Fri');
+  await expect(rows.getByText('14:30')).toHaveCount(3);
+  await page.goto(`${WEEK}?week=${addDays(week, -7)}`);
+  await expect(rows.getByText('14:00')).toHaveCount(3);
+
+  // Not in the school holidays: said once, and the ones that are added later leave it out as well.
+  await page.goto(`${WEEK}?week=${week}`);
+  pop = await open();
+  const results = await new AxeBuilder({ page }).include('.fh-pop[open]').analyze();
+  expect(results.violations).toEqual([]);
+  await pop.getByLabel('Not in the school holidays').check();
+  await expect(pop.getByRole('button', { name: 'Save this time' })).toBeHidden();
+  await each.click();
+  await expect(status()).toContainText('Unicycle club: not in the school holidays');
+  await expect(rows.first()).toContainText('in term time');
+  pop = await open();
+  await expect(pop.getByLabel('Not in the school holidays')).toBeChecked();
+  await expect(pop.getByLabel('Repeats', { exact: true }).locator('option', { hasText: 'Every school day' })).toHaveCount(1);
+  await pop.getByLabel('Not in the school holidays').uncheck();
+  await pop.getByRole('button', { name: 'Only Mon from now on' }).click();
+  await expect(status()).toContainText('in the school holidays as well');
+
+  // The club is at school.
+  await page.goto(`${WEEK}?week=${week}`);
+  await rows.first().getByText('who takes Pim?').click();
+  await page.locator('.fh-pop[open]').getByRole('button', { name: /^Nobody needs to/ }).click();
+  await expect(status()).toContainText('nobody needs to take Pim');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.getByText('who takes Pim?')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('each daily chore has its own tick, and what was changed and then skipped can be put back', async () => {
   // One after the other, so that their numbers are: the tick of the first was on the second.
   const first = await createNote(hub.admin, { name: 'Feed the geese', noteTypeId: tax!.notes.todo, meta: { status: 'open', due: today, repeats: 'daily' } });

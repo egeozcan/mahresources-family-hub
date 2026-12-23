@@ -21,7 +21,7 @@ local PAGE = { [[
 .fh-hub .fh-btn--main:hover{background:var(--fh-info-ink)}
 .fh-hub .fh-btn[hidden]{display:none}
 .fh-about>*+.fh-field,.fh-about .fh-pair{margin-top:.5rem}
-.fh-also[hidden],.fh-hub .fh-also .fh-btn[hidden]{display:none}.fh-pair>.fh-also{grid-column:1/-1}.fh-also input{margin:0 .3rem 0 0;border-color:#57534e}.fh-also p{margin:.5rem 0 .25rem;font-size:.8125rem}.fh-hub .fh-also .fh-btn{padding:.25rem .5rem;min-width:2.75rem}
+.fh-also[hidden],.fh-hub .fh-also .fh-btn[hidden]{display:none}.fh-pair>.fh-also,.fh-pair>.fh-check{grid-column:1/-1}.fh-pair>.fh-check{flex-wrap:nowrap}.fh-also input{margin:0 .3rem 0 0;border-color:#57534e}.fh-also p{margin:.5rem 0 .25rem;font-size:.8125rem}.fh-hub .fh-also .fh-btn{padding:.25rem .5rem;min-width:2.75rem}
 .fh-hub .fh-btn[disabled]{opacity:.6;cursor:default}
 .fh-hub .fh-input{width:100%;border:1px solid #78716c;border-radius:.375rem;padding:.4rem .6rem;font:inherit;font-size:1rem;background:var(--fh-surface);color:var(--fh-ink)}
 .fh-hub select.fh-input{appearance:none;padding-right:2rem;text-overflow:ellipsis;background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(-45deg,transparent 50%,currentColor 50%);background-position:right .95rem center,right .65rem center;background-size:.35rem .35rem;background-repeat:no-repeat}

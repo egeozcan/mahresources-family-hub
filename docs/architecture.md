@@ -150,6 +150,7 @@ is one note that moves on when it is ticked, so it stores more:
 | `usually` | Who has it when somebody else took this round |
 | `with` | Who does it as well; "in turns with Lena" swaps with the owner at each tick (`FH.rules.turn`; `first_on` in `move` and `bins` is the round the first name is meant for, and `A.first_on` counts back from it; `FH.rules.turns_between` counts skipped rounds too, so a round left out changes nobody else's), and "all of us" means nobody in particular has to be found |
 | `with` of an event | "in turns with Mira, Jonas" names all who take turns, the first for its first date: its owner is the child. `FH.rules.goes_along` counts the rounds since then (`rounds_since`), skipped ones too, and gives who has a round; `H.with_of` puts that person into `item.with` and the list as it goes on into `item.turns`. `split_series` turns the list along when a series gets a new first date |
+| `goes_alone` | `true` on an event of a child: nobody needs to take them, so "who takes Theo?" is not asked |
 | `called_off` | The `skips` that were skipped and not moved; the Week page shows them (`H.called_off`), also for events |
 
 What comes every day (`FH.rules.EVERY_DAY`: daily and weekdays) lapses at midnight. `due` in the note stays the
@@ -183,7 +184,7 @@ What is on several weekdays is an entry for each: `each_day` in `src/38-from-now
 
 `turn_into` writes an event again as a to-do, or the other way round, and deletes the first.
 
-`src/51-no-school.lua` keeps what is `school_days` (in the meta of a to-do or event that `repeats` on weekdays) off on the days
+`src/51-no-school.lua` keeps what is `school_days` (in the meta of a to-do or event that repeats in any rhythm; `Y.set_term` sets it on one that is there) off on the days
 without school. `Y.leave_out` does it when it is added (`Y.free_days` are the holidays and single days of the next 400 days), and
 `Y.no_school` when such a day is added or moved; both write the rounds into `skipped` of the holidays, so `Y.settle` brings them
 back. `Y.no_school_on` knows the words, `Y.frees` whose days they are, and `Y.for_school` what is ticked in the list.

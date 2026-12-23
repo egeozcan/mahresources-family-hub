@@ -53,6 +53,58 @@ local function gives_once(text, env)
     return nil
 end
 
+-- "13 January", "January", "next week": the first day of it, when it is still to come.
+local function first_day(words, env)
+    local month = #words > 2 and R.MONTHS[words:lower()]
+    if month then
+        local year = tonumber(env.today:sub(1, 4))
+        local iso = string.format("%04d-%02d-01", year, month)
+        return iso > env.today and iso or string.format("%04d-%02d-01", year + 1, month)
+    end
+    if words:lower() == "next week" then return D.add(D.week_start(env.today), 7) end
+    local read = words:find("%d") and C.parse("x " .. words, { today = env.today, people = env.people, me = env.me, kind = "event" })
+    return read and FH.util.trim(read.title) == "x" and not read.time and not read.ends_on and not read.repeats and read.date and read.date > env.today and read.date or nil
+end
+
+-- "Football at 17:00 from 13 January", "from January on football at 17:00": what is there has another hour from that day on.
+local function from_a_day(text, env)
+    text = " " .. text .. " "
+    if #text > 100 or not text:find("%s[aA]t%s+%d") or not text:find("%s[fF]rom%s") or text:lower():find("%severy%s") then return nil end
+    local bare, words, clock = text:match("^%s*(%S.-)%s+[fF]rom%s+(%S.-)%s+[aA]t%s+(%d%S*)%s*$")
+    if bare then
+        bare = bare .. " at " .. clock
+    else
+        bare, words = text:match("^%s*(%S.-%s+[aA]t%s+%d%S*)%s+[fF]rom%s+(%S.-)%s*$")
+        if not bare then
+            words, bare = text:match("^%s*[fF]rom%s+(%S.-)%s+[oO]n,?%s+(%S.-)%s*$")
+            if not words then words, bare = text:match("^%s*[fF]rom%s+(%d+%.?%s+%a+),?%s+(%S.-)%s*$") end
+        end
+    end
+    local from = words and first_day((words:gsub("%s+[oO]n$", "")), env)
+    if not from or K.says_day(bare:gsub("%s+[aA]t%s+%d%S*$", ""), env.today) then return nil end
+    local there = K.move(bare .. " from now on", env)
+    if not there or there.kind ~= "move" then return nil end
+    local name, says = A.brief(there.title or bare), " from " .. D.short(from, env.today) .. " on"
+    if there.op then
+        local op = K.begins_on(there.op, from, env)
+        return op and { kind = "move", title = there.title, op = op, says = name .. " at " .. op.time .. ", from " .. D.short(op.only, env.today) .. " on" } or nil
+    end
+    local choices, time = {}, nil
+    for _, one in ipairs(there.choices or {}) do
+        local ops, first = {}, nil
+        for i, op in ipairs(one.op and (one.op.op == "each_day" and one.op.ops or { one.op }) or {}) do
+            ops[i] = K.begins_on(op, from, env)
+            if not ops[i] then return nil end
+            first = first and first < ops[i].only and first or ops[i].only
+        end
+        if not ops[1] then return nil end
+        time = ops[1].time
+        choices[#choices + 1] = one.op.op == "each_day" and { label = one.label, clears = true, op = { op = "each_day", ops = ops, days = one.op.days } }
+            or { label = "Only " .. D.long(first):match("^%a+") .. "s, from " .. D.short(first, env.today) .. " on", clears = true, op = ops[1] }
+    end
+    return #choices > 0 and { kind = "move", title = there.title, says = name .. " at " .. time .. says .. ": which days?", asks = there.asks, choices = choices } or nil
+end
+
 local inside = false
 local function this_time(text, env)
     text = FH.util.trim(tostring(text or "")):gsub("[%.!]+$", "")
@@ -62,10 +114,14 @@ local function this_time(text, env)
     if not called then called, clock = text:match("^(.-%S)%s+[aA]t%s+(%d%S*)%s+[nN]ow$") end
     if called and not K.says_day(called, env.today) then
         local there = K.move((called:gsub("%s+[iI]s$", "")) .. " at " .. clock .. " from now on", env)
+        -- On several days: which of them.
+        if there and there.choices and there.asks and not there.op then return there end
         local once = there and there.op and there.op.span == "every" and move(text, env)
         if once and once.op and once.op.only then there.once = once end
         return there and there.op and there or nil
     end
+    local later = from_a_day(text, env)
+    if later then return later end
     local given = gives_once(text, env)
     if given then return given end
     local what, when = text:match("^[cC]hange%s+(%S.-)%s+to%s+(%S.*)$")

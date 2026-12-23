@@ -1106,7 +1106,7 @@ do
   eq(read("holiday Mon-Fri").hint, nil, "without one it is a stretch")
   for _, text in ipairs({ "swimming every Tuesday 16:00 except holidays", "swimming every Tuesday except in the school holidays 16:00" }) do
     local r = read(text)
-    eq(r.title .. " " .. r.time .. " " .. r.hint, "swimming 16:00 Holidays are not left out by themselves. School holidays can be skipped when they are on the calendar.", text)
+    eq(r.title .. " " .. r.time .. " " .. tostring(r.school_days) .. tostring(r.hint), "swimming 16:00 truenil", text)
   end
   eq(read("choir every Thursday 19:00 except 31 December").date, "2026-12-24", "the day it is left out is not the day it begins")
   family[5].role, family[5].called = "grandparent", { mum = true }
@@ -1198,7 +1198,7 @@ do
     { "wifi password for the lake is oak-tree-9", "note | wifi password for the lake is oak-tree-9" }, { "locker code lena 4711", "note | locker code lena 4711 | Lena" },
     { "change wifi password", "todo | change wifi password" }, { "call 030 12345", "todo | call 030 12345" }, { "new jacket for theo size 122", "todo | new jacket for theo size 122" },
   }) do eq(line(c[1]), c[2], c[1]) end
-  for text, want in pairs({ ["descale kettle every 5 months"] = "every 5 months", ["tetanus every 10 years"] = "every 10 years", ["call helga twice a week"] = "Which days?", ["smoke alarm test twice a month"] = "cannot repeat \226\128\156twice a month", ["swimming every Tuesday except holidays"] = "Holidays are not left out", ["violin daily except Sunday"] = "Sundays are not left out" }) do
+  for text, want in pairs({ ["descale kettle every 5 months"] = "every 5 months", ["tetanus every 10 years"] = "every 10 years", ["call helga twice a week"] = "Which days?", ["smoke alarm test twice a month"] = "cannot repeat \226\128\156twice a month", ["swimming every Tuesday except public holidays"] = "The hub knows no public holidays", ["violin daily except Sunday"] = "Sundays are not left out" }) do
     truthy((read(text).hint or ""):find(want, 1, true), "a rhythm that is not kept is said: " .. text)
   end
   for _, text in ipairs({ "descale kettle every 5 months", "tetanus every 10 years", "call helga twice a week", "haircut every few weeks" }) do eq(read(text).unread, "repeats", "and Repeats opens: " .. text) end
@@ -1880,6 +1880,10 @@ do -- What somebody says: "we need to buy milk", two people on one day, medicine
   end
   eq(parse("hoover every Saturday, one week Lena, next week Theo").with, "in turns with Theo", "week by week")
   eq(#(parse("pay childminder 1st and 15th of the month").more or {}), 1, "two days are two entries")
+  local twice = parse("antibiotics Theo every day at 8:00 and 20:00 for 7 days")
+  eq(twice.title .. " " .. twice.time .. " " .. twice.until_day .. " +" .. FH.util.trim(twice.more[1]), "antibiotics 08:00 2026-12-28 +antibiotics Theo every day at 20:00 for 7 days", "twice a day is two entries")
+  eq(#parse("eye drops Lena every day at 8:00, 14:00 and 20:00 for 5 days").more, 2, "three times")
+  eq(parse("judo every Tuesday 16:00 to 17:00").more, nil, "an end is no second one")
   eq(parse("sweep every Thursday Lena").kind, "todo", "a bare chore")
   -- Written in a short month, the last day is that of this month, and counted from a 31st.
   local short = parse("pay childminder every last day of the month", { today = "2027-02-02" })

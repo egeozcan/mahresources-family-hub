@@ -438,12 +438,49 @@ local function each_month(text)
     return (text:gsub("([eE]very)%s+(%a+)$", function(every, month) return #month > 2 and months[month:lower()] and not text:lower():find("weekend") and every .. " year in " .. month or nil end))
 end
 
+-- "Antibiotics Theo every day at 8:00 and 20:00 for 7 days": a line for each hour, or nil.
+local function each_hour(text)
+    if not text:lower():find("%severy%s") and not text:lower():find("%sdaily") then text = text:gsub("(%s)(for%s+%w+%s+days%s)", "%1every day %2"):gsub("(%s)(for%s+a%s+week%s)", "%1every day %2") end
+    local lower = text:lower()
+    if not (lower:find("%severy%s") or lower:find("%sdaily") or lower:find("%a%a%adays%s")) then return nil end
+    local CLOCKS = { "%d%d?[:%.]%d%d", "%d%d?%s?[ap]m" }
+    for _, clock in ipairs(CLOCKS) do
+        local from, first = lower:find(clock)
+        local hours, stop = from and { text:sub(from, first) } or {}, first
+        while stop do
+            local rest = lower:sub(stop + 1)
+            local _, gap = rest:find("^%s*,%s*and%s+")
+            if not gap then _, gap = rest:find("^%s*[,&]%s*") end
+            if not gap then _, gap = rest:find("^%s+and%s+") end
+            local _, behind = nil, nil
+            if gap then _, behind = rest:find("^at%s+", gap + 1) end
+            local at, last = nil, nil
+            if gap then at, last = rest:find("^" .. clock, (behind or gap) + 1) end
+            if last and not rest:find("^%d", last + 1) then
+                hours[#hours + 1] = text:sub(stop + at, stop + last)
+                stop = stop + last
+            else break end
+        end
+        if #hours > 1 and #hours < 6 then
+            local out = {}
+            for i, hour in ipairs(hours) do out[i] = text:sub(1, from - 1) .. hour .. text:sub(stop + 1) end
+            return out
+        end
+    end
+    return nil
+end
+
 function C.parse(text, opts)
     local another = nil
     if type(text) == "string" and #text <= 200 and not text:find("\n") and not opts.photos then
         local plain, too = each_month(plainly(text, opts.people or {}))
         if plain ~= FH.util.trim(text) then text = plain end
-        another = too
+        another = too and { too } or nil
+        local hours = not another and not opts.single and each_hour(" " .. text .. " ")
+        if hours then
+            text = FH.util.trim(hours[1])
+            another = { unpack(hours, 2) }
+        end
     end
     local read = rhythms(text, opts)
     if type(text) ~= "string" or opts.photos or opts.kind and opts.kind ~= "todo" and opts.kind ~= "event" or #text > 200 then return read end
@@ -456,7 +493,7 @@ function C.parse(text, opts)
             if other and not opts.single and not read.more then read.more = { other } end
         end
     end
-    if another and not opts.single and read.repeats and not read.more then read.more = { another } end
+    if another and not opts.single and read.repeats and not read.more then read.more = another end
     return in_short_months(read, text, opts.today)
 end
 

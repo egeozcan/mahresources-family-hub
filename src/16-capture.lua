@@ -1817,7 +1817,7 @@ end
 
 -- "Lena and Jonas take turns emptying the dishwasher", "dishwasher in turns, Lena and
 -- Jonas": { first, with }, taken out of the words. Without two names only that it was said.
-C.HOLIDAYS = "Holidays are not left out by themselves. School holidays can be skipped when they are on the calendar."
+C.HOLIDAYS = "The hub knows no public holidays. Write “school holidays” to leave those out."
 function C.in_turns(w, people, me)
     local at, n = nil, 0
     for i, word in ipairs(w) do

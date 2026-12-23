@@ -731,7 +731,11 @@
     if (!once) return;
     const all = [...form.querySelectorAll('.fh-about :is(input, select), .fh-every :is(input, select)')].some(changed);
     once.hidden = all;
-    form.querySelector('[name=span][value=every]').classList.toggle('fh-btn--main', all);
+    // Another day or rhythm is for one of its weekdays, and all the rest may be for each of them.
+    const each = form.querySelector('[name=span][value=all]');
+    if (each) each.hidden = [form.elements.date, form.elements.repeats, ...form.querySelectorAll('[name="also[]"]:enabled')].some((el) => el && changed(el));
+    const main = each && !each.hidden ? each : form.querySelector('[name=span][value=every]');
+    for (const button of form.querySelectorAll('[name=span]:not([value=once])')) button.classList.toggle('fh-btn--main', all && button === main);
   }
   // "Every month on the fourth Tuesday" is about the day in the form.
   const ORDER = ['first', 'second', 'third', 'fourth', 'fifth'];
@@ -1456,11 +1460,12 @@
         const all = [...form.elements].filter((el) => el.name === name);
         op[`was_${name.replace('[]', '')}`] = name.endsWith('[]') ? all.filter((el) => el.defaultChecked).map((el) => el.value) : all[0].defaultValue;
       }
-      for (const { name } of [...form.elements].filter((el) => el.name && el.type !== 'file')) {
+      for (const { name, type } of [...form.elements].filter((el) => el.name && el.type !== 'file')) {
         const key = name.replace('[]', '');
         if (!kept.has(name)) delete op[key];
         // Nobody ticked any more is a change too.
         else if (key !== name) op[key] ??= [];
+        else if (type === 'checkbox') op[key] ??= '';
       }
     }
     return op;
