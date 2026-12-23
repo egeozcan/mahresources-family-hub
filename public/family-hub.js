@@ -150,15 +150,17 @@
     const line = document.activeElement?.closest('#fh-capture-text, [data-fh-reads] [name=text]');
     if (line) scrollBy({ top: line.getBoundingClientRect().top - (view?.offsetTop ?? 0) - 110, behavior: 'instant' });
   }
-  view?.addEventListener('resize', () => {
-    aboveKeyboard();
+  function resized() {
+    if (view) aboveKeyboard();
     // Turned round, or another window.
     if (innerWidth !== wide) [tall, wide] = [innerHeight, innerWidth];
     tall = Math.max(tall, innerHeight);
-    const open = tall - view.height > 120 && (view.scale ?? 1) <= 1.01;
+    const open = tall - Math.min(innerHeight, view?.height ?? innerHeight) > 120 && (view?.scale ?? 1) <= 1.01;
     if (open && !keyboard) raiseLine();
     keyboard = open;
-  });
+  }
+  view?.addEventListener('resize', resized);
+  addEventListener('resize', resized);
   // The next line, with the keyboard still there.
   root.addEventListener('focusin', () => { if (keyboard) requestAnimationFrame(raiseLine); });
   view?.addEventListener('scroll', aboveKeyboard);
