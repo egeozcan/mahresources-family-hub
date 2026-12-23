@@ -1366,3 +1366,17 @@ test('with the keyboard of a phone open, the line and what it is read as are to 
   await box().fill('');
   await page.setViewportSize(size);
 });
+
+test('whose job the last line is can still be said while the next one is typed', async () => {
+  await box().fill('regrout the bathroom');
+  await page.keyboard.press('Enter');
+  const toast = page.locator('#fh-toast');
+  await expect(status()).toContainText('Whose job is it?');
+  await box().pressSequentially('visit Helga');
+  await expect(toast).toHaveClass(/fh-toast--tucked/);
+  await expect(toast.getByRole('button', { name: 'Undo: regrout the bathroom' })).toBeVisible();
+  await toast.getByRole('button', { name: 'Jonas', exact: true }).click();
+  await expect(status()).toContainText('given to Jonas');
+  await expect(box()).toHaveValue('visit Helga');
+  await box().fill('');
+});

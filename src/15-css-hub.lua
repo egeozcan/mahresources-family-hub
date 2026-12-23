@@ -130,7 +130,7 @@ local PAGE = { [[
 .fh-hub .fh-toast .fh-btn{background:transparent;color:#fff;border-color:#a8a29e}
 .fh-toast--bad{background:#7f1d1d}
 .fh-ago-line{margin:0 0 0 -.25rem;font-size:.875rem}@media (min-width:64rem){.fh-ago-line{display:none}}
-.fh-toast--tucked{padding-left:.5rem}.fh-hub #fh-toast.fh-toast--tucked #fh-undo{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.fh-hub #fh-toast.fh-toast--tucked #fh-toast-close{position:static}.fh-hub .fh-toast--tucked :is(p,#fh-choices,#fh-offer){display:none}
+.fh-toast--tucked{padding-left:.5rem}.fh-hub #fh-toast.fh-toast--tucked #fh-undo{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.fh-hub #fh-toast.fh-toast--tucked #fh-toast-close{position:static}.fh-hub .fh-toast--tucked :is(p,#fh-choices,#fh-offer){display:none}.fh-hub .fh-toast--tucked.fh-toast--asks #fh-choices:not([hidden]){display:flex;flex-wrap:nowrap;overflow-x:auto;order:3;flex:1 0 100%;padding:3px}
 .fh-busy{opacity:.65}
 .fh-dots{list-style:none;min-width:2.75rem;display:inline-flex;align-items:center;justify-content:center;border-radius:.375rem;cursor:pointer;font-size:1.5rem;line-height:1;color:var(--fh-muted)}
 .fh-dots:hover{background:var(--fh-soft);color:var(--fh-ink)}

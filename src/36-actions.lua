@@ -443,6 +443,12 @@ local function reading(args, env)
     local for_child = cell and read.kind == "todo" and not read.person_id and FH.capture.mentioned(text, { cell }) and cell.birthday and D.age_on(cell.birthday, env.today, false) < FH.hub.IS_GROWN
     if cell and not read.person_id and not read.with and not for_child then
         read.person_id, read.person_name = cell.id, cell.name
+        -- "Dentist 9:00 and football 14:00" in his row: both are his.
+        for i, more in ipairs(read.more or {}) do
+            local part = type(more) == "table" and more or FH.capture.parse(more, { today = env.today, people = env.people, me = env.me, single = true })
+            if (part.kind == "event" or part.kind == "todo") and not part.person_id and not part.with and not part.turns then part.person_id, part.person_name = cell.id, cell.name end
+            read.more[i] = part
+        end
     elseif cell and read.kind == "event" and read.person_id ~= cell.id and not read.with then
         -- "Theo dentist" in her row: she takes him.
         local child = FH.hub.person_in(env, read.person_id)
@@ -752,7 +758,9 @@ local function save(read, args, env, alone)
     if #days == 1 and (message == "To-do added" or message == "Event added") then message = message:sub(1, 6):gsub("%s.*", "") .. " “" .. A.brief(title) .. "” added" end
     local when, who = when_text(read, env), who_text(read, env)
     local whose = nil
-    if alone and read.kind == "todo" and #days == 1 and not read.person_id and not read.with and not other and not tostring(args.touched or ""):find("person_id", 1, true) then
+    -- "Jacket still at school" was sent as a to-do, so whose it is is asked beside the memory.
+    local told = read.unsure and not with and other and other.op.op == "to_memory" and other or nil
+    if alone and read.kind == "todo" and #days == 1 and not read.person_id and not read.with and (not other or told) and not tostring(args.touched or ""):find("person_id", 1, true) then
         whose = A.may_do(row.id, read, env)
         if whose and read.no_verb and not (read.thing or read.may_be_gift or with) and (args.touched or "") == "" then
             whose[#whose + 1] = { label = "Make it an event", op = { op = "turn_into", carrier = "todo", id = row.id } }
@@ -760,7 +768,8 @@ local function save(read, args, env, alone)
         -- "fennel", "bike pump": a thing and no job, so it may as well be bought.
         -- "Beer for Jonas" may be a present besides.
         local gift = read.may_be_gift and { label = "Make it a gift idea", op = FH.asks.instead("todo", row.id, { op = "capture", text = typed, kind = "gift_idea", touched = "kind" }) } or nil
-        if read.dish and (args.touched or "") == "" and not with then
+        if told then told.choices = whose
+        elseif read.dish and (args.touched or "") == "" and not with then
             other = { label = "Make it tonight's dinner", op = FH.asks.instead("todo", row.id, { op = "capture", text = typed, kind = "dinner", touched = "kind" }), choices = whose }
         elseif (read.thing or read.short) and (args.touched or "") == "" and not with then
             other = { label = "Put it on the shopping list", op = { op = "to_shopping", id = row.id }, choices = whose }
@@ -2997,7 +3006,7 @@ function A.parse(ctx)
     local ticked = {}
     for i, p in ipairs(read.about or {}) do ticked[i] = U.int(p.id) end
     ctx.json({
-        ok = true, kind = read.kind, other = other, near = read.dish and "dinner" or read.books and "event" or read.short and "shopping" or "", ask = ask, title = read.title, date = read.date or "", time = read.time or "", time_to = read.time_to or "",
+        ok = true, kind = read.kind, other = other, near = read.dish and "dinner" or read.books and "event" or (read.short or read.may_buy) and "shopping" or "", ask = ask, title = read.title, date = read.date or "", time = read.time or "", time_to = read.time_to or "",
         unread = read.unread or "", repeats = read.repeats or "", until_day = read.until_day or "", ends_on = read.kind == "event" and read.ends_on or "", person_id = read.with == FH.rules.ALL_OF_US and "all" or read.person_id and U.int(read.person_id) or "",
         says = line, hint = read.hint or "", rows = read.rows, apart = read.apart or "", person_ids = table.concat(ticked, ","), said_day = read.said_day or "", left_out = read.left_out or "", day = read.day or "", day_from = read.day_from or "", day_words = read.day_words or "", said = read.said or "",
         event = (read.event or read.no_event or {}).title or "", event_id = (read.event or read.no_event) and U.int((read.event or read.no_event).id) or nil, event_off = read.no_event and true or nil,

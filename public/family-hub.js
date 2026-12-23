@@ -110,6 +110,8 @@
     if (toast.hidden || keeps || correcting) return;
     if (undo) {
       toast.classList.add('fh-toast--tucked');
+      // Line after line in the box: whose job the last one is can still be said.
+      toast.classList.toggle('fh-toast--asks', document.activeElement?.id === 'fh-capture-text');
       undoButton.textContent = about ? `Undo: ${about}` : 'Undo';
     } else hideToast();
   }
@@ -2680,8 +2682,8 @@
     return old.length > 3 && now !== '' && (now.length < 2 || (!old.includes(now) && !old.split(/\s+/).some((word) => now.includes(word))));
   };
   // What goes on the shopping list has no person, time or rhythm.
-  function forList(form, on) {
-    form.querySelector('[data-shop]').hidden = !on;
+  function forList(form, on, may = false) {
+    form.querySelector('[data-shop]').hidden = !on && !may;
     form.querySelector('.fh-fields').hidden = on;
   }
   root.addEventListener('reset', ({ target }) => { if (target.matches('[data-fh-reads]')) forList(target, false); });
@@ -2796,7 +2798,7 @@
     for (const name of ['kind', 'person_id', 'time', 'repeats']) if (!touched.has(name)) elements[name].value = seen[name];
     // On the shopping list, or a memory: none of the three.
     if (!touched.has('kind')) for (const radio of elements.kind) radio.checked = radio.value === seen.kind;
-    forList(form, seen.kind === 'shopping');
+    forList(form, seen.kind === 'shopping', seen.near === 'shopping');
     reads.hidden = false;
     reads.querySelector('[data-says]').textContent = seen.says;
     const note = reads.querySelector('[data-note]');

@@ -2672,7 +2672,14 @@ do
   eq(lib.note[note], nil, "a note is undone")
 
   -- "Buy" in somebody's cell of the week is a job of theirs, on that day.
+  r = send({ op = "capture", text = "dentist 9:00 and football 14:00", day = "2026-12-29", cell = tostring(lena) })
+  truthy(r.message:find("football” added for Lena", 1, true), "both are hers")
+  send(r.undo)
+  r = send({ op = "capture", text = "Jacket still at school" })
+  truthy(r.message:find("Whose job is it?", 1, true) and r.offer.label == "Make it a memory" and #r.offer.choices > 1, "whose it is is asked, and it may still be a memory")
+  send(r.undo)
   seen = parse("Buy new school shoes", { day = "2026-12-29", cell = tostring(lena) })
+  eq(seen.near, "shopping", "and the list is one of the choices")
   eq(seen.kind .. seen.date .. seen.person_id, "todo2026-12-29" .. lena, "a to-do")
   eq(parse("Buy new school shoes", { day = "2026-12-29" }).kind, "shopping", "the Add of the day keeps to the list")
   eq(parse("put school shoes on the list", { day = "2026-12-29", cell = tostring(lena) }).kind, "shopping", "and so does who says so")

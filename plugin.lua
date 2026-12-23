@@ -2236,7 +2236,7 @@ local PAGE = { [[
 .fh-hub .fh-toast .fh-btn{background:transparent;color:#fff;border-color:#a8a29e}
 .fh-toast--bad{background:#7f1d1d}
 .fh-ago-line{margin:0 0 0 -.25rem;font-size:.875rem}@media (min-width:64rem){.fh-ago-line{display:none}}
-.fh-toast--tucked{padding-left:.5rem}.fh-hub #fh-toast.fh-toast--tucked #fh-undo{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.fh-hub #fh-toast.fh-toast--tucked #fh-toast-close{position:static}.fh-hub .fh-toast--tucked :is(p,#fh-choices,#fh-offer){display:none}
+.fh-toast--tucked{padding-left:.5rem}.fh-hub #fh-toast.fh-toast--tucked #fh-undo{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.fh-hub #fh-toast.fh-toast--tucked #fh-toast-close{position:static}.fh-hub .fh-toast--tucked :is(p,#fh-choices,#fh-offer){display:none}.fh-hub .fh-toast--tucked.fh-toast--asks #fh-choices:not([hidden]){display:flex;flex-wrap:nowrap;overflow-x:auto;order:3;flex:1 0 100%;padding:3px}
 .fh-busy{opacity:.65}
 .fh-dots{list-style:none;min-width:2.75rem;display:inline-flex;align-items:center;justify-content:center;border-radius:.375rem;cursor:pointer;font-size:1.5rem;line-height:1;color:var(--fh-muted)}
 .fh-dots:hover{background:var(--fh-soft);color:var(--fh-ink)}
@@ -10635,6 +10635,205 @@ function C.parse(text, opts)
 end
 end
 
+-- ===== src/19-whose.lua =====
+do
+-- FH.capture, the last look at a line: moments with a comma ("met the new neighbours, very friendly"), whom the
+-- second half is about ("Theo football Saturday 14:00 and birthday party Sunday 15:00"), who goes ("visit Helga
+-- Sunday"), and names that lost a word in the middle ("has to be picked up"). Pure, like the rest.
+
+local C, R, D = FH.capture, FH.when, FH.dates
+local words_of, date_at, time_at, set_of = R.words_of, R.date_at, R.time_at, R.set_of
+
+local function with(opts, more)
+    local own = {}
+    for key, value in pairs(opts) do own[key] = value end
+    for key, value in pairs(more) do own[key] = value end
+    return own
+end
+local function short(p) return p.short or p.name:match("^%S+") end
+local function named(text, people)
+    for _, word in ipairs(words_of(text)) do
+        if C.person_named(people, word.key) or C.person_named(people, (word.key:gsub("'s$", ""):gsub("\226\128\153s$", ""))) then return true end
+    end
+    return false
+end
+
+-- ---------------------------------------------------------------------------
+-- Moments that look like a list
+-- ---------------------------------------------------------------------------
+
+local MET = set_of("met saw visited went played built baked had found watched heard made won lost finished learned learnt spent enjoyed laughed danced discovered")
+local LIKED = set_of("nice lovely great wonderful beautiful long good happy tired cosy cozy quiet fun funny perfect sunny rainy magical amazing fantastic awful exhausting busy first")
+local TIMES = set_of("evening day afternoon morning walk hike weekend party trip visit night dinner lunch breakfast picnic concert kids children time snow holiday ride swim talk chat")
+local BEHIND = set_of("with at in on out by after together again today yesterday outside")
+
+-- "Met the new neighbours, very friendly", "nice evening with Tom, good food", "back from the lake, all happy".
+local function a_moment(text, today)
+    local first = words_of(text:match("^([^,]+),") or "")
+    if #first < 2 then return false end
+    if MET[first[1].key] or (first[1].key == "back" or first[1].key == "home") and first[2].key == "from" then return #first > 2 end
+    local at = (first[1].key == "very" or first[1].key == "a" or first[1].key == "such") and 2 or 1
+    if not first[at] or not LIKED[first[at].key] then return false end
+    for i = at + 1, math.min(at + 2, #first) do
+        if TIMES[first[i].key] then return first[i + 1] == nil or BEHIND[first[i + 1].key] ~= nil or (date_at(first, i + 1, today) or today) < today end
+    end
+    return false
+end
+
+-- ---------------------------------------------------------------------------
+-- Who the second half is about
+-- ---------------------------------------------------------------------------
+
+-- What is said behind somebody's event and names nobody is theirs too. A plumber is nobody's.
+local function theirs(read, opts)
+    if read.kind ~= "event" or not read.person_id or read.turns or not read.more then return end
+    for i, more in ipairs(read.more) do
+        local part = type(more) == "table" and more or C.parse(more, with(opts, { single = true }))
+        if part.kind == "event" and not (part.person_id or part.with or part.turns) and not named(part.title, opts.people) and not C.comes_home(part.title) then
+            if type(more) == "table" then part.person_id, part.person_name = read.person_id, read.person_name
+            else read.more[i] = read.person_name:match("^%S+") .. " " .. more end
+        end
+        -- "..., leave at 9:15"
+        if part.kind == "event" and type(more) == "table" and part.title:lower():find("^le?av[ei]n?g?$") then part.title = part.title .. " for " .. read.title end
+    end
+end
+
+local GOES_ON = set_of("leaves leaving stays staying goes going returns returning comes coming back flies ends starts until then")
+
+-- "Lena climbing Monday, orchestra Tuesday": two events, each with its day.
+local function two_days(text, read, opts)
+    if read.kind ~= "todo" and read.kind ~= "event" or read.more or read.also or read.repeats or read.time or read.explicit or not read.person_id or not (read.hint or ""):find("not read as a day", 1, true) then return nil end
+    local one, two = text:match("^([^,]+),%s*([^,]+)$")
+    if not one then one, two = text:match("^(.-)%s+and%s+(.+)$") end
+    if not one or #words_of(one) > 5 or #words_of(two) > 4 or named(two, opts.people) or GOES_ON[words_of(two)[1].key] then return nil end
+    local a = C.parse(one, with(opts, { kind = "event", single = true }))
+    local b = C.parse(two, with(opts, { kind = "event", single = true }))
+    local w, v = words_of(one), words_of(two)
+    if not (w[2] and v[2]) or C.begins_job({ w[2], w[3] }) or C.begins_job(w) or C.begins_job(v) or not (a.date and b.date) or a.date == b.date or a.hint or b.hint or a.more or b.more or not a.person_id then return nil end
+    b.person_id, b.person_name = a.person_id, a.person_name
+    a.more, a.split = { b }, true
+    return a
+end
+
+-- ---------------------------------------------------------------------------
+-- Who goes
+-- ---------------------------------------------------------------------------
+
+local GOES = { "^visit%s+to%s+", "^visit%s+", "^visiting%s+", "^see%s+", "^go%s+to%s+", "^going%s+to%s+", "^drive%s+to%s+", "^off%s+to%s+", "^over%s+to%s+" }
+
+-- "Visit Helga Sunday", "go to Helga's on Sunday": who writes it goes, and Helga is the one with them.
+local function a_visit(text, read, opts)
+    if read.kind ~= "todo" and read.kind ~= "event" or read.explicit or read.more or read.turns or not (read.date or opts.day) then return nil end
+    local lower, rest = text:lower():gsub("\226\128\153", "'"), nil
+    for _, words in ipairs(GOES) do rest = rest or lower:match(words .. "(%S+)") end
+    local p = rest and C.person_named(opts.people, (rest:gsub("[,%.!]+$", ""):gsub("'s$", "")))
+    if not p or lower:find(",", 1, true) or lower:find("%sabout%s") or lower:find("%sif%s") or lower:find("'s%s+%a") and not lower:find("'s%s+on%s") and not date_at(words_of(lower:match("'s%s+(.+)$")), 1, opts.today) then return nil end
+    local seen = read.kind == "event" and read or C.parse(text, with(opts, { kind = "event", placed = true }))
+    if seen.kind ~= "event" or seen.with and seen.with ~= "" and seen.person_id ~= p.id then return nil end
+    if opts.me and opts.me.id ~= p.id and not (seen.with and seen.with ~= "") and (not seen.person_id or seen.person_id == p.id) then
+        seen.person_id, seen.person_name, seen.with = p.id, p.name, short(opts.me)
+    end
+    return seen
+end
+
+local MINE = set_of("yoga pilates gym mammography mammogram gynaecologist gynecologist massage manicure pedicure zumba")
+local BEHIND_MINE = set_of("evening morning afternoon class lesson session course appointment with")
+local DRINKS = set_of("coffee lunch drinks beer wine brunch")
+local RELATED = set_of("oma opa grandma grandpa granny gran nana mum mom mama dad papa")
+
+-- "Yoga Tuesday 19:00", "coffee with Sarah tomorrow 10": nobody else would write that for themselves.
+local function own(read, opts)
+    if read.kind ~= "event" or read.person_id or read.with or read.turns or read.both or read.more or not opts.me then return end
+    local grown = not (opts.me.birthday and D.age_on(opts.me.birthday, opts.today, false) < 18)
+    local w = words_of(read.title)
+    if not grown or not w[1] or named(read.title, opts.people) then return end
+    if MINE[w[1].key] and not read.ends_on and (not w[2] or BEHIND_MINE[w[2].key]) or w[4] == nil and w[3] and not RELATED[w[3].key] and DRINKS[w[1].key] and w[2].key == "with" and w[3].raw:find("^%u") then
+        read.person_id, read.person_name = opts.me.id, opts.me.name
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- Names with a word missing
+-- ---------------------------------------------------------------------------
+
+local FETCHED = { picked = "pick up", collected = "collect", fetched = "fetch", dropped = "drop off", brought = "bring", taken = "take", driven = "drive" }
+local JOINS = set_of("at in on with for from to and or by of near via the a until till after before around about then plus")
+
+local function whole_name(read, text, opts)
+    if read.kind ~= "event" and read.kind ~= "todo" then return end
+    local who = read.person_name and read.person_name:match("^%S+")
+    local done, rest = read.title:match("^be%s+(%a+)(.*)$")
+    if done and who and FETCHED[done] then read.title = FETCHED[done] .. " " .. who .. rest:gsub("^%s+up", ""):gsub("^%s+off", "")
+    elseif done and read.title:find("^be%s+[ai][tn]%s") then read.title = read.title:sub(4) end
+    -- "Trip deposit 50€ pay by 8.1."
+    local owed = read.kind == "todo" and read.date and text:lower():find("%spay%s+by%s") and read.title:match("^(.+)%s+pay$")
+    if owed then read.title = "pay " .. owed end
+    -- "Uncle Peter arrives Tuesday 14:30 train station": the day stood between the two.
+    if read.kind ~= "event" or read.title:find("[,%(]") or read.more then return end
+    local w = words_of(text)
+    for i = 3, #w - 1 do
+        if time_at(w, i - 1) and not (time_at(w, i) or date_at(w, i, opts.today) or JOINS[w[i].key] or w[i].key:find("^%d")) then
+            local before, behind = nil, {}
+            for k = i, #w do behind[#behind + 1] = w[k].raw end
+            local tail = table.concat(behind, " ")
+            if #behind > 1 and read.title:sub(-#tail - 1) == " " .. tail then before = read.title:sub(1, -#tail - 2) end
+            if before and before:find("%s") and not JOINS[before:lower():match("%S+$")] then read.title = before .. ", " .. tail end
+            return
+        end
+    end
+end
+
+-- ---------------------------------------------------------------------------
+
+-- "Pick up kids at 4" is about each of them.
+local function all_the_kids(text, opts)
+    local w = words_of(text)
+    if not (w[3] and w[1].key == "pick" and w[2].key == "up") then return text end
+    local at = w[3].key == "the" and 4 or 3
+    if not w[at] or w[at].key ~= "kids" and w[at].key ~= "children" then return text end
+    local names = {}
+    for _, p in ipairs(opts.people) do
+        if p.birthday and D.age_on(p.birthday, opts.today, false) < 16 or p.role == "child" then names[#names + 1] = short(p) end
+    end
+    if #names < 2 then return text end
+    local out = { "Pick up " .. table.concat(names, ", ", 1, #names - 1) .. " and " .. names[#names] }
+    for i = at + 1, #w do out[#out + 1] = w[i].raw end
+    return table.concat(out, " ")
+end
+
+local whole = C.parse
+function C.parse(text, opts)
+    if opts.kind or opts.photos or opts.placed or opts.single or opts.apart_once or not opts.people or not opts.today then return whole(text, opts) end
+    text = tostring(text or "")
+    if #text > 200 or text:find("\n") or text == "" then return whole(text, opts) end
+    text = all_the_kids(text, opts)
+    local read = whole(text, opts)
+    if (read.kind == "shopping" and not read.explicit or read.kind == "todo" and not (read.date or read.time or read.explicit)) and not read.job and not read.more and not opts.day and a_moment(text, opts.today) then
+        local told = whole(text, with(opts, { kind = "memory" }))
+        told.guess, told.sure = true, true
+        return told
+    end
+    local w = words_of(text)
+    -- "wifi guest network Blumenwiese"
+    if read.kind == "todo" and not (read.date or read.repeats or read.explicit) and w[3] and (w[1].key == "wifi" or w[1].key == "wi-fi" or w[1].key == "wlan") and not text:find("%?") then
+        local known = whole(text, with(opts, { kind = "note" }))
+        known.guess = true
+        return known
+    end
+    -- "Jonas in the office Thursday"
+    local at = w[1] and C.person_named(opts.people, w[1].key) and 2 or 1
+    if read.kind == "todo" and (read.date or opts.day) and not (read.explicit or read.more) and w[at + 2] and w[at].key == "in" and w[at + 1].key == "the" and w[at + 2].key == "office" then
+        read = whole(text, with(opts, { kind = "event" }))
+    end
+    local instead = two_days(text, read, opts) or a_visit(text, read, opts)
+    if instead then return instead end
+    theirs(read, opts)
+    own(read, opts)
+    whole_name(read, text, opts)
+    return read
+end
+end
+
 -- ===== src/20-setup.lua =====
 do
 -- Setup: provisioning of the taxonomy, with an ownership-safe ledger.
@@ -13410,6 +13609,12 @@ local function reading(args, env)
     local for_child = cell and read.kind == "todo" and not read.person_id and FH.capture.mentioned(text, { cell }) and cell.birthday and D.age_on(cell.birthday, env.today, false) < FH.hub.IS_GROWN
     if cell and not read.person_id and not read.with and not for_child then
         read.person_id, read.person_name = cell.id, cell.name
+        -- "Dentist 9:00 and football 14:00" in his row: both are his.
+        for i, more in ipairs(read.more or {}) do
+            local part = type(more) == "table" and more or FH.capture.parse(more, { today = env.today, people = env.people, me = env.me, single = true })
+            if (part.kind == "event" or part.kind == "todo") and not part.person_id and not part.with and not part.turns then part.person_id, part.person_name = cell.id, cell.name end
+            read.more[i] = part
+        end
     elseif cell and read.kind == "event" and read.person_id ~= cell.id and not read.with then
         -- "Theo dentist" in her row: she takes him.
         local child = FH.hub.person_in(env, read.person_id)
@@ -13719,7 +13924,9 @@ local function save(read, args, env, alone)
     if #days == 1 and (message == "To-do added" or message == "Event added") then message = message:sub(1, 6):gsub("%s.*", "") .. " “" .. A.brief(title) .. "” added" end
     local when, who = when_text(read, env), who_text(read, env)
     local whose = nil
-    if alone and read.kind == "todo" and #days == 1 and not read.person_id and not read.with and not other and not tostring(args.touched or ""):find("person_id", 1, true) then
+    -- "Jacket still at school" was sent as a to-do, so whose it is is asked beside the memory.
+    local told = read.unsure and not with and other and other.op.op == "to_memory" and other or nil
+    if alone and read.kind == "todo" and #days == 1 and not read.person_id and not read.with and (not other or told) and not tostring(args.touched or ""):find("person_id", 1, true) then
         whose = A.may_do(row.id, read, env)
         if whose and read.no_verb and not (read.thing or read.may_be_gift or with) and (args.touched or "") == "" then
             whose[#whose + 1] = { label = "Make it an event", op = { op = "turn_into", carrier = "todo", id = row.id } }
@@ -13727,7 +13934,8 @@ local function save(read, args, env, alone)
         -- "fennel", "bike pump": a thing and no job, so it may as well be bought.
         -- "Beer for Jonas" may be a present besides.
         local gift = read.may_be_gift and { label = "Make it a gift idea", op = FH.asks.instead("todo", row.id, { op = "capture", text = typed, kind = "gift_idea", touched = "kind" }) } or nil
-        if read.dish and (args.touched or "") == "" and not with then
+        if told then told.choices = whose
+        elseif read.dish and (args.touched or "") == "" and not with then
             other = { label = "Make it tonight's dinner", op = FH.asks.instead("todo", row.id, { op = "capture", text = typed, kind = "dinner", touched = "kind" }), choices = whose }
         elseif (read.thing or read.short) and (args.touched or "") == "" and not with then
             other = { label = "Put it on the shopping list", op = { op = "to_shopping", id = row.id }, choices = whose }
@@ -15964,7 +16172,7 @@ function A.parse(ctx)
     local ticked = {}
     for i, p in ipairs(read.about or {}) do ticked[i] = U.int(p.id) end
     ctx.json({
-        ok = true, kind = read.kind, other = other, near = read.dish and "dinner" or read.books and "event" or read.short and "shopping" or "", ask = ask, title = read.title, date = read.date or "", time = read.time or "", time_to = read.time_to or "",
+        ok = true, kind = read.kind, other = other, near = read.dish and "dinner" or read.books and "event" or (read.short or read.may_buy) and "shopping" or "", ask = ask, title = read.title, date = read.date or "", time = read.time or "", time_to = read.time_to or "",
         unread = read.unread or "", repeats = read.repeats or "", until_day = read.until_day or "", ends_on = read.kind == "event" and read.ends_on or "", person_id = read.with == FH.rules.ALL_OF_US and "all" or read.person_id and U.int(read.person_id) or "",
         says = line, hint = read.hint or "", rows = read.rows, apart = read.apart or "", person_ids = table.concat(ticked, ","), said_day = read.said_day or "", left_out = read.left_out or "", day = read.day or "", day_from = read.day_from or "", day_words = read.day_words or "", said = read.said or "",
         event = (read.event or read.no_event or {}).title or "", event_id = (read.event or read.no_event) and U.int((read.event or read.no_event).id) or nil, event_off = read.no_event and true or nil,

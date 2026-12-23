@@ -115,10 +115,10 @@ for _, c in ipairs({
   { "dentist Friday 3:30", "event | dentist | 2026-12-25 | 15:30 | - | -" },
   { "party Friday at 6", "event | party | 2026-12-25 | 18:00 | - | -" },
   { "party Friday 6-7:30pm", "event | party | 2026-12-25 | 18:00 | - | -" },
-  { "yoga Wed 18:30 - 19:45", "event | yoga | 2026-12-23 | 18:30 | - | -" },
-  { "yoga Wed 18:30 – 19:45", "event | yoga | 2026-12-23 | 18:30 | - | -" },
-  { "yoga Wed 18:30 to 19:45", "event | yoga | 2026-12-23 | 18:30 | - | -" },
-  { "yoga Wed from 18:30 until 19:45", "event | yoga | 2026-12-23 | 18:30 | - | -" },
+  { "yoga Wed 18:30 - 19:45", "event | yoga | 2026-12-23 | 18:30 | - | Mira" },
+  { "yoga Wed 18:30 – 19:45", "event | yoga | 2026-12-23 | 18:30 | - | Mira" },
+  { "yoga Wed 18:30 to 19:45", "event | yoga | 2026-12-23 | 18:30 | - | Mira" },
+  { "yoga Wed from 18:30 until 19:45", "event | yoga | 2026-12-23 | 18:30 | - | Mira" },
   { "doctor 16.30 Thursday", "event | doctor | 2026-12-24 | 16:30 | - | -" },
   { "pay 16.30 Thursday", "todo | pay 16.30 | 2026-12-24 | - | - | -" },
   -- the weekdays of a month
@@ -1009,6 +1009,10 @@ do
     ["Theo's passport number C01X00T47"] = "note | Theo's passport number C01X00T47 | - | - | Theo", ["Theo weighs 21 kilos"] = "note | Theo weighs 21 kilos | - | - | Theo",
     ["who can take Lena on Thursday"] = "todo | who can take Lena | 2026-12-24 | - | -", ["text Emma's mum re Saturday"] = "todo | text Emma's mum about Saturday | - | - | -",
     ["Theo dentist fri 330pm"] = "event | Theo dentist | 2026-12-25 | 15:30 | Theo", ["Helga can't on Wednesday"] = "event | Helga can't | 2026-12-23 | - | Helga",
+    ["met the new neighbours, very friendly"] = "memory | met the new neighbours, very friendly | 2026-12-22 | - | -", ["back from the lake, all happy"] = "memory | back from the lake, all happy | 2026-12-22 | - | -",
+    ["nice cheese, wine"] = "shopping | nice cheese, wine | - | - | -", ["visit Helga Sunday"] = "event | visit Helga | 2026-12-27 | - | Helga", ["see Helga tomorrow"] = "event | see Helga | 2026-12-23 | - | Helga",
+    ["Theo has to be picked up at 12 on Friday"] = "event | pick up Theo | 2026-12-25 | 12:00 | Theo", ["Uncle Peter arrives Tuesday 14:30 train station"] = "event | Uncle Peter arrives, train station | 2026-12-29 | 14:30 | -",
+    ["Jonas in the office Thursday"] = "event | Jonas in the office | 2026-12-24 | - | Jonas", ["wifi guest network Blumenwiese"] = "note | wifi guest network Blumenwiese | - | - | -",
     ["Theo is at Emil's on Thursday"] = "event | Theo is at Emil's | 2026-12-24 | - | Theo", ["Theo goes home with Emil on Thursday"] = "event | Theo goes home with Emil | 2026-12-24 | - | Theo",
     ["Anna comes for lunch tomorrow"] = "event | Anna comes for lunch | 2026-12-23 | - | -", ["Lena eats at Anna's tomorrow"] = "event | Lena eats at Anna's | 2026-12-23 | - | Lena",
     ["Theo ill, call school"] = "event | Theo ill | 2026-12-22 | - | Theo + todo | call school (Theo ill) | 2026-12-22 | - | -", ["Jonas has Friday off"] = "event | Jonas off | 2026-12-25 | - | Jonas",
@@ -1027,6 +1031,9 @@ do
   end
   local slip = FH.capture.message("Dear parents, on Thursday 14 January from 8:30 to 12:00 the first grade visits the fire station. Please pack a lunch. Return the slip by 8 January.", {}, "2026-12-22")
   eq(slip.line .. " / " .. slip.bring .. " / " .. slip.job, "on Thursday 14 January from 8:30 to 12:00 the first grade visits the fire station / a lunch / Return the slip by 8 January", "its first sentence is the name")
+  local both = read("Lena climbing Monday, orchestra Tuesday")
+  eq(both.title .. " " .. both.date .. " / " .. both.more[1].title .. " " .. both.more[1].date .. " " .. both.more[1].person_name:match("^%S+"), "Lena climbing 2026-12-28 / orchestra 2026-12-29 Lena", "each has its day, and both are hers")
+  eq(read("Theo football Saturday 14:00 and birthday party Sunday 15:00").more[1], "Theo birthday party Sunday 15:00", "the second is his as well")
   local meal = read("lasagne Monday, buy mince")
   eq(meal.kind .. " " .. meal.title .. " " .. meal.date .. " " .. meal.more[1].kind .. " " .. meal.more[1].items[1], "dinner lasagne 2026-12-28 shopping mince", "a dinner, and what is missing for it")
   truthy(read("Jonas could you get bread on the way home").hint:find("Jonas", 1, true), "who buys it is not noted, and it says so")
@@ -1323,7 +1330,7 @@ do
     { "theo weighs 21kg", "note | theo weighs 21kg | Theo" }, { "parents eve 13 jan 7", "event | parents eve | 2027-01-13 | 19:00" }, { "fri 10 theo eye check", "event | theo eye check | 2026-12-25 | 10:00 | Theo" },
     { "wed lena rehearsal 17.30", "event | lena rehearsal | 2026-12-23 | 17:30 | Lena" }, { "logopädie theo mon 14 uhr", "event | logopädie theo | 2026-12-28 | 14:00 | Theo" },
     { "band practice jonas wed 7.30", "event | band practice jonas | 2026-12-23 | 19:30 | Jonas" }, { "book club wed 8", "event | book club | 2026-12-23 | 20:00" }, { "wine w nora fri", "event | wine with nora | 2026-12-25" },
-    { "girls night sat", "event | girls night | 2026-12-26" }, { "spa day 9 jan", "event | spa day | 2027-01-09" }, { "gym tmr 6am", "event | gym | 2026-12-23 | 06:00" },
+    { "girls night sat", "event | girls night | 2026-12-26" }, { "spa day 9 jan", "event | spa day | 2027-01-09" }, { "gym tmr 6am", "event | gym | 2026-12-23 | 06:00 | Mira" },
     { "run w sara sun 9", "event | run with sara | 2026-12-27 | 09:00" }, { "xmas market sat w helga", "event | xmas market | 2026-12-26 | Helga + Mira" },
     { "cinema sat lena + mia", "event | cinema lena + mia | 2026-12-26 | Lena" }, { "swimming w kids sun morning", "event | swimming with kids (morning) | 2026-12-27" },
     { "fly to porto 3 apr", "event | fly to porto | 2027-04-03" }, { "jonas back sun night", "event | jonas back (night) | 2026-12-27 | Jonas" }, { "jonas home 6 tmr", "event | jonas home | 2026-12-23 | 18:00 | Jonas" },
@@ -1678,11 +1685,11 @@ do
     ["a week on Friday school play 6pm"] = "event school play 2027-01-01 18:00", ["Friday week dentist 10:00"] = "event dentist 2027-01-01 10:00", ["dentist Friday week 10:00"] = "event dentist 2027-01-01 10:00",
     ["Jonas nights from Monday til Thursday"] = "event Jonas nights 2026-12-28>2026-12-31",
     ["pick up Theo 15.30"] = "todo pick up Theo 2026-12-22 15:30", ["judo is at 6"] = "event judo 2026-12-22 18:00", ["soccer 5.30"] = "event soccer 2026-12-22 17:30", ["dentist Fri 15.30h"] = "event dentist 2026-12-25 15:30", ["milk 1.50"] = "todo milk 1.50 nil",
-    ["Jonas late today, I do bedtime"] = "event Jonas late 2026-12-22 / I do bedtime today", ["school trip Lena 20 Jan 7:45 needs packed lunch"] = "event school trip Lena needs packed lunch 2027-01-20 07:45",
+    ["Jonas late today, I do bedtime"] = "event Jonas late 2026-12-22 / I do bedtime today", ["school trip Lena 20 Jan 7:45 needs packed lunch"] = "event school trip Lena, needs packed lunch 2027-01-20 07:45",
     ["pancakes for breakfast Saturday"] = "event pancakes for breakfast 2026-12-26", ["lentil soup Monday and Tuesday"] = "dinner lentil soup 2026-12-28 / lentil soup Tue 29 Dec",
     ["Theo packed lunch Friday"] = "event Theo packed lunch 2026-12-25",
     ["haircut Theo next week"] = "todo haircut next week nil", ["holiday next week"] = "event holiday 2026-12-28>2027-01-03",
-    ["School starts again 7 January"] = "event School starts again 2027-01-07", ["Helga eye clinic 14.1. 10:30 needs a lift"] = "event Helga eye clinic needs a lift 2027-01-14 10:30",
+    ["School starts again 7 January"] = "event School starts again 2027-01-07", ["Helga eye clinic 14.1. 10:30 needs a lift"] = "event Helga eye clinic, needs a lift 2027-01-14 10:30",
     ["Helga rang, she can't make Wednesday"] = "note Helga rang, she can't make Wednesday nil", ["Anna and Tom coming for dinner Saturday"] = "event Anna and Tom coming for dinner 2026-12-26",
   }) do eq(read(text), want, text) end
   local grown = { { id = 6, name = "Jonas Example", short = "Jonas", role = "parent" } }
