@@ -32,6 +32,15 @@ local function plainer(text, people, today)
     text = text:gsub("(%s)(%d%d?)([0-5]%d)%s?([aApP][mM])", "%1%2:%3%4")
     local w = words_of(text)
     if not w[2] then return text end
+    -- "Dentist Theo 1530 tomorrow", and no year.
+    for i = 2, #w do
+        local hour, minutes = w[i].raw:match("^([01]%d)([0-5]%d)$")
+        if not hour then hour, minutes = w[i].raw:match("^(2[1-3])([0-5]%d)$") end
+        if hour and hour ~= "19" and (date_at(w, i - 1, today) or w[i + 1] and date_at(w, i + 1, today)) then
+            text = text:gsub("(%s)" .. hour .. minutes, "%1" .. hour .. ":" .. minutes, 1)
+            return text
+        end
+    end
     -- "Text Emma's mum re Saturday"
     if WRITES[w[1].key] then text = text:gsub("%s[rR]e:?%s", " about ") end
     -- "Jonas N Mon Tue Wed", as it stands on his plan.

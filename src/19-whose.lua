@@ -3,6 +3,7 @@
 -- Sunday"), and names that lost a word in the middle ("has to be picked up"). Pure, like the rest.
 
 local C, R, D = FH.capture, FH.when, FH.dates
+local whole = C.parse
 local words_of, date_at, time_at, set_of = R.words_of, R.date_at, R.time_at, R.set_of
 
 local function with(opts, more)
@@ -97,6 +98,17 @@ local function a_visit(text, read, opts)
     return seen
 end
 
+-- "Theo has to bring 5 euros tomorrow": he is six, and somebody has to think of it.
+local function too_young(text, read, opts)
+    local p = read.kind == "todo" and read.person_id and not (read.with or read.repeats or read.more or opts.cell) and C.person_named(opts.people, (text:lower():match("^%s*(%a+)%s")) or "") or nil
+    if not p or p.id ~= read.person_id or not p.birthday or D.age_on(p.birthday, opts.today, false) >= 10 then return end
+    local how = text:lower():match("^%s*%a+%s+(%a+%s+to%s+%a+)%s") or text:lower():match("^%s*%a+%s+(must%s+%a+)%s")
+    local verb = how and how:match("%a+$")
+    if verb and (verb == "bring" or verb == "take" or verb == "return") and read.title:lower():find("^" .. verb .. "%s") then
+        read.title, read.person_id, read.person_name = short(p) .. " " .. how:gsub("%a+$", "") .. read.title:sub(1, 1):lower() .. read.title:sub(2), nil, nil
+    end
+end
+
 local MINE = set_of("yoga pilates gym mammography mammogram gynaecologist gynecologist massage manicure pedicure zumba")
 local BEHIND_MINE = set_of("evening morning afternoon class lesson session course appointment with")
 local DRINKS = set_of("coffee lunch drinks beer wine brunch")
@@ -111,6 +123,61 @@ local function own(read, opts)
     if MINE[w[1].key] and not read.ends_on and (not w[2] or BEHIND_MINE[w[2].key]) or w[4] == nil and w[3] and not RELATED[w[3].key] and DRINKS[w[1].key] and w[2].key == "with" and w[3].raw:find("^%u") then
         read.person_id, read.person_name = opts.me.id, opts.me.name
     end
+end
+
+-- ---------------------------------------------------------------------------
+-- What a child asked for
+-- ---------------------------------------------------------------------------
+
+local TOLD = set_of("story hug cuddle more help water kiss second seconds dessert")
+
+-- "Theo asked me to bring his drawing tomorrow" is a job, and "asked for new gloves" something they need.
+local function asked(text, opts)
+    local who, rest = text:match("^%s*(%a+)%s+[aA]sked%s+(%a.*)$")
+    local p = who and C.person_named(opts.people, who:lower())
+    if not p or text:find("%?") then return nil end
+    local job = rest:match("^me%s+to%s+(.+)$") or rest:match("^us%s+to%s+(.+)$") or rest:match("^[mM]um%s+to%s+(.+)$") or rest:match("^[dD]ad%s+to%s+(.+)$")
+    if job then
+        local read = whole(job, with(opts, { kind = "todo", single = true }))
+        if read.date and read.date < opts.today then return nil end
+        if not named(read.title, { p }) then read.title = read.title .. " (" .. short(p) .. " asked)" end
+        return read
+    end
+    local thing = rest:match("^for%s+(.+)$")
+    if not thing or TOLD[(thing:lower():gsub("^an?%s+", ""):match("^%a+"))] then return nil end
+    local gift = thing:match("^(.+)%s+for%s+h[ie][sr]%s+birthday%p*$") or thing:match("^(.+)%s+for%s+[cC]hristmas%p*$")
+    if gift then return whole("gift idea for " .. short(p) .. ": " .. gift, with(opts, { placed = true })) end
+    local read = whole(short(p) .. " needs " .. thing, opts)
+    return read.kind ~= "memory" and read or nil
+end
+
+-- ---------------------------------------------------------------------------
+-- Two appointments, each with its time
+-- ---------------------------------------------------------------------------
+
+local GOES_BACK = set_of("back home until till leave leaving pick pickup collect ends end finish finished then again bring take")
+
+-- "Swimming Saturday 10, lunch with Anna 13:00"
+local function two_times(text, read, opts)
+    if read.kind ~= "event" and read.kind ~= "todo" or read.more or read.also or read.repeats or read.time_to or read.ends_on or read.turns or read.explicit or not (read.date or opts.day) then return nil end
+    local one, two = text:match("^([^,]+),%s*([^,]+)$")
+    if not one then one, two = text:match("^(.-%S)%s+and%s+(.+)$") end
+    local w, v = words_of(one or ""), words_of(two or "")
+    if #w < 2 or #v < 2 or GOES_BACK[v[1].key] or C.begins_job(w) or C.begins_job(v) or v[1].key:find("^%d") or v[1].key == "at" then return nil end
+    -- "Swimming 10, lunch 13:00": beside an hour that is written out, or under a day, a bare one is an hour too.
+    local function hour(part)
+        local digits = part:match("%a%a%s+(%d%d?)$")
+        local n = digits and tonumber(digits)
+        return n and n >= 7 and n <= 21 and part .. ":00" or part
+    end
+    if opts.day or text:find("%d:%d%d") then one, two = hour(one), hour(two) end
+    local a, b = C.parse(one, with(opts, { kind = "event", single = true })), C.parse(two, with(opts, { kind = "event", single = true }))
+    if not (a.time and b.time) or a.more or b.more or a.repeats or b.repeats or a.hint or b.hint or not a.date or not a.title:find("%a%a") or not b.title:find("%a%a") then return nil end
+    local dated = false
+    for i = 1, #v do dated = dated or date_at(v, i, opts.today) ~= nil end
+    if not dated then b.date = a.date end
+    a.more, a.split = { b }, true
+    return a
 end
 
 -- ---------------------------------------------------------------------------
@@ -162,12 +229,23 @@ local function all_the_kids(text, opts)
     return table.concat(out, " ")
 end
 
-local whole = C.parse
+local SPORTS = set_of("running jogging swimming climbing cycling skating hiking walking playing skiing bowling dancing singing")
+local PAPERS = set_of("money euros euro form letter slip consent pay payment by for needs")
+local function takes_place(w)
+    local said, paper = {}, false
+    for i = 1, #w do said[i], paper = w[i].key, paper or PAPERS[w[i].key] ~= nil end
+    local line = " " .. table.concat(said, " ") .. " "
+    return line:find("%scoming%s+over%s") ~= nil or line:find("%scomes?%s+over%s") ~= nil or w[3] ~= nil and SPORTS[w[1].key] ~= nil and w[2].key == "with" or line:find("^%swork%s+from%s+home%s") ~= nil or line:find("^%sworking%s+from%s+home%s") ~= nil
+        or line:find("^%sfirst%s+day%s+back%s") ~= nil or line:find("^%slast%s+day%s+of%s") ~= nil or line:find("%seye%s+op%s") ~= nil or line:find("%sknee%s+op%s") ~= nil or line:find("%ship%s+op%s") ~= nil or line:find("^%sschool%s+trip%s") ~= nil and (not paper or w[3] ~= nil and line:find("%sneeds%spacked%s") ~= nil)
+end
+
 function C.parse(text, opts)
     if opts.kind or opts.photos or opts.placed or opts.single or opts.apart_once or not opts.people or not opts.today then return whole(text, opts) end
     text = tostring(text or "")
     if #text > 200 or text:find("\n") or text == "" then return whole(text, opts) end
     text = all_the_kids(text, opts)
+    local wanted = not opts.day and asked(text, opts)
+    if wanted then return wanted end
     local read = whole(text, opts)
     if (read.kind == "shopping" and not read.explicit or read.kind == "todo" and not (read.date or read.time or read.explicit)) and not read.job and not read.more and not opts.day and a_moment(text, opts.today) then
         local told = whole(text, with(opts, { kind = "memory" }))
@@ -186,10 +264,18 @@ function C.parse(text, opts)
     if read.kind == "todo" and (read.date or opts.day) and not (read.explicit or read.more) and w[at + 2] and w[at].key == "in" and w[at + 1].key == "the" and w[at + 2].key == "office" then
         read = whole(text, with(opts, { kind = "event" }))
     end
+    -- "Anna and Tom coming over Saturday", "running with Lisa Sunday", "work from home Tuesday", "first day back at school"
+    if read.kind == "todo" and (read.date or opts.day) and not (read.explicit or read.more or read.repeats) and takes_place(w) then read = whole(text, with(opts, { kind = "event" })) end
+    local two = not opts.one and two_times(text, read, opts)
+    if two then
+        theirs(two, opts)
+        return two
+    end
     local instead = two_days(text, read, opts) or a_visit(text, read, opts)
     if instead then return instead end
     theirs(read, opts)
     own(read, opts)
+    too_young(text, read, opts)
     whole_name(read, text, opts)
     return read
 end

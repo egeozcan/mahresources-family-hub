@@ -353,6 +353,7 @@ function H.make_item(rule, row, date, days, owners)
     if rule.carrier == "todo" then
         item.repeats, item.due, item.title = meta_of(row).repeats, date, row.name or ""
         item.time, item.until_day = H.event_time(meta_of(row)), iso_day(meta_of(row).repeats_until)
+        item.had_some = meta_of(row).done_on ~= nil
         if item.repeats and item.repeats ~= "" then item.round = select(2, FH.rules.todo_series(meta_of(row))) end
         local usually = meta_of(row).usually
         item.usually = type(usually) == "string" and usually ~= "" and usually or nil
@@ -394,6 +395,7 @@ local function recurring_item(rule, row, date, days, years, year_unknown, owners
         item.starts = item.repeats and item.round == date
         H.stands_in(item, meta)
         item.length, item.until_day = H.event_length(meta), iso_day(meta.repeats_until)
+        item.begins = iso_day(meta.date)
         if item.length > 1 then item.last = D.add(date, item.length - 1) end
         for _, o in ipairs(FH.carrier.event.fields[1].options) do
             if o.value == meta.kind and o.value ~= "other" then item.chip = o.label end
@@ -1574,7 +1576,7 @@ local function move_form(item, id, env)
             .. (stand and H.is_last(item) and "" or '<button type="submit" class="fh-btn" name="span" value="every">' .. (stand and "Save all " .. (H.stops(item, env.today) or "of them") or "Save from now on") .. "</button>") .. "</div>"
     elseif night then
         save = '<div class="fh-actions fh-save" role="group" aria-label="Save"><button type="submit" class="fh-btn fh-btn--main" name="span" value="once">Save this day</button>'
-            .. '<button type="submit" class="fh-btn" name="span" value="every">Save all ' .. item.length .. " days</button></div>"
+            .. '<button type="submit" class="fh-btn" name="span" value="every">Save all days</button></div>'
     end
     -- `more` is what hardly anybody wants of what repeats: folded away behind one word.
     local foot, more = {}, {}
@@ -1622,6 +1624,8 @@ local function move_form(item, id, env)
         elseif only and H.is_last(item) then
             more[#more + 1] = U.action(names and "Keep going on " .. own or "Keep going after this one", { op = "move", rule = item.rule, id = item.id, repeats_until = "" }, { name = item.title })
         elseif only then
+            -- The course is over, and this one does not take place any more either.
+            if item.had_some or item.begins and item.begins < round then more[#more + 1] = U.action("Stop now, without this one", { op = "stop_series", rule = item.rule, id = item.id, also = names and ids or nil, date = round }, { name = item.title }) end
             if names then more[#more + 1] = U.action("Stop " .. names .. " after this one", { op = "stop_series", rule = item.rule, id = item.id, also = ids, date = D.add(round, 1) }, { name = item.title }) end
             more[#more + 1] = U.action(names and "Stop only " .. own .. " after this one" or "Stop after this one", { op = "move", rule = item.rule, id = item.id, repeats_until = round }, { name = item.title })
         end
@@ -1691,7 +1695,7 @@ local function move_form(item, id, env)
         .. fold .. U.form(id .. "-move", "move", { rule = item.rule, id = item.id, only = only, day = night, also_was = also_was }):gsub(">$", " data-fh-partial>")
         .. '<div class="fh-pair">' .. table.concat(fields) .. "</div>" .. rhythm .. about .. save .. "</form>" .. stop
         .. (#foot > 0 and ('<div class="fh-actions fh-pop__foot">' .. table.concat(foot) .. "</div>") or "")
-        .. (#more > 0 and ('<details class="fh-more"><summary>Stop or remove</summary><div class="fh-actions">' .. table.concat(more) .. "</div></details>") or "")
+        .. (#more > 0 and ('<details class="fh-more"><summary>Stop or remove</summary>' .. (only and (item.had_some or item.begins and item.begins < round) and '<p class="fh-muted">Stop keeps the past ones on the calendar, and Remove takes them off as well.</p>' or "") .. '<div class="fh-actions">' .. table.concat(more) .. "</div></details>") or "")
 end
 
 H.move_form = move_form

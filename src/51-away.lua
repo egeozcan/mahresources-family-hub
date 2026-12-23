@@ -486,7 +486,7 @@ function Y.list(env, trip, plans, homes, data)
                 end
                 one.who = who
                 -- The bins are there, whoever is not.
-                one.on = ours(kind, row) and Y.routine(freq) and not (kind == "note" and Y.daily(freq) and not school) and not meta.bins_of and not (ill and kind == "note") and not stays[(row.name or ""):lower()] or false
+                one.on = ours(kind, row) and Y.routine(freq) and not (kind == "note" and Y.daily(freq) and not school and not (sort == "away" and not out.one and not some and Y.needs_them(row.name))) and not meta.bins_of and not (ill and kind == "note") and not stays[(row.name or ""):lower()] or false
                 if #rounds > 0 then out.rows[#out.rows + 1] = one end
             end
         end
@@ -549,6 +549,14 @@ function Y.list(env, trip, plans, homes, data)
 end
 
 -- Pets and plants want what they get every day, whoever is away: nobody skips that by haste.
+-- The table is not set while nobody eats at it.
+local ONLY_THERE = {}
+for word in ("table dishes dishwasher homework lunchbox lunchboxes lunch breakfast cook cooking bed beds teeth toys satchel schoolbag bags reading piano violin practise practice bath"):gmatch("%a+") do ONLY_THERE[word] = true end
+function Y.needs_them(name)
+    for word in tostring(name):lower():gmatch("%a+") do if ONLY_THERE[word] then return true end end
+    return false
+end
+
 function Y.daily(freq) return H.DAILY[freq] == true and freq ~= "weekdays" end
 
 -- Leaves out several rounds of one row in one write. Returns its undo. `given`: they take place,

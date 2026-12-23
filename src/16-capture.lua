@@ -2630,6 +2630,7 @@ end
 -- `words`, the rest of the line, and `once`, the same line for the first of these days, "pizza for
 -- dinner 2026-12-25". "Every week" names no day (`any_day`), so there is none in it. Nil where
 -- nothing comes back by the week.
+C.NO_RHYTHM = set_of("family families child kid parent person room window class bit thing toy book drawer shelf")
 C.PART_OF_DAY = set_of("evening evenings night nights")
 function C.by_weeks(text, today)
     local w = words_of(text)
@@ -3647,7 +3648,7 @@ function C.parse(text, opts)
     end
     for i = 2, (kind == "todo" or kind == "event") and not out.hint and #w or 0 do
         local nxt = w[i + 1] and w[i + 1].key
-        if not out.hint and w[i].key == "every" and nxt and nxt ~= "one" and nxt ~= "single" then
+        if not out.hint and w[i].key == "every" and nxt and nxt ~= "one" and nxt ~= "single" and not C.NO_RHYTHM[nxt] then
             out.hint, out.unread = "“Every " .. w[i + 1].raw .. "” was not read as a rhythm. Choose one under Repeats.", "repeats"
         end
     end

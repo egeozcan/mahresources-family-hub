@@ -215,11 +215,18 @@ local function shifts(text, opts)
     if #groups < 2 and not monday then return nil end
     local out, before = {}, nil
     for k, group in ipairs(groups) do
-        local days = {}
+        local days, dated, prior = {}, monday ~= nil, before
+        -- "Wed 31.12." would be one day: where one of them has to be a date, all of them are.
+        for _, day in ipairs(group.days) do
+            if not monday and prior and day[1] < prior then
+                day[1], day[2] = D.add(day[1], 7), D.add(day[2], 7)
+                dated = dated or not day[3]:find("%d")
+            end
+            prior = day[2]
+        end
         for d, day in ipairs(group.days) do
             local from, last, words = day[1], day[2], day[3]
-            if (monday or before and from < before) and not words:find("%d") then
-                if not monday then from, last = D.add(from, 7), D.add(last, 7) end
+            if dated and not words:find("%d") then
                 words = tonumber(from:sub(9)) .. "." .. tonumber(from:sub(6, 7)) .. "." .. (last ~= from and "-" .. tonumber(last:sub(9)) .. "." .. tonumber(last:sub(6, 7)) .. "." or "")
             end
             before, days[d] = last, words

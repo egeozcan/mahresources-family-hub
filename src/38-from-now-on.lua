@@ -509,8 +509,10 @@ local function week_off(text, env)
     local found, theirs = K.find(words, C.all_mentioned(title, env.people), env, from, stop)
     local series = theirs and K.series(found) or {}
     local one = #series == 1 and #found >= #series[1].ids and series[1]
-    if not one or one.item.rule ~= "event_date" or #one.rounds == 0 then return nil end
+    if not one or #one.rounds == 0 then return nil end
     local item = one.item
+    -- A chore only by its whole name: "no climbing" is not about "Pack the climbing kit".
+    if item.rule ~= "event_date" and #K.words_for(item.title, env.people) > #words then return nil end
     if #one.rounds == 1 and not item.stands_for then
         return { kind = "move", title = item.title, says = "Skip " .. A.brief(item.title) .. ", " .. D.short(item.date, env.today) .. (item.time and " " .. item.time or "") .. ", only this time", op = { op = "skip", rule = item.rule, id = item.id, date = item.date } }
     end

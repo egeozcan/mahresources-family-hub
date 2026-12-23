@@ -50,7 +50,7 @@ local PAGE = { [[
 .fh-first{align-items:start}
 .fh-removed{list-style:none;margin:.5rem 0 0;padding:0}
 .fh-week .fh-item--ticked .fh-item__main a{color:var(--fh-muted)}
-@media (max-width:40rem){.fh-pop__body .fh-save{position:sticky;bottom:0;z-index:1;margin:0;padding:.5rem 0;background:var(--fh-surface);border-top:1px solid var(--fh-line)}}
+.fh-pop__body .fh-save{position:sticky;bottom:0;z-index:1;margin:0;padding:.5rem 0;background:var(--fh-surface);border-top:1px solid var(--fh-line)}.fh-pop__body form:has(.fh-save) :is(input,select,summary){scroll-margin-bottom:5rem}
 .fh-pop__page{margin:.5rem 0 0;font-size:.875rem}
 .fh-over{margin-left:.35rem;color:var(--fh-muted);font-size:.8125rem}.fh-item--over a:not(.fh-btn),.fh-item--over .fh-clock{color:var(--fh-muted);font-weight:400}.fh-item--over .fh-due--soon,.fh-item--over .fh-clash:has(.fh-due--soon){display:none}
 .fh-whose{color:var(--fh-muted);text-decoration:underline dotted;text-underline-offset:.2em;cursor:pointer;display:inline-flex;align-items:center;min-height:2.75rem}

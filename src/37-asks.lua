@@ -588,9 +588,10 @@ A.op("stop_series", function(args, env)
         if last then
             undo = A.OPS.move({ op = "move", rule = rule.id, id = id, repeats_until = last }, env).undo
             days[#days + 1] = last
-        elseif #ids > 1 and kind == "note" and row.meta.done_on then
+        elseif kind == "note" and row.meta.done_on and (#ids > 1 or args.date) then
             -- Of two weekdays one has had its last time: it was ticked, and there is none before that day any more.
             undo = A.set_meta(kind, row, { status = "done", repeats_until = D.add(row.meta.due, -1) })
+            if #ids == 1 then days[1] = row.meta.done_on:sub(1, 10) end
         elseif #ids > 1 then undo = A.OPS.delete({ carrier = rule.carrier, id = id, part = true }, env).undo end
         for _, op in ipairs(undo and (undo.op == "undo_all" and undo.ops or { undo }) or {}) do ops[#ops + 1] = op end
         name = row.name
@@ -644,7 +645,9 @@ local function stops(read, env, text)
         local days = {}
         for i, id in ipairs(one.ids) do days[i] = last_round(rule, A.entry(item.rule == "todo_due" and "note" or "group", id, rule.carrier, env.tax), read.date, env) end
         table.sort(days)
-        if #days == #one.ids and not (more and item.rule == "todo_due") then
+        -- "No more vacuum" is that chore, and "no more milk" is not "Buy milk", nor what stands on the list.
+        local chore = more and item.rule == "todo_due"
+        if #days == #one.ids and not (chore and (#K.words_for(item.title, env.people) > #words or FH.shopping.knows(FH.shopping.lists(env.tax), what))) then
             choices[#choices + 1] = { label = "Stop " .. A.brief(item.title) .. " after " .. D.short(days[#days], env.today), clears = true, owner = owner and owner.short, sure = #K.words_for(item.title, env.people) <= #words,
                 op = { op = "stop_series", rule = item.rule, id = one.ids[1], also = #one.ids > 1 and { unpack(one.ids, 2) } or nil, date = read.date } }
             choices[#choices].says = choices[#choices].label
@@ -1499,7 +1502,11 @@ function K.preview(read, args, env)
     -- On another week it may be the one of that week, see below.
     if (args.day or "") == "" and not (A.date(args.week) and A.date(args.week) > env.today) and (read.kind == "event" or read.kind == "todo" or read.kind == "dinner") and open("date") and read.date and D.diff(env.today, read.date) == 7 and not (read.also or read.more or read.repeats or read.ends_on)
         and FH.capture.bare_weekday(text, read.date, env.today) and not (read.time and tostring(args.clock):sub(1, 10) == env.today and read.time <= tostring(args.clock):sub(12, 16)) then
-        return { text = "Next " .. D.long(read.date):match("^%a+") .. ".", choices = { { label = "Today instead", set = { date = env.today } } } }
+        choices[1] = { label = "Today instead", set = { date = env.today } }
+        -- "Piano Wednesday 18:00", and it is there at 17:00.
+        local moved = read.time and other_time(read, env) or nil
+        if moved then table.insert(choices, 1, moved) end
+        return { text = "Next " .. D.long(read.date):match("^%a+") .. ".", choices = choices }
     end
     -- The "Add" of a day asks the rest in the message.
     if (args.day or "") ~= "" then

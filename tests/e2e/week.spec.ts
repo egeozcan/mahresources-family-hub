@@ -209,7 +209,7 @@ test('one night of three shifts is swapped by itself', async () => {
   const shifts = (date: string) => col(date).locator('li', { hasText: 'Night shifts' });
   await shifts(second).getByLabel('Change: Night shifts').click();
   const panel = page.locator('.fh-pop[open]');
-  await expect(panel.getByRole('button', { name: 'Save all 3 days' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Save all days' })).toBeVisible();
   await expect(panel.getByLabel('Day', { exact: true })).toHaveValue(second);
   await panel.getByLabel('Day', { exact: true }).fill(swapped);
   await panel.getByRole('button', { name: 'Save this day' }).click();
@@ -3155,4 +3155,22 @@ test('no school: what is every school day is off by itself, the rest is ticked; 
   await page.goto(`${WEEK}?week=${at(14)}`);
   await expect(col(at(17)).locator('.fh-item--off', { hasText: 'Bins out: Boat House' })).toHaveCount(1);
   await hub.admin.postForm(`/v1/group/delete?Id=${home}`, {});
+});
+
+test('a course that is over stops without this one, and Save is in sight on a laptop', async () => {
+  const iso = addDays(monday, 9);
+  const id = await createGroup(hub.admin, { name: 'Falconry', categoryId: tax!.groups.event, ownerId: ids.lena, meta: { date: addDays(iso, -14), time: '16:00', repeats: 'weekly' } });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`${WEEK}?week=${iso}`);
+  await page.getByLabel(/^Change: Falconry/).first().click();
+  const pop = page.locator('.fh-pop[open]');
+  await expect(pop.getByRole('button', { name: /^Save this time/ })).toBeInViewport({ ratio: 1 });
+  await pop.getByText('Stop or remove').click();
+  await pop.getByRole('button', { name: /^Stop now, without this one/ }).click();
+  await expect(status()).toContainText('Falconry: the last one');
+  await page.goto(`${WEEK}?week=${iso}`);
+  await expect(col(iso).getByText('Falconry')).toHaveCount(0);
+  await page.goto(`${WEEK}?week=${addDays(iso, -7)}`);
+  await expect(col(addDays(iso, -7)).getByText('Falconry')).not.toHaveCount(0);
+  await hub.admin.postForm(`/v1/group/delete?Id=${id}`, {});
 });

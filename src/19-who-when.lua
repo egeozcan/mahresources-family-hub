@@ -110,8 +110,26 @@ local function each_theirs(text, opts)
     return out
 end
 
+-- "Guitar from February every Monday 17:00", "every Monday 17:00 starting in February", "since 5 December": the
+-- beginning stands behind the rest, said with "from".
+local function begins_behind(text)
+    if not is_often(words_of(text)) then return text end
+    for _, says in ipairs({ "[sS]tarting%s+in", "[sS]tarting%s+from", "[bB]eginning%s+in", "[sS]tarts%s+in", "[sS]tarting", "[bB]eginning", "[aA]s%s+of", "[sS]ince" }) do
+        text = text:gsub("(%s)" .. says .. "(%s+%a+)", function(gap, month) return R.MONTHS[month:lower():match("%a+")] and gap .. "from" .. month or nil end)
+    end
+    text = text:gsub("%s[sS]ince(%s+%d)", " starting%1")
+    -- "From March to June" has both ends.
+    text = text:gsub("(%s[fF]rom%s+)(%a+)%s+to%s+(%a+)", function(from, one, other) return R.MONTHS[one:lower()] and R.MONTHS[other:lower()] and from .. one .. " until " .. other or nil end)
+    local what, month, behind = text:match("^(.-%S)%s+[fF]rom%s+(%a+)%s+(%a.*)$")
+    if month and #month > 2 and R.MONTHS[month:lower()] and is_often(words_of(behind)) and not behind:lower():find("^to%s") and not behind:lower():find("^until%s") then
+        return what .. " " .. behind:gsub("[%.!]+$", "") .. " from " .. month
+    end
+    return text
+end
+
 local function said_plainly(text, opts)
     if not opts.people or opts.photos or #text > 200 or text:find("\n") then return text end
+    text = begins_behind(text)
     text = text:gsub("(%s)[oO]n%s+school%s+days", "%1every school day"):gsub("^[oO]n%s+school%s+days", "Every school day")
     return one_by_one(in_month(text, opts.day or opts.today), opts)
 end

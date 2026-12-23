@@ -446,7 +446,9 @@ local function reading(args, env)
         -- "Dentist 9:00 and football 14:00" in his row: both are his.
         for i, more in ipairs(read.more or {}) do
             local part = type(more) == "table" and more or FH.capture.parse(more, { today = env.today, people = env.people, me = env.me, single = true })
-            if (part.kind == "event" or part.kind == "todo") and not part.person_id and not part.with and not part.turns then part.person_id, part.person_name = cell.id, cell.name end
+            -- "..., buy a present", in the row of a child, is somebody else's job.
+            local grown = not (cell.birthday and D.age_on(cell.birthday, env.today, false) < FH.hub.IS_GROWN)
+            if (part.kind == "event" or part.kind == "todo" and grown) and not part.person_id and not part.with and not part.turns then part.person_id, part.person_name = cell.id, cell.name end
             read.more[i] = part
         end
     elseif cell and read.kind == "event" and read.person_id ~= cell.id and not read.with then
@@ -734,6 +736,8 @@ local function save(read, args, env, alone)
         other = nil
     elseif read.kind == "todo" and (read.unsure or #days == 1 and read.may_be_past) then
         other = { label = "Make it a memory", op = { op = "to_memory", id = row.id, text = typed } }
+        -- What has a day still to come takes place, sooner than it is a memory.
+        if read.date and read.date > env.today and #days == 1 then other = { label = "Make it an event", op = { op = "turn_into", carrier = "todo", id = row.id }, choices = { other } } end
     elseif read.kind == "event" and #days == 1 and FH.hub.DAILY[read.repeats] and alone then
         other = { label = "Make it a to-do", op = { op = "turn_into", carrier = "event", id = row.id } }
     elseif read.guess then
@@ -759,16 +763,18 @@ local function save(read, args, env, alone)
     local when, who = when_text(read, env), who_text(read, env)
     local whose = nil
     -- "Jacket still at school" was sent as a to-do, so whose it is is asked beside the memory.
-    local told = read.unsure and not with and other and other.op.op == "to_memory" and other or nil
+    local told = (read.unsure or read.may_be_past) and not with and other and (other.op.op == "to_memory" or other.op.op == "turn_into") and other or nil
     if alone and read.kind == "todo" and #days == 1 and not read.person_id and not read.with and (not other or told) and not tostring(args.touched or ""):find("person_id", 1, true) then
         whose = A.may_do(row.id, read, env)
-        if whose and read.no_verb and not (read.thing or read.may_be_gift or with) and (args.touched or "") == "" then
+        if whose and read.no_verb and not (told and told.op.op == "turn_into") and not (read.thing or read.may_be_gift or with) and (args.touched or "") == "" then
             whose[#whose + 1] = { label = "Make it an event", op = { op = "turn_into", carrier = "todo", id = row.id } }
         end
         -- "fennel", "bike pump": a thing and no job, so it may as well be bought.
         -- "Beer for Jonas" may be a present besides.
         local gift = read.may_be_gift and { label = "Make it a gift idea", op = FH.asks.instead("todo", row.id, { op = "capture", text = typed, kind = "gift_idea", touched = "kind" }) } or nil
-        if told then told.choices = whose
+        if told then
+            if whose and told.choices then whose[#whose + 1] = told.choices[1] end
+            told.choices = whose or told.choices
         elseif read.dish and (args.touched or "") == "" and not with then
             other = { label = "Make it tonight's dinner", op = FH.asks.instead("todo", row.id, { op = "capture", text = typed, kind = "dinner", touched = "kind" }), choices = whose }
         elseif (read.thing or read.short) and (args.touched or "") == "" and not with then
@@ -1580,6 +1586,8 @@ A.op("done", function(args, env)
     end
     local nxt, _, near = A.next_due(args.rule == "todo_due" and row.meta or {}, env.today)
     local first = sooner(row, nxt, env)
+    -- It was his turn, and she did it: then he can have her next one.
+    local swap = args.rule == "todo_due" and env.me and nxt and A.swap(FH.rules.get("todo_due"), row, { only = tostring(row.meta.due):sub(1, 10), person_id = env.me.id }, env) or nil
     local message, undo = tick(row, args.rule, env)
     if first and first ~= nxt then message = message:gsub("Next time .-%.$", function() return "Next time " .. D.short(first, env.today) .. "." end) end
     -- It was late, and the usual day is close. The bins go out then all the same.
@@ -1594,6 +1602,9 @@ A.op("done", function(args, env)
     if again and again ~= nxt then
         local count = { label = "Count from today (" .. D.short(again, env.today) .. ")", op = { op = "count_from", id = row.id, date = again } }
         offer = offer and { choices = { offer, count } } or count
+    end
+    if swap and not offer then offer = swap elseif swap then
+        if offer.choices then offer.choices[#offer.choices + 1] = swap else offer = { choices = { offer, swap } } end
     end
     return { message = message, undo = undo, offer = offer }
 end)

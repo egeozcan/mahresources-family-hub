@@ -873,8 +873,10 @@ do
   eq(run("capture", { text = "Sort the cellar" }).offer, nil, "a job is not asked")
   -- With a day that may be the one that has been, too: then the memory has that one.
   r = run("capture", { text = "snow castle in the garden Sunday" })
-  eq(r.offer and r.offer.label, "Make it a memory", "a dated one")
-  r = run("to_memory", r.offer.op)
+  eq(r.offer and r.offer.label, "Make it an event", "a dated one may take place")
+  local moment = r.offer.choices[#r.offer.choices]
+  eq(moment.label, "Make it a memory", "or have been")
+  r = run("to_memory", moment.op)
   eq(note_of(r).name .. note_of(r).meta.date, "snow castle in the garden Sunday2026-12-20", "with the words as they were typed")
   -- From the menu of a to-do: its name and notes, whose it was, and its day when that has come.
   local menu = {}

@@ -1013,6 +1013,9 @@ do
     ["nice cheese, wine"] = "shopping | nice cheese, wine | - | - | -", ["visit Helga Sunday"] = "event | visit Helga | 2026-12-27 | - | Helga", ["see Helga tomorrow"] = "event | see Helga | 2026-12-23 | - | Helga",
     ["Theo has to be picked up at 12 on Friday"] = "event | pick up Theo | 2026-12-25 | 12:00 | Theo", ["Uncle Peter arrives Tuesday 14:30 train station"] = "event | Uncle Peter arrives, train station | 2026-12-29 | 14:30 | -",
     ["Jonas in the office Thursday"] = "event | Jonas in the office | 2026-12-24 | - | Jonas", ["wifi guest network Blumenwiese"] = "note | wifi guest network Blumenwiese | - | - | -",
+    ["Lena asked me to sign her test"] = "todo | sign her test (Lena asked) | - | - | -", ["Theo asked for new gloves"] = "todo | Theo needs new gloves | - | - | -", ["Theo asked if fish get thirsty"] = "memory | Theo asked if fish get thirsty | 2026-12-22 | - | Theo",
+    ["swimming saturday 10, lunch with Anna 13:00"] = "event | swimming | 2026-12-26 | 10:00 | - + event | lunch with Anna | 2026-12-26 | 13:00 | -", ["work from home thursday"] = "event | work from home | 2026-12-24 | - | -",
+    ["Theo has to bring 5 euros tomorrow"] = "todo | Theo has to bring 5 euros | 2026-12-23 | - | -", ["dentist theo 1530 tomorrow"] = "event | dentist theo | 2026-12-23 | 15:30 | Theo",
     ["Theo is at Emil's on Thursday"] = "event | Theo is at Emil's | 2026-12-24 | - | Theo", ["Theo goes home with Emil on Thursday"] = "event | Theo goes home with Emil | 2026-12-24 | - | Theo",
     ["Anna comes for lunch tomorrow"] = "event | Anna comes for lunch | 2026-12-23 | - | -", ["Lena eats at Anna's tomorrow"] = "event | Lena eats at Anna's | 2026-12-23 | - | Lena",
     ["Theo ill, call school"] = "event | Theo ill | 2026-12-22 | - | Theo + todo | call school (Theo ill) | 2026-12-22 | - | -", ["Jonas has Friday off"] = "event | Jonas off | 2026-12-25 | - | Jonas",
@@ -1031,6 +1034,13 @@ do
   end
   local slip = FH.capture.message("Dear parents, on Thursday 14 January from 8:30 to 12:00 the first grade visits the fire station. Please pack a lunch. Return the slip by 8 January.", {}, "2026-12-22")
   eq(slip.line .. " / " .. slip.bring .. " / " .. slip.job, "on Thursday 14 January from 8:30 to 12:00 the first grade visits the fire station / a lunch / Return the slip by 8 January", "its first sentence is the name")
+  for _, today in ipairs({ "2026-12-21", "2026-12-23", "2026-12-24", "2026-12-27" }) do
+    local nights = FH.capture.parse("Jonas early Mon, late Tue, nights Wed Thu", { today = today, people = { { id = 6, name = "Jonas Example", short = "Jonas", role = "parent" } } }).more[2]
+    local last = FH.capture.parse(nights, { today = today, people = { { id = 6, name = "Jonas Example", short = "Jonas", role = "parent" } }, single = true })
+    eq(last.date .. " " .. table.concat(last.also or {}, " "), "2026-12-30 2026-12-31", "both nights, typed on " .. today)
+  end
+  local under = FH.capture.parse("birthday party at Max 14-17, buy a present", { today = "2026-12-22", people = PEOPLE, day = "2026-12-27" })
+  eq(under.title .. " " .. under.date .. " " .. under.more[1].title .. " " .. under.more[1].date, "birthday party at Max 2026-12-27 buy a present (birthday party at Max) 2026-12-26", "under a day as well")
   local both = read("Lena climbing Monday, orchestra Tuesday")
   eq(both.title .. " " .. both.date .. " / " .. both.more[1].title .. " " .. both.more[1].date .. " " .. both.more[1].person_name:match("^%S+"), "Lena climbing 2026-12-28 / orchestra 2026-12-29 Lena", "each has its day, and both are hers")
   eq(read("Theo football Saturday 14:00 and birthday party Sunday 15:00").more[1], "Theo birthday party Sunday 15:00", "the second is his as well")

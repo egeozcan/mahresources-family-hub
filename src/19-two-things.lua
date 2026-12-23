@@ -60,7 +60,8 @@ local function and_job(text, opts)
         return read
     end
     if read.kind ~= "event" or not read.date or read.more or read.also or read.repeats or read.hint or read.date < opts.today then return nil end
-    local todo = C.parse(job, with(opts, { kind = "todo", single = true }))
+    -- Under the "Add" of a day the job has its own, or the one below.
+    local todo = C.parse(job, with(opts, { kind = "todo", single = true, day = false, cell = false }))
     if todo.kind ~= "todo" or todo.more or todo.also or todo.repeats or todo.time then return nil end
     -- What is taken along is for that day. Anything else has its day in the line or none.
     if not todo.date and (w[1].key == "pack" or w[1].key == "bring") then todo.date = read.date end
@@ -181,7 +182,7 @@ function C.parse(text, opts)
         return whole(kept, with(opts, { kind = "memory" }))
     end
     local read = nil
-    if not opts.day and not opts.one then read = and_job(text, opts) end
+    if not opts.one then read = and_job(text, opts) end
     if read then return read end
     read = whole(text, opts)
     -- "Jonas early, Mira office tomorrow": one thing of each.

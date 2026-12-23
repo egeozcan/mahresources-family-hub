@@ -1939,6 +1939,26 @@ do
   r = post(r.offer.op)
   truthy(r.message:find("Mira", 1, true), "in one tap: " .. r.message)
   eq(r.offer, nil, "and not back and forth")
+
+  -- He ticks off what was hers: she can have his next one.
+  lib.note[vacuum].meta = { status = "open", due = TODAY, repeats = "weekly", with = "in turns with Jonas" }
+  lib.note[vacuum].ownerId = mira
+  r = post({ op = "done", rule = "todo_due", id = vacuum, due = TODAY }, { userId = 9, username = "jonas" })
+  eq(r.offer and r.offer.label, "Mira takes " .. FH.dates.short(next_one, TODAY) .. " instead", "the swap is offered there, too")
+  r = post(r.offer.op)
+  truthy(r.message:find("Mira", 1, true), "and done: " .. r.message)
+
+  -- What is over ends without this one, and the past ones stay.
+  local club = add("group", "event", "Chess club", { date = FH.dates.add(TODAY, -14), time = "15:00", repeats = "weekly" }, mira)
+  r = post({ op = "stop_series", rule = "event_date", id = club, date = TODAY })
+  eq(r.message .. " " .. tostring(lib.group[club].meta.repeats_until), "Chess club: the last one was " .. FH.dates.short(FH.dates.add(TODAY, -7), TODAY) .. ". " .. FH.dates.add(TODAY, -7), "stopped before today's")
+  post(r.undo)
+  eq(lib.group[club].meta.repeats_until, nil, "and back")
+  lib.note[vacuum].meta = { status = "open", due = TODAY, repeats = "weekly", done_on = FH.dates.add(TODAY, -7) }
+  r = post({ op = "stop_series", rule = "todo_due", id = vacuum, date = TODAY })
+  eq(r.message .. " " .. lib.note[vacuum].meta.status, "Vacuum: the last one was " .. FH.dates.short(FH.dates.add(TODAY, -7), TODAY) .. ". done", "a chore as well")
+  post(r.undo)
+  eq(lib.note[vacuum].meta.status, "open", "undone, it is open again")
 end
 
 -- What a panel of a repeating job offers, and what it does -----------------------------------------
