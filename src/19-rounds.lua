@@ -68,6 +68,12 @@ function C.goes_in_turns(text, opts)
         seen[names[i].p.id] = true
         if is_small(names[i].p, opts.today) then table.insert(small, 1, table.remove(names, i)) end
     end
+    -- "Grocery run every Saturday Jonas, Mira and Lena in turns": named last, and nobody else is: she is one of the turns.
+    if #small == 1 and #names > 1 and small[1].at > names[#names].at then
+        local others = false
+        for i = 1, #w do if (i < first or i > last) and C.person_named(opts.people, (w[i].key:gsub("'s$", ""))) then others = true end end
+        if not others then return nil end
+    end
     local drives, start = false, last
     while w[last + 1] and (ALONG[w[last + 1].key] or drives and one(last + 1)) do
         drives = drives or w[last + 1].key ~= "with"
@@ -306,9 +312,54 @@ end
 -- "The last day of every month" is what "monthly on the 31st" says. (A February has its last day, too.)
 local LAST_DAY = { "[eE]very%s+[mM]onth,?%s+on%s+the%s+last%s+day", "[mM]onthly,?%s+on%s+the%s+last%s+day", "[eE]ach%s+[mM]onth,?%s+on%s+the%s+last%s+day", "[oO]n%s+the%s+last%s+day%s+of%s+each%s+[mM]onth" }
 
+-- "Evry friday" is "every Friday", where a day or a stretch of time stands behind it.
+local EVERY = set_of("evry evrey evey everey eveyr eveery evrry evvery erery evert ervery eery evrery evary")
+local STRETCH = set_of("day week month year quarter other second third weekday weekend morning evening night")
+local function every_time(text)
+    return (text:gsub("(%a+)()", function(word, behind)
+        local key = (text:sub(behind):match("^%s+(%w+)") or ""):lower()
+        if not EVERY[word:lower()] or not (STRETCH[key] or R.WEEKDAYS[key] or R.plural_day(key) or key:find("^%d+$")) then return nil end
+        return word:find("^E") and "Every" or "every"
+    end))
+end
+
+-- "Every 3 months starting in March", "every 3 months, next on 15 January": where it begins, and no part of its name.
+local function begins_with(text)
+    if not text:lower():find("every%s") and not (text:lower() .. " "):find("%a%aly%s") then return text end
+    text = text:gsub("(%s)[sSbB][te][ag][ri][tn]n?ing%s+in%s+(%a+)", function(space, month) return R.MONTHS[month:lower()] and space .. "from " .. month or nil end)
+    for _, words in ipairs({ ",?%s+[nN]ext%s+on%s+", ",?%s+[nN]ext%s+one%s+on%s+", ",?%s+[nN]ext%s+one%s+", ",?%s+[nN]ext%s+time%s+on%s+", ",?%s+[nN]ext%s+time%s+", ",?%s+[fF]irst%s+on%s+", ",?%s+[fF]irst%s+one%s+on%s+", ",?%s+[fF]irst%s+time%s+on%s+", ",?%s+[nN]ext%s+" }) do
+        text = text:gsub(words .. "([tT]?[hH]?[eE]?%s*%d[%w%.]*%s+%a+)", function(day) return R.MONTHS[day:lower():match("(%a+)$")] and " from " .. day or nil end)
+    end
+    return text
+end
+
+-- "Except school holidays", which stand on the calendar or do not: the line without it, or nil.
+local function but_holidays(text)
+    for _, lead in ipairs({ "but%s+not", "except", "excluding", "apart%s+from", "not", "without" }) do
+        for _, which in ipairs({ "school%s+", "public%s+", "bank%s+", "" }) do
+            for _, between in ipairs({ "%s+", "%s+in%s+", "%s+on%s+", "%s+during%s+", "%s+for%s+" }) do
+                for _, article in ipairs({ "the%s+", "" }) do
+                    local from, to = (text:lower() .. " "):find(",?%s+" .. lead .. between .. article .. which .. "holidays?[%s%p]")
+                    if from then return text:sub(1, from - 1) .. text:sub(to), which:find("^[pb]") == nil end
+                end
+            end
+        end
+    end
+    return nil
+end
+
 function C.parse(text, opts)
     text = tostring(text or "")
     for _, words in ipairs(LAST_DAY) do text = text:gsub(words, "monthly on the 31st") end
+    if #text < 300 and not text:find("\n") then text = begins_with(every_time(text)) end
+    if opts.people and not opts.photos and #text < 300 and not text:find("\n") then
+        local bare, school = but_holidays(text)
+        local seen = bare and C.parse(bare, opts)
+        if seen and seen.repeats and not seen.more and (seen.kind == "event" or seen.kind == "todo") then
+            seen.hint, seen.but_school = C.HOLIDAYS, school
+            return seen
+        end
+    end
     if opts.people and not opts.photos and #text < 300 and not text:find("\n") then
         local rest, days, said = without_days(text, opts.day or opts.today)
         local read = rest and rest ~= "" and C.parse(rest, opts)

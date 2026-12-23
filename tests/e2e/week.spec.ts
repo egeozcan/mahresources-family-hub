@@ -2168,7 +2168,7 @@ test('the Add of a day reads an hour, a round that is off or moved, and asks at 
   await expect(status()).toContainText('19:00');
   await add.locator('summary').first().click();
   await line.fill('trampoline moved to friday');
-  await expect(says).toContainText('Move Trampoline: Wed');
+  await expect(says).toContainText('only this time, instead of Wed');
   await line.fill('trampoline cancelled');
   await expect(says).toContainText('Skip Trampoline');
   await page.keyboard.press('Enter');
@@ -2994,4 +2994,61 @@ test('what is there for several days is known when it is typed again, and "delet
   await expect(page.locator('.fh-capture__read')).toContainText('Move Zither recital');
   await line.fill('delete zither recital');
   await expect(page.locator('.fh-capture__read')).toContainText('Remove Zither recital');
+});
+
+test('from now on in any order, one round to another Friday, and a menu that opens with its buttons', async () => {
+  const theo = ids.theo;
+  const at = (n: number) => addDays(monday, 28 + n);
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const n of [1, 3]) await createGroup(hub.admin, { name: 'Handstand club', categoryId: tax!.groups.event, ownerId: theo, meta: { date: addDays(monday, n - 7), time: '17:00', repeats: 'weekly' } });
+  await box('handstand club moved to 18:00 from now on');
+  await expect(page.locator('#fh-capture-says')).toContainText('which days?');
+  await page.locator('#fh-capture').getByRole('button', { name: 'All of them: Tue and Thu' }).click();
+  await expect(status()).toContainText('at 18:00 on Tue and Thu');
+  await undo();
+  await box('handstand club only on Tuesdays from now on');
+  await expect(page.locator('#fh-capture-says')).toContainText('only on Tue from now on, no longer on Thu');
+  await page.locator('#fh-capture-text').press('Enter');
+  await expect(status()).toContainText('No longer on Thu.');
+  await page.goto(`${WEEK}?week=${at(0)}`);
+  await expect(col(at(1)).locator('.fh-item', { hasText: 'Handstand club' })).toHaveCount(1);
+  await expect(col(at(3)).locator('.fh-item', { hasText: 'Handstand club' })).toHaveCount(0);
+
+  // The form it was left in is closed with the menu.
+  const menu = col(at(1)).getByLabel('Change: Handstand club');
+  const pop = page.locator('.fh-pop[open]');
+  await menu.click();
+  await expect(pop.getByRole('button', { name: 'Skip it this time' })).toBeVisible();
+  await pop.locator('.fh-change > summary').click();
+  await expect(pop.getByRole('button', { name: 'Skip it this time' })).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(pop).toHaveCount(0);
+  await menu.click();
+  await expect(pop.getByRole('button', { name: 'Skip it this time' })).toBeVisible();
+  await expect(pop.locator('.fh-change[open]')).toHaveCount(0);
+
+  // The round of the Monday after next is moved: it says which one, and offers the Friday of that week.
+  const first = addDays(monday, 7);
+  await createGroup(hub.admin, { name: 'Lantern walk', categoryId: tax!.groups.event, ownerId: theo, meta: { date: first, time: '17:00', repeats: 'weekly' } });
+  await box('lantern walk moved to Friday');
+  await expect(page.locator('#fh-capture-says')).toContainText(/Move Lantern walk to Fri .+, only this time, instead of Mon /);
+  await page.locator('#fh-capture-text').press('Enter');
+  await expect(status()).toContainText(/Lantern walk: this time on Fri .+ 17:00, instead of Mon /);
+
+  // Three crossed-out lines of a day are one that opens, and who does a daily job meanwhile stands in its line.
+  for (const name of ['Kite class', 'Drum class', 'Clay class']) await createGroup(hub.admin, { name, categoryId: tax!.groups.event, ownerId: ids.lena, meta: { date: at(9), time: '15:00', repeats: 'weekly', skips: at(9), called_off: at(9) } });
+  const job = await createNote(hub.admin, { name: 'Fold the towels', noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', due: at(10), repeats: 'daily' } });
+  await createNote(hub.admin, { name: 'Fold the towels', noteTypeId: tax!.notes.todo, ownerId: theo, meta: { status: 'open', due: at(7), round: at(7), repeats: 'daily', repeats_until: at(9), round_of: job } });
+  await page.goto(`${WEEK}?week=${at(7)}`);
+  const fold = col(at(9)).locator('.fh-paused', { hasText: 'Skipped: 3' });
+  await expect(fold.getByText('Kite class')).toBeHidden();
+  await fold.locator('summary').click();
+  await expect(fold.getByText('Kite class')).toBeVisible();
+  await expect(fold.getByRole('button', { name: /^Put back/ })).toHaveCount(3);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`${WEEK}?week=${at(7)}`);
+  const towels = page.locator('#week-every li', { hasText: 'Fold the towels' });
+  await expect(towels).toHaveCount(1);
+  await expect(towels).toContainText(/Theo Mon, Tue, Wed · Lena Thu, Fri, Sat, Sun/);
+  expect((await new AxeBuilder({ page }).include('#week-every').analyze()).violations).toEqual([]);
 });

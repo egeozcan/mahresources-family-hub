@@ -50,7 +50,7 @@ local function reset()
     for _, row in pairs(name and (q:find("noteType", 1, true) and lib.note or lib.group) or {}) do if row.name:lower() == name:lower() then items[#items + 1] = row end end
     -- What repeats, and the trips: the two that src/51-away.lua and the clashes ask for.
     for _, row in pairs(lib.note) do
-      if row.noteTypeId == tax.notes.todo and (row.meta.repeats or row.meta.round_of and q:find("meta.round_of > 0", 1, true)) and row.meta.status ~= "done" and (q:find('meta.repeats != "" AND', 1, true) or q:find('(meta.repeats != "" OR meta.round_of > 0) AND', 1, true)) then items[#items + 1] = row end
+      if row.noteTypeId == tax.notes.todo and (row.meta.repeats or row.meta.round_of and q:find("meta.round_of > 0", 1, true)) and row.meta.status ~= "done" and (q:find('meta.repeats != "" AND', 1, true) or q:find('(meta.repeats != "" OR meta.round_of > 0) AND', 1, true) or row.meta.round_of and q:find(" AND meta.round_of > 0 AND", 1, true)) then items[#items + 1] = row end
     end
     -- What was paused.
     for _, row in pairs(q:find('meta.called_off != "" AND', 1, true) and lib.note or {}) do
@@ -274,7 +274,7 @@ do
   eq(lib.group[climb].meta.skips, nil, "undo puts it back")
 
   r = post({ op = "move", rule = "event_date", id = climb, date = "2026-12-24", only = "2026-12-23", person_id = tostring(lena) })
-  eq(r.message, "Climbing: this time on Thu 24 Dec 17:00.", "one round moves")
+  eq(r.message, "Climbing: this time on Thu 24 Dec 17:00, instead of Wed 23 Dec.", "one round moves")
   local copy
   for id, row in pairs(lib.group) do if row.name == "Climbing" and id ~= climb then copy = row end end
   eq(copy.meta.date .. " " .. copy.meta.time, "2026-12-24 17:00", "as an event of its own")
@@ -533,7 +533,7 @@ do
   local climb = add("group", "event", "Climbing", { date = "2026-12-02", time = "17:00", time_to = "18:30", repeats = "weekly" })
   local r = post({ op = "move", rule = "event_date", id = climb, only = "2026-12-23", date = "2026-12-24", time = "18:00", time_to = "18:30", with = "", person_id = "",
     name = "Climbing club", repeats = "weekly", repeats_until = "", span = "once" })
-  eq(r.message, "Climbing club: renamed. Climbing club: this time on Thu 24 Dec 18:00.", "the name and this round in one go")
+  eq(r.message, "Climbing club: renamed. Climbing club: this time on Thu 24 Dec 18:00, instead of Wed 23 Dec.", "the name and this round in one go")
   local copy
   for id, row in pairs(lib.group) do if id ~= climb and row.name == "Climbing club" then copy = row end end
   eq(copy.meta.time .. " " .. copy.meta.time_to, "18:00 19:30", "an hour later, and as long as before")
@@ -2566,7 +2566,7 @@ do
   send(r.undo)
   eq(lib.group[clinic].meta.date, "2026-12-24", "undone")
   for _, text in ipairs({ "climbing moved to thursday 17:30", "lena climbing training moved to thu 17:30", "climbing moved from wed to thu 17:30", "climbing thursday 17:30 instead of wed" }) do
-    eq(parse(text).says, "Move Climbing: Wed 23 Dec 17:00 → Thu 24 Dec 17:30, only this time", text)
+    eq(parse(text).says, "Move Climbing to Thu 24 Dec 17:30, only this time, instead of Wed 23 Dec 17:00", text)
   end
   eq(parse("can't make climbing tomorrow").says, "Skip Climbing, Wed 23 Dec 17:00, only this time", "off")
   eq(parse("we can\226\128\153t make it to the eye clinic").says, "Remove Eye clinic, Thu 24 Dec 10:00", "too")
@@ -2575,8 +2575,8 @@ do
     eq(parse(text).says, "Move Climbing: Wed 23 Dec 17:00 \226\134\146 Wed 23 Dec 18:00, only this time", text)
   end
   eq(parse("judo at 6 this week").kind, "event", "nothing to move")
-  eq(parse("climbing 18:00 instead of wednesday", { day = "2026-12-26" }).says, "Move Climbing: Wed 23 Dec 17:00 \226\134\146 Sat 26 Dec 18:00, only this time", "under the Add of a Saturday it is that week's, and goes there")
-  eq(parse("climbing instead of wednesday", { day = "2026-12-26" }).says, "Move Climbing: Wed 23 Dec 17:00 \226\134\146 Sat 26 Dec 17:00, only this time", "without a time, too")
+  eq(parse("climbing 18:00 instead of wednesday", { day = "2026-12-26" }).says, "Move Climbing to Sat 26 Dec 18:00, only this time, instead of Wed 23 Dec 17:00", "under the Add of a Saturday it is that week's, and goes there")
+  eq(parse("climbing instead of wednesday", { day = "2026-12-26" }).says, "Move Climbing to Sat 26 Dec 17:00, only this time, instead of Wed 23 Dec 17:00", "without a time, too")
   post({ op = "capture", text = "climbing moved to thursday 17:30" })
   eq(events(), count + 1, "one round, as an entry of its own")
   truthy(lib.group[climbing].meta.skips:find("2026-12-23", 1, true), "and the series goes on without it")
@@ -3009,9 +3009,9 @@ do
     ["climbing break until 14 January"] = "Pause Climbing until Thu 14 Jan: Thu 24 Dec, Thu 31 Dec, Fri 8 Jan and Thu 14 Jan",
     ["climbing paused until 14 January"] = "Pause Climbing until Thu 14 Jan: Thu 24 Dec, Thu 31 Dec and Fri 8 Jan",
     ["Theo's ballet break until 1 January"] = "Pause Ballet until Fri 1 Jan: Mon 28 Dec",
-    ["piano moved to Wednesday 17:00 this week"] = "Move Piano lesson: Mon 28 Dec 16:00 → Wed 23 Dec 17:00, only this time",
-    ["piano lesson tomorrow instead"] = "Move Piano lesson: Mon 28 Dec 16:00 → Wed 23 Dec 16:00, only this time",
-    ["ballet moved to Thursday this week"] = "Move Ballet: Mon 21 Dec 16:00 → Thu 24 Dec 16:00, only this time",
+    ["piano moved to Wednesday 17:00 this week"] = "Move Piano lesson to Wed 23 Dec 17:00, only this time, instead of Mon 28 Dec 16:00",
+    ["piano lesson tomorrow instead"] = "Move Piano lesson to Wed 23 Dec 16:00, only this time, instead of Mon 28 Dec 16:00",
+    ["ballet moved to Thursday this week"] = "Move Ballet to Thu 24 Dec 16:00, only this time, instead of Mon 21 Dec 16:00",
   }) do eq(parse(text).says, says, text) end
   r = send({ op = "capture", text = "no climbing in January" })
   eq(r.message, "Climbing: not on Fri 8 Jan, Thu 14 Jan, Thu 21 Jan and Thu 28 Jan. It goes on Thu 4 Feb.", "a month")
@@ -3198,12 +3198,17 @@ do
   eq(r.offer.label, "Move Pack the climbing kit too", "offered with the move for good")
   r = post(r.offer.op)
   eq(lib.note[kit].meta.due .. " " .. r.message, "2026-12-24 Pack the climbing kit: moved to Thu 24 Dec, from now on.", "a day before it, as ever")
-  eq(post({ op = "move", rule = "event_date", id = climbing, only = "2027-01-01", date = "2027-01-02", span = "once" }).offer, nil, "not for one time")
+  r = post({ op = "move", rule = "event_date", id = climbing, only = "2027-01-01", date = "2027-01-02", span = "once" })
+  eq(r.offer.label, "Move Pack the climbing kit too", "for one time as well")
+  r = post(r.offer.op)
+  eq(r.message, "Pack the climbing kit: this time on Fri 1 Jan, instead of Thu 31 Dec.", "and only that time")
   eq(post({ op = "move", rule = "event_date", id = climbing, only = "2027-01-08", time = "18:00", span = "every" }).offer, nil, "nor for another hour")
   local moved = nil
   for id, row in pairs(lib.group) do if row.meta.round_of then moved = id end end
   r = post({ op = "from_now_on", rule = "event_date", id = moved })
-  eq(r.offer and r.offer.label .. " " .. r.offer.op.date, "Move Pack the climbing kit too 2027-01-01", "and when the one time stays like that")
+  eq(r.offer and r.offer.label, "Move Pack the climbing kit too", "and when the one time stays like that")
+  r = post(r.offer.op)
+  eq(r.message, "Pack the climbing kit: moved to Fri 1 Jan, from Fri 1 Jan on.", "with the kit that was moved along")
 
   -- The menu pauses one series, also from a round that was moved. Not the bins, which come anyway.
   local function menu(row, carrier)
@@ -3804,8 +3809,8 @@ do
   does("Theo judo Fridays 16:00, me and Jonas take turns", function() eq(lib.group[judo].meta.with, "in turns with Mira, Jonas", "and no second judo") end, "turns")
 
   -- "Instead of Friday", weeks ahead: the Friday beside it.
-  eq(parse("judo on Saturday 16 Jan instead of Friday").says, "Move Judo: Fri 15 Jan 16:00 → Sat 16 Jan 16:00, only this time", "the one beside the new day")
-  eq(parse("judo on Saturday instead of Friday").says, "Move Judo: Fri 25 Dec 16:00 → Sat 26 Dec 16:00, only this time", "without a date the next one")
+  eq(parse("judo on Saturday 16 Jan instead of Friday").says, "Move Judo to Sat 16 Jan 16:00, only this time, instead of Fri 15 Jan 16:00", "the one beside the new day")
+  eq(parse("judo on Saturday instead of Friday").says, "Move Judo to Sat 26 Dec 16:00, only this time, instead of Fri 25 Dec 16:00", "without a date the next one")
 
   -- No school until 6 January.
   asked = parse("Theo swimming every Friday 15:00").ask
@@ -4088,6 +4093,115 @@ do
   send(r.undo)
   id = item("Vacuum", "2026-12-23").id
   eq(send({ op = "done", rule = "todo_due", id = id, due = "2026-12-23" }).message, "Done: Vacuum. On Wed 30 Dec it is Lena again.", "with its day")
+end
+
+-- From now on in any order of the words, one round to another day, and the holidays --------------------------
+do
+  reset()
+  lib.breaks, lib.ask_all = true, true
+  add("group", "person", "Mira Example", { role = "parent", birthday = "1985-03-14" })
+  add("group", "person", "Jonas Example", { role = "partner", birthday = "1983-03-14" })
+  local lena = add("group", "person", "Lena Example", { role = "child", birthday = "2015-05-02" })
+  local theo = add("group", "person", "Theo Example", { role = "child", birthday = "2020-05-02" })
+  local ME = { userId = 1, username = "mira", role = "editor" }
+  local function calendar()
+    lib.calendar = {}
+    for id, row in pairs(lib.group) do lib.calendar[id] = row end
+  end
+  local function parse(text)
+    local body = nil
+    calendar()
+    A.parse({ query = { text = text }, principal = ME, status = function() end, json = function(b) body = b end })
+    return body
+  end
+  local function send(op)
+    calendar()
+    return post(op, ME)
+  end
+  local function count(kind) local n = 0 for _ in pairs(lib[kind]) do n = n + 1 end return n end
+  local tue = add("group", "event", "Football", { date = "2026-12-01", time = "17:00", repeats = "weekly" }, theo)
+  local thu = add("group", "event", "Football", { date = "2026-12-03", time = "17:00", repeats = "weekly" }, theo)
+  local scouts = add("group", "event", "Scouts", { date = "2026-12-07", time = "17:00", repeats = "weekly" }, lena)
+
+  for _, text in ipairs({ "football moved to 18:00 from now on", "from now on football at 18:00", "football from now on at 18:00", "football at 18:00 from now on", "from now on move football to 18:00" }) do
+    local read = parse(text)
+    eq(read.kind .. " " .. read.says .. " " .. #read.ask.choices, "move Football at 18:00 from now on: which days? 3", text)
+  end
+  for _, text in ipairs({ "football only on Tuesdays from now on", "from now on football only on Tuesdays", "football only Tuesdays from now on", "no football on Thursdays from now on", "football not on Thursdays from now on" }) do
+    eq(parse(text).says, "Football only on Tue from now on, no longer on Thu", text)
+  end
+  eq(parse("football on Fridays as well from now on").kind ~= "todo", true, "no job for every week")
+  local groups, notes = count("group"), count("note")
+  local r = send({ op = "capture", text = "football only on Tuesdays from now on" })
+  eq(r.message, "Football: only on Tue from now on, next on Tue 22 Dec. No longer on Thu.", "one line")
+  eq(tostring(lib.group[thu] and lib.group[thu].meta.repeats_until ~= nil) .. count("group") .. count("note"), "true" .. groups .. notes, "the other day ends, and nothing is new")
+  send(r.undo)
+  eq(tostring(lib.group[thu].meta.repeats_until) .. " " .. tostring(lib.group[tue].meta.repeats_until), "nil nil", "with one Undo")
+
+  -- Which round, and the other Friday.
+  local read = parse("scouts moved to Friday")
+  eq(read.says, "Move Scouts to Fri 25 Dec 17:00, only this time, instead of Mon 28 Dec 17:00", "names the round it takes")
+  eq(read.ask.text .. " " .. read.ask.choices[1].label, "Or: Fri 1 Jan instead", "and the Friday after it")
+  r = send({ op = "capture", text = "scouts moved to Friday" })
+  eq(r.message .. " " .. r.offer.label, "Scouts: this time on Fri 25 Dec 17:00, instead of Mon 28 Dec. Fri 1 Jan instead", "said again")
+  eq(send(r.offer.op).message, "Scouts: moved to Fri 1 Jan.", "one tap")
+  send(r.undo)
+  lib.group[scouts].meta.skips = "2026-12-28"
+  read = parse("scouts moved to Friday")
+  eq(read.says, "Move Scouts to Fri 8 Jan 17:00, only this time, instead of Mon 4 Jan 17:00", "with a round skipped it is the Friday of the next one")
+  lib.group[scouts].meta.skips = nil
+
+  -- The school holidays, for several weekdays and for a job as well.
+  local free = add("group", "event", "School holidays", { date = "2026-12-21", ends_on = "2027-01-06" })
+  read = parse("Theo judo every Tuesday and Thursday 15:00")
+  eq(read.ask.text .. " " .. read.ask.choices[1].label, "School holidays until Wed 6 Jan. Start Thu 7 Jan", "two weekdays")
+  eq(parse("Lunch box Theo every Monday to Thursday").ask.choices[1].label, "Start Thu 7 Jan", "four")
+  eq(parse("Vacuum the hall every Tuesday").ask, nil, "not what is done at home")
+  groups = count("group")
+  r = send({ op = "capture", text = "Theo judo every Tuesday and Thursday 17:00" })
+  r = send(r.offer.op)
+  truthy(r.message:find("2 events added for Theo, Thu 7 Jan and Tue 12 Jan 17:00, every week", 1, true), "both begin after them")
+  eq(count("group"), groups + 2, "in place of the first two")
+  eq(r.message:find("judo.*judo"), nil, "which are no clash")
+  send(r.undo)
+  read = parse("Theo judo every Tuesday 15:00 except school holidays")
+  eq(read.ask.choices[1].label .. " " .. tostring(read.hint or ""), "Skip in the school holidays ", "they are on the calendar")
+  r = send({ op = "capture", text = "Theo judo every Tuesday 15:00 except school holidays" })
+  r = send(r.offer.op)
+  truthy(r.message:find("Tue 12 Jan 15:00, every week, not on Tue 22 Dec, Tue 29 Dec and Tue 5 Jan.", 1, true), "left out")
+  eq(r.message:find("there twice", 1, true), nil, "and it is there once")
+  lib.group[free] = nil
+  truthy(tostring(parse("Theo judo every Tuesday 15:00 except school holidays").hint):find("School holidays can be skipped", 1, true), "without them only the hint")
+
+  -- What it is called.
+  for text, want in pairs({
+    ["Car wash every 3 months starting in March"] = "To-do: Car wash · Mon 1 Mar, every 3 months · nobody yet",
+    ["Car wash every 3 months, next on 15 January"] = "To-do: Car wash · Fri 15 Jan, every 3 months · nobody yet",
+    ["evry friday ballett"] = "To-do: ballett · Fri 25 Dec, every week · nobody yet",
+    ["Ballett evry friday"] = "To-do: Ballett · Fri 25 Dec, every week · nobody yet",
+    ["Grocery run every Saturday Jonas, Mira and Lena in turns"] = "Event: Grocery run · Sat 26 Dec, every week · Jonas, with Mira and Lena in turns",
+  }) do eq(parse(text).says, want, text) end
+
+  -- What was skipped, on Today.
+  local away = add("group", "event", "Lena away", { date = "2026-12-28", ends_on = "2026-12-30" }, lena)
+  local function link()
+    local env = { tax = tax, today = TODAY, people = FH.ui.people(tax), can_write = true, ctx = {}, away_rows = { lib.group[away] }, away_data = FH.away.repeating({ tax = tax, today = TODAY, people = FH.ui.people(tax) }) }
+    return tostring(FH.away.link(env, { rule = "event_date", id = away, title = "Lena away", owner_id = lena, date = "2026-12-28" }, "today")):gsub("<[^>]+>", "")
+  end
+  eq((link()), "Skip or give away what Lena has then", "something to skip")
+  send({ op = "away", carrier = "event", id = away, starts = "2026-12-28", ends = "2026-12-30", items = { "group:" .. scouts } })
+  eq((link()), "Skipped: 1, change", "and then what is done")
+  r = send({ op = "move", rule = "event_date", id = away, day = "2026-12-28", ends_on = "2027-01-05", span = "every" })
+  eq(r.offer and r.offer.label, "Skip or give away what Lena has then", "longer: the days that are new")
+  lib.group[scouts] = nil
+  eq((link()), "nil", "nothing falls on these days")
+
+  -- A lesson that Jonas goes along to once, as Mira is away, is named under the school holidays.
+  lib.group[free] = { id = free, name = "School holidays", categoryId = tax.groups.event, meta = { date = "2026-12-21", ends_on = "2027-01-06" } }
+  lib.group[tue].meta.skips = "2026-12-29"
+  add("group", "event", "Football", { date = "2026-12-29", time = "17:00", round_of = tue, round = "2026-12-29", usual = "Tue 17:00", with = "Jonas" }, theo)
+  local env = { tax = tax, today = TODAY, people = FH.ui.people(tax), can_write = true, ctx = {} }
+  truthy(FH.away.week_html({ env = env, monday = "2026-12-28", data = { events = { items = { lib.group[free] } } } }):find("Changed for one time, and still on: Football on Tue 29 Dec (with Jonas).", 1, true), "listed")
 end
 
 -- Metadata survives a round trip through Lua -------------------------------------------------

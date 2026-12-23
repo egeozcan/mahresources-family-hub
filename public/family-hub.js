@@ -1744,6 +1744,10 @@
     target.querySelector('input').focus({ preventScroll: true });
     bring(body.top, body.bottom);
   }, true);
+  // Closed and opened again, a panel begins with its buttons, and not with the form she had open in it.
+  root.addEventListener('toggle', ({ target }) => {
+    if (!target.open && target.matches('.fh-pop')) target.querySelectorAll('details[open]').forEach((rest) => { rest.open = false; });
+  }, true);
   // What opens below the edge of the screen is brought into view.
   root.addEventListener('toggle', (event) => {
     if (!event.target.open || !event.target.matches('.fh-pop, .fh-reveal')) return;
