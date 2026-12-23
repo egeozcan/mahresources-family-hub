@@ -1511,7 +1511,7 @@ do
   trip = add("group", "trip", "Lake Holiday", { starts_on = "2026-12-28", ends_on = "2027-01-04" })
   local html = FH.away.form_html(lib.group[trip], FH.away.list(env, lib.group[trip]))
   truthy(html:find('<label for="away-' .. trip .. "-who-" .. litter .. '">Meanwhile<span class="fh-sr-only">, Litter box</span></label>', 1, true), "a daily job asks who does it")
-  eq(select(2, html:gsub("<select", "")) .. html:match("<select.-</select>"):gsub("<[^>]+>", "|"), "3||nobody else||Helga||", "every chore does, for when it is not ticked, and only those who stay can")
+  eq(select(2, html:gsub("<select", "")) .. html:match("<select.-</select>"):gsub("<[^>]+>", "|"), "3||nobody||Helga||", "every chore does, for when it is not ticked, and only those who stay can")
   r = go(trip, nil, { "group:" .. climbing }, { "note:" .. litter .. " " .. helga, "" })
   eq(r.message, "Skipped while you are away: Climbing. Litter box: Helga, Mon 28 Dec to Mon 4 Jan.", "given and not skipped")
   local hers
@@ -1948,6 +1948,10 @@ do
   truthy(html:find("<strong>Lake Holiday</strong> was deleted. What was skipped for it is still off.", 1, true), "it is said above its weeks")
   truthy(html:find("Put back Litter box on Wed 6 Jan and 11 more</button>", 1, true), "with one button: " .. html)
   eq(week("2027-01-18"), "", "and not above others")
+  local today_env = {}
+  for k, v in pairs(env) do today_env[k] = v end
+  today_env.can_write = true
+  truthy(FH.away.gone_html(today_env):find("was deleted. What was skipped", 1, true), "and on Today, whatever week it is about")
   eq(week("2027-01-04", { principal = { scopeGroupId = 7 } }), "", "nor for somebody who sees only a part")
   r = post({ op = "away_gone", id = trip })
   eq(r.message, "Litter box on Wed 6 Jan and 11 more are back.", "one tap")
@@ -4878,6 +4882,21 @@ do
   truthy(tostring(parse("kayaking on Wednesdays instead of Mondays").says):find("Wed", 1, true), "instead of")
   truthy(tostring(parse("kayaking starts at 17:30 from February").says):find("17:30, from Mon 1 Feb on", 1, true), tostring(parse("kayaking starts at 17:30 from February").says))
   clear("kayaking")
+  -- "Is over" ends it, and what is packed for it may end with it.
+  send({ op = "capture", text = "Theo kayaking Mondays 17:00" })
+  local sack = add("note", "todo", "Pack the kayaking bag", { status = "open", due = "2026-12-28", repeats = "weekly" })
+  truthy(tostring(parse("kayaking is over").says):find("Stop kayaking after Mon 28 Dec", 1, true), tostring(parse("kayaking is over").says))
+  r = send({ op = "stop_series", rule = "event_date", id = named("group", "kayaking").id, date = "2027-01-04" })
+  eq(r.offer and r.offer.label, "Stop Pack the kayaking bag too", r.message)
+  send(r.offer.op)
+  eq(lib.note[sack].meta.repeats_until, "2026-12-28", "with the last lesson")
+  lib.note[sack] = nil
+  clear("kayaking")
+  -- Another day, said with the turns.
+  local floor = add("note", "todo", "Mop the floor", { status = "open", due = "2026-12-26", repeats = "weekly" }, mira)
+  r = send({ op = "capture", text = "mop the floor every Sunday, Mira and Lena take turns" })
+  eq(lib.note[floor].meta.due .. " " .. lib.note[floor].meta.with .. " " .. r.message, "2026-12-27 in turns with Lena Mop the floor: from now on Mira in turns with Lena. Mira has Sun 27 Dec.", "both change")
+  lib.note[floor] = nil
   -- "Off until" is a pause, and no end.
   send({ op = "capture", text = "Theo kayaking Mondays 17:00" })
   for _, words in ipairs({ "kayaking off until 10 January", "kayaking is off until 10 January" }) do

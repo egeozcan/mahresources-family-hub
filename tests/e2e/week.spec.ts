@@ -3460,3 +3460,39 @@ test('somebody else drives this once, a whole week of dishes changes hands, and 
     if (row.ID === pots || row.ID === sweep || /Scour the pots/.test(row.Name)) await hub.admin.postForm(`/v1/note/delete?Id=${row.ID}`, {});
   }
 });
+
+test('a lesson that stops takes its bag along, a daily chore says on which day it is off, and a deleted trip is on Today', async () => {
+  const at = (n: number) => addDays(monday, 378 + n);
+  const lesson = await createGroup(hub.admin, { name: 'Canoeing', categoryId: tax!.groups.event, ownerId: ids.lena, meta: { date: at(2), time: '16:00', repeats: 'weekly', with: 'Jonas' } });
+  const bag = await createNote(hub.admin, { name: 'Pack the canoeing bag', noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', due: at(2), repeats: 'weekly' } });
+  const goat = await createNote(hub.admin, { name: 'Brush the goat', noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', due: at(0), repeats: 'daily', skips: at(4), called_off: at(4) } });
+  await page.goto(`${WEEK}?week=${at(0)}`);
+  const line = page.locator('.fh-week__daily li', { hasText: 'Brush the goat' });
+  await expect(line).toHaveCount(1);
+  await expect(line).toContainText('not Fri');
+  await line.getByRole('button', { name: /^Put back/ }).click();
+  await expect(line).not.toContainText('not Fri');
+
+  await page.getByLabel('Change: Canoeing').first().click();
+  const pop = page.locator('.fh-pop[open]');
+  await pop.getByText('Stop or remove').click();
+  await pop.getByRole('button', { name: /^Stop after this one/ }).click();
+  await page.locator('#fh-toast').getByRole('button', { name: /^Stop Pack the canoeing bag too/ }).click();
+  await expect.poll(async () => (await (await hub.admin.get('/v1/note', { id: bag })).json()).Meta.repeats_until).toBe(at(2));
+
+  const trip = await createGroup(hub.admin, { name: 'Dune trip', categoryId: tax!.groups.event, ownerId: ids.lena, meta: { date: at(0), ends_on: at(6), with: 'Mira, Jonas, Theo' } });
+  await page.goto(`${WEEK}?week=${at(0)}`);
+  const list = page.locator('.fh-away', { hasText: 'Dune trip' });
+  await list.locator('summary').first().click();
+  await list.locator('li', { hasText: 'Brush the goat' }).getByRole('checkbox').check();
+  await list.getByRole('button', { name: /^(Save|Skip what is ticked)$/ }).click();
+  await expect(status()).toContainText('Skipped');
+  await hub.admin.postForm(`/v1/group/delete?Id=${trip}`, {});
+  await page.goto(HUB_PATH);
+  const gone = page.locator('#needs-attention .fh-away', { hasText: 'Dune trip was deleted' });
+  await gone.getByRole('button', { name: /^Put back/ }).click();
+  await expect(gone).toHaveCount(0);
+  expect(errors).toEqual([]);
+  await hub.admin.postForm(`/v1/group/delete?Id=${lesson}`, {});
+  for (const id of [bag, goat]) await hub.admin.postForm(`/v1/note/delete?Id=${id}`, {});
+});

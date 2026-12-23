@@ -1134,6 +1134,18 @@ function A.skip_too(event, round, env)
     return too and { label = "Skip " .. A.brief(too.name) .. " too", op = { op = "skip", rule = "todo_due", id = too.id, date = iso } } or nil
 end
 
+-- The lesson is over from `from` on: what is packed for it is over as well.
+function A.stop_too(event, from, env)
+    local freq = FH.rules.event_repeats(event.meta)
+    local round = freq and D.parse(event.meta.date) and D.next_round(event.meta.date, freq, from > env.today and from or env.today, event.meta.skips) or nil
+    local too, iso = nil, nil
+    if round then too, iso = FH.away.left_over(event, round, env) end
+    if not too then return nil end
+    -- One that nobody has packed for yet has no last time.
+    local had = too.meta.done_on or tostring(too.meta.due):sub(1, 10) < iso
+    return { label = "Stop " .. A.brief(too.name) .. " too", op = had and { op = "stop_series", rule = "todo_due", id = too.id, date = iso } or { op = "delete", carrier = "todo", id = too.id } }
+end
+
 -- It is on another weekday from `round` on, `shift` days later: what is packed for it may go along. Adds that to
 -- `offer`. `event` is as it was before. With `once` only this time.
 function A.move_too(offer, event, round, shift, env, once)
@@ -2453,7 +2465,10 @@ local function moved(rule, kind, row, args, env)
         later = turns and args.first_on and who and rule.id == "todo_due" and args.only and D.parse(row.meta.due) and args.only > row.meta.due or false
         if later then
             begins = "from " .. D.short(args.only, env.today) .. " on " .. who.short .. " " .. FH.hub.with_text(args.with) .. (args.turns_by == "week" and ", a week each" or "") .. ". What comes before that stays as it is."
-        elseif turns and args.first_on and who then args.person_id, args.with, begins = A.first_on(row.meta, who, args, env) end
+        elseif turns and args.first_on and who then args.person_id, args.with, begins = A.first_on(row.meta, who, args, env)
+            -- It moves in the same step.
+            if D.parse(args.date) and D.parse(row.meta.due) and args.only == row.meta.due then begins = begins:gsub(" has " .. D.short(args.only, env.today), " has " .. D.short(args.date, env.today), 1) end
+        end
     end
     -- From this round on, or, for how often it comes, wherever that is said.
     local was = row.meta
@@ -2954,6 +2969,7 @@ A.op("move", function(args, env)
     end
     out.offer = out.offer or fine and swap or nil
     if fine and rule.id == "event_date" and shift ~= 0 then out.offer = A.move_too(out.offer, { name = before.name, meta = before.meta }, now.only or from, shift, env) end
+    if fine and rule.id == "event_date" and not out.offer and D.parse(now.repeats_until) then out.offer = A.stop_too({ name = before.name, meta = before.meta }, D.add(now.repeats_until, 1), env) end
     -- The holidays were moved: what repeats on the days they have now is offered like at first.
     if fine and rule.id == "event_date" and (not args.day or args.span == "every") and (row.meta.date ~= old.date or row.meta.ends_on ~= old.ends_on) then
         local undos, said, by_now = FH.away.no_school(env, row, old)

@@ -580,11 +580,12 @@ end
 A.op("stop_series", function(args, env)
     local rule = FH.rules.get(args.rule or "event_date")
     if not rule or rule.id ~= "event_date" and rule.id ~= "todo_due" then A.fail("That cannot be done from here.") end
-    local kind, ids, ops, days, name = rule.id == "todo_due" and "note" or "group", { args.id }, {}, {}, nil
+    local kind, ids, ops, days, name, before = rule.id == "todo_due" and "note" or "group", { args.id }, {}, {}, nil, nil
     for _, id in ipairs(type(args.also) == "table" and args.also or {}) do ids[#ids + 1] = id end
     for _, id in ipairs(ids) do
         local row = A.entry(kind, id, rule.carrier, env.tax)
         local last, undo = last_round(rule, row, A.date(args.date), env), nil
+        before = before or { id = row.id, name = row.name, ownerId = row.ownerId, meta = { date = row.meta.date, repeats = row.meta.repeats, skips = row.meta.skips } }
         -- A lesson that was put on another day or hour is one as well: the last one may be that.
         local shown = last
         for _, one in ipairs(args.date and A.stand_ins(rule.carrier, kind, row, env) or {}) do
@@ -610,6 +611,12 @@ A.op("stop_series", function(args, env)
     local now = not args.date and K.stop_now({ op = "stop_series", rule = rule.id, id = args.id, also = args.also }, env) or nil
     local undo, last = #ops == 1 and ops[1] or { op = "undo_all", ops = ops }, "the last " .. (#days > 1 and "ones are " or days[1] < env.today and "one was " or "one is ") .. K.days_text(days, env)
     A.remember_stopped(args.id, A.brief(name) .. ", " .. last, undo, env)
+    -- What is packed for it stops with it.
+    local kit = kind == "group" and before and A.stop_too(before, args.date or D.add(days[#days], 1), env) or nil
+    if kit then
+        local once = one and one >= env.today and not args.date and { label = "Stop now, without " .. D.short(one, env.today), op = { op = "skip", rule = rule.id, id = args.id, date = one } } or now
+        return { message = A.brief(name) .. ": " .. last .. ".", undo = undo, offer = once and { choices = { kit, once } } or kit }
+    end
     return { message = A.brief(name) .. ": " .. last .. ".",
         undo = undo,
         offer = one and one >= env.today and not args.date and { label = "Stop now, without " .. D.short(one, env.today), op = { op = "skip", rule = rule.id, id = args.id, date = one } } or now }
@@ -845,7 +852,9 @@ local function ticks(read, env, text, id)
     end
     if #found == 0 and job == "" then return bin_round(words, nil, env) end
     -- One word alone is not enough to go by: "painted" and some other fence.
-    if #found ~= 1 or best < 3 and #words < 2 then return nil end
+    -- "Vacuum done" names all there is to it.
+    local whole = #found == 1 and job == "" and #K.words_for(tostring(found[1].name), env.people) == #words
+    if #found ~= 1 or best < 3 and #words < 2 and not whole then return nil end
     local due = type(found[1].meta) == "table" and found[1].meta.due or nil
     return { sure = job ~= "" and best > 2, label = "Tick off " .. A.brief(found[1].name), op = { op = "done", rule = "todo_due", id = found[1].id, due = due }, clears = true, on = "to do" }
 end
@@ -1552,6 +1561,8 @@ function K.preview(read, args, env)
     if done then return { text = done.on == "the list" and "It is on the shopping list." or "It is an open to-do.", choices = { done } } end
     local bins = K.bin_day(read, env)
     if bins and bins.there then return { text = "“" .. A.brief(bins.label) .. "” is there every " .. D.long(read.date):match("^%a+") .. " already.", choices = { { label = "Don't add it again", op = bins.op, clears = true } } } end
+    if bins then K.bins_stay(read, text, bins) end
+    if bins then return { text = "“Bins out” is there already.", choices = { { label = "Change it to " .. K.bins_then(read, bins.op, env), op = bins.op, clears = true } } } end
     local double = K.double(read, env)
     if double then
         -- That is what the note would say in other words.
@@ -1624,6 +1635,15 @@ function K.other_day(read, env, twice)
         end
     end
     return nil
+end
+
+-- "Every 2 weeks, from Thu 24 Dec".
+function K.bins_then(read, op, env)
+    return (FH.hub.repeats_label(read.repeats, op.date):gsub("^E", "e")) .. ", from " .. D.short(op.date, env.today)
+end
+-- "Bins every 2 weeks" names no day: they stay on theirs.
+function K.bins_stay(read, text, bins)
+    if not FH.when.says_weekday(text) and bins.op.date == read.date then bins.op.date = bins.op.only end
 end
 
 -- "Bins every other Wednesday" where the hub has a bin day of its own: that one gets the rhythm.

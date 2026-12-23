@@ -105,6 +105,7 @@ local function stems(word)
     if not bare then return { word } end
     return { bare, bare .. "e", bare:sub(-1) == bare:sub(-2, -2) and bare:sub(1, -2) or nil }
 end
+local WEEKS = { weekly = true, biweekly = true }
 local function same_chore(title, env, loose)
     local first, rest = title:match("^(%S+)%s+(.+)$")
     local _, n = K.telling(title, env.people)
@@ -148,13 +149,21 @@ function K.move(text, env, day, office, this_week)
             return { kind = "move", title = read.title, op = bins.op, says = "Bins out: " .. FH.shopping.names({ first.short, unpack(K.names_in(names)) }) .. " in turns" }
         end
     end
-    if not row or read.repeats and not added and read.repeats ~= row.meta.repeats then return move(text, env, day, office, this_week) end
+    if not row then return move(text, env, day, office, this_week) end
+    -- "Every Sunday in turns", and it is every Saturday: both change. Only what goes by the week keeps count of its turns so.
+    local rhythm = read.repeats and not added and read.repeats ~= row.meta.repeats and read.repeats or nil
+    local days_on = read.repeats and not added and FH.when.says_weekday(bare) and D.weekday(read.date) ~= D.weekday(row.meta.due) and read.date or nil
+    if rhythm and not (WEEKS[rhythm] and WEEKS[row.meta.repeats]) or days_on and (read.also or not WEEKS[row.meta.repeats]) then return move(text, env, day, office, this_week) end
     local all = K.names_in(names)
     local by = line and not other and FH.rules.by_week({ turns_by = "week", repeats = row.meta.repeats }) or false
     local round = row.meta.due:sub(1, 10)
     local first = FH.hub.person_in(env, read.person_id)
-    if not first or row.ownerId == first.id and row.meta.with == read.with and (row.meta.turns_by == "week") == by then return move(text, env, day, office, this_week) end
-    return { kind = "move", title = row.name, says = A.brief(row.name) .. ": " .. FH.shopping.names({ first.short, unpack(all) }) .. " in turns" .. (by and ", a week each" or "") .. ", from " .. D.short(round, env.today) .. " on",
-        op = { op = "move", rule = "todo_due", id = row.id, span = "every", first_on = round, only = round, person_id = tostring(first.id), with = FH.rules.TURNS .. all[1],
+    -- The first time on the other day, or in the other rhythm.
+    local date = days_on
+    if days_on and days_on > round and D.diff(round, days_on) > 6 then date = D.add(days_on, -7) end
+    if not first or not rhythm and not date and row.ownerId == first.id and row.meta.with == read.with and (row.meta.turns_by == "week") == by then return move(text, env, day, office, this_week) end
+    return { kind = "move", title = row.name, says = A.brief(row.name) .. ": " .. FH.shopping.names({ first.short, unpack(all) }) .. " in turns" .. (by and ", a week each" or "")
+            .. ((rhythm or date) and ", " .. (FH.hub.repeats_label(rhythm or row.meta.repeats, date or round):gsub("^E", "e")) .. " instead of " .. (FH.hub.repeats_label(row.meta.repeats, round):gsub("^E", "e")) or "") .. ", from " .. D.short(date or round, env.today) .. " on",
+        op = { op = "move", rule = "todo_due", id = row.id, span = "every", first_on = round, only = round, date = date, repeats = rhythm, person_id = tostring(first.id), with = FH.rules.TURNS .. all[1],
             third = #all > 1 and table.concat(all, ", ", 2) or nil, turns_by = by and "week" or "" } }
 end

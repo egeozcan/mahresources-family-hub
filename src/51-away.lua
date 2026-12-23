@@ -1309,7 +1309,7 @@ function Y.form_html(trip, list)
         local name, keys, meanwhile = one.row.name ~= "" and one.row.name or "(unnamed)", table.concat(line.keys, "+"), ""
         if one.ask then
             local owner = one.ask == "child" and one.who:match("^[^,]+")
-            local who = { U.option("", owner and "still open" or one.kind == "bins" and "nobody yet" or "nobody else", not one.preset) }
+            local who = { U.option("", owner and "still open" or "nobody", not one.preset) }
             for _, p in ipairs(one.takers) do
                 if p.id ~= one.row.ownerId or one.partners then who[#who + 1] = U.option(keys .. " " .. U.int(p.id), p.short, p.id == one.preset) end
             end
@@ -1328,6 +1328,23 @@ function Y.form_html(trip, list)
         .. '<button type="submit" class="fh-btn fh-btn--main">' .. (asks and "Save" or "Skip what is ticked") .. '</button></form>'
 end
 
+-- What a deleted trip has left out is still off: a line for each, with the way back. On the Week page those of its days, on
+-- Today all of them.
+function Y.gone_html(env, trips, data)
+    local out = {}
+    trips = trips or env.can_write and gone_trips(env, env.today, "9999-12-31") or {}
+    data = data or #trips > 0 and Y.repeating(env) or nil
+    for _, trip in ipairs(trips) do
+        local list = Y.list(env, trip, {}, {}, data)
+        local off = list and stale({ meta = { skipped = trip.meta.skipped } }, list, env.today) or {}
+        if #off > 0 then
+            out[#out + 1] = '<div class="fh-away" id="away-' .. U.int(trip.id) .. '"><p class="fh-away__moved"><strong>' .. esc(trip.name) .. "</strong> was deleted. What was skipped for it is still off. "
+                .. U.action("Put back " .. some(off, env), { op = "away_gone", id = trip.id }) .. "</p></div>"
+        end
+    end
+    return table.concat(out)
+end
+
 -- One line for each trip of the week that is not over, with the list behind its button.
 function Y.week_html(view)
     local env, out, stop = view.env, {}, D.add(view.monday, 7)
@@ -1341,14 +1358,7 @@ function Y.week_html(view)
     for _, key in ipairs({ "trips", "events" }) do for _, row in ipairs(view.data[key] and view.data[key].items or {}) do known[U.int(row.id)] = true end end
     local gone_now = env.can_write and gone_trips(env, view.monday, stop, known) or {}
     local data = #all + #gone_now > 0 and Y.repeating(env) or nil
-    for _, trip in ipairs(gone_now) do
-        local list = Y.list(env, trip, {}, {}, data)
-        local off = list and stale({ meta = { skipped = trip.meta.skipped } }, list, env.today) or {}
-        if #off > 0 then
-            out[#out + 1] = '<div class="fh-away" id="away-' .. U.int(trip.id) .. '"><p class="fh-away__moved"><strong>' .. esc(trip.name) .. "</strong> was deleted. What was skipped for it is still off. "
-                .. U.action("Put back " .. some(off, env), { op = "away_gone", id = trip.id }) .. "</p></div>"
-        end
-    end
+    if #gone_now > 0 then out[1] = Y.gone_html(env, gone_now, data) end
     for _, trip in ipairs(all) do
         trip.meta = type(trip.meta) == "table" and trip.meta or {}
         local event = not day(trip.meta.starts_on)

@@ -2296,10 +2296,14 @@ end
 
 -- The rounds of a daily chore that were called off this week: one line, and one way back for
 -- those that are still to come.
-function W.daily_off(off, env, data)
+function W.back_html(off, env, data)
     local dates = {}
     for _, iso in ipairs(off.dates) do if iso >= env.today then dates[#dates + 1] = iso end end
     local until_text, back = W.pause_html(off, off.dates[#off.dates], dates, env, data)
+    return back, until_text
+end
+function W.daily_off(off, env, data)
+    local back, until_text = W.back_html(off, env, data)
     return '<span class="fh-week__what"><s>' .. esc(off.row.name or "") .. '</s> <span class="fh-muted">not ' .. esc(W.days_text(off.dates)) .. (until_text and ", " .. esc(until_text) or "") .. "</span></span> " .. back
 end
 
@@ -2646,6 +2650,13 @@ local function grid_html(view)
         if stand then
             said[#said + 1] = U.link(stand.url, "meanwhile " .. (H.stops(stand, env.today) or (groups[stand.owner_id] or everyone).name))
         elseif H.stops(item, env.today) then said[#said + 1] = H.stops(item, env.today) end
+        -- Off on some of these days: that stands with it, and is no pause.
+        local partly, back = daily_off[item.rule .. item.id], ""
+        if partly then
+            said[#said + 1] = "not " .. esc(W.days_text(partly.dates))
+            partly.said = true
+            back = '<span class="fh-week__back">' .. W.back_html(partly, env, view.data) .. "</span>"
+        end
         local did = item.rule == TODO and done_of[item.id] or nil
         if other and done_of[other.id] and did then
             for _, run in ipairs(done_of[other.id]) do did[#did + 1] = run end
@@ -2664,7 +2675,7 @@ local function grid_html(view)
             tally.done = tally.done + 1
         end
         always[#always + 1] = (did and did.today and not due and ('<span class="fh-item--ticked">' .. H.untick(did.today.row, env) .. "</span>") or due and U.tick({ op = "done", rule = TODO, id = item.id, due = item.due }, item.title) or "") .. '<span class="fh-week__what">' .. (item.time and (esc(item.time) .. " ") or "") .. (env.can_write and item.rule ~= "bin_day" and H.name_link(item.url, item.title, "daily-" .. (item.projected and (item.date .. "-") or "") .. item.key:gsub("[^%w]", "-")) or U.link(item.url, item.title)) .. (#said > 0 and (" (" .. table.concat(said, ", ") .. ")") or "")
-            .. (due and item.missed and ' <span class="fh-muted">' .. esc(H.missed_text(item, env.today)) .. "</span>" or "") .. "</span>" .. whose .. H.item_actions(item, env, "daily")
+            .. (due and item.missed and ' <span class="fh-muted">' .. esc(H.missed_text(item, env.today)) .. "</span>" or "") .. "</span>" .. whose .. H.item_actions(item, env, "daily") .. back
     end
     for _, all in ipairs(daily_done) do
         if not all.shown then always[#always + 1] = U.link(FH.core.entity_url("note", U.int(all.row.id)), all.row.name or "") .. " (" .. esc(days_done(all)) .. ")" end
@@ -2672,8 +2683,8 @@ local function grid_html(view)
     tally.paused = {}
     local off_lines, off_names = {}, {}
     for _, off in ipairs(daily_off) do
-        off_lines[#off_lines + 1] = W.daily_off(off, env, view.data)
-        if not FH.util.contains(off_names, off.row.name) then off_names[#off_names + 1] = off.row.name end
+        if not off.said then off_lines[#off_lines + 1] = W.daily_off(off, env, view.data) end
+        if not off.said and not FH.util.contains(off_names, off.row.name) then off_names[#off_names + 1] = off.row.name end
         if off.row.name and not FH.util.contains(tally.names, off.row.name) then tally.paused[#tally.paused + 1] = off.row.name end
     end
     -- In the holidays that may be all of them: one line, which opens.
@@ -3427,7 +3438,7 @@ FH.css.add([[
 .fh-jump a .fh-jump__dots{height:.6rem;font-size:.75rem;line-height:.6rem;letter-spacing:-.05em;color:var(--fh-muted)}
 .fh-week__daily{display:flex;flex-wrap:wrap;align-items:center;gap:0 .75rem;margin:0 0 .75rem}.fh-week__daily ul{display:contents;list-style:none}.fh-week__daily li{display:inline-flex;align-items:center;flex-wrap:wrap;gap:0 .35rem;min-height:2.75rem}
 .fh-everyday{margin:0 0 .5rem}.fh-everyday>summary{display:flex;align-items:center;gap:.35rem;min-height:2.75rem;cursor:pointer}.fh-everyday>summary::before{content:"▸";content:"▸" / "";color:var(--fh-muted)}.fh-everyday[open]>summary::before{content:"▾";content:"▾" / ""}
-.fh-everyday>summary::-webkit-details-marker{display:none}.fh-everyday>summary>span:not(.fh-due){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fh-everyday>summary>*{flex:none}.fh-everyday>summary>span:not(.fh-due){flex:0 1 auto}
+.fh-everyday>summary::-webkit-details-marker{display:none}.fh-everyday>summary>span:not(.fh-due){min-width:0;overflow-wrap:anywhere}.fh-everyday>summary>*{flex:none}.fh-everyday>summary>span:not(.fh-due){flex:0 1 auto}
 @media (max-width:63.99rem){.fh-everyday .fh-week__daily{margin:0}.fh-everyday .fh-week__daily>strong{display:none}}
 @media (min-width:64rem){.fh-everyday{margin:0}.fh-everyday[open]>summary{display:none}}
 @media (max-width:63.99rem){.fh-week__daily{display:block}.fh-week__daily ul{display:block;margin:0;padding:0}.fh-week__daily li:not(:has(>.fh-reveal,s)){display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:0}.fh-week__daily .fh-tick{grid-row:1;margin-right:.35rem}.fh-week__what{grid-column:2;padding:.6rem 0}.fh-week__daily li>.fh-item__actions,.fh-week__daily li>.fh-pop{grid-row:1;grid-column:3}.fh-week__daily li>.fh-tick{grid-column:1}.fh-week__daily li>.fh-week__what{grid-column:2}.fh-week__daily li:has(>.fh-pop>.fh-whose):not(:has(>.fh-reveal)){grid-template-columns:auto minmax(0,1fr) auto auto}.fh-week__daily li:has(>.fh-pop>.fh-whose)>.fh-item__actions,.fh-week__daily li:has(>.fh-pop>.fh-whose)>.fh-pop--quiet{grid-column:4}
@@ -3471,7 +3482,7 @@ FH.css.add([[
 @media (max-width:40rem){.fh-toast:is(:has(#fh-offer:not([hidden])),:has(#fh-choices:not([hidden]))){gap:.25rem .35rem;padding:.4rem .75rem;font-size:.9375rem;line-height:1.35}.fh-toast:is(:has(#fh-offer:not([hidden])),:has(#fh-choices:not([hidden]))) p{flex:1 0 100%}.fh-toast .fh-choices:not([hidden]){display:contents}.fh-toast:has(#fh-choices:not([hidden])) p{padding-right:2.25rem}.fh-toast:not(.fh-toast--tucked):has(#fh-choices:not([hidden])) #fh-toast-close{position:absolute;top:.1rem;right:.25rem}.fh-hub .fh-toast .fh-btn{padding-inline:.6rem}}
 .fh-hub:has(#plan-form){padding-bottom:7rem}
 .fh-week__daily s+span{margin-left:.35rem}
-.fh-week__daily .fh-paused ul{display:block}.fh-week__daily .fh-paused li{display:flex}
+.fh-week__back{grid-column:2/-1}.fh-week__daily .fh-paused ul{display:block}.fh-week__daily .fh-paused li{display:flex}
 @media (max-width:29.99rem){.fh-week__month{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
 .fh-check{display:flex;flex-wrap:wrap;align-items:center;gap:0 .6rem;min-height:2.75rem;cursor:pointer}
 .fh-check input{width:1.35rem;height:1.35rem;margin:0;flex:none;border-color:#57534e}

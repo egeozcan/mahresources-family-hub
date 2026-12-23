@@ -1615,7 +1615,7 @@ local function move_form(item, id, env)
         end
     end
     -- `more` is what hardly anybody wants of what repeats: folded away behind one word.
-    local foot, more = {}, {}
+    local foot, more, into = {}, {}, ""
     if item.usual and item.usual_day or stand and item.date >= env.today then
         local moved = item.usual_day and item.usual_day ~= item.date and D.short(item.usual_day, env.today) or nil
         table.insert(first, 1, U.action("Back to " .. (item.instead and item.instead .. (moved and ", " .. moved or "") or moved or "how it usually is"), { op = "usual", rule = item.rule, id = item.id }, { name = item.title }))
@@ -1680,7 +1680,7 @@ local function move_form(item, id, env)
         -- What stands on the calendar may want a tick, and what waits for one may only take place.
         if round and not item.usual and not stand and not item.last and not item.turns and not (item.with or ""):find(FH.rules.TURNS, 1, true) and not (item.carrier == "todo" and item.title:find("^Bins out: ")) then
             local turn = U.action(event and "Make it a to-do" or "Make it an event", { op = "turn_into", carrier = item.carrier, id = item.id }, { name = item.title })
-            if event or item.repeats then foot[#foot + 1] = turn else other[1] = turn end
+            if only then into = turn elseif event or item.repeats then foot[#foot + 1] = turn else other[1] = turn end
         end
         -- What was taken for a to-do. A chore that comes back is no moment, and nothing to buy.
         if item.carrier == "todo" and not item.repeats then
@@ -1740,7 +1740,7 @@ local function move_form(item, id, env)
         .. (#give > 0 and ('<div class="fh-actions" role="group" aria-label="' .. (drives and "This time with" or only and "Give this one to" or "Give it to") .. '"><span class="fh-muted fh-this-time">' .. (drives and "This time with:" or only and "Give this one to:" or "Give it to:") .. "</span>" .. table.concat(give) .. "</div>") or "")
         .. (rota and ('<details class="fh-about"><summary>' .. ((item.turns or H.in_turns(item)) and "Change the turns" or event and "Take turns going along from now on" or "Take turns from now on") .. "</summary>" .. H.turns_html(item, env, id) .. "</details>") or "")
         .. fold .. U.form(id .. "-move", "move", { rule = item.rule, id = item.id, only = only, day = night, begins = starts_on, also_was = also_was, all = all_of }):gsub(">$", " data-fh-partial>")
-        .. '<div class="fh-pair">' .. table.concat(fields) .. "</div>" .. rhythm .. about .. save .. "</form>" .. stop
+        .. '<div class="fh-pair">' .. table.concat(fields) .. "</div>" .. rhythm .. about .. save .. "</form>" .. into .. stop
         .. (#foot > 0 and ('<div class="fh-actions fh-pop__foot">' .. table.concat(foot) .. "</div>") or "")
         .. (#more > 0 and ('<details class="fh-more"><summary>Stop or remove</summary>' .. (only and (item.had_some or item.begins and item.begins < round) and '<p class="fh-muted">Stop keeps the past ones on the calendar, and Remove takes them off as well.</p>' or "") .. '<div class="fh-actions">' .. table.concat(more) .. "</div></details>") or "")
 end
@@ -2532,7 +2532,9 @@ function H.sections(tax, m, data, opts, env)
                 .. " a cancel-by and a renewal date that have both passed. "
                 .. (#m.stale_contracts == 1 and "It was" or "They were") .. " probably renewed.</p>" .. list(stale) .. "</div>"
         end
-        if #items == 0 and #files == 0 and #m.stale_contracts == 0 and not err2 then
+        local gone = FH.away.gone_html(env)
+        parts2[#parts2 + 1] = gone
+        if #items == 0 and #files == 0 and #m.stale_contracts == 0 and gone == "" and not err2 then
             parts2[#parts2 + 1] = '<p class="fh-muted">Nothing needs attention.</p>'
         end
         parts2[#parts2 + 1] = truncation(data, { "contracts", "vehicles", "projects", "id_documents", "visit_logs",
