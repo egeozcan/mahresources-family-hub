@@ -966,7 +966,12 @@
     own = false;
     settled = false;
     // Before it is drawn: opened after that, a long form would push away the days under it.
-    for (const id of open) next.querySelector(`#${CSS.escape(id)}`)?.setAttribute('open', '');
+    for (const id of open) {
+      const one = next.querySelector(`#${CSS.escape(id)}`);
+      one?.setAttribute('open', '');
+      // It was open before, so nothing has to be brought into view for it.
+      one?.setAttribute('data-fh-kept', '');
+    }
     for (const id of shut) next.querySelector(`#${CSS.escape(id)}`)?.removeAttribute('open');
     keepIdeas(next);
     drawing = true;
@@ -1700,6 +1705,10 @@
   // What opens below the edge of the screen is brought into view.
   root.addEventListener('toggle', (event) => {
     if (!event.target.open || !event.target.matches('.fh-pop, .fh-reveal')) return;
+    if (event.target.dataset.fhKept !== undefined) {
+      delete event.target.dataset.fhKept;
+      return;
+    }
     const box = event.target.getBoundingClientRect();
     const panel = event.target.lastElementChild;
     if (matchMedia('(min-width: 40rem)').matches) panel.querySelectorAll('.fh-change').forEach((rest) => { rest.open = true; });

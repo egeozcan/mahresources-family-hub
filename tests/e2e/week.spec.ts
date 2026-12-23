@@ -802,7 +802,7 @@ test('a day keeps its place while a recipe is being written, and a link brings i
   await friday.press('Enter');
   await expect(status()).toContainText('Omelette');
   await expect(page.locator('#week-recipe')).toHaveAttribute('open', '');
-  expect(Math.abs((await friday.boundingBox())!.y - before)).toBeLessThan(150);
+  expect(Math.abs((await friday.boundingBox())!.y - before)).toBeLessThan(5);
   await page.locator('#recipe-form').getByLabel('Name of the dish').fill('');
   const saturday = page.locator('#plan-saturday');
   await saturday.fill('https://example.org/recipes/chicken-tikka-masala');
@@ -965,6 +965,8 @@ test('from Shopping to the recipe form of that very dish', async () => {
   const res = await hub.editor.postJSON('/v1/plugins/family-hub/api/do', { op: 'dinners', week: monday, sunday: 'Ratatouille' });
   expect(res.ok()).toBe(true);
   await page.goto(`${HUB_PATH}/shopping`);
+  // It is a dinner of the next week, which is a line to unfold.
+  await page.locator('#shop-next-open').click();
   await page.getByLabel('More for: Ratatouille').click();
   await page.getByRole('link', { name: /^Write it down.*Ratatouille$/ }).click();
   const form = page.locator('#recipe-form');
@@ -2466,10 +2468,10 @@ test('an idea leaves its place to the next one, and the others stay', async () =
 test('one series is paused from its menu on a phone, and its kit with it', async () => {
   const at = (n: number) => addDays(monday, 294 + n);
   await page.setViewportSize({ width: 390, height: 844 });
-  await createGroup(hub.admin, { name: 'Fencing', categoryId: tax!.groups.event, ownerId: ids.lena, meta: { date: at(1), time: '16:00', repeats: 'weekly' } });
-  await createNote(hub.admin, { name: 'Pack the fencing kit', noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', due: at(1), repeats: 'weekly' } });
+  await createGroup(hub.admin, { name: 'Karate', categoryId: tax!.groups.event, ownerId: ids.lena, meta: { date: at(1), time: '16:00', repeats: 'weekly' } });
+  await createNote(hub.admin, { name: 'Pack the karate kit', noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', due: at(1), repeats: 'weekly' } });
   await page.goto(`${WEEK}?week=${at(0)}`);
-  let pop = await openPop('Change: Fencing');
+  let pop = await openPop('Change: Karate');
   await pop.getByText('Pause until …').click();
   const day = pop.getByLabel('It goes on from');
   await expect(day).toBeFocused();
@@ -2477,14 +2479,14 @@ test('one series is paused from its menu on a phone, and its kit with it', async
   expect((await new AxeBuilder({ page }).include('.fh-pop[open]').analyze()).violations).toEqual([]);
   await day.fill(at(14));
   await pop.getByRole('button', { name: 'Pause it' }).click();
-  await expect(status()).toContainText(/^Fencing: not on Tue .* and Tue .*\. It goes on Tue /);
-  await page.getByRole('button', { name: 'Skip Pack the fencing kit too' }).click();
-  await expect(status()).toContainText(/^Pack the fencing kit: not on /);
+  await expect(status()).toContainText(/^Karate: not on Tue .* and Tue .*\. It goes on Tue /);
+  await page.getByRole('button', { name: 'Skip Pack the karate kit too' }).click();
+  await expect(status()).toContainText(/^Pack the karate kit: not on /);
   await expect(col(at(1)).locator('.fh-item--off')).toHaveCount(2);
 
   // The whole form is in view, with its button, and nothing runs out at the side.
   await page.goto(`${WEEK}?week=${at(14)}`);
-  pop = await openPop('Change: Fencing');
+  pop = await openPop('Change: Karate');
   await pop.getByText('Time, who or how often').click();
   await expect(pop.getByLabel('Day', { exact: true })).toBeInViewport({ ratio: 1 });
   await expect(pop.getByRole('button', { name: 'Save this time' })).toBeInViewport({ ratio: 1 });

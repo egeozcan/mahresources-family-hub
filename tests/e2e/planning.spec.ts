@@ -667,7 +667,7 @@ const ask = () => page.locator('#fh-capture-ask');
 const says = () => page.locator('#fh-capture-says');
 const undo = async () => {
   await page.getByRole('button', { name: 'Undo' }).click();
-  await expect(status()).toContainText(/Undone|Removed again|No dinner planned|back/i);
+  await expect(status()).toContainText(/Undone|Removed again|No dinner planned|back|is open again/i);
 };
 
 test('who Mum is gets asked in place, and one tap is enough', async () => {

@@ -1095,7 +1095,8 @@ function K.preview(read, args, env)
     local half = open("time") and (read.kind == "event" or read.kind == "todo") and not read.also and FH.capture.other_half(text, read)
     if half then return { text = read.time .. " or " .. half .. "?", choices = { { label = "Make it " .. half, set = { time = half } } } } end
     -- "Pick up Theo Wed 15:00", typed on a Wednesday: the next one, unless she says that it is today.
-    if (args.day or "") == "" and (read.kind == "event" or read.kind == "todo" or read.kind == "dinner") and open("date") and read.date and D.diff(env.today, read.date) == 7 and not (read.also or read.more or read.repeats or read.ends_on)
+    -- On another week it may be the one of that week, see below.
+    if (args.day or "") == "" and not (A.date(args.week) and A.date(args.week) > env.today) and (read.kind == "event" or read.kind == "todo" or read.kind == "dinner") and open("date") and read.date and D.diff(env.today, read.date) == 7 and not (read.also or read.more or read.repeats or read.ends_on)
         and FH.capture.bare_weekday(text, read.date, env.today) and not (read.time and tostring(args.clock):sub(1, 10) == env.today and read.time <= tostring(args.clock):sub(12, 16)) then
         return { text = "Next " .. D.long(read.date):match("^%a+") .. ".", choices = { { label = "Today instead", set = { date = env.today } } } }
     end
