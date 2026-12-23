@@ -2256,10 +2256,15 @@ do
   eq(plans, 1, "of which there is one")
   eq(parse("tacos Friday and pizza Saturday").says, "Dinner: tacos · Fri 25 Dec. And dinner: pizza · Sat 26 Dec", "the preview shows both")
   ask = parse("Lena dentist, Mira haircut Wednesday 14:00").ask
-  eq(ask.choices[1].label, "Make it two", "in doubt it asks")
-  truthy(parse("Lena dentist, Mira haircut Wednesday 14:00", { touched = "both", both = "1" }).says:find("And event: haircut · Wed 23 Dec 14:00 · Mira", 1, true), "and does it")
+  eq(ask.text .. " " .. ask.choices[1].label, "Read as two entries. No, it is one", "and may be told otherwise")
+  truthy(parse("Lena dentist, Mira haircut Wednesday 14:00").says:find("And event: haircut · Wed 23 Dec 14:00 · Mira", 1, true), "each with its name")
+  eq(parse("Lena dentist, Mira haircut Wednesday 14:00", { touched = "both", both = "0" }).says, "Event: dentist, Mira haircut · Wed 23 Dec 14:00 · Lena", "one, if she says so")
+  ask = parse("parents evening next week").ask
+  eq(ask.text .. " " .. ask.choices[1].label, "Which day next week? It is on Monday until you say. Tue 29 Dec", "no day was named")
+  r = send({ op = "capture", text = "parents evening next week" })
+  truthy(r.message:find("Which day next week?", 1, true) and r.offer.choices[3].label == "Thu 31 Dec", "asked after saving, too: " .. r.message)
+  send(r.undo)
   r = send({ op = "capture", text = "Lena dentist, Mira haircut Wednesday 14:00" })
-  r = send(r.offer.op)
   eq(r.message, "Event “dentist” added for Lena, Wed 23 Dec 14:00. Event “haircut” added for Mira, Wed 23 Dec 14:00.", "after saving, too, and the first one is no clash")
 
   -- The week on screen.

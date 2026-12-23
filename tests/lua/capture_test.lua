@@ -656,7 +656,7 @@ do
     ["swimming bag for Theo every Friday"] = "todo | swimming bag for Theo | 2026-12-25 | - | - | -",
     ["present for Theo by Friday"] = "todo | present for Theo | 2026-12-25 | - | - | -",
     ["buy boots for Theo Friday"] = "todo | buy boots for Theo | 2026-12-25 | - | - | -",
-    ["parents evening Thursday 19:00, bring a pen"] = "event | parents evening, bring a pen | 2026-12-24 | 19:00 | - | -",
+    ["parents evening Thursday 19:00, bring a pen"] = "event | parents evening | 2026-12-24 | 19:00 | - | -",
     ["party on New Year's Eve 20:00"] = "event | party | 2026-12-31 | 20:00 | - | -",
     ["dentist next week Tuesday 9"] = "event | dentist | 2026-12-29 | 09:00 | - | -",
     ["Jonas nights 4 5 6 January"] = "event | Jonas nights | 2027-01-04 | - | - | Jonas Example",
@@ -911,7 +911,7 @@ do
     ["present for Mum: scarf"] = "gift_idea | scarf | - | - | - whois=Mum",
     ["tacos Friday and pizza Saturday"] = "dinner | tacos | 2026-12-25 | - | - + dinner | pizza | 2026-12-26 | - | -",
     ["curry tonight, pancakes tomorrow"] = "dinner | curry | 2026-12-22 | - | - + dinner | pancakes | 2026-12-23 | - | -",
-    ["Lena dentist, Theo haircut Wednesday 14:00"] = "event | Lena dentist, Theo haircut | 2026-12-23 | 14:00 | Lena",
+    ["Lena dentist, Theo haircut Wednesday 14:00"] = "event | Lena dentist | 2026-12-23 | 14:00 | Lena + event | Theo haircut | 2026-12-23 | 14:00 | Theo",
     ["Lena dentist Monday 9:00, Theo haircut Wednesday 14:00"] = "event | Lena dentist | 2026-12-28 | 09:00 | Lena + event | Theo haircut | 2026-12-23 | 14:00 | Theo",
     ["plumber Tuesday between 8 and 12"] = "event | plumber | 2026-12-29 | 08:00-12:00 | -",
     ["Theo football 7 to 8 on Thursday"] = "event | Theo football | 2026-12-24 | 07:00-08:00 | Theo",
@@ -968,12 +968,38 @@ do
   end
   truthy(read("Theo dentist Friday at half 4").hint:find("16:30", 1, true), "half 4 says how it was read")
   eq(read("Theo dentist Friday at half 4").time, "15:30", "half an hour before four")
-  eq(#read("Lena dentist, Theo haircut Wednesday 14:00").both, 2, "two of them, if she says so")
-  eq(#read("Lena dentist, Theo haircut Wednesday 14:00", { both = true }).more, 1, "and she did")
+  eq(#read("Lena dentist, Theo haircut Wednesday 14:00").more, 1, "two of them, each with a name of its own")
+  eq(read("Lena dentist, Theo haircut Wednesday 14:00", { one = true }).more, nil, "unless she says that it is one")
+  -- An event, and what is to do for it.
+  for text, want in pairs({ ["Theo swimming tomorrow, pack towel"] = "event Theo swimming 2026-12-23 / pack towel (Theo swimming) 2026-12-23 nil", ["Lena test Tuesday, study Sunday"] = "event Lena test 2026-12-29 / study (Lena test) 2026-12-27 4",
+    ["parents evening 14.1. 19:00, ask babysitter"] = "event parents evening 2027-01-14 / ask babysitter (parents evening) nil nil" }) do
+    local both = read(text)
+    local job = both.more[1]
+    eq(both.kind .. " " .. both.title .. " " .. both.date .. " / " .. job.title .. " " .. tostring(job.date) .. " " .. tostring(job.person_id), want, text)
+  end
+  -- Everybody who is picked up, and who does it.
+  for text, want in pairs({ ["Mira picks up Theo and Lena on Monday 15:30"] = "Theo Example: Mira, Lena", ["pick up Lena and Theo Friday 15:00"] = "Lena Example: Theo", ["Helga takes Theo and Lena to the zoo Saturday"] = "Theo Example: Helga, Lena" }) do
+    local all = read(text)
+    eq(all.person_name .. ": " .. tostring(all.with), want, text)
+  end
+  -- A week or a month is no day.
+  eq(#read("parents' evening next week").vague.days .. read("parents' evening next week").date, "42026-12-28", "on Monday, and it asks")
+  eq(read("movie this weekend").vague.days[1], "2026-12-27", "or on Sunday")
+  local month = read("parents evening in January")
+  eq(month.kind .. " " .. month.title .. " " .. tostring(month.date), "todo parents evening in January nil", "no day is made up")
+  eq(read("parents evening 5 January").date, "2027-01-05", "one that is said is taken")
+  for text, want in pairs({ ["Theo dentist on the fifteenth of January at ten o'clock"] = "event 2027-01-15 10:00 Theo dentist", ["return shoes within 2 weeks"] = "todo 2027-01-05 nil return shoes", ["on the 28th return parcel"] = "todo 2026-12-28 nil return parcel",
+    ["order school lunches for January"] = "todo 2027-01-01 nil order school lunches for January", ["Theo cut his knee at school"] = "memory 2026-12-22 nil Theo cut his knee at school",
+    ["Lena read a whole book in one day"] = "memory 2026-12-22 nil Lena read a whole book in one day", ["Theo (at breakfast): are eggs sad?"] = "memory 2026-12-22 nil Theo (at breakfast): are eggs sad?",
+    ["Lena's friend Emma is vegetarian"] = "note nil nil Lena's friend Emma is vegetarian" }) do
+    local got = read(text)
+    eq(got.kind .. " " .. tostring(got.date) .. " " .. tostring(got.time) .. " " .. got.title, want, text)
+  end
+  eq(read("fish fingers", { day = "2026-12-25" }).kind, "dinner", "under a day")
   for text, word in pairs({ ["Theo dentist Friday 25:00"] = "25:00", ["return the parcel tomorrow before 6"] = "before 6", ["Theo dentist Freitag"] = "Freitag" }) do
     truthy((read(text).hint or ""):find(word, 1, true), "what looks like a time or a day is said: " .. text)
   end
-  for _, text in ipairs({ "fish and chips Friday", "Jonas and Lena clean the bikes Saturday", "dentist Friday 15:30, bring the 2 forms", "school trip Friday, pack lunch and wellies", "choir Thursday and then home",
+  for _, text in ipairs({ "fish and chips Friday", "Jonas and Lena clean the bikes Saturday", "choir Thursday and then home",
     "Helga arrives Friday and leaves Sunday", "pick up Theo and Lena Friday", "milk, bread, eggs", "Memory: Monday lake and Tuesday woods", "swimming every Monday and Wednesday 16:00" }) do
     eq(read(text).more, nil, "one thing: " .. text)
   end
@@ -1490,7 +1516,7 @@ do
     ["saturday 5 friends for dinner"] = "todo | 5 friends for dinner | 2026-12-26", ["ben's party sat 3pm, tel 0170 1234567"] = "event | ben's party, tel 0170 1234567 | 2026-12-26 | 15:00",
     ["Party at Ben's Saturday 2-5pm, Ben's mum 0170 1234567"] = "event | Party at Ben's, Ben's mum 0170 1234567 | 2026-12-26 | 14:00", ["Helga 0170 1234567"] = "note | Helga 0170 1234567",
     ["tmrw pediatrician theo 8.15"] = "event | pediatrician theo | 2026-12-23 | 08:15", ["swimming theo tuesdays 16:00 until end of june"] = "event | swimming theo | 2026-12-22 | 16:00 | weekly",
-    ["vacuum Lena every Saturday"] = "todo | vacuum | 2026-12-26 | weekly", ["swimming theo tue 16:00, pack goggles"] = "event | swimming theo, pack goggles | 2026-12-29 | 16:00",
+    ["vacuum Lena every Saturday"] = "todo | vacuum | 2026-12-26 | weekly",
     ["parents evening 14 jan"] = "event | parents evening | 2027-01-14", ["dentist lena friday 15:30 dr braun"] = "event | dentist dr braun | 2026-12-25 | 15:30", ["dentist lena friday dr braun"] = "event | dentist dr braun | 2026-12-25", ["book club tuesday"] = "event | book club | 2026-12-29", ["babysitter friday"] = "event | babysitter | 2026-12-25", ["open day 23 jan"] = "event | open day | 2027-01-23", ["visitors on sunday"] = "event | visitors | 2026-12-27",
     ["cleaning lady friday"] = "event | cleaning lady | 2026-12-25", ["lena has theo wednesday"] = "event | lena has theo | 2026-12-23", ["christmas cards friday"] = "todo | christmas cards | 2026-12-25",
     ["the day after tomorrow bring bottles back"] = "todo | bring bottles back | 2026-12-24", ["theo at emil's friday till 18:00"] = "event | theo at emil's till 18:00 | 2026-12-25",

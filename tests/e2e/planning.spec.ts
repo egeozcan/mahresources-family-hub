@@ -888,9 +888,13 @@ test('a present is a gift idea, a job for one tap, and stands under the birthday
   await undo();
 });
 
-test('two entries where she says so, and what was not read is said', async () => {
+test('two entries where each has a name, one where she says so, and what was not read is said', async () => {
   await box().fill('Lena dentist, Theo haircut tomorrow 14:00');
-  await ask().getByRole('button', { name: 'Make it two' }).click();
+  await expect(says()).toContainText(/And event: haircut · .* 14:00 · Theo/);
+  await ask().getByRole('button', { name: 'No, it is one' }).click();
+  await expect(says()).toContainText('Event: dentist, Theo haircut');
+  await box().fill('');
+  await box().fill('Lena dentist, Theo haircut tomorrow 14:00');
   await expect(says()).toContainText(/And event: haircut · .* 14:00 · Theo/);
   await box().press('Enter');
   await expect(status()).toContainText(/Event “[^”]*” added for Lena/);

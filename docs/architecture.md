@@ -30,6 +30,7 @@ notice, so `compat_test.lua` looks for it.
 | 18-plain | C | Wraps `FH.capture.parse` once more: short everyday lines that say nothing of what they are. "Fish fingers for dinner", where a key is, tips and ideas, a child's saying, who has a temperature. `read.dish` and `read.books` are the kinds it may be besides |
 | 18-spoken | C | Wraps `FH.capture.parse`: whole sentences put as the shorter line that says the same ("we need to buy milk", "there is no bread"), two things on one day, medicine with its times, packed lunches, what was rather than what is to be done |
 | 19-rounds | C | Wraps `FH.capture.parse` and `apart`: who takes a child in turns (`C.goes_in_turns`), blocks of days and weekends that come again, two weekdays with an hour each |
+| 19-two-things | C | Wraps `FH.capture.parse` once more: a line about two people, an event with a job behind its comma (`read.split`), everybody who is picked up, a week or a month without a day (`read.vague`), days written out in words |
 | 35-ui | C | `FH.ui`: the page frame, sections, buttons, panels, form fields, the capture box |
 | 36-actions | C | `FH.actions`: the ops behind the buttons, each with its undo |
 | 37-asks | C | `FH.asks`: what the hub asks about a typed line, and the ops that answer |

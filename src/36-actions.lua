@@ -257,7 +257,7 @@ local function reading(args, env)
     local kind = one_of(touched.kind and args.kind or nil, FH.capture.KINDS)
     -- Typed into a row of the week it is that person's, unless the line names another one.
     local cell = (args.cell or "") ~= "" and not touched.person_id and A.person(args.cell, env) or nil
-    local opts = { today = env.today, people = env.people, me = cell or env.me, kind = kind, day = A.date(args.day), both = touched.both, cell = cell }
+    local opts = { today = env.today, people = env.people, me = cell or env.me, kind = kind, day = A.date(args.day), both = touched.both and args.both ~= "0", one = touched.both and args.both == "0", cell = cell }
     local text = A.text(args.text, A.LINE_MAX)
     if cell and not kind then text = FH.capture.in_row(text, env.today) end
     if FH.memories.photo_count(args) > 0 then
@@ -316,6 +316,11 @@ local function reading(args, env)
             -- "For 8 weeks" ends a week later as well.
             read.date, read.also, read.until_day, read.skips = later.date, later.also, later.until_day, later.skips
         end
+    end
+    -- "Jonas home at 9", written at ten in the morning: the evening is still to come.
+    if read.no_day and clock_day == env.today and not touched.time and read.time and not read.time_to and read.time <= now and read.time < "12:00" and (" " .. text:lower() .. " "):find("%sat%s+%d%d?%s") then
+        local evening = string.format("%02d", tonumber(read.time:sub(1, 2)) + 12) .. read.time:sub(3)
+        if evening > now then read.time = evening end
     end
     -- "Theo dentist cancelled", and there is only one: it goes, and nothing is written.
     local off = not (moves or kind or opts.photos) and FH.asks.cancelled(read, env, text)
@@ -426,7 +431,9 @@ local function reading(args, env)
         end
     end
     FH.capture.goes_with(read, cell, env)
-    if cell and not read.person_id and not read.with then
+    -- "Bring Theo to Helga" in his row is for him, and somebody else's job.
+    local for_child = cell and read.kind == "todo" and not read.person_id and FH.capture.mentioned(text, { cell }) and cell.birthday and D.age_on(cell.birthday, env.today, false) < FH.hub.IS_GROWN
+    if cell and not read.person_id and not read.with and not for_child then
         read.person_id, read.person_name = cell.id, cell.name
     elseif cell and read.kind == "event" and read.person_id ~= cell.id and not read.with then
         -- "Theo dentist" in her row: she takes him.

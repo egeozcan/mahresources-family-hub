@@ -1513,6 +1513,11 @@ function K.preview(read, args, env)
     local skip = skips(read, env, text)
     skip = skip or other_time(read, env)
     if skip then return { text = (not skip.item or skip.item.rule ~= "event_date") and (skip.op.op == "skip" or skip.op.rule == "todo_due") and "It is an open to-do." or "It is on the calendar.", choices = { skip } } end
+    if read.split and open("both") then return { text = "Read as two entries.", choices = { { label = "No, it is one", set = { both = "0" } } } } end
+    if read.vague and open("date") then
+        for i, iso in ipairs(read.vague.days) do choices[i] = { label = D.short(iso, env.today), set = { date = iso } } end
+        return { text = read.vague.text, choices = choices }
+    end
     if read.both and open("both") then return { text = "Read as one entry.", choices = { { label = "Make it two", set = { both = "1" } } } } end
     if read.week == "weekdays" and read.ends_on and read.time and open("repeats") then
         return { text = "One entry over 5 days.", choices = { { label = "Every weekday", set = { repeats = "weekdays" } } } }
@@ -1758,6 +1763,11 @@ function K.saved(read, args, env, id)
         -- Three fit into one row of a phone.
         table.remove(choices, 4)
         return #choices > 0 and { text = " Another evening?", offer = { choices = choices } } or nil
+    end
+    if read.vague and not tostring(args.touched or ""):find("date", 1, true) then
+        for i, iso in ipairs(read.vague.days) do choices[i] = { label = D.short(iso, env.today), op = { op = "move", rule = "event_date", id = id, date = iso } } end
+        table.remove(choices, 4)
+        return { text = " " .. read.vague.text, offer = { choices = choices } }
     end
     local touched = tostring(args.touched or "")
     for _, p in ipairs(not touched:find("person_id", 1, true) and who_is(read, text, env) or {}) do
