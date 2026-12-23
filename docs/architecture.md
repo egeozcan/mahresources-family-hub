@@ -152,7 +152,8 @@ A chore ticked late leaves out a round that is close by: `A.next_due` returns th
 `date`: `pause_part` does it for each part of a series and for its stand-ins (`round_of`), `also` are its
 other weekdays. `K.pauses` in `src/37-asks.lua` reads it from a line, the menu has it as "Pause until …".
 Nothing of its own is stored for a pause: `K.pause_at` finds it again in `called_off`, as several rounds in a row with none
-between them that takes place, and `end_pause` puts back what is left of it.
+between them that takes place, and `end_pause` puts back what is left of it. `stop_series` is what "stop football" does (`stops`): the
+`repeats_until` of the menu, for all of its weekdays.
 `A.move_too` offers to move what is packed for an event that moved for good.
 
 `one_day` skips or gives away one day of what comes every day.

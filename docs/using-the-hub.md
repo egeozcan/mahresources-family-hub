@@ -96,7 +96,7 @@ After you have answered "Whose job is it?" in the message, Undo takes the name b
 
 Today and tomorrow by person and in order of time: to-dos (late ones included), events, trips under way, birthdays, bin day and tonight's dinner.
 
-- Tick a to-do where it stands; a repeating one moves to its next date. "Done today" keeps what was ticked and by whom, and a tap there opens it again.
+- Tick a to-do where it stands; a repeating one moves to its next date. "Done today" keeps what was ticked and whose it was ("Lena, ticked by Mira"), and a tap there opens it again.
 - What is over by now turns grey.
 - What comes every day, or every working day, is never late: at midnight yesterday's is over, and today's is there for whoever's turn today is. When yesterday's was not ticked, the row says "not ticked yesterday", for a week at most, and "⋯" has "It was done yesterday". What comes less often waits until it is done, and says how late it is.
 - A job of two, `Jonas and Lena clean the bikes`, is in the day of both, and an event stands under everybody who goes.
@@ -125,9 +125,9 @@ For something that repeats there are two buttons. The first changes this one tim
 - One time that was put on another day belongs to its series: when that is removed or stops, it goes too, and it takes a new name over. Another person from now on has it as well, unless you gave that one to somebody. Another time leaves it as it is. The message says which.
 - What is skipped once stays on the Week page, crossed out, with "Put back". Of a pause each round says how long it lasts, "paused until Tue 2 Mar", with "Only this time" and "End the pause", which brings back all that is left of it. What was moved once says "usually Wed 17:00", and "⋯" has "Back to Wed 23 Dec".
 - What comes every two weeks or less often and was ticked well off its day offers "Count from today": five days for what is counted in weeks, two weeks for what comes every two months or less often. What comes every month, such as the rent, keeps its day.
-- "Pause until …" beside "Skip it this time" leaves out all of its rounds before the day you choose, of an event or a to-do. When something is packed for it, "Skip Pack the climbing kit too" is one tap, and when a lesson moves for good, so is "Move Pack the climbing kit too". Bins cannot be paused.
+- "Pause until …" beside "Skip it this time" leaves out all of its rounds before the day you choose, of an event or a to-do. When something is packed for it, "Skip Pack the climbing kit too" is one tap. The box reads it as well: `no football until March`, `pause climbing until 24 January`. When a lesson moves for good, "Move Pack the climbing kit too" is one tap, too. Bins cannot be paused.
 - What ends within two months says so ("every Thu, until Thu 7 Jan").
-- "Stop after this one" ends a series and keeps its past weeks ("Keep going after this one" takes that back); "Remove for good" does not. Both offer the other weekday as well.
+- "Stop after this one" ends a series and keeps its past weeks ("Keep going after this one" takes that back); "Remove for good" does not. Both offer the other weekday as well. `Stop football` in the box ends it after its next time, `stop football in March` before the first of March.
 - Of something that comes every day you choose the day first, on the Week page, then "Skip it" or whom to give it to.
 
 ## What comes back
@@ -144,7 +144,7 @@ For something that repeats there are two buttons. The first changes this one tim
 
 - A to-do that is nobody's asks "whose job?" on its row, also without a date and in the weeks ahead. An appointment that is nobody's asks "who goes?". "All of us" settles either.
 - When it repeats, "whose job?" asks whether the name is meant from now on or only this time, for bin day as well.
-- "Give this one to: Mira" gives one round away, and next time it is Jonas again. In turns, "Jonas takes Tue 9 Feb instead" swaps it for the next one of hers. On a day on which people are away, only those who are not are offered, and when everybody is, those who live elsewhere, such as Grandma.
+- "Give this one to: Mira" gives one round away, and next time it is Jonas again; the row says "instead of Jonas". In turns, "Jonas takes Tue 9 Feb instead" swaps it for the next one of hers. On a day on which people are away, only those who are not are offered, and when everybody is, those who live elsewhere, such as Grandma.
 - Two or three can take turns: `Lena and Jonas take turns emptying the dishwasher every day`, `clean the bathroom weekly, me and Jonas alternate`, "In turns" under "whose job?", or "Take turns from now on" in the panel. You say who has the round you look at: the turns begin there, and the rounds before it stay as they are. Of bin day the hub works out the ones before it. Each tick hands the chore to the next. "Change the turns" shows them as they are.
 - Who takes a child goes in turns as well: "In turns" under "who takes Theo?", or in the panel of an event that repeats. The row says whose turn it is ("with Jonas, in turns with Mira"), and "Give this one to" changes one time. An event is not ticked, so the turns are counted by its dates.
 - A round that is skipped, moved or done by somebody else counts as a turn: nobody's later rounds change. The message says whose the next one is, and "Lena does that one" lets the turns go on from her.

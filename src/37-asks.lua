@@ -145,7 +145,7 @@ end)
 
 local OFF = { " has been cancelled ", " was cancelled ", " is cancelled ", " cancelled ", " canceled ", " is called off ", " called off ", " is postponed ", " postponed ", " does not take place ", " is off ", " off " }
 local NOT_GOING = { "%snot%s+going%s+", "%sisn't%s+going%s+", "%sisnt%s+going%s+", "%saren't%s+going%s+", "%swon't%s+go%s+", "%swont%s+go%s+", "%scan't%s+go%s+", "%scannot%s+go%s+" }
-local FILLER = { the = true, a = true, ["and"] = true, is = true, s = true }
+local FILLER = { the = true, a = true, ["and"] = true, ["for"] = true, is = true, s = true }
 
 -- Words that a line has and the entry may not: "climbing training" is Climbing.
 local GENERIC = {}
@@ -461,25 +461,41 @@ function K.series(found)
     return out
 end
 
+-- "Until March" is until the first of March: the line read again with that day, or as it was.
+local function with_day(read, env, text)
+    if read.date or read.kind ~= "todo" and read.kind ~= "event" then return read, text, false end
+    local head, lead, month = tostring(text):gsub("[%s%.!]+$", ""):match("^(.+)%s(%a+)%s+(%a+)$")
+    lead, month = (lead or ""):lower(), (month or ""):lower()
+    if lead ~= "until" and lead ~= "till" and lead ~= "til" and lead ~= "from" then return read, text, false end
+    for _, name in ipairs(D.MONTH_NAMES) do
+        if #month > 2 and name:lower():sub(1, #month) == month then
+            text = head .. " " .. (lead == "from" and "on" or "until") .. " 1 " .. name
+            return FH.capture.parse(text, { today = env.today, people = env.people, me = env.me }), text, true
+        end
+    end
+    return read, text, false
+end
+
 -- "Climbing break 24 December to 6 January", "no ballet in January", "pause piano until 24 January": what
 -- pauses, as words, and the days: from (nil for from now on), the day on which it goes on again, and
 -- how that is said. nil when a line is no such thing.
-local function pause_in(read, env, text)
+local function pause_in(read, env, text, first)
     if read.also or read.repeats or not read.date or read.kind ~= "todo" and read.kind ~= "event" then return nil end
     local lower, words = tostring(text):lower():gsub("%p+$", ""), K.off_words(read.title, env.people)
     local said = (" " .. read.title:lower()):gsub("%s+on$", ""):gsub("%s+from$", "")
-    local pause = not words and (said:match("^%s+pause%s+(.+)$") or said:match("^(.+)%s+paused?$"))
+    local pause = not words and (said:match("^%s+pause%s+(.+)$") or lower:find("%suntil%s") and said:match("^%s+stop%s+(.+)$") or said:match("^(.+)%s+paused?$"))
     local rest = not words and not pause and (said:match("^(.+)%s+on%s+a%s+break$") or said:match("^(.+)%s+break$")) or nil
     words = words or (pause or rest) and K.words_for(pause or rest, env.people) or {}
     -- "Winter break" and "no school" are holidays, and no lesson of that name.
     if #words == 0 or #words == 1 and FH.capture.OFFICES[words[1]] or FH.away.sort_of(read.title) == "school" then return nil end
+    if first and lower:find("%suntil%s") then return words, nil, read.ends_on or read.date, " until " .. D.short(read.ends_on or read.date, env.today) end
     if read.ends_on then return words, read.date, D.add(read.ends_on, 1), " from " .. D.short(read.date, env.today) .. " to " .. D.short(read.ends_on, env.today) end
     local month = lower:match("%sin%s+(%a+)$")
     if month and #month > 2 and D.MONTH_NAMES[tonumber(read.date:sub(6, 7))]:lower():sub(1, #month) == month then
         return words, D.month_start(read.date), D.month_start(D.add(D.month_start(read.date), 31)), " in " .. D.MONTH_NAMES[tonumber(read.date:sub(6, 7))]
     end
     -- "A break until 10 January" is also on the 10th; "no piano until 11 January" is not, and what is
-    -- paused until then goes on.
+    -- paused until then goes on. "Until March" (`first`) is over in March, whatever is said.
     if lower:find("%suntil%s") or lower:find("%still%s") then return words, nil, rest and D.add(read.date, 1) or read.date, " until " .. D.short(read.date, env.today) end
     return nil
 end
@@ -487,7 +503,9 @@ end
 -- The series that a line pauses for some days: { label, op, clears, says, sure }, or { choices } where it may be one of
 -- several. `sure` when there is no doubt: "no homework" may be the homework check, or not.
 local function pauses(read, env, text)
-    local words, from, stop, said = pause_in(read, env, text)
+    local first
+    read, text, first = with_day(read, env, text)
+    local words, from, stop, said = pause_in(read, env, text, first)
     if not words or stop <= env.today then return nil end
     if from and from < env.today then from = env.today end
     local found, theirs = K.find(words, FH.capture.all_mentioned(read.title, env.people), env, from or env.today, stop)
@@ -497,16 +515,82 @@ local function pauses(read, env, text)
         for _, word in ipairs(todo and words or {}) do off = off or FH.capture.is_event(word) or FH.capture.GOES[word] or nil end
         -- "No climbing" is not about "Pack the climbing kit".
         if not (off and #K.words_for(item.title, env.people) > #words) then
-            local owner = FH.hub.person_in(env, item.owner_id)
-            choices[#choices + 1] = { label = "Skip " .. A.brief(item.title) .. (read.ends_on and " then" or " until then"), clears = true, owner = owner and owner.short,
+            local owner, verb = FH.hub.person_in(env, item.owner_id), said:find("^ until") and "Pause " or "Skip "
+            choices[#choices + 1] = { label = verb .. A.brief(item.title) .. (read.ends_on and " then" or " until then"), clears = true, owner = owner and owner.short,
                 op = { op = "skip_until", rule = item.rule, id = one.ids[1], also = #one.ids > 1 and { unpack(one.ids, 2) } or nil, from = from, date = stop },
-                says = "Skip " .. A.brief(item.title) .. said .. ": " .. (#one.rounds > 4 and #one.rounds .. " times" or K.days_text(one.rounds, env)),
+                says = verb .. A.brief(item.title) .. said .. ": " .. (#one.rounds > 4 and #one.rounds .. " times" or K.days_text(one.rounds, env)),
                 sure = not todo or #K.words_for(item.title, env.people) <= #words }
         end
     end
     if #choices < 2 then return choices[1] end
     for i, one in ipairs(choices) do choices[i] = { label = one.says .. (one.owner and " · " .. one.owner or ""), op = one.op, clears = true } end
     return { choices = choices, sure = true }
+end
+
+-- The last round of a series that stops now, which is its next one like for "Stop after this one", or that has none
+-- from the day `stop` on. nil when there was none before that day.
+local function last_round(rule, row, stop, env)
+    local meta = row.meta
+    local freq = rule.id == "todo_due" and meta.repeats or FH.rules.event_repeats(meta)
+    local first = D.parse(meta[rule.field]) and meta[rule.field]:sub(1, 10)
+    if not first or (freq or "") == "" then return nil end
+    local due = rule.id == "todo_due" and first or nil
+    if due then first = FH.rules.todo_series(meta) end
+    if not stop then return due or D.next_round(first, freq, env.today, meta.skips, meta.repeats_until) end
+    local rounds = D.occurrences(first, freq, due or first, stop, meta.skips, meta.repeats_until)
+    return rounds[#rounds]
+end
+
+A.op("stop_series", function(args, env)
+    local rule = FH.rules.get(args.rule or "event_date")
+    if not rule or rule.id ~= "event_date" and rule.id ~= "todo_due" then A.fail("That cannot be done from here.") end
+    local kind, ids, ops, days, name = rule.id == "todo_due" and "note" or "group", { args.id }, {}, {}, nil
+    for _, id in ipairs(type(args.also) == "table" and args.also or {}) do ids[#ids + 1] = id end
+    for _, id in ipairs(ids) do
+        local row = A.entry(kind, id, rule.carrier, env.tax)
+        local last = last_round(rule, row, A.date(args.date), env)
+        if not last then A.fail(A.brief(row.name) .. " has not begun by then. Remove it instead.") end
+        local undo = A.OPS.move({ op = "move", rule = rule.id, id = id, repeats_until = last }, env).undo
+        for _, op in ipairs(undo.op == "undo_all" and undo.ops or { undo }) do ops[#ops + 1] = op end
+        days[#days + 1], name = last, row.name
+    end
+    table.sort(days)
+    local one = #ids == 1 and days[1]
+    return { message = A.brief(name) .. ": the last " .. (#days > 1 and "ones are " or one < env.today and "one was " or "one is ") .. K.days_text(days, env) .. ".",
+        undo = #ops == 1 and ops[1] or { op = "undo_all", ops = ops },
+        offer = one and one >= env.today and { label = "Skip " .. D.short(one, env.today) .. " as well", op = { op = "skip", rule = rule.id, id = args.id, date = one } } or nil }
+end)
+
+-- The series that a line ends, "stop football", "Theo stops swimming in March", "no more ballet", in the shape of
+-- `pauses`. `sure` when that is its whole name.
+local function stops(read, env, text)
+    local first
+    read, text, first = with_day(read, env, text)
+    local lower = " " .. FH.util.trim((tostring(text):lower():gsub("[%.!]+$", "")))
+    local more = read.kind == "shopping" and lower:match("^ no more%s+(.+)$")
+    if read.also or read.repeats or read.ends_on or read.more or lower:find("%suntil%s") or not more and read.kind ~= "todo" and read.kind ~= "event" or read.date and read.date < env.today then return nil end
+    local what = more or (" " .. read.title:lower()):match("%sstops?%s+(.+)$") or read.title:lower():match("^quit%s+(.+)$") or read.title:lower():match("^end%s+(.+)$")
+        -- "No football from March", and not "no football on 1 March".
+        or first and read.title:lower():match("^no%s+(.+)$")
+    local words = what and K.words_for(what, env.people) or {}
+    if #words == 0 then return nil end
+    local found, theirs = K.find(words, FH.capture.all_mentioned(text, env.people), env, env.today, D.add(env.today, K.AHEAD))
+    local choices = {}
+    for _, one in ipairs(theirs and K.series(found) or {}) do
+        local item, owner = one.item, FH.hub.person_in(env, one.item.owner_id)
+        local rule = FH.rules.get(item.rule)
+        local days = {}
+        for i, id in ipairs(one.ids) do days[i] = last_round(rule, A.entry(item.rule == "todo_due" and "note" or "group", id, rule.carrier, env.tax), read.date, env) end
+        table.sort(days)
+        if #days == #one.ids and not (more and item.rule == "todo_due") then
+            choices[#choices + 1] = { label = "Stop " .. A.brief(item.title) .. " after " .. D.short(days[#days], env.today), clears = true, owner = owner and owner.short, sure = #K.words_for(item.title, env.people) <= #words,
+                op = { op = "stop_series", rule = item.rule, id = one.ids[1], also = #one.ids > 1 and { unpack(one.ids, 2) } or nil, date = read.date } }
+            choices[#choices].says = choices[#choices].label
+        end
+    end
+    if #choices < 2 then return choices[1] end
+    for i, one in ipairs(choices) do choices[i] = { label = one.label .. (one.owner and " · " .. one.owner or ""), op = one.op, clears = true } end
+    return { choices = choices, sure = true, asks = "Tap the one that stops:" }
 end
 
 -- The one event which the line calls off, as a choice: of that day, or the next one.
@@ -517,7 +601,7 @@ local function skips(read, env, text)
         text = "no " .. off:gsub("%s+is$", "") .. " this week"
         read = { kind = "todo", title = text }
     end
-    local long = pauses(read, env, text)
+    local long = pauses(read, env, text) or stops(read, env, text)
     if long and long.op then return long end
     if long or read.also or read.repeats or read.ends_on or read.kind ~= "todo" and read.kind ~= "event" or read.date and read.date < env.today then return nil end
     local words = K.off_words(read.title, env.people)
@@ -551,9 +635,9 @@ function K.cancelled(read, env, text)
         read = setmetatable({ title = FH.util.trim(title) }, { __index = read })
     end
     title = read.title:lower():gsub("[%.!]+$", "")
-    local long = pauses(read, env, text)
+    local long = pauses(read, env, text) or stops(read, env, text)
     if long and long.sure then
-        if long.choices then return { kind = "move", title = title, says = "Which one?", choices = long.choices, asks = "Tap the one that pauses:" } end
+        if long.choices then return { kind = "move", title = title, says = "Which one?", choices = long.choices, asks = long.asks or "Tap the one that pauses:" } end
         return { kind = "move", title = title, op = long.op, says = long.says }
     end
     local said, sure = " " .. title .. " ", false

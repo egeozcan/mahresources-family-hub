@@ -496,10 +496,19 @@ function Y.list(env, trip, plans, homes, data)
         one.on = empty and not stays[plain(one.row.name):lower()] or false
         out.rows[#out.rows + 1] = one
     end
-    for _, off in ipairs(H.called_off(data, from, D.add(to, 1))) do
+    -- What of this is theirs: under Helga's journey stands nothing of what the others skipped for theirs.
+    local function about(off)
+        local kind, row = off.rule == "todo_due" and "note" or "group", off.row
+        if out.one then return ours(kind, row) end
+        if sort ~= "away" then return true end
+        local has = kind == "note" and { off.who } or who_has(kind, row, off.date, env)
+        if not some then return not row.ownerId and #has == 0 or Y.travels(env, going, row.ownerId, has) end
+        for _, id in ipairs(has) do if away(id) then return true end end
+        return kind == "group" and away(row.ownerId)
+    end
+    for _, off in ipairs(H.called_off(data, from, D.add(to, 1), env.people)) do
         local name = off.row.name or ""
-        if not seen[name] then out.off[#out.off + 1] = name end
-        seen[name] = true
+        if not seen[name] and about(off) then out.off[#out.off + 1], seen[name] = name, true end
     end
     table.sort(out.rows, function(a, b)
         if a.on ~= b.on then return a.on end

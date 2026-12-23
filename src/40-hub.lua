@@ -489,6 +489,40 @@ function H.usual_owner(name, people)
     return nil
 end
 
+-- Whose turn the round of `iso` of a chore is or was, as an id.
+local function whose_round(row, iso, people)
+    local meta = row.meta
+    return D.parse(meta.due) and FH.rules.turn(meta.with, H.usual_owner(meta.usually, people) or row.ownerId, people,
+        iso < meta.due and -FH.rules.turns_between(meta, iso, iso, meta.due) or FH.rules.turns_between(meta, FH.rules.todo_series(meta), meta.due, iso)) or H.usual_owner(meta.usually, people) or row.ownerId
+end
+
+-- One round that somebody else has: whose it is as a rule, as a name in item.instead.
+local function say_instead(items, data, owners)
+    local series, people = {}, nil
+    for key, carrier in pairs({ events = "event", todos = "todo" }) do
+        for _, row in ipairs(data[key] and data[key].items or {}) do series[carrier .. int(row.id)] = row end
+    end
+    for _, item in ipairs(items) do
+        local row = item.stands_for and series[item.carrier .. int(item.stands_for)]
+        if row and type(row.meta) == "table" then
+            if not people then
+                people = {}
+                for id, owner in pairs(owners) do if owner.kind == "persons" then people[#people + 1] = { id = id, name = owner.name } end end
+            end
+            local on = item.usual_day or item.date
+            local whose = item.carrier == "todo" and whose_round(row, on, people) or row.ownerId
+            if whose == item.owner_id then
+                whose = nil
+                -- Whoever takes the child, where somebody else does.
+                local has = item.carrier == "event" and FH.rules.company(item.with, people) or {}
+                local usual = #has > 0 and FH.rules.company(FH.rules.goes_along(row.meta, on) or row.meta.with, people) or {}
+                if #usual == 1 and not FH.util.contains(has, usual[1]) then whose = usual[1] end
+            end
+            item.instead = whose and owners[whose] and owners[whose].kind == "persons" and first_word(owners[whose].name) or nil
+        end
+    end
+end
+
 -- The rounds in [from, to) that were called off: { row, rule, date }.
 -- `people`: to say whose turn it was.
 function H.called_off(data, from, to, people)
@@ -498,9 +532,7 @@ function H.called_off(data, from, to, people)
             local meta = meta_of(row)
             for iso in (type(meta.called_off) == "string" and meta.called_off or ""):gmatch("%d%d%d%d%-%d%d%-%d%d") do
                 if D.parse(iso) and D.diff(from, iso) >= 0 and D.diff(iso, to) > 0 and tostring(meta.skips):find(iso, 1, true) and not (D.parse(meta.repeats_until) and meta.repeats_until < iso) then
-                    local whose = key == "todos" and people and D.parse(meta.due) and FH.rules.turn(meta.with, H.usual_owner(meta.usually, people) or row.ownerId, people,
-                        iso < meta.due and -FH.rules.turns_between(meta, iso, iso, meta.due) or FH.rules.turns_between(meta, FH.rules.todo_series(meta), meta.due, iso))
-                    out[#out + 1] = { row = row, rule = rule, date = iso, who = whose or row.ownerId }
+                    out[#out + 1] = { row = row, rule = rule, date = iso, who = key == "todos" and people and whose_round(row, iso, people) or row.ownerId }
                 end
             end
         end
@@ -720,6 +752,7 @@ function H.agenda(today, data, from, to, opts)
     end
 
     H.pair_days(out, data, today)
+    say_instead(out, data, owners)
     table.sort(out, H.by_time)
     return out
 end
@@ -839,7 +872,9 @@ local function mark_clashes(rows, by_id, people)
     for _, at in ipairs(rows) do
         -- The job of somebody who travels waits for somebody else as well.
         local job = at.item.rule == "todo_due" and at.id and not at.item.done
-        for _, trip in ipairs((job or at.item.rule == "event_date" and at.item.time) and away or {}) do
+        -- A lesson without its hour is one, too; a birthday and the school holidays are nowhere.
+        local lesson = at.item.rule == "event_date" and (at.item.time or FH.away.routine(at.item.repeats) and not at.item.last)
+        for _, trip in ipairs((job or lesson) and away or {}) do
             local going = H.travels(trip, people)
             -- Helga does not come along, and her appointment takes place.
             local home = not at.id and not job or at.id and (by_id[at.id].home or not by_id[at.id].role)
@@ -1743,8 +1778,8 @@ function H.item_html(item, env, scope)
         meta[#meta + 1] = "<span>" .. esc(item.rule == "todo_due" and not item.owner_id and "nobody yet" or item.owner_label) .. "</span>"
     end
     -- Somebody has the round of whoever takes turns with them.
-    local covers = item.usually and item.usually ~= "Everyone" and (item.with or ""):find(FH.rules.TURNS, 1, true) == 1
-    if item.with then meta[#meta + 1] = "<span>" .. esc(covers and ("instead of " .. first_word(item.usually) .. " this time") or H.goes_text(item)) .. "</span>" end
+    local covers = item.usually and item.usually ~= "Everyone" and ((item.with or "") == "" or item.with:find(FH.rules.TURNS, 1, true) == 1)
+    if item.with or covers then meta[#meta + 1] = "<span>" .. esc(covers and ("instead of " .. first_word(item.usually) .. " this time") or H.goes_text(item)) .. "</span>" end
     local names, alone = H.who_goes(item, env)
     if alone and not (names and env.can_write) then
         meta[#meta + 1] = '<span class="fh-due fh-due--soon">nobody with ' .. esc(alone.short) .. " yet</span>"
@@ -1778,7 +1813,8 @@ function H.item_html(item, env, scope)
         if gifts ~= "" then meta[#meta + 1] = gifts end
     end
     local again = item.rule == "bin_day" and by_day and item.date and H.repeats_label("weekly", item.date) or item.also_days and weekdays_text(item) or item.rule ~= "person_birthday" and item.repeats ~= "yearly" and H.repeats_label(item.repeats, item.round or item.date)
-        or item.usual and (item.usual == D.short(item.date):match("^%a+") .. (item.time and (" " .. item.time) or "") and "changed this time" or "usually " .. item.usual)
+        or item.usual and (item.usual == D.short(item.date):match("^%a+") .. (item.time and (" " .. item.time) or "") and (item.instead and "instead of " .. item.instead or "changed this time") or "usually " .. item.usual .. (item.instead and ", instead of " .. item.instead or ""))
+    if item.instead and not item.usual then again = (again and again .. ", " or "") .. "instead of " .. item.instead end
     -- A chore that is on another day this once.
     if again and item.rule == "todo_due" and item.due and item.round and not H.DAILY[item.repeats] and item.due ~= item.round then
         again = item.repeats == "weekly" and "usually " .. again or again .. ", this time not " .. D.short(item.round, today)
@@ -2003,10 +2039,17 @@ function H.done_list(rows, env, owners)
         local meta = meta_of(row)
         local name, by = row.name ~= "" and row.name or "(unnamed)", meta.done_by
         local owner = owners[row.ownerId]
-        by = type(by) == "string" and by ~= "" and by or owner and owner.name or nil
-        for _, p in ipairs(env.people) do if p.name == by then by = p.short end end
+        by = type(by) == "string" and by ~= "" and by or nil
+        -- Whose it was: of what comes back that is written with its round, for the row is somebody else's by now.
+        local round = (meta.repeats or "") ~= "" and FH.rules.rounds(meta)[1] or nil
+        local whose = round and round.done == iso_day(meta.done_on) and round.who or not round and owner and owner.kind == "persons" and owner.name or nil
+        if not whose then whose, by = by or owner and owner.name, nil end
+        for _, p in ipairs(env.people) do
+            if p.name == by then by = p.short end
+            if p.name == whose then whose = p.short end
+        end
         local facts = {}
-        if by then facts[1] = esc(by) end
+        if whose then facts[1] = esc(by and by ~= whose and whose .. ", ticked by " .. by or whose) end
         items[#items + 1] = '<li class="fh-item fh-item--ticked" data-key="done:' .. int(row.id) .. '">' .. H.untick(row, env)
             .. '<span class="fh-item__main">' .. link(url_of(row), name) .. "</span>"
             .. '<span class="fh-item__meta">' .. table.concat(facts, ", ") .. "</span></li>"
