@@ -3,7 +3,7 @@
  * putting an undated to-do on a day, the dinners and their undo, what is left
  * and done, the shopping checklist, and the page at both of her screen sizes.
  */
-import { test, expect, Page, BrowserContext } from '@playwright/test';
+import { test, expect, Page, Locator, BrowserContext } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { startHub, listAll, Hub } from '../fixtures/hub';
 import { prepare, signedIn, addDays, isoDay, HUB_PATH, Tax } from '../fixtures/hub-data';
@@ -88,6 +88,9 @@ test('a round that is called off stays in sight, and can be put back', async () 
   await expect(off).toHaveCount(0);
   await expect(climbing).toHaveCount(1);
 });
+
+/** What is about the series and seldom asked for: last day, weekdays, school holidays, name. */
+const everyTime = (pop: Locator) => pop.locator('.fh-change .fh-about > summary').first().click();
 
 async function openPop(name: string) {
   await page.locator(`summary[aria-label="${name}"]`).click();
@@ -1877,6 +1880,7 @@ test('two days of one course change together when she says so, and two people ta
   await expect(page.locator('.fh-week .fh-item', { hasText: 'piano' }).first()).toContainText('every Mon and Thu');
   await page.getByLabel('Change: piano').first().click();
   const thursday = panel.getByRole('checkbox', { name: 'Thu' });
+  await everyTime(panel);
   await expect(thursday).toBeChecked();
   await thursday.uncheck();
   await panel.getByRole('button', { name: 'Only Mon from now on' }).click();
@@ -2042,6 +2046,7 @@ test('one time that was moved goes back with one tap, and a later round says why
   // Another weekday, with a time changed in the same go: nothing typed is lost, one Undo.
   pop = await openPop('Change: recorder');
   await pop.getByLabel('Time', { exact: true }).fill('16:45');
+  await everyTime(pop);
   await pop.getByRole('group', { name: 'Every Wed, and as well on' }).getByLabel('Fri', { exact: true }).check();
   await expect(pop.getByRole('button', { name: 'Save this time' })).toBeHidden();
   // Only what comes every week has further weekdays.
@@ -2164,6 +2169,7 @@ test('a new hour is for all days of a club or for one, a lesson is off in the ho
   // Not in the school holidays: said once, and the ones that are added later leave it out as well.
   await page.goto(`${WEEK}?week=${week}`);
   pop = await open();
+  await everyTime(pop);
   const results = await new AxeBuilder({ page }).include('.fh-pop[open]').analyze();
   expect(results.violations).toEqual([]);
   await pop.getByLabel('Not in the school holidays').check();
@@ -2172,6 +2178,7 @@ test('a new hour is for all days of a club or for one, a lesson is off in the ho
   await expect(status()).toContainText('Unicycle club: not in the school holidays');
   await expect(rows.first()).toContainText('in term time');
   pop = await open();
+  await everyTime(pop);
   await expect(pop.getByLabel('Not in the school holidays')).toBeChecked();
   await expect(pop.getByLabel('Repeats', { exact: true }).locator('option', { hasText: 'Every school day' })).toHaveCount(1);
   await pop.getByLabel('Not in the school holidays').uncheck();
@@ -3346,9 +3353,55 @@ test('a bag that was missed is let go after a day, and the menu says so', async 
   await page.getByLabel('Change: Pack the curling kit').first().click();
   const pop = page.locator('.fh-pop[open]');
   const box = pop.getByLabel('If it is missed, let it go after a day');
+  await everyTime(pop);
   await expect(box).toBeChecked();
   await box.uncheck();
   await pop.getByRole('button', { name: 'Save from now on' }).click();
   await expect(status()).toContainText('stays until it is ticked');
   for (const id of [gone, late]) await hub.admin.postForm(`/v1/note/delete?Id=${id}`, {});
+});
+
+test('another hour for what is there every week is one press, and the panel keeps the turns in one place', async () => {
+  const at = addDays(monday, 0);
+  await page.goto(HUB_PATH);
+  const box = page.locator('#fh-capture-text');
+  const add = async (line: string) => {
+    await box.fill(line);
+    await box.press('Enter');
+  };
+  await add('Trampoline Theo every Monday 17:00');
+  await expect(status()).toContainText('Trampoline');
+  await box.fill('trampoline Mondays 17:30');
+  const ask = page.locator('.fh-capture__ask');
+  await expect(ask).toContainText('is there already, every Mon at 17:00.');
+  await ask.getByRole('button', { name: 'Change it to 17:30' }).click();
+  await expect(status()).toContainText('17:30');
+  await page.goto(`${WEEK}?week=${at}`);
+  const rows = page.locator('#week .fh-week .fh-item', { has: page.getByRole('link', { name: 'Trampoline', exact: true }) });
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('17:30');
+  // Called off, and said once more: nothing is added.
+  await page.goto(HUB_PATH);
+  await add('no trampoline on Monday');
+  await expect(status()).toContainText('not on Mon');
+  await page.goto(HUB_PATH);
+  await add('no trampoline on Monday');
+  await expect(status()).toContainText(/is off on Mon .* already/);
+
+  await add('Beat the doormats Mondays and Fridays Mira and Theo take turns');
+  await expect(status()).toContainText('in turns with Theo');
+  await page.goto(`${WEEK}?week=${at}`);
+  const mats = page.locator('#week .fh-week .fh-item', { has: page.getByRole('link', { name: 'Beat the doormats', exact: true }) });
+  await expect(mats).toHaveCount(2);
+  await mats.first().locator('summary[aria-label="Change: Beat the doormats"]').click();
+  const pop = page.locator('.fh-pop[open]');
+  await expect(pop.locator('summary', { hasText: 'Change the turns' })).toBeVisible();
+  await expect(pop.getByLabel('With', { exact: true })).toBeHidden();
+  await expect(pop.getByLabel('Until', { exact: true })).toBeHidden();
+  await everyTime(pop);
+  await expect(pop.getByLabel('Until', { exact: true })).toBeVisible();
+  expect(errors).toEqual([]);
+  for (const [route, what] of [['/v1/groups', 'group'], ['/v1/notes', 'note']]) {
+    for (const row of await listAll(hub.admin, route)) if (/trampoline|doormats/i.test(row.Name)) await hub.admin.postForm(`/v1/${what}/delete?Id=${row.ID}`, {});
+  }
 });

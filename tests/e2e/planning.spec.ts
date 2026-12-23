@@ -480,7 +480,7 @@ test('a new name belongs to every time, so there is no "this time" to save', asy
   const climbing = page.locator('#today [data-day="tomorrow"] li', { has: page.getByRole('link', { name: 'Climbing', exact: true }) });
   await climbing.getByLabel('Change: Climbing').click();
   await unfold(page);
-  await climbing.getByText(/^Name, /).click();
+  await climbing.getByText(/last day, name, /).click();
   await climbing.getByLabel('Name', { exact: true }).fill('Climbing club');
   await expect(climbing.getByRole('button', { name: 'Save this time' })).toBeHidden();
   await climbing.getByLabel('Name', { exact: true }).fill('Climbing');
