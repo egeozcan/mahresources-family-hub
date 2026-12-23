@@ -1019,8 +1019,9 @@ end
 -- The steps right below the amounts she cooks with: else those of the recipe, for another number, stand
 -- between the two.
 function W.steps_html(note)
-    local out = {}
-    for line in ((W.recipe_parts(note).how or "") .. "\n"):gmatch("([^\n]*)\n") do
+    local out, how = {}, W.recipe_parts(note).how or ""
+    -- Read before the loop: the VM of the host loses the text otherwise.
+    for line in how:gmatch("[^\n]+") do
         line = FH.util.trim((line:gsub("^%s*#+%s*", ""):gsub("%*%*", "")))
         if line ~= "" then out[#out + 1] = '<p style="margin:.35rem 0">' .. esc(line) .. "</p>" end
     end
@@ -3242,7 +3243,7 @@ FH.css.add([[
 .fh-need p{margin:0;min-width:0;overflow-wrap:anywhere}
 .fh-need:has(.fh-actions){flex-wrap:wrap;row-gap:.35rem}.fh-need:has(.fh-actions) p{flex:1 1 100%}.fh-need .fh-actions{margin:0}
 .fh-need .fh-btn{flex:none}
-.fh-need__look[open]{flex:1 0 100%}.fh-need__look form p{flex:none;margin:.5rem 0}
+.fh-need__look[open]{flex:1 0 100%}.fh-need__look form p{flex:none;margin:.5rem 0}.fh-need__look[open]+*{display:none}
 .fh-hub input[name=servings]{max-width:7rem}
 .fh-correct{display:flex;flex-wrap:wrap;gap:0 .35rem;margin:.75rem 0 0}
 .fh-unsized{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .5rem;margin:.5rem 0}
