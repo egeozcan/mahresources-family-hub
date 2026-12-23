@@ -307,7 +307,7 @@ local function known(bare, env)
         local whole = #all > 0 and item.rule == "event_date"
         for _, word in ipairs(all) do whole = whole and words[word] or false end
         if whole then
-            return { kind = "move", title = item.title, says = A.brief(item.title) .. " is there already, " .. (FH.hub.repeats_text and FH.hub.repeats_text(item) or "next on " .. D.short(item.date, env.today)) .. ": what changes?",
+            return { kind = "move", title = item.title, says = A.brief(item.title) .. " is there already, next on " .. D.short(item.date, env.today) .. ": what changes?",
                 asks = "Write its new day or time behind it, or:", choices = { { label = "Make a new entry", op = { op = "capture", text = bare, kind = "event", touched = "kind" }, clears = true } } }
         end
     end

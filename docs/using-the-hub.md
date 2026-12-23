@@ -39,7 +39,7 @@ A letter or a message can be pasted as it is. The greeting and "Kind regards, Mr
 - "Before 7 Jan" is due the day before. A weekday that does not fit its date ("Fri 2 Jan") is pointed out.
 - A date or a repeat it cannot read ("31 Feb", "every 10 years", "twice a week") is said, and the fields open. Such a line becomes a to-do without a date, and never lands on the wrong day.
 - On the Week page a weekday means the next one, and one tap takes the one of the week you look at.
-- The hub knows no holidays: with `swimming every Tuesday except holidays` it says so. School holidays that stand on the calendar can be skipped there.
+- The hub knows no holidays: with `swimming every Tuesday except holidays` it says so. When school holidays stand on the calendar, the button "Skip in the school holidays" leaves out their days, for as far as they are entered now.
 - `Descale the kettle 6 weeks after last time` is every 6 weeks, and `swim camp every day from 4 January to 8 January` has its end. A weekly line typed on its weekday when the time is over begins next week.
 - `Bins every other Wednesday` offers to change the bin day of your home, so that the bins do not stand there twice.
 
@@ -132,6 +132,7 @@ For something that repeats there are two buttons. The first changes this one tim
 
 - A new name is for all rounds.
 - When a series moves to another day, what was left out of it goes along. What you skipped yourself is skipped in the same week, or the same month. What was skipped for a trip or the holidays is worked out again from their days, so a round that falls outside them takes place. The message says so ("Wed 27 Jan stays skipped: Lake Holiday"), and Undo brings all of it back.
+- What is packed for a lesson goes along when you like: "Move Pack the climbing kit too", for one time and from now on.
 - One time that was changed says when it is as a rule, and "Like this from now on" makes the change the rule.
 - When a lesson that comes on Monday and Thursday changes on one of them, the message offers "Thursday as well". Under "Repeats" the panel ticks further weekdays for something weekly; a day it is on already is ticked, and unticking it ends it there. They show as soon as "Every week" is chosen, for a single event as well.
 - One time that was put on another day belongs to its series: when that is removed or stops, it goes too, and it takes a new name over. Another person from now on has it as well, unless you gave that one to somebody. Another time leaves it as it is. The message says which.
@@ -141,7 +142,9 @@ For something that repeats there are two buttons. The first changes this one tim
 - What ends within two months says so ("every Thu, until Thu 7 Jan").
 - Under "Stop or remove", "Stop after this one" ends a series and keeps its past weeks ("Keep going after this one" takes that back); "Remove every one of them" does not. With several weekdays the buttons name them: "Stop Mon and Wed after this one" or "Stop only Wed after this one", "Remove Mon and Wed" or "Remove every Wed", "Pause Mon and Wed" or "Pause only Wed". `Stop football` in the box ends it after its next time, or now, `stop football in March` before the first of March, and `no more football after 4 February` after that day. `Climbing ends in March` and `climbing ends on 28 January` work, too.
 - A series that was removed is offered again until the next day is over: "Removed: Football, every Wed · Put it back", under Today and under the week.
-- `Judo at 17:00 from now on` and `climbing on Wednesdays from now on` change the series; when it is on several weekdays, the box asks for all of them or one. `Judo on Saturday 16 January instead of Friday` moves the Friday beside that Saturday, for once.
+- `Judo at 17:00 from now on` and `climbing on Wednesdays from now on` change the series; when it is on several weekdays, the box asks for all of them or one. "From now on" may stand anywhere (`football moved to 18:00 from now on`, `from now on football at 18:00`), and a name that is known never makes a new entry by itself. `Football only on Tuesdays from now on` and `no football on Thursdays from now on` end the other days, with one Undo.
+- `Scouts moved to Friday` moves the next round, and says which: "instead of Mon 28 Dec". The Friday of that week is a button beside it, "Fri 1 Jan instead". When the next rounds are skipped, it is the Friday of the week in which it takes place again.
+- `Judo on Saturday 16 January instead of Friday` moves the Friday beside that Saturday, for once.
 - Of something that comes every day you choose the day first, on the Week page, then "Skip it" or whom to give it to.
 
 ## What comes back
@@ -154,7 +157,8 @@ For something that repeats there are two buttons. The first changes this one tim
 - The monthly rhythms name their day: "Every month on the fourth Tuesday", or on the last one. A fifth one is not offered.
 - Several days can come again and again: `Jonas night duty 4 Jan to 7 Jan every 3 weeks`, and `Lena at Helga's every other weekend` is Saturday to Sunday. What is one appointment, such as a match, or a job to do stays one day.
 - `Theo judo Tue 17:00 and Thu 16:30 every week` is a series for each of the two days.
-- When a child's activity would begin in school holidays that are on the calendar, the box says so and offers the first day after them: "Start Fri 8 Jan".
+- When a child's activity would begin in school holidays that are on the calendar, the box says so and offers the first day after them: "Start Fri 8 Jan". It does so for several weekdays as well, and for what a child takes to school, such as a lunch box.
+- `Car wash every 3 months starting in March` and `every 3 months, next on 15 January` say where it begins.
 - What comes every day at a time and is something to do, such as `tablet for Oskar every day 7:00`, is a to-do. "Make it a to-do" and "Make it an event" in "⋯" change one into the other, with its day, time, rhythm and people.
 - "Every 3 days" is counted from the day it was done; "every Tuesday" stays a Tuesday.
 - What comes every two weeks or less often and was done late is not asked for again a day later: the next round is left out when it is close, and the message says so and can keep it.
@@ -181,7 +185,7 @@ Seven days side by side, one row per person, with every appointment and to-do on
 - Add straight onto a day, or into a cell for that person. With one person chosen above the week, "Add" is for that one. The line is read as in the box: `violin every Friday` typed under a Tuesday begins on the Friday, `buy candles` goes to the shopping list, and a name in the line wins over the cell. An undated to-do gets a day in two taps. In the row of a person `early`, `late`, `night`, `free` and `work` are shifts, also as `late Fri and Sat` or `early 6-14`.
 - What is overdue and no to-do, such as the car inspection, is one line with a count above this week and the next, and opens with the same buttons as under Needs attention.
 - What is done stays on its day, ticked, and in the weeks gone by as well: the last hundred rounds of each chore are kept, with whose they were. What a past week left undone moves on in one press.
-- What comes every day stands above the days, on a phone as one line to open ("Every day: 1 of 3 open"). Each has a line, `done Mon, Tue Lena, Wed Jonas`, with its tick for today and, when it goes in turns, who has which day. Somebody who is away then is marked ("Lena Tue, Thu, away Thu").
+- What comes every day stands above the days, on a phone as one line to open ("Every day: 1 of 3 open"). Each has a line, `done Mon, Tue Lena, Wed Jonas`, with its tick for today and, when it goes in turns, who has which day. Somebody who is away then is marked ("Lena Tue, Thu, away Thu"). Who has it meanwhile stands in the same line, "Theo Mon, Tue · Lena Wed, meanwhile until Tue 29 Dec".
 - School holidays stand above the week with their days, and among the days only on their first and their last.
 - A dashed circle is a round that comes after one that is still open: it can be ticked when that one is done. A tap on it says so and offers that one.
 - On a laptop the names of the days stay in view, and "+" in a cell opens below or above it, so that the other days of that person stay in view.
@@ -196,7 +200,9 @@ Seven days side by side, one row per person, with every appointment and to-do on
 - `Lena sick until Friday`, `Theo at grandma's Thursday to Saturday`, `Lena class trip tomorrow` and `Jonas in hospital until Monday` do the same, for a single day as well: the message, Today and the week offer "Skip or give away what Lena has then", when she has something that repeats in those days. Two hours at Emma's, with a time, are no absence.
 - When only some of you go, such as `Jonas away 11 to 13 January`, the list has only what is theirs, and of what goes in turns only their turns. Their own appointments are ticked. Their chores are not: "Meanwhile" has the next one in the turns, or nobody yet; whoever takes turns with them comes first in it, also a small child. Where one of them takes a child, it asks "Who takes Theo?", and the lesson takes place.
 - When the trip or the holidays are removed, end sooner or move, what was skipped for them comes back, and the message says what. What you put back or skipped yourself is left alone, and what another trip or holiday covers stays off. After a change on the page of the trip itself, or when it was deleted there, the Week page of its days offers "Put back Climbing on Wed 6 Jan and 3 more". Dinners taken off the plan do not come back.
-- Each skipped round stays on the Week page, crossed out, with "Put back"; a daily chore is one line.
+- Each skipped round stays on the Week page, crossed out, with "Put back"; a daily chore is one line, and three or more on a day of a person are one that opens, "Skipped: 3".
+- When all of it is skipped or given away, the button says so: "Skipped: 4, change". Where nothing falls on the days there is none. When an event such as `Lena away` gets longer, the message offers the new days.
+- A round that was changed for one time, such as a lesson Jonas goes along to while you are away, is not skipped with the others. The list names it: "Changed for one time, and still on".
 - When everybody goes, the dinners of those days are in the list, too, and they are not counted in "Check ingredients". On the last day you are home for dinner, so that one counts, and so does a dinner you left unticked when you skipped the others.
 - What you left unticked is remembered for that trip, so a trip that gets longer asks only for the new days.
 - An event of several days does the same: `We are away 2 to 5 January`, or `School holidays 23 December to 6 January`, where the children's lessons are ticked, with what is packed for them on that day or up to three days before, and the chores are not. The message that it was added offers it, and it stands on Today and above the week. For any other event of several days it is in "⋯", with nothing ticked.

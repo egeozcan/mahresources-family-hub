@@ -164,7 +164,10 @@ between them that takes place (a round that was put on another day does, there),
 A line may leave days out ("but not on 28 December"): `without_days` in `src/19-rounds.lua` puts them into `read.left_out`, and
 `C.leave_out` turns those that hit a round into `skips`, once the day and the rhythm are known. A series whose first round is left out begins with the next.
 What is on several weekdays is an entry for each: `each_day` in `src/38-from-now-on.lua` runs a `move` for every one, with one Undo.
-`A.move_too` offers to move what is packed for an event that moved for good.
+`on_days` there sets the weekdays of it ("only on Tuesdays"): it moves, adds and ends entries in one step.
+`move_op` in `src/37-asks.lua` chooses the round that "moved to Friday" is about, and `or_on` is the other Friday.
+`A.move_too` offers to move what is packed for an event that moved, for good or once.
+`K.without_holidays` in `src/38-from-now-on.lua` applies the two holiday buttons, which send the line again with `starts` or `no_school` (op `instead`; `also` are the entries of the other weekdays).
 
 `one_day` skips or gives away one day of what comes every day.
 

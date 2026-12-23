@@ -2585,7 +2585,10 @@ local function grid_html(view)
         end
         if #order_of > 1 then
             said = {}
-            for i, whom in ipairs(order_of) do said[i] = esc(whom .. " " .. table.concat(by[whom], ", ")) .. W.away_html(off[whom], #by[whom]) end
+            for _, whom in ipairs(order_of) do
+                -- A chore of nobody, which Helga has meanwhile: only hers are named.
+                if not (item.meanwhile and whom == everyone.name) then said[#said + 1] = esc(whom .. " " .. table.concat(by[whom], ", ")) .. W.away_html(off[whom], #by[whom]) end
+            end
             said = { table.concat(said, " · ") }
         else
             if #said > 0 and order_of[1] then said[#said] = said[#said] .. W.away_html(off[order_of[1]], #days) end
