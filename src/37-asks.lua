@@ -608,8 +608,10 @@ A.op("stop_series", function(args, env)
     table.sort(days)
     local one = #ids == 1 and days[1]
     local now = not args.date and K.stop_now({ op = "stop_series", rule = rule.id, id = args.id, also = args.also }, env) or nil
-    return { message = A.brief(name) .. ": the last " .. (#days > 1 and "ones are " or days[1] < env.today and "one was " or "one is ") .. K.days_text(days, env) .. ".",
-        undo = #ops == 1 and ops[1] or { op = "undo_all", ops = ops },
+    local undo, last = #ops == 1 and ops[1] or { op = "undo_all", ops = ops }, "the last " .. (#days > 1 and "ones are " or days[1] < env.today and "one was " or "one is ") .. K.days_text(days, env)
+    A.remember_stopped(args.id, A.brief(name) .. ", " .. last, undo, env)
+    return { message = A.brief(name) .. ": " .. last .. ".",
+        undo = undo,
         offer = one and one >= env.today and not args.date and { label = "Stop now, without " .. D.short(one, env.today), op = { op = "skip", rule = rule.id, id = args.id, date = one } } or now }
 end)
 

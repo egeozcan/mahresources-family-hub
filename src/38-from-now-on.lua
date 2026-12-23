@@ -105,6 +105,7 @@ A.op("each_day", function(args, env)
     if whose then said[#said + 1] = whose.short elseif first.person_id == "all" then said[#said + 1] = "all of us" elseif first.person_id then said[#said + 1] = "nobody's" end
     if (first.with or "") ~= "" then said[#said + 1] = FH.hub.with_text(first.with) elseif first.with then said[#said + 1] = "nobody goes along" end
     if first.repeats_until then said[#said + 1] = first.repeats_until ~= "" and "until " .. D.short(first.repeats_until, env.today) or "with no end" end
+    if first.let_go then said[#said + 1] = first.let_go == "1" and "let go a day after it was missed" or "stays until it is ticked" end
     local called = first.name and A.brief(A.text(first.name)) or name or "Done"
     if first.term then
         local term = first.term == "1" and "not in the school holidays" or "in the school holidays as well"
@@ -162,13 +163,14 @@ function A.is_so(row, args)
         if args[key] ~= nil and A.text(args[key]) ~= (row.meta[key] or "") then return false end
     end
     if args.term ~= nil and (args.term == "1") ~= (row.meta.school_days == true) then return false end
+    if args.let_go ~= nil and (args.let_go == "1") ~= (row.meta.let_go == true) then return false end
     if args.person_id == "all" then return row.meta.with == FH.rules.ALL_OF_US end
     return (args.name == nil or A.text(args.name) == row.name) and (args.person_id == nil or U.positive_int(args.person_id) == row.ownerId)
 end
 
 -- "Mon, Wed and Fri from now on" in the menu of the Monday: what was changed there for its other days as well, args.all, each
 -- from its next one on.
-local CHANGES = { "time", "time_to", "person_id", "with", "third", "name", "location", "repeats_until", "term" }
+local CHANGES = { "time", "time_to", "person_id", "with", "third", "name", "location", "repeats_until", "term", "let_go" }
 function A.on_all_days(rule, kind, args, env)
     local only, ops = A.need_date(args.only), {}
     if args.date or args.repeats then A.fail("Another day or rhythm is for one of its days: save it for that one only.") end

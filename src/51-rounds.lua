@@ -358,6 +358,11 @@ local MONTHLY = { "last%s+day", "first%s+day", "first", "last%s+%a+", "first%s+%
 local NO_RHYTHM = { by = true, ["until"] = true, till = true, before = true, since = true, from = true, after = true, starting = true, went = true, was = true, were = true, had = true, at = true }
 local function monthly(text)
     text = text:gsub("[%.!]%s*$", "")
+    -- "Pay rent last day of month".
+    text = (text .. " "):gsub("(%s)(%S+)%s+of%s+month([%s,])", function(gap, word, rest)
+        local w = word:lower()
+        return (w == "day" or w == "first" or w:find("^%d+[snrt][tdh]$") or DAY[w]) and gap .. word .. " of the month" .. rest or nil
+    end):sub(1, -2)
     local low = " " .. text:lower() .. " "
     for word in low:gmatch("%a+") do if word == "went" or word == "was" or word == "were" or word == "had" then return nil end end
     for _, words in ipairs({ "(%d+[snrt][tdh])%s+and%s+t?h?e?%s*(%d+[snrt][tdh])", unpack(MONTHLY) }) do

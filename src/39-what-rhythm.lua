@@ -332,6 +332,12 @@ local function there_already(read, args, env, but)
     for i = #all, 1, -1 do if not (all[i].whole or all[i].job) then table.remove(all, i) end end
     if #all ~= 1 then return nil end
     local text = A.text(args.text, A.LINE_MAX)
+    -- "Descale kettle every 2 weeks", and "Descale the kettle" comes every 2 weeks.
+    local as_it_is = all[1].whole and #all[1].rows == 1 and all[1].rows[1] or nil
+    if as_it_is and all[1].title:lower() ~= read.title:lower() and as_it_is.row.meta.repeats == read.repeats and (not read.time or read.time == as_it_is.row.meta.time)
+        and (read.repeats ~= "weekly" or D.weekday(as_it_is.begins) == D.weekday(read.date)) then
+        return { one = all[1], text = "“" .. A.brief(all[1].title) .. "” is there already, " .. days_text(all[1]) .. "." }
+    end
     local day = names_a_weekday(text) or tostring(read.repeats):find("^month") ~= nil and text:find("%d") ~= nil
     local out = changed(all[1], read, env, day, nil)
     -- "Judo every Tuesday 15:00" with its hour is one more of the kind.
@@ -353,12 +359,15 @@ function K.preview(read, args, env)
     if ask and not (first and first.op and first.op.op == "keep_old") then return ask end
     local there = there_already(read, args, env)
     if not there then return ask end
-    return { text = there.text, choices = { { label = there.label, op = there.op, clears = true }, first or { label = "Don't add it again", op = { op = "keep_old", name = there.one.title }, clears = true } } }
+    local keep = first or { label = "Don't add it again", op = { op = "keep_old", name = there.one.title }, clears = true }
+    if not there.op then return { text = there.text, choices = { keep } } end
+    return { text = there.text, choices = { { label = there.label, op = there.op, clears = true }, keep } }
 end
 
 function K.saved(read, args, env, id)
     local there = there_already(read, args, env, id)
     -- Mondays and Thursdays are two entries on purpose.
+    if there and not there.op then return { text = " " .. there.text, double = true } end
     if there and not (read.repeats == "weekly" and there.one.rows[1].row.meta.repeats == "weekly") then return { text = there.twice or " " .. there.text, double = true, offer = { label = there.label, op = K.instead(read.kind, id, there.op) } } end
     return saved(read, args, env, id)
 end

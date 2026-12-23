@@ -53,7 +53,9 @@ notice, so `compat_test.lua` looks for it.
 | 51-said | C | `FH.week`: sentences about dinners: none, eating out, "instead of", swaps, "for 8", `recipe ...`, `ingredients for ...`, "what is for dinner", and "Make it the dinner" for what became something else |
 | 51-bare | C | `FH.week`: dinners without a recipe or with an empty one, a line each, and recipes for more than are at home |
 | 51-cooks | C | `FH.week`: who cooks a dinner, and the ingredients of a recipe put on the list without a day |
+| 51-missed | C | Wraps `FH.capture.parse`: what is packed for something is let go when it was missed (`let_go`) |
 | 51-rounds | C | `FH.week`: a dinner that comes back every week: said, stopped, gone on with |
+| 51-turns-by-week | C | Wraps `FH.capture.parse` and `K.move`: "one week Lena, one week Theo" (`turns_by`), also for a chore that is there already |
 | 52-shopping | C | `FH.shopping`: the Shopping page, the hub section, ingredients |
 | 53-shelves | C | `FH.shelves`: where a thing probably stands in the shop, by its word |
 | 54-memories | C | `FH.memories`: the Memories page, On this day |
@@ -90,7 +92,7 @@ recipe, checklist, itinerary, house_manual, memory.
 
 - `away:kept`: `{[id] = {name, meta}}`, the days and the `skipped` of each trip that is not over
   (`Y.remember`), for when it is deleted on the host's page.
-- `removed:series`: the last five series that were removed today or yesterday, `{key, date, text, undo}`
+- `removed:series`: the last five series that were removed or stopped today or yesterday, `{key, date, text, undo, stopped}`
   (`A.removed`). `bring_back` runs that undo. The `recreate` in it has the key as `removed`, so that
   neither the line nor the message can bring it back twice.
 - `print:<year>:out:<key>` and `print:<year>:in:<key>`: what was left out of the printed year
@@ -161,6 +163,13 @@ over. `H.lapse` does it for the to-dos of a page (`H.agenda` and `H.model` begin
 the ops, and the first write of an op (`A.set_meta`) writes the day and the owner with it. No page view writes.
 `done` takes an older `due` for today's round, and with `on` writes down the round of that day (`done_before`); so it does
 with `days_ago`, of a tick that the browser could not send at the time.
+
+Two more lapse in the same way. With `let_go` (`FH.rules.passes`) a round is over a day after it was due, for a bag that is packed
+for something; `FH.capture.no_use_later` sets it by the words of a new to-do. `over_after` is the last day of the trip for
+which somebody has a job "Meanwhile": after it the entry reads as done.
+
+`turns_by` "week" lets a chore that comes several times a week change hands on Mondays: `FH.rules.turns_between` counts weeks
+then and not rounds, and everything that asks whose a round is goes through it.
 
 A chore ticked late leaves out a round that is close by: `A.next_due` returns that round as
 `near`, for rhythms of 14 days and more, and the message offers "Keep Wed 23 Dec" (op

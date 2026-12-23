@@ -417,6 +417,7 @@ function Y.list(env, trip, plans, homes, data)
     data = from and (data or Y.repeating(env)) or nil
     if not from or not data then return nil end
     local out = { from = from, to = to, rows = {}, off = {}, given = {}, apart = {}, all = {}, others = {}, err = data.events.err or data.todos.err }
+    local given_on = {}
     local stays, seen, ours, school, some, going = goes_on(trip.meta), {}, concerned(env, trip)
     -- "Cello holiday", where there is a Cello every week, is no journey either.
     local sort = day(trip.meta.starts_on) and "away" or sort_of(env, trip)
@@ -451,6 +452,7 @@ function Y.list(env, trip, plans, homes, data)
             if meta.round_of and passed[kind .. tostring(meta.round_of):gsub("%.0$", "")] and (#rounds > 0 or (freq or "") == "" and on_day and on_day >= from and on_day <= to) then
                 local who = kind == "note" and owner or kind == "group" and H.person_in(env, with[1])
                 out.given[#out.given + 1] = (row.name or "") .. (who and " (" .. who.short .. ")" or "")
+                given_on[row.name or ""] = { at = #out.given, days = #rounds > 0 and rounds or { on_day } }
             -- What was changed for one time stands by itself, and is not skipped with the others.
             elseif meta.round_of and (freq or "") == "" then
                 if on_day and on_day >= from and on_day <= to and ours(kind, row) then
@@ -507,7 +509,8 @@ function Y.list(env, trip, plans, homes, data)
             end
         end
     end
-    -- With the lesson goes what is packed for it.
+    -- With the lesson goes what is packed for it, also when the lesson was skipped before.
+    local called = H.called_off(data, from, D.add(to, 1), env.people)
     for _, one in ipairs((school or some or out.one) and out.rows or {}) do
         if one.kind == "note" and not one.daily and not one.on and not stays[(one.row.name or ""):lower()] then
             local idle = {}
@@ -520,6 +523,13 @@ function Y.list(env, trip, plans, homes, data)
                         local on = Y.lesson_for(iso, lessons)
                         if on and FH.util.contains(other.rounds, on) then idle[#idle + 1] = iso end
                     end
+                end
+            end
+            for _, off in ipairs(called) do
+                local meta = off.rule == "event_date" and Y.goes_with(one.row.name, off.row.name or "") and off.row.meta or nil
+                local lessons = meta and D.occurrences(day(meta.date), FH.rules.event_repeats(meta), from, D.add(to, 4), nil, meta.repeats_until) or {}
+                for _, iso in ipairs(one.rounds) do
+                    if Y.lesson_for(iso, lessons) == off.date and not FH.util.contains(idle, iso) then idle[#idle + 1] = iso end
                 end
             end
             if #idle > 0 then
@@ -550,9 +560,23 @@ function Y.list(env, trip, plans, homes, data)
         for _, id in ipairs(has) do if away(id) then return true end end
         return kind == "group" and away(row.ownerId)
     end
-    for _, off in ipairs(H.called_off(data, from, D.add(to, 1), env.people)) do
+    for _, off in ipairs(called) do
         local name = off.row.name or ""
-        if not seen[name] and about(off) then out.off[#out.off + 1], seen[name] = name, true end
+        if about(off) then
+            if not seen[name] then
+                out.off[#out.off + 1] = name
+                seen[name] = { at = #out.off, days = {} }
+            end
+            if type(seen[name]) == "table" then table.insert(seen[name].days, off.date) end
+        end
+    end
+    -- Skipped on Monday, and Helga's from Tuesday on: each with its days.
+    for name, given in pairs(given_on) do
+        local off = type(seen[name]) == "table" and seen[name] or nil
+        if off then
+            out.off[off.at] = name .. " on " .. FH.asks.days_text(off.days, env)
+            out.given[given.at] = out.given[given.at] .. " on " .. FH.asks.days_text(given.days, env)
+        end
     end
     table.sort(out.rows, function(a, b)
         if a.on ~= b.on then return a.on end
@@ -620,6 +644,8 @@ function Y.give(one, to, person, env)
     for _, k in ipairs({ "yearly", "called_off", "skips", "series", "skipped", "goes_on" }) do meta[k] = nil end
     meta.repeats, meta.repeats_until, meta.round_of, meta.round = nil, nil, one.row.id, rounds[1]
     meta[event and "date" or "due"] = rounds[1]
+    -- Home again, nobody asks any more whether Grandma put the bins out.
+    if not event then meta.over_after = to end
     if event then
         meta.with = person.short
         if day(meta.ends_on) then meta.ends_on = D.add(rounds[1], D.diff(day(one.row.meta.date), day(meta.ends_on))) end

@@ -1900,6 +1900,15 @@ do -- What somebody says: "we need to buy milk", two people on one day, medicine
     local read = parse(line)
     eq(read.title .. " " .. tostring(read.date) .. " " .. tostring(read.until_day), want, line)
   end
+  -- They change by the week.
+  for line, want in pairs({ ["Set the table every day, one week Lena, one week Jonas"] = "Set the table daily week", ["Set the table every day Lena and Jonas alternate weeks"] = "Set the table daily week",
+    ["Dishes daily, Lena one week, Jonas the next"] = "Dishes daily week", ["Dishes every evening, Lena and Jonas in turns, a week each"] = "Dishes (evening) daily week",
+    ["Vacuum, Lena and Jonas take turns every week"] = "Vacuum weekly nil", ["Vacuum every Saturday, Lena and Jonas alternate weeks"] = "Vacuum weekly nil", ["Dishes every day, Lena and Jonas take turns"] = "Dishes daily nil" }) do
+    local read = parse(line)
+    eq(read.title .. " " .. tostring(read.repeats) .. " " .. tostring(read.turns_by), want, line)
+    eq(read.with, "in turns with Jonas", line .. ": in turns")
+  end
+  eq(parse("Bins alternate weeks").repeats, "biweekly", "alternate weeks, of nobody")
   truthy(tostring(parse("feed the rabbits every day while we are at the lake").hint):find("No end is set", 1, true), "an end nobody knows is asked for")
   eq(many(parse("Theo cough syrup every day until 30 december Mira")):match("^(.-) 2026") .. " " .. tostring(parse("Theo cough syrup every day until 30 december Mira").person_name), "todo Theo cough syrup Mira Example", "the last name does it")
 end

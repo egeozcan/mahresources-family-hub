@@ -2906,7 +2906,7 @@ test('a series is removed by its name, stays offered under Today and the week, a
   }
   await page.getByRole('button', { name: /^Put it back: Archery/ }).click();
   await expect(status()).toContainText('back again');
-  await expect(page.locator('.fh-removed')).toHaveCount(0);
+  await expect(page.locator('.fh-removed li', { hasText: 'Archery' })).toHaveCount(0);
   await expect(col(on).locator('.fh-item', { hasText: 'Archery' })).toHaveCount(1);
   await page.setViewportSize({ width: 1280, height: 800 });
 });
@@ -3267,9 +3267,92 @@ test('a course that is over stops without this one, and Save is in sight on a la
   await pop.getByText('Stop or remove').click();
   await pop.getByRole('button', { name: /^Stop now, without this one/ }).click();
   await expect(status()).toContainText('Falconry: the last one');
+  // The way back is there after the message is gone, and a wrong press costs nothing.
+  await page.goto(HUB_PATH);
+  await expect(page.locator('.fh-removed li', { hasText: 'Falconry' })).toContainText('Stopped: Falconry, the last one');
+  await page.getByRole('button', { name: /^Let it go on: Falconry/ }).click();
+  await expect(status()).toContainText('Falconry: it goes on.');
+  await expect(page.locator('.fh-removed li', { hasText: 'Falconry' })).toHaveCount(0);
+  await page.goto(`${WEEK}?week=${iso}`);
+  await page.getByLabel(/^Change: Falconry/).first().click();
+  await pop.getByText('Stop or remove').click();
+  await pop.getByRole('button', { name: /^Stop now, without this one/ }).click();
+  await expect(status()).toContainText('Falconry: the last one');
   await page.goto(`${WEEK}?week=${iso}`);
   await expect(col(iso).getByText('Falconry')).toHaveCount(0);
   await page.goto(`${WEEK}?week=${addDays(iso, -7)}`);
   await expect(col(addDays(iso, -7)).getByText('Falconry')).not.toHaveCount(0);
   await hub.admin.postForm(`/v1/group/delete?Id=${id}`, {});
+});
+
+test('a chore of every day changes hands on Mondays, and the panel says so and changes it', async () => {
+  const id = await createNote(hub.admin, { name: 'Polish the samovar', noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', due: today, repeats: 'daily' } });
+  await page.goto(HUB_PATH);
+  await page.locator('#fh-capture-text').fill('Polish the samovar, one week Lena, one week Theo');
+  await expect(page.locator('.fh-capture__read')).toContainText('Lena and Theo in turns, a week each');
+  await page.locator('#fh-capture-text').press('Enter');
+  await expect(status()).toContainText('in turns with Theo, a week each');
+  const next = addDays(monday, 7);
+  await page.goto(`${WEEK}?week=${next}`);
+  const line = page.locator('.fh-week__daily .fh-daily, .fh-week__daily li, .fh-week__daily', { hasText: 'Polish the samovar' }).last();
+  await expect(line).toContainText('Theo, in turns with Lena, a week each');
+  await page.goto(`${WEEK}?week=${addDays(next, 7)}`);
+  await expect(line).toContainText('Lena, in turns with Theo, a week each');
+  await page.goto(HUB_PATH);
+  await page.getByLabel('Change: Polish the samovar').first().click();
+  const pop = page.locator('.fh-pop[open]').first();
+  await pop.locator('summary', { hasText: 'Change the turns' }).click();
+  await expect(pop.getByLabel('They change')).toHaveValue('week');
+  await pop.getByLabel('They change').selectOption('');
+  await pop.getByRole('button', { name: 'Change the turns' }).click();
+  await expect(status()).toContainText('in turns with Theo.');
+  await page.goto(`${WEEK}?week=${next}`);
+  await expect(line).toContainText(/(Lena|Theo) \w{3}, \w{3}, \w{3}/);
+  await hub.admin.postForm(`/v1/note/delete?Id=${id}`, {});
+});
+
+test('who is away for some days goes on another day as a whole, and the first and the last day can be set', async () => {
+  const from = addDays(monday, 365);
+  const id = await createGroup(hub.admin, { name: 'Theo away', categoryId: tax!.groups.event, ownerId: ids.theo, meta: { date: from, ends_on: addDays(from, 4) } });
+  const days = async () => { const g = await hub.admin.get('/v1/group', { id }); const meta = g.Meta ?? g.meta; return `${meta.date} ${meta.ends_on}`; };
+  await page.goto(`${WEEK}?week=${from}`);
+  await col(addDays(from, 2)).getByLabel('Change: Theo away').click();
+  const pop = page.locator('.fh-pop[open]');
+  await expect(pop).toContainText('All days, begin on:');
+  await expect(pop.getByLabel('First day')).toHaveValue(from);
+  await expect(pop.getByLabel('Last day')).toHaveValue(addDays(from, 4));
+  await pop.getByRole('group', { name: 'Move to' }).getByRole('button').last().click();
+  await expect(status()).toContainText('Theo away: moved to');
+  expect(await days()).toBe(`${addDays(from, 7)} ${addDays(from, 11)}`);
+  await undo();
+  await page.goto(`${WEEK}?week=${from}`);
+  await col(addDays(from, 2)).getByLabel('Change: Theo away').click();
+  // Two days later there, and home again as before.
+  await pop.getByLabel('First day').fill(addDays(from, 2));
+  await pop.getByRole('button', { name: 'Save all days' }).click();
+  await expect(status()).toContainText('Theo away: moved to');
+  expect(await days()).toBe(`${addDays(from, 2)} ${addDays(from, 4)}`);
+  await hub.admin.postForm(`/v1/group/delete?Id=${id}`, {});
+});
+
+test('a bag that was missed is let go after a day, and the menu says so', async () => {
+  const bag = async (name: string, meta: Record<string, unknown>) => createNote(hub.admin, { name, noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', repeats: 'weekly', due: addDays(today, -3), ...meta } });
+  const gone = await bag('Pack the curling kit', { let_go: true });
+  const late = await bag('Oil the garden gate', {});
+  await page.goto(HUB_PATH);
+  await expect(page.locator('#today')).toContainText('Oil the garden gate');
+  await expect(page.locator('#today')).not.toContainText('Pack the curling kit');
+  await page.goto(`${WEEK}?week=${addDays(today, 4)}`);
+  await page.getByLabel('Change: Pack the curling kit').first().click();
+  const pop = page.locator('.fh-pop[open]');
+  const fold = pop.locator('.fh-change > summary');
+  if (await fold.isVisible()) await fold.click();
+  const box = pop.getByLabel('If it is missed, let it go after a day');
+  await expect(box).toBeChecked();
+  await box.uncheck();
+  await pop.getByRole('button', { name: 'Save from now on' }).click();
+  await expect(status()).toContainText('stays until it is ticked');
+  await page.goto(HUB_PATH);
+  await expect(page.locator('#today')).toContainText('Pack the curling kit');
+  for (const id of [gone, late]) await hub.admin.postForm(`/v1/note/delete?Id=${id}`, {});
 });

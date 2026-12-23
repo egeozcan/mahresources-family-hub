@@ -81,7 +81,12 @@ end
 
 -- How many turns lie after `from` up to `to`. A round that was skipped or given away was
 -- somebody's all the same: whoever has the others keeps them.
+-- With `turns_by` "week" what comes several times a week changes hands on Mondays: "one week Lena, one week Theo".
+local OFTEN = { daily = true, weekdays = true, other_day = true, third_day = true, four_day = true, five_day = true, six_day = true }
+function FH.rules.by_week(meta) return meta.turns_by == "week" and OFTEN[meta.repeats or ""] or false end
+local function weeks_between(from, to) return math.floor(D.diff(D.week_start(from), D.week_start(to)) / 7) end
 function FH.rules.turns_between(meta, first, from, to)
+    if FH.rules.by_week(meta) then return weeks_between(from, to) end
     return #D.occurrences(first, meta.repeats, D.add(from, 1), D.add(to, 1), nil, meta.repeats_until)
 end
 
@@ -137,24 +142,36 @@ end
 -- of its rounds it is over: its status is "done" then. `people` ({ { id, name } }, or a function that
 -- returns them) are only asked for where they take turns.
 FH.rules.EVERY_DAY = { daily = true, weekdays = true }
+-- The same, a day later, for what is let go when it is missed (let_go): the climbing bag of last Tuesday helps nobody
+-- any more. And what somebody did for a family that was away is over with the trip (over_after).
+function FH.rules.passes(meta) return FH.rules.EVERY_DAY[meta.repeats or ""] or meta.let_go == true and (meta.repeats or "") ~= "" or false end
 -- Whether such a to-do was there on a day, however long ago (counted from that Monday).
-function FH.rules.was_on(meta, iso) return D.next_round(D.week_start(iso), meta.repeats, iso, meta.skips) == iso end
+function FH.rules.was_on(meta, iso)
+    if FH.rules.EVERY_DAY[meta.repeats or ""] then return D.next_round(D.week_start(iso), meta.repeats, iso, meta.skips) == iso end
+    local _, round = FH.rules.todo_series(meta)
+    return round ~= nil and iso <= round and D.next_repeat(iso, meta.repeats, round) == round and not tostring(meta.skips):find(iso, 1, true)
+end
 function FH.rules.as_of(row, today, people)
     local meta = row.meta
-    if type(meta) ~= "table" or meta.status == "done" or not FH.rules.EVERY_DAY[meta.repeats or ""] or not D.parse(meta.due) or meta.due:sub(1, 10) >= today then return row end
+    if type(meta) ~= "table" or meta.status == "done" or not D.parse(meta.due) or meta.due:sub(1, 10) >= today then return row end
+    local over = D.parse(meta.over_after) and meta.over_after:sub(1, 10) < today
+    if not over and not FH.rules.passes(meta) then return row end
+    -- The bag of Monday evening may still be packed on Tuesday morning.
+    local from = not FH.rules.EVERY_DAY[meta.repeats or ""] and not over and D.add(today, -1) or today
+    if meta.due:sub(1, 10) >= from then return row end
     local now, copy, due = {}, {}, meta.due:sub(1, 10)
     for k, v in pairs(meta) do now[k] = v end
     for k, v in pairs(row) do copy[k] = v end
     copy.meta, copy.lapsed = now, { due = due, owner = row.ownerId }
     local anchor, round = FH.rules.todo_series(meta)
-    local nxt = D.next_round(anchor, meta.repeats, today, meta.skips, meta.repeats_until)
+    local nxt = not over and D.next_round(anchor, meta.repeats, from, meta.skips, meta.repeats_until) or nil
     if not nxt then
         now.status = "done"
         return copy
     end
     for i = 1, D.diff(due, today) <= 7 and 7 or 0 do
         local iso = D.add(today, -i)
-        if not copy.lapsed.missed and iso >= due and FH.rules.was_on(meta, iso) then copy.lapsed.missed = iso end
+        if not copy.lapsed.missed and iso >= due and iso < nxt and FH.rules.was_on(meta, iso) then copy.lapsed.missed = iso end
     end
     now.due, now.moved, now.repeat_from = nxt, nil, nil
     local usually, turns = (meta.usually or "") ~= "", type(meta.with) == "string" and meta.with:sub(1, #FH.rules.TURNS) == FH.rules.TURNS
@@ -166,7 +183,7 @@ function FH.rules.as_of(row, today, people)
             if meta.usually == "Everyone" then copy.ownerId = nil end
             for _, p in ipairs(people) do if p.name == meta.usually then copy.ownerId = p.id end end
         end
-        local id, with = FH.rules.turn(meta.with, copy.ownerId, people, FH.rules.rounds_since({ repeats = meta.repeats, date = round }, nxt))
+        local id, with = FH.rules.turn(meta.with, copy.ownerId, people, FH.rules.by_week(meta) and weeks_between(round, nxt) or FH.rules.rounds_since({ repeats = meta.repeats, date = round }, nxt))
         if id then copy.ownerId, now.with = id, with end
     end
     return copy
