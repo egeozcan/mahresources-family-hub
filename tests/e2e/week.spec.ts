@@ -2090,7 +2090,7 @@ test('school holidays pause the lessons of the children, and an event can get a 
   await expect(page).toHaveURL(/skip=\d+#away-\d+$/);
   const list = page.locator('.fh-away', { hasText: 'School holidays' });
   await expect(list.locator('details')).toHaveAttribute('open', '');
-  await expect(list).toContainText('Ticked is what the children do every week');
+  await expect(list).toContainText('Ticked is what the children go to, and what is for school');
   await expect(list.getByRole('checkbox', { name: /ballet/i })).toBeChecked();
   const results = await new AxeBuilder({ page }).include('.fh-away').analyze();
   expect(results.violations).toEqual([]);
@@ -2565,7 +2565,7 @@ test('one series is paused from its menu on a phone, and its kit with it', async
   await pop.getByText('Time, who or how often').click();
   await expect(pop.getByLabel('Day', { exact: true })).toBeInViewport({ ratio: 1 });
   await expect(pop.getByRole('button', { name: 'Save this time' })).toBeInViewport({ ratio: 1 });
-  await expect(pop.getByRole('button', { name: 'Remove every one of them' })).toBeHidden();
+  await expect(pop.getByRole('button', { name: /^Remove every / })).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
   await page.setViewportSize({ width: 1280, height: 900 });
   expect(errors).toEqual([]);
@@ -2718,7 +2718,7 @@ test('a pause typed in the box says until when, and ends in one tap', async () =
   expect((await says(1).boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await says(1).click();
   expect((await new AxeBuilder({ page }).include('.fh-week').analyze()).violations).toEqual([]);
-  await off(1).getByRole('button', { name: 'End the pause: Handball' }).click();
+  await off(1).getByRole('button', { name: /^Go on (now|from .+): Handball$/ }).click();
   await expect(status()).toContainText('Handball: the pause is over.');
   await expect(off(1)).toHaveCount(0);
   await undo();
@@ -2796,7 +2796,7 @@ test('a series is removed by its name, stays offered under Today and the week, a
   // Its days say what they do.
   await expect(col(on).locator('.fh-pop[open]')).toContainText('This time, move it to:');
   await page.locator('.fh-pop[open]').getByText('Stop or remove').click();
-  await page.getByRole('button', { name: 'Remove every one of them: Archery' }).click();
+  await page.getByRole('button', { name: /^Remove every [A-Z][a-z]+day: Archery$/ }).click();
   await expect(status()).toContainText('Removed Archery');
   for (const url of [HUB_PATH, `${WEEK}?week=${on}`]) {
     await page.goto(url);
@@ -3056,4 +3056,72 @@ test('from now on in any order, one round to another Friday, and a menu that ope
   await expect(towels).toHaveCount(1);
   await expect(towels).toContainText(/Theo Mon, Tue, Wed · Lena Thu, Fri, Sat, Sun/);
   expect((await new AxeBuilder({ page }).include('#week-every').analyze()).violations).toEqual([]);
+});
+
+test('no school: what is every school day is off by itself, the rest is ticked; a pause ends from any menu, and the bins can be skipped', async () => {
+  const at = (n: number) => addDays(monday, 385 + n);
+  const spoken = (iso: string) => iso.split('-').reverse().join('.');
+  const list = page.locator('.fh-away');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await box('Macrame homework every school day Lena');
+  await expect(page.locator('#fh-capture-says')).toContainText('every school day');
+  await page.locator('#fh-capture-text').press('Enter');
+  await expect(status()).toContainText('every school day');
+  await createNote(hub.admin, { name: 'Puppet PE bag', noteTypeId: tax!.notes.todo, ownerId: ids.theo, meta: { status: 'open', due: at(1), repeats: 'weekly' } });
+  await createNote(hub.admin, { name: 'Dust the globe', noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', due: at(1), repeats: 'weekly' } });
+
+  // The holidays, and one day.
+  for (const line of [`School holidays ${spoken(at(0))} to ${spoken(at(6))}`, `School closed ${spoken(at(8))}`]) {
+    await box(line);
+    await page.locator('#fh-capture-text').press('Enter');
+    await expect(status()).toContainText(/Macrame homework.* off then: no school\./);
+    await page.getByRole('button', { name: 'Skip what repeats then' }).click();
+    await expect(page).toHaveURL(/skip=\d+#away-\d+$/);
+    await expect(list.getByRole('checkbox', { name: /Puppet PE bag/ })).toBeChecked();
+    await expect(list.getByRole('checkbox', { name: /Dust the globe/ })).not.toBeChecked();
+    await expect(list.getByRole('checkbox', { name: /Macrame homework/ })).toHaveCount(0);
+    expect((await new AxeBuilder({ page }).include('.fh-away').analyze()).violations).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  }
+
+  // A pause, begun and ended in the menu of Upcoming.
+  await createNote(hub.admin, { name: 'Feed the axolotl', noteTypeId: tax!.notes.todo, ownerId: ids.mira, meta: { status: 'open', due: today, repeats: 'daily' } });
+  const row = page.locator('li.fh-item', { hasText: 'Feed the axolotl' }).first();
+  const pop = page.locator('.fh-pop[open]');
+  await page.goto(`${HUB_PATH}/upcoming`);
+  await row.getByLabel('Change: Feed the axolotl').click();
+  await pop.locator('.fh-pause > summary').click();
+  await pop.getByRole('button', { name: /^2 weeks, until / }).click();
+  await expect(status()).toContainText('It goes on ');
+  await page.goto(`${HUB_PATH}/upcoming`);
+  await expect(row).toContainText('paused until ');
+  await row.getByLabel('Change: Feed the axolotl').click();
+  await expect(pop).toContainText('Paused until ');
+  expect((await new AxeBuilder({ page }).include('.fh-pop[open]').analyze()).violations).toEqual([]);
+  await pop.getByRole('button', { name: 'Go on now: Feed the axolotl' }).click();
+  await expect(status()).toContainText('Feed the axolotl: the pause is over.');
+  await undo();
+  await page.goto(HUB_PATH);
+  await page.locator('#skipped-today > summary').click();
+  await expect(page.locator('#skipped-today li', { hasText: 'Feed the axolotl' }).getByRole('button', { name: /^Go on now/ })).toBeVisible();
+  // From the week she looks at.
+  await page.goto(`${WEEK}?week=${monday}`);
+  const every = page.locator('#week-every');
+  if (!(await every.getByRole('button', { name: /: Feed the axolotl$/ }).first().isVisible())) await every.locator('summary').first().click();
+  await every.getByRole('button', { name: /^Go on from Mon .+: Feed the axolotl$/ }).click();
+  await expect(status()).toContainText('Feed the axolotl: goes on from Mon ');
+
+  // The bins of a week in which everybody is away.
+  const home = await createGroup(hub.admin, { name: 'Boat House', categoryId: tax!.groups.residence, meta: { trash_days: ['thursday'] } });
+  await createGroup(hub.admin, { name: 'Sailing week', categoryId: tax!.groups.trip, meta: { starts_on: at(14), ends_on: at(20) } });
+  await page.goto(`${WEEK}?week=${at(14)}`);
+  const trip = page.locator('.fh-away', { hasText: 'Sailing week' });
+  await trip.getByText('Skip what repeats while we are away').click();
+  while (await trip.getByRole('checkbox', { checked: true }).count()) await trip.getByRole('checkbox', { checked: true }).first().uncheck();
+  await trip.getByRole('checkbox', { name: /Bins out: Boat House/ }).check();
+  await trip.getByRole('button', { name: /^(Save|Skip what is ticked)$/ }).click();
+  await expect(status()).toContainText('Skipped while you are away: Bins out: Boat House.');
+  await page.goto(`${WEEK}?week=${at(14)}`);
+  await expect(col(at(17)).locator('.fh-item--off', { hasText: 'Bins out: Boat House' })).toHaveCount(1);
+  await hub.admin.postForm(`/v1/group/delete?Id=${home}`, {});
 });

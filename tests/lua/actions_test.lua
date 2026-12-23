@@ -4380,7 +4380,7 @@ do
     return table.concat(out, "; ")
   end
   free = lib.group[add("group", "event", "School holidays", { date = "2026-12-24", ends_on = "2027-01-10" })]
-  eq(buttons({ date = TODAY, repeats = "daily" }, { free }), "1 week, until Tue 29 Dec (2026-12-29); 2 weeks, until Tue 5 Jan (2027-01-05); After the holidays, until Mon 11 Jan (2027-01-11)", "every day")
+  eq(buttons({ date = TODAY, repeats = "daily" }, { free }), "1 week, until Tue 29 Dec (2026-12-29); 2 weeks, until Tue 5 Jan (2027-01-05); After the holidays, on Mon 11 Jan (2027-01-11)", "every day")
   eq(buttons({ date = TODAY, repeats = "weekly" }), "2 weeks, until Tue 5 Jan (2027-01-05); 4 weeks, until Tue 19 Jan (2027-01-19)", "every week")
   eq(buttons({ date = TODAY, repeats = "weekly", until_day = "2026-12-29" }), "", "not after its end")
 

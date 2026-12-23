@@ -1124,7 +1124,11 @@ end
 -- ---------------------------------------------------------------------------
 
 Y.LABEL = "Skip what repeats while we are away"
-Y.LABEL_THEN = "Skip what repeats on these days"
+-- Of an event of several days, or of one.
+local function label_then(meta)
+    local first, last = first_day(meta), day(meta.ends_on or meta.last)
+    return "Skip what repeats on " .. (last and first and last > first and "these days" or "this day")
+end
 -- When only some of them are away it is about theirs: "Skip or give away what Jonas has then". `short` is
 -- what it is called otherwise.
 function Y.label(env, owner_id, meta, short)
@@ -1136,8 +1140,8 @@ end
 -- Of an event: not for the break of one thing, or of the school.
 function Y.event_label(env, name, owner_id, meta)
     local sort = Y.sort_of(name, env.people, owner_id, meta.company_text or meta.with)
-    if sort == "one" or sort == "school" then return Y.LABEL_THEN end
-    return Y.label(env, owner_id, { with = meta.company_text or meta.with }, Y.LABEL_THEN)
+    if sort == "one" or sort == "school" then return label_then(meta) end
+    return Y.label(env, owner_id, { with = meta.company_text or meta.with }, label_then(meta))
 end
 
 -- What the box behind the link has in it, by what the page has read (H.leave_away): "rows" to skip, how many are
@@ -1282,7 +1286,7 @@ function Y.week_html(view)
             local off = #list.off > 0 and ('<p class="fh-muted">Skipped already: ' .. esc(FH.shopping.names(list.off)) .. ". The week shows it crossed out, with a way back.</p>") or ""
             if #list.given > 0 then off = off .. '<p class="fh-muted">Somebody does it meanwhile: ' .. esc(FH.shopping.names(list.given)) .. ".</p>" end
             if #list.apart > 0 then off = off .. '<p class="fh-muted">Changed for one time, and still on: ' .. esc(FH.shopping.names(list.apart)) .. ". Skip it on its day if it is off.</p>" end
-            local open = '<details class="fh-reveal" id="' .. id .. '"><summary class="fh-btn">' .. (list.some and Y.label(env, trip.ownerId, trip.meta) or event and Y.LABEL_THEN or Y.LABEL) .. "</summary>"
+            local open = '<details class="fh-reveal" id="' .. id .. '"><summary class="fh-btn">' .. (list.some and Y.label(env, trip.ownerId, trip.meta) or event and label_then(trip.meta) or Y.LABEL) .. "</summary>"
             out[#out + 1] = '<div class="fh-away"><p><strong>' .. U.link(FH.core.entity_url("group", U.int(trip.id)), trip.name or "") .. "</strong> "
                 .. esc(D.short(first, env.today) .. (to ~= first and (" to " .. D.short(to, env.today)) or "")) .. "</p>"
                 .. (#gone > 0 and ('<p class="fh-away__moved">Its days have changed. ' .. U.action("Put back " .. some(gone, env), { op = "away_back", id = trip.id, carrier = event and "event" or nil }) .. "</p>") or "")

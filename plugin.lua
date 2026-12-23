@@ -19425,12 +19425,12 @@ end
 -- "1 week", "2 weeks" and "after the holidays", with the day on which it goes on. `ids`: with its other weekdays.
 function H.pauses_html(item, starts, ids, env)
     local from, step, out, seen = starts > env.today and starts or env.today, D.REPEAT_DAYS[item.repeats] or item.repeats == "weekdays" and 1 or 14, {}, {}
-    local function add(label, stop)
+    local function add(label, stop, lead)
         local on = D.parse(item.round or starts) and D.next_round(item.round or starts, item.repeats, stop) or stop
         if ids and on > stop then on = stop end
         if seen[on] or item.until_day and item.until_day < on then return end
         seen[on] = true
-        out[#out + 1] = '<button type="submit" class="fh-btn" name="stop" formnovalidate value="' .. on .. (ids and " " .. table.concat(ids, " ") or "") .. '">' .. esc(label .. ", until " .. D.short(on, env.today)) .. "</button>"
+        out[#out + 1] = '<button type="submit" class="fh-btn" name="stop" formnovalidate value="' .. on .. (ids and " " .. table.concat(ids, " ") or "") .. '">' .. esc(label .. (lead or ", until ") .. D.short(on, env.today)) .. "</button>"
     end
     if step < 7 then add("1 week", D.add(from, 7)) end
     if step <= 7 then add("2 weeks", D.add(from, 14)) end
@@ -19441,7 +19441,7 @@ function H.pauses_html(item, starts, ids, env)
         local first, last = iso_day(meta.date), iso_day(meta.ends_on)
         if first and last and last >= from and first <= D.add(from, 14) and FH.away.absence(row.name, env.people, row.ownerId, meta) == "school" and not (ends and ends <= last) then ends = last end
     end
-    if ends then add("After the holidays", D.add(ends, 1)) end
+    if ends then add("After the holidays", D.add(ends, 1), ", on ") end
     return #out > 0 and '<div class="fh-actions fh-pause__for">' .. table.concat(out) .. "</div>" or ""
 end
 
@@ -19574,7 +19574,7 @@ local function move_form(item, id, env)
             more[#more + 1] = U.action(names and "Stop only " .. own .. " after this one" or "Stop after this one", { op = "move", rule = item.rule, id = item.id, repeats_until = round }, { name = item.title })
         end
         if item.usual then foot[#foot + 1] = U.action("Like this from now on", { op = "from_now_on", rule = item.rule, id = item.id }, { name = item.title }) end
-        if night and not item.shift then foot[#foot + 1] = FH.away.way(env, item.id, FH.away.url(item.id, item.date > env.today and item.date or env.today), FH.away.event_label(env, item.title, item.owner_id, item)) end
+        if (night or event and not only and item.date and FH.away.absence(item.title, env.people, item.owner_id, item)) and not item.shift then foot[#foot + 1] = FH.away.way(env, item.id, FH.away.url(item.id, item.date > env.today and item.date or env.today), FH.away.event_label(env, item.title, item.owner_id, item)) end
         -- What stands on the calendar may want a tick, and what waits for one may only take place.
         if round and not item.usual and not stand and not item.last and not item.turns and not (item.with or ""):find(FH.rules.TURNS, 1, true) and not (item.carrier == "todo" and item.title:find("^Bins out: ")) then
             local turn = U.action(event and "Make it a to-do" or "Make it an event", { op = "turn_into", carrier = item.carrier, id = item.id }, { name = item.title })
@@ -25174,7 +25174,7 @@ local function grid_html(view)
         local first = days[1].date
         if first > env.today and first > view.monday and (item.starts or D.diff(env.today, first) > 1) and not (item.repeats == "weekdays" and D.diff(env.today, first) < 4 and not item.starts) then said[#said + 1] = "from " .. D.short(first):match("^%a+") end
         local whose = not item.usually and H.whose_html(item, env, "every-" .. U.int(item.id)) or ""
-        if item.repeats == "weekdays" then said[#said + 1] = "weekdays" end
+        if item.repeats == "weekdays" then said[#said + 1] = item.school_days and "school days" or "weekdays" end
         local other = item.meanwhile
         local stand = other and (other.stands_for and other or item)
         if stand then
@@ -27556,7 +27556,11 @@ end
 -- ---------------------------------------------------------------------------
 
 Y.LABEL = "Skip what repeats while we are away"
-Y.LABEL_THEN = "Skip what repeats on these days"
+-- Of an event of several days, or of one.
+local function label_then(meta)
+    local first, last = first_day(meta), day(meta.ends_on or meta.last)
+    return "Skip what repeats on " .. (last and first and last > first and "these days" or "this day")
+end
 -- When only some of them are away it is about theirs: "Skip or give away what Jonas has then". `short` is
 -- what it is called otherwise.
 function Y.label(env, owner_id, meta, short)
@@ -27568,8 +27572,8 @@ end
 -- Of an event: not for the break of one thing, or of the school.
 function Y.event_label(env, name, owner_id, meta)
     local sort = Y.sort_of(name, env.people, owner_id, meta.company_text or meta.with)
-    if sort == "one" or sort == "school" then return Y.LABEL_THEN end
-    return Y.label(env, owner_id, { with = meta.company_text or meta.with }, Y.LABEL_THEN)
+    if sort == "one" or sort == "school" then return label_then(meta) end
+    return Y.label(env, owner_id, { with = meta.company_text or meta.with }, label_then(meta))
 end
 
 -- What the box behind the link has in it, by what the page has read (H.leave_away): "rows" to skip, how many are
@@ -27714,7 +27718,7 @@ function Y.week_html(view)
             local off = #list.off > 0 and ('<p class="fh-muted">Skipped already: ' .. esc(FH.shopping.names(list.off)) .. ". The week shows it crossed out, with a way back.</p>") or ""
             if #list.given > 0 then off = off .. '<p class="fh-muted">Somebody does it meanwhile: ' .. esc(FH.shopping.names(list.given)) .. ".</p>" end
             if #list.apart > 0 then off = off .. '<p class="fh-muted">Changed for one time, and still on: ' .. esc(FH.shopping.names(list.apart)) .. ". Skip it on its day if it is off.</p>" end
-            local open = '<details class="fh-reveal" id="' .. id .. '"><summary class="fh-btn">' .. (list.some and Y.label(env, trip.ownerId, trip.meta) or event and Y.LABEL_THEN or Y.LABEL) .. "</summary>"
+            local open = '<details class="fh-reveal" id="' .. id .. '"><summary class="fh-btn">' .. (list.some and Y.label(env, trip.ownerId, trip.meta) or event and label_then(trip.meta) or Y.LABEL) .. "</summary>"
             out[#out + 1] = '<div class="fh-away"><p><strong>' .. U.link(FH.core.entity_url("group", U.int(trip.id)), trip.name or "") .. "</strong> "
                 .. esc(D.short(first, env.today) .. (to ~= first and (" to " .. D.short(to, env.today)) or "")) .. "</p>"
                 .. (#gone > 0 and ('<p class="fh-away__moved">Its days have changed. ' .. U.action("Put back " .. some(gone, env), { op = "away_back", id = trip.id, carrier = event and "event" or nil }) .. "</p>") or "")

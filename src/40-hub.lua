@@ -1463,12 +1463,12 @@ end
 -- "1 week", "2 weeks" and "after the holidays", with the day on which it goes on. `ids`: with its other weekdays.
 function H.pauses_html(item, starts, ids, env)
     local from, step, out, seen = starts > env.today and starts or env.today, D.REPEAT_DAYS[item.repeats] or item.repeats == "weekdays" and 1 or 14, {}, {}
-    local function add(label, stop)
+    local function add(label, stop, lead)
         local on = D.parse(item.round or starts) and D.next_round(item.round or starts, item.repeats, stop) or stop
         if ids and on > stop then on = stop end
         if seen[on] or item.until_day and item.until_day < on then return end
         seen[on] = true
-        out[#out + 1] = '<button type="submit" class="fh-btn" name="stop" formnovalidate value="' .. on .. (ids and " " .. table.concat(ids, " ") or "") .. '">' .. esc(label .. ", until " .. D.short(on, env.today)) .. "</button>"
+        out[#out + 1] = '<button type="submit" class="fh-btn" name="stop" formnovalidate value="' .. on .. (ids and " " .. table.concat(ids, " ") or "") .. '">' .. esc(label .. (lead or ", until ") .. D.short(on, env.today)) .. "</button>"
     end
     if step < 7 then add("1 week", D.add(from, 7)) end
     if step <= 7 then add("2 weeks", D.add(from, 14)) end
@@ -1479,7 +1479,7 @@ function H.pauses_html(item, starts, ids, env)
         local first, last = iso_day(meta.date), iso_day(meta.ends_on)
         if first and last and last >= from and first <= D.add(from, 14) and FH.away.absence(row.name, env.people, row.ownerId, meta) == "school" and not (ends and ends <= last) then ends = last end
     end
-    if ends then add("After the holidays", D.add(ends, 1)) end
+    if ends then add("After the holidays", D.add(ends, 1), ", on ") end
     return #out > 0 and '<div class="fh-actions fh-pause__for">' .. table.concat(out) .. "</div>" or ""
 end
 
@@ -1612,7 +1612,7 @@ local function move_form(item, id, env)
             more[#more + 1] = U.action(names and "Stop only " .. own .. " after this one" or "Stop after this one", { op = "move", rule = item.rule, id = item.id, repeats_until = round }, { name = item.title })
         end
         if item.usual then foot[#foot + 1] = U.action("Like this from now on", { op = "from_now_on", rule = item.rule, id = item.id }, { name = item.title }) end
-        if night and not item.shift then foot[#foot + 1] = FH.away.way(env, item.id, FH.away.url(item.id, item.date > env.today and item.date or env.today), FH.away.event_label(env, item.title, item.owner_id, item)) end
+        if (night or event and not only and item.date and FH.away.absence(item.title, env.people, item.owner_id, item)) and not item.shift then foot[#foot + 1] = FH.away.way(env, item.id, FH.away.url(item.id, item.date > env.today and item.date or env.today), FH.away.event_label(env, item.title, item.owner_id, item)) end
         -- What stands on the calendar may want a tick, and what waits for one may only take place.
         if round and not item.usual and not stand and not item.last and not item.turns and not (item.with or ""):find(FH.rules.TURNS, 1, true) and not (item.carrier == "todo" and item.title:find("^Bins out: ")) then
             local turn = U.action(event and "Make it a to-do" or "Make it an event", { op = "turn_into", carrier = item.carrier, id = item.id }, { name = item.title })
