@@ -22741,12 +22741,13 @@ function H.done_rounds(rows, owners, monday)
 end
 
 -- "Removed: Swimming, every Tue · Put it back", under Today and the week until the next day is over.
-function H.removed_html(env)
+-- What was stopped is no news in the weeks after the next one (`later`).
+function H.removed_html(env, later)
     local p, out = type(env.ctx) == "table" and type(env.ctx.principal) == "table" and env.ctx.principal or {}, {}
     -- An account that sees only a part of the hub does not read here what the others had.
     if not env.can_write or U.positive_int(p.scopeGroupId) then return "" end
-    for i, one in ipairs(FH.actions.removed(env.today)) do
-        out[i] = "<li><span>" .. (one.stopped and "Stopped: " or "Removed: ") .. esc(one.text) .. "</span> " .. U.action(one.stopped and "Let it go on" or "Put it back", { op = "bring_back", key = one.key }, { name = one.text, class = "fh-link" }) .. "</li>"
+    for _, one in ipairs(FH.actions.removed(env.today)) do
+        if not (later and one.stopped) then out[#out + 1] = "<li><span>" .. (one.stopped and "Stopped: " or "Removed: ") .. esc(one.text) .. "</span> " .. U.action(one.stopped and "Let it go on" or "Put it back", { op = "bring_back", key = one.key }, { name = one.text, class = "fh-link" }) .. "</li>" end
     end
     return #out > 0 and '<ul class="fh-removed fh-muted" role="list">' .. table.concat(out) .. "</ul>" or ""
 end
@@ -28509,7 +28510,7 @@ function W.body(env)
     return '<div class="fh-week__top" id="weeks"><nav class="fh-actions fh-week__nav" aria-label="Choose a week" data-fh-watch data-fh-version="' .. version .. '">' .. table.concat(nav) .. "</nav>"
         .. '<div class="fh-week__open">' .. W.late_html(view) .. W.left_html(view) .. "</div></div>" .. pick_html(view)
         .. U.section("week", W.title(monday, today), (H.section_error(data, DATED) or H.section_error(data, { "plans" }) or "") .. grid_html(view)
-            .. H.truncation(data, { "todos" }, { todos = "to-dos" }) .. (D.diff(now, monday) <= 7 and H.removed_html(env) or ""))
+            .. H.truncation(data, { "todos" }, { todos = "to-dos" }) .. H.removed_html(env, D.diff(now, monday) > 7))
         .. FH.memories.week_line(env, monday) .. side .. W.later_html(view)
         .. (env.can_write and recipe_names(env, view) or "")
 end

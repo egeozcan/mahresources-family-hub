@@ -2329,12 +2329,13 @@ function H.done_rounds(rows, owners, monday)
 end
 
 -- "Removed: Swimming, every Tue · Put it back", under Today and the week until the next day is over.
-function H.removed_html(env)
+-- What was stopped is no news in the weeks after the next one (`later`).
+function H.removed_html(env, later)
     local p, out = type(env.ctx) == "table" and type(env.ctx.principal) == "table" and env.ctx.principal or {}, {}
     -- An account that sees only a part of the hub does not read here what the others had.
     if not env.can_write or U.positive_int(p.scopeGroupId) then return "" end
-    for i, one in ipairs(FH.actions.removed(env.today)) do
-        out[i] = "<li><span>" .. (one.stopped and "Stopped: " or "Removed: ") .. esc(one.text) .. "</span> " .. U.action(one.stopped and "Let it go on" or "Put it back", { op = "bring_back", key = one.key }, { name = one.text, class = "fh-link" }) .. "</li>"
+    for _, one in ipairs(FH.actions.removed(env.today)) do
+        if not (later and one.stopped) then out[#out + 1] = "<li><span>" .. (one.stopped and "Stopped: " or "Removed: ") .. esc(one.text) .. "</span> " .. U.action(one.stopped and "Let it go on" or "Put it back", { op = "bring_back", key = one.key }, { name = one.text, class = "fh-link" }) .. "</li>" end
     end
     return #out > 0 and '<ul class="fh-removed fh-muted" role="list">' .. table.concat(out) .. "</ul>" or ""
 end

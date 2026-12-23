@@ -3501,15 +3501,16 @@ test('the day chosen for a daily chore goes for all of its menu, and who fetches
   const at = (n: number) => addDays(monday, 392 + n);
   const short = (iso: string) => new Date(`${iso}T00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
   const hens = await createNote(hub.admin, { name: 'Feed the hens', noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', due: at(0), repeats: 'daily' } });
-  const run = await createGroup(hub.admin, { name: 'Pick up Theo', categoryId: tax!.groups.event, ownerId: ids.theo, meta: { date: at(0), time: '15:00', repeats: 'weekdays', with: 'Jonas' } });
+  const run = await createGroup(hub.admin, { name: 'Pick up Theo from Zumba', categoryId: tax!.groups.event, ownerId: ids.theo, meta: { date: at(0), time: '15:00', repeats: 'weekdays', with: 'Jonas' } });
   const away = await createGroup(hub.admin, { name: 'Jonas away', categoryId: tax!.groups.event, ownerId: ids.jonas, meta: { date: at(1), ends_on: at(3) } });
   await page.goto(`${WEEK}?week=${at(0)}`);
-  await expect(page.locator('.fh-week__daily')).not.toContainText('Pick up Theo');
+  await expect(page.locator('.fh-week__daily')).not.toContainText('Pick up Theo from Zumba');
   await expect(page.locator(`#day-${at(2)}`)).toBeAttached();
-  await expect(page.locator('.fh-week .fh-item, .fh-item').filter({ hasText: 'Pick up Theo' })).toHaveCount(10);
-  await expect(page.locator('.fh-item', { hasText: 'Pick up Theo' }).filter({ hasText: 'Jonas leaves that day' })).toHaveCount(2);
-  await expect(page.locator('.fh-item', { hasText: 'Pick up Theo' }).filter({ hasText: 'Jonas away that day' })).toHaveCount(2);
-  await expect(page.locator('.fh-item', { hasText: 'Pick up Theo' }).filter({ hasText: 'Jonas is back that day' })).toHaveCount(2);
+  const runs = page.locator('.fh-item').filter({ has: page.getByRole('link', { name: 'Pick up Theo from Zumba' }) });
+  await expect(runs).toHaveCount(10);
+  await expect(runs.filter({ hasText: 'Jonas leaves that day' })).toHaveCount(2);
+  await expect(runs.filter({ hasText: 'Jonas away that day' })).toHaveCount(2);
+  await expect(runs.filter({ hasText: 'Jonas is back that day' })).toHaveCount(2);
 
   const open = async () => {
     await page.getByLabel('Change: Feed the hens').first().click();
