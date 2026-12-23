@@ -2278,7 +2278,7 @@ do
   truthy(cell("museum with Helga 14:00 every month", lena):find("Lena, with Helga", 1, true), "whoever is named after with comes along")
   truthy(cell("Helga dentist 14:00", lena):find("· Helga", 1, true), "a name in front still wins")
   truthy(cell("museum 14:00", lena):find("· Lena", 1, true), "and nobody named is hers")
-  truthy(cell("Jonas drives her to climbing 9:30", lena):find("Lena, with Jonas", 1, true), "she goes, and he drives: " .. cell("Jonas drives her to climbing 9:30", lena))
+  truthy(cell("Helga drives her to climbing 9:30", lena):find("Lena, with Helga", 1, true), "she goes, and Helga drives: " .. cell("Helga drives her to climbing 9:30", lena))
   -- One entry over a week of school runs, or each day.
   ask = parse("school run Mon-Fri 7:45").ask
   eq(ask.choices[1].label, "Every weekday", "asked")
