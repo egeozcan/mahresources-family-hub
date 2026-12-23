@@ -1418,3 +1418,33 @@ test('late chores: the next day stays and can be left out, stopping takes the op
   await expect.poll(async () => (await meta(airing)).due).toBe(addDays(seeded!.today, 1));
   for (const id of [airing, oiling]) await hub.admin.postForm(`/v1/note/delete?Id=${id}`, {});
 });
+
+test('who picks a child up every week cannot once, and a second weekday joins what is there', async () => {
+  const wednesday = (() => { let day = addDays(seeded!.today, 2); while (new Date(`${day}T12:00:00Z`).getUTCDay() !== 3) day = addDays(day, 1); return day; })();
+  await page.goto(HUB_PATH);
+  await box().fill(`Helga picks up Theo every Wednesday 06:10 from ${wednesday}`);
+  await expect(says()).toContainText('Event: Pick up Theo');
+  await page.keyboard.press('Enter');
+  await expect(status()).toContainText('“Pick up Theo” added for Theo, with Helga');
+  await box().fill(`Helga can not pick up Theo on ${wednesday} 06:10`);
+  await expect(says()).toContainText('without Helga: who does it then?');
+  await page.locator('#fh-capture').getByRole('button', { name: 'Jonas', exact: true }).click();
+  await expect(status()).toContainText('Jonas');
+  await page.goto(`/plugins/family-hub/week?week=${wednesday}`);
+  const day = page.locator(`#day-${wednesday}`);
+  await expect(day.getByRole('link', { name: 'Pick up Theo' }).first()).toBeVisible();
+  await expect(day).not.toContainText("can't pick up");
+  await expect(day.locator('li', { hasText: 'Pick up Theo' }).filter({ hasText: '06:10' }).first()).toContainText('Jonas');
+
+  await page.goto(HUB_PATH);
+  await box().fill('Lena quidditch every Thursday 06:20');
+  await page.keyboard.press('Enter');
+  await expect(status()).toContainText('added for Lena');
+  await box().fill('quidditch every Tuesday and Thursday 06:20');
+  await page.locator('#fh-capture').getByRole('button', { name: 'Add only Tuesday for Lena' }).click();
+  await expect(status()).toContainText('added for Lena, Tue');
+  const all = (await (await hub.admin.get('/v1/groups', { name: 'quidditch' })).json()) as { ID: number; Name: string }[];
+  expect(all.filter((one) => one.Name === 'quidditch')).toHaveLength(2);
+  const lifts = (await (await hub.admin.get('/v1/groups', { name: 'Pick up Theo' })).json()) as { ID: number; Name: string; Meta: { time?: string } }[];
+  for (const one of [...all, ...lifts.filter((it) => it.Meta.time === '06:10')]) await hub.admin.postForm(`/v1/group/delete?Id=${one.ID}`, {});
+});

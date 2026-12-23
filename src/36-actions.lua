@@ -827,7 +827,7 @@ local function save(read, args, env, alone)
     local asks = whose and " Whose job is it?" or ""
     local kid = whose and read.date and FH.hub.about_child(read.title, env.people)
     if kid then asks = " It stands under " .. kid.short .. "." .. asks end
-    local ask = alone and #days == 1 and not with and FH.asks.saved(read, args, env, row.id) or alone and #days > 1 and not with and FH.asks.after_holidays(read, args, env, made) or nil
+    local ask = alone and #days == 1 and not with and FH.asks.saved(read, args, env, row.id) or alone and #days > 1 and not with and (FH.asks.half_saved(read, args, env, made) or FH.asks.after_holidays(read, args, env, made)) or nil
     if ask then
         other, asks = ask.offer, ask.text
         if ask.double then twice = nil end

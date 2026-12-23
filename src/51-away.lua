@@ -1095,7 +1095,9 @@ A.op("away", function(args, env)
     -- What is ticked nobody has to do, whoever stands beside it.
     for _, text in ipairs(type(args.meanwhile) == "table" and args.meanwhile or {}) do
         local keys, id = tostring(text):match("^(%S+) (%d+)$")
-        for key in (keys or ""):gmatch("[^+]+") do if not wanted[key] then gives[key] = A.person(id, env) end end
+        for key in (keys or ""):gmatch("[^+]+") do
+            if id == "0" then wanted[key] = true elseif not wanted[key] then gives[key] = A.person(id, env) end
+        end
     end
     if not next(wanted) and not next(gives) then A.fail(#list.others > 0 and "Tick what to skip, or say who does it." or "Tick what to skip.") end
     for name in tostring(trip.meta.goes_on or ""):gmatch("[^;]+") do stay[#stay + 1] = FH.util.trim(name) end
@@ -1209,8 +1211,8 @@ end
 local function undecided(list)
     local n, seen = 0, {}
     for _, one in ipairs(list.rows) do
-        -- And who takes Theo, until somebody does.
-        if (one.on or one.ask == "child" and not one.preset) and not seen[one.row.name or ""] then n, seen[one.row.name or ""] = n + 1, true end
+        -- And who takes Theo or feeds the cat, until somebody does.
+        if (one.on or one.ask and not one.preset) and not seen[one.row.name or ""] then n, seen[one.row.name or ""] = n + 1, true end
     end
     return n
 end
@@ -1226,7 +1228,7 @@ local function has_rows(env, id)
             local off = list and #list.off + #list.given or 0
             -- Dinner and the bins, which the page has not read, are looked up only where nothing else is left.
             if list and not list.some and #list.rows + off == 0 then list = Y.list(env, row, nil, nil, env.away_data) end
-            env.away_has[id] = list and (off > 0 and { off = off, given = #list.off == 0, new = undecided(list) } or #list.rows > 0 and "rows") or false
+            env.away_has[id] = list and (off > 0 and { off = #list.off, given = #list.given, new = undecided(list) } or #list.rows > 0 and "rows") or false
         end
     end
     return env.away_has[id]
@@ -1234,7 +1236,7 @@ end
 
 -- What was done with it: "6 skipped · See list". `new` came to it later, such as the lessons of a week that was added.
 local function done_already(has)
-    return has.off .. (has.given and " given away" or " skipped") .. (has.new > 0 and ", " .. has.new .. " to decide" or "") .. " · See list"
+    return (has.off > 0 and has.off .. " skipped" or "") .. (has.off > 0 and has.given > 0 and ", " or "") .. (has.given > 0 and has.given .. " given away" or "") .. (has.new > 0 and ", " .. has.new .. " to decide" or "") .. " · See list"
 end
 
 -- The way to the list: `label` as long as there is something to skip, and then what is done. nil without either.
@@ -1311,10 +1313,11 @@ function Y.form_html(trip, list)
         local name, keys, meanwhile = one.row.name ~= "" and one.row.name or "(unnamed)", table.concat(line.keys, "+"), ""
         if one.ask then
             local owner = one.ask == "child" and one.who:match("^[^,]+")
-            local who = { U.option("", owner and "still open" or "nobody", not one.preset) }
+            local who = { U.option("", "still open", not one.preset) }
             for _, p in ipairs(one.takers) do
                 if p.id ~= one.row.ownerId or one.partners then who[#who + 1] = U.option(keys .. " " .. U.int(p.id), p.short, p.id == one.preset) end
             end
+            if not owner then who[#who + 1] = U.option(keys .. " 0", "nobody, skip it") end
             local at = id .. "-who-" .. (one.kind == "note" and "" or one.kind .. "-") .. U.int(one.row.id)
             meanwhile = '<div class="fh-away__who"><label for="' .. at .. '">' .. (owner and "Who takes " .. esc(owner) .. "?" or "Meanwhile") .. '<span class="fh-sr-only">, ' .. esc(name) .. "</span></label>" .. U.select(at, "meanwhile[]", table.concat(who)) .. "</div>"
         end
@@ -1369,11 +1372,11 @@ function Y.week_html(view)
         local gone = list and stale(trip, list, env.today) or {}
         if list and not (event and trip.id ~= view.skip and #list.rows + #list.off + #list.given + #list.apart + #gone == 0) then
             local id, first = "away-" .. U.int(trip.id), first_day(trip.meta)
-            local off = #list.off > 0 and ('<p class="fh-muted">Skipped already: ' .. esc(FH.shopping.names(list.off)) .. ". The week shows it crossed out, with a way back.</p>") or ""
+            local off = #list.off > 0 and ('<p class="fh-muted">Skipped already: ' .. esc(FH.shopping.names(list.off)) .. ". It stands crossed out on its day of the week, or there under “Paused”, with a way back.</p>") or ""
             if #list.given > 0 then off = off .. '<p class="fh-muted">Somebody does it meanwhile: ' .. esc(FH.shopping.names(list.given)) .. ".</p>" end
             if #list.apart > 0 then off = off .. '<p class="fh-muted">Changed for one time, and still on: ' .. esc(FH.shopping.names(list.apart)) .. ". Skip it on its day if it is off.</p>" end
             local done = #list.off + #list.given
-            local open = '<details class="fh-reveal" id="' .. id .. '"><summary class="fh-btn">' .. (done > 0 and done_already({ off = done, given = #list.off == 0, new = undecided(list) }) or list.some and Y.label(env, trip.ownerId, trip.meta) or event and label_then(trip.meta) or Y.LABEL) .. "</summary>"
+            local open = '<details class="fh-reveal" id="' .. id .. '"><summary class="fh-btn">' .. (done > 0 and done_already({ off = #list.off, given = #list.given, new = undecided(list) }) or list.some and Y.label(env, trip.ownerId, trip.meta) or event and label_then(trip.meta) or Y.LABEL) .. "</summary>"
             out[#out + 1] = '<div class="fh-away"><p><strong>' .. U.link(FH.core.entity_url("group", U.int(trip.id)), trip.name or "") .. "</strong> "
                 .. esc(D.short(first, env.today) .. (to ~= first and (" to " .. D.short(to, env.today)) or "")) .. "</p>"
                 .. (#gone > 0 and ('<p class="fh-away__moved">Its days have changed. ' .. U.action("Put back " .. some(gone, env), { op = "away_back", id = trip.id, carrier = event and "event" or nil }) .. "</p>") or "")

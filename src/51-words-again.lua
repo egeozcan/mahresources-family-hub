@@ -106,11 +106,42 @@ local function whose_job(line, env)
     return who .. " does " .. what .. " " .. when
 end
 
+-- "Helga can't pick up Theo next Wednesday", where she does so every week: that time is somebody else's, and nothing is
+-- written beside it.
+local function without(line, env)
+    local low = " " .. line:lower() .. " "
+    if not (low:find("%scan'?t%s") or low:find("%scannot%s") or low:find("%scan%s+not%s") or low:find("%swon'?t%s")) then return nil end
+    local read = C.parse(line, { today = env.today, people = env.people, me = env.me })
+    if not read.cannot or not read.person_id or not read.date or read.date < env.today or read.also or read.more or read.ends_on then return nil end
+    local others, there = {}, {}
+    for _, p in ipairs(C.all_mentioned(read.cannot, env.people)) do if p.id ~= read.person_id then others[#others + 1] = p end end
+    local verb, words = read.cannot:lower():match("^%a+") or "", {}
+    for i, word in ipairs(K.words_for(read.cannot, env.people)) do if i > 1 and word ~= "up" and word ~= "off" then words[#words + 1] = word end end
+    if #words == 0 and #others ~= 1 then return nil end
+    for _, search in ipairs(#words > 0 and { words } or C.fetches(read.cannot) and { { "pick" }, { "collect" }, { "fetch" } } or { { verb } }) do
+        for _, one in ipairs((K.find(search, others, env, read.date, D.add(read.date, 1)))) do
+            local item = one.item
+            if item.rule == "event_date" and (item.repeats or "") ~= "" and #(item.company or {}) == 1 and item.company[1] == read.person_id and item.owner_id ~= read.person_id
+                and (not read.time or read.time == item.time) then there[#there + 1] = item end
+        end
+    end
+    if #there ~= 1 then return nil end
+    local item, who, choices = there[1], FH.hub.person_in(env, read.person_id), {}
+    local function by(label, with)
+        choices[#choices + 1] = { label = label, op = { op = "move", rule = "event_date", id = item.id, only = item.date, with = with }, clears = true }
+    end
+    for _, p in ipairs(FH.hub.takers(env)) do if p.id ~= read.person_id and p.id ~= item.owner_id then by(p.short, p.short) end end
+    by("Nobody yet", "")
+    return { kind = "move", title = item.title, says = A.brief(item.title) .. ", " .. D.short(item.date, env.today) .. (item.time and " " .. item.time or "") .. ", without " .. who.short .. ": who does it then?", asks = "Tap who does it:", choices = choices }
+end
+
 local move = K.move
 function K.move(text, env, day, office, this_week)
     local said = U.trim(tostring(text or "")):gsub("[%.!]+$", ""):gsub("\226\128\153", "'")
     if day or office or this_week or #said > 100 or said:find("[\n%?]") then return move(text, env, day, office, this_week) end
     local there = K.goes_on(said, env)
+    if there then return there end
+    there = without(said, env)
     if there then return there end
     local line = whose_job(said, env)
     there = line and move(line, env) or nil
@@ -122,6 +153,7 @@ end
 -- Rhythms
 -- ---------------------------------------------------------------------------
 
+local VERBS = { picks = "Pick", collects = "Collect", fetches = "Fetch", drops = "Drop", drives = "Drive", brings = "Bring", walks = "Walk", takes = "Take" }
 local parse = C.parse
 C.parse = function(text, opts)
     if type(text) ~= "string" then return parse(text, opts) end
@@ -133,5 +165,77 @@ C.parse = function(text, opts)
         local before, one, two, behind = line:match("^(.-%s)(%a+)%s+and%s+(%a+)(.*)$")
         if one and R.WEEKDAYS[one:lower()] and R.WEEKDAYS[two:lower()] then line = before .. "every " .. one .. " and " .. two .. behind end
     end
-    return parse(line, opts)
+    local read = parse(line, opts)
+    if not read or opts.kind or read.kind ~= "event" or not read.repeats then return read end
+    -- "Reading practice every day" is to do, and so it is "from 28 December". So is lunch money.
+    if not (read.time or read.with or read.ends_on or read.more or read.items) then
+        local bare = (" " .. line):gsub("%s[fF]rom%s+%d%d?%s+%a+", ""):gsub("%s[sS]tarting%s+%d%d?%s+%a+", ""):gsub("%s[fF]rom%s+%d%d%d%d%-%d%d%-%d%d", "")
+        local job = read.title:lower():find("%smoney$") or bare ~= " " .. line and not bare:find("%s%-%s") and not bare:find("%sto%s+%d") and parse(U.trim(bare), opts).kind == "todo"
+        if job then
+            local again = {}
+            for k, v in pairs(opts) do again[k] = v end
+            again.kind = "todo"
+            return parse(line, again)
+        end
+    end
+    -- "Helga picks up Theo every Wednesday" is his pick-up, and hers until somebody else does it once.
+    local who, verb, rest = read.title:match("^(%S+)%s+(%a+)%s+(.+)$")
+    local by = who and read.person_id and C.person_named(opts.people or {}, who:lower())
+    if by and by.id ~= read.person_id and VERBS[verb:lower()] and #C.all_mentioned(tostring(read.with), opts.people) == 1 and C.all_mentioned(tostring(read.with), opts.people)[1].id == by.id then
+        for _, p in ipairs(C.all_mentioned(rest, opts.people)) do
+            local name = FH.ui.first_name(p.name)
+            rest = U.trim(((" " .. rest .. " "):gsub("(%s)" .. name:lower():gsub("%p", "%%%0") .. "(%s)", function(left, right) return left .. name .. right end)))
+        end
+        read.title = (VERBS[verb:lower()] .. " " .. rest):gsub("^Pick%s+(%S+)%s+up$", "Pick up %1")
+    end
+    return read
+end
+
+-- ---------------------------------------------------------------------------
+-- One of its two weekdays is there already
+-- ---------------------------------------------------------------------------
+
+-- "Climbing every Tuesday and Thursday", and Lena goes on Thursdays: the days that are new, and the entry that is there.
+local function half_there(read, args, env, made)
+    if read.kind ~= "event" and read.kind ~= "todo" or not read.also or read.repeats ~= "weekly" or not read.date or read.more or #(read.title or "") < 3 then return nil end
+    if tostring(args.touched or ""):find("date", 1, true) then return nil end
+    local days, new, old = { read.date, unpack(read.also) }, {}, nil
+    local all = K.series_named(read.title, read.person_id and { { id = read.person_id, name = read.person_name or "" } } or {}, env, env.today)
+    local there = {}
+    for _, one in ipairs(all) do
+        for _, at in ipairs(one.whole and one.title:lower() == read.title:lower() and one.rows or {}) do
+            if not U.contains(made or {}, at.row.id) and at.row.meta.repeats == "weekly" and (not read.time or not at.row.meta.time or read.time == at.row.meta.time) then
+                if old and old ~= one then return nil end
+                old, there[D.weekday(at.begins)] = one, at
+            end
+        end
+    end
+    if not old then return nil end
+    local on = nil
+    for _, iso in ipairs(days) do if there[D.weekday(iso)] then on = on or there[D.weekday(iso)] else new[#new + 1] = iso end end
+    return on and { one = old, at = on, new = new } or nil
+end
+
+local preview = K.preview
+function K.preview(read, args, env)
+    local half = read and not read.op and half_there(read, args, env)
+    if not half then return preview(read, args, env) end
+    local meta, on = half.at.row.meta, D.long(half.at.begins):match("^%a+")
+    local choices = {}
+    if #half.new == 1 then
+        local owner = FH.hub.person_in(env, half.one.owner)
+        choices[1] = { label = "Add only " .. D.long(half.new[1]):match("^%a+") .. (owner and " for " .. owner.short or ""), clears = true,
+            op = { op = "capture", text = args.text, kind = read.kind, touched = "kind date repeats time person_id", date = half.new[1], repeats = "weekly", time = read.time or meta.time or "", time_to = read.time_to or not read.time and meta.time_to or nil,
+                person_id = owner and tostring(owner.id) or nil, until_day = read.until_day } }
+    end
+    choices[#choices + 1] = { label = "Don't add it again", op = { op = "keep_old", name = half.one.title }, clears = true }
+    return { text = "“" .. A.brief(half.one.title) .. "” is there already, every " .. on .. (meta.time and " at " .. meta.time or "") .. ".", choices = choices }
+end
+
+-- Where she was faster than the question: the new ones can go, all at once.
+function K.half_saved(read, args, env, made)
+    local half = half_there(read, args, env, made)
+    if not half then return nil end
+    return { text = " “" .. A.brief(half.one.title) .. "” was there every " .. D.long(half.at.begins):match("^%a+") .. " already, so now it is there twice.", double = true,
+        offer = { label = "Remove the new ones", op = { op = "remove_days", carrier = read.kind, id = made[1], also = { unpack(made, 2) } } } }
 end

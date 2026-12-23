@@ -603,6 +603,7 @@ A.op("stop_series", function(args, env)
     local kind, ids, ops, days, name, before = rule.id == "todo_due" and "note" or "group", { args.id }, {}, {}, nil, nil
     local open = nil
     for _, id in ipairs(type(args.also) == "table" and args.also or {}) do ids[#ids + 1] = id end
+    local now = (not args.date or args.soon) and K.stop_now({ op = "stop_series", rule = rule.id, id = args.id, also = args.also, soon = args.soon }, env) or nil
     ids = K.last_parts(rule, kind, ids, A.date(args.date), env)
     for _, id in ipairs(ids) do
         local row = A.entry(kind, id, rule.carrier, env.tax)
@@ -633,8 +634,11 @@ A.op("stop_series", function(args, env)
     end
     if #days == 0 then A.fail(A.brief(name) .. " has not begun by then. Remove it instead.") end
     table.sort(days)
+    if args.soon then
+        -- Of two weekdays only the next one is still to come.
+        while #days > 1 and days[1] < env.today do table.remove(days, 1) end
+    end
     local one = #ids == 1 and days[1]
-    local now = not args.date and K.stop_now({ op = "stop_series", rule = rule.id, id = args.id, also = args.also }, env) or nil
     local undo, last = #ops == 1 and ops[1] or { op = "undo_all", ops = ops }, "the last " .. (#days > 1 and "ones are " or days[1] < env.today and "one was " or "one is ") .. K.days_text(days, env)
     A.remember_stopped(args.id, A.brief(name) .. ", " .. last, undo, env)
     -- What is packed for it stops with it.
@@ -688,11 +692,15 @@ local function stops(read, env, text)
         local days = {}
         for i, id in ipairs(one.ids) do days[i] = last_round(rule, A.entry(item.rule == "todo_due" and "note" or "group", id, rule.carrier, env.tax), read.date, env) end
         table.sort(days)
+        -- Of two weekdays the next one is the last, and not one of each.
+        local soon = item.rule == "event_date" and not read.date and #days == #one.ids and days[1] and days[1] < days[#days]
+        local stop = read.date
+        if soon then stop, days = D.add(days[1], 1), { days[1] } end
         -- "No more vacuum" is that chore, and "no more milk" is not "Buy milk", nor what stands on the list.
         local chore = more and item.rule == "todo_due"
-        if #days == #one.ids and not (chore and (#K.words_for(item.title, env.people) > #words or FH.shopping.knows(FH.shopping.lists(env.tax), what))) then
+        if (soon or #days == #one.ids) and not (chore and (#K.words_for(item.title, env.people) > #words or FH.shopping.knows(FH.shopping.lists(env.tax), what))) then
             choices[#choices + 1] = { label = "Stop " .. A.brief(item.title) .. " after " .. D.short(days[#days], env.today), clears = true, owner = owner and owner.short, sure = #K.words_for(item.title, env.people) <= #words,
-                op = { op = "stop_series", rule = item.rule, id = one.ids[1], also = #one.ids > 1 and { unpack(one.ids, 2) } or nil, date = read.date } }
+                op = { op = "stop_series", rule = item.rule, id = one.ids[1], also = #one.ids > 1 and { unpack(one.ids, 2) } or nil, date = stop, soon = soon or nil } }
             choices[#choices].says = choices[#choices].label
             if item.rule == "todo_due" and not read.date and days[#days] < env.today then choices[#choices].says = "Stop " .. A.brief(item.title) .. ", and take off the open one of " .. D.short(days[#days], env.today) end
         end
@@ -1577,6 +1585,7 @@ function K.preview(read, args, env)
         choices[1] = { label = "Today instead", set = { date = env.today } }
         -- "Piano Wednesday 18:00", and it is there at 17:00.
         local moved = read.time and other_time(read, env) or nil
+        if not moved then moved = goes_along(read, env, text) end
         if moved then table.insert(choices, 1, moved) end
         return { text = "Next " .. D.long(read.date):match("^%a+") .. ".", choices = choices }
     end

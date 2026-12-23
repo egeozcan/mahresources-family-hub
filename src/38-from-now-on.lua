@@ -654,6 +654,7 @@ function K.stop_now(op, env)
         if not days[i] or meta.date >= env.today then return nil end
     end
     table.sort(days)
+    if op.soon then days = { days[1] } end
     return { label = "Stop now, without " .. K.days_text(days, env), op = { op = "stop_series", rule = op.rule, id = op.id, also = op.also, date = env.today }, clears = true }
 end
 

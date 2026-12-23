@@ -1511,7 +1511,7 @@ do
   trip = add("group", "trip", "Lake Holiday", { starts_on = "2026-12-28", ends_on = "2027-01-04" })
   local html = FH.away.form_html(lib.group[trip], FH.away.list(env, lib.group[trip]))
   truthy(html:find('<label for="away-' .. trip .. "-who-" .. litter .. '">Meanwhile<span class="fh-sr-only">, Litter box</span></label>', 1, true), "a daily job asks who does it")
-  eq(select(2, html:gsub("<select", "")) .. html:match("<select.-</select>"):gsub("<[^>]+>", "|"), "3||nobody||Helga||", "every chore does, for when it is not ticked, and only those who stay can")
+  eq(select(2, html:gsub("<select", "")) .. html:match("<select.-</select>"):gsub("<[^>]+>", "|"), "3||still open||Helga||nobody, skip it||", "every chore does, for when it is not ticked, and only those who stay can")
   r = go(trip, nil, { "group:" .. climbing }, { "note:" .. litter .. " " .. helga, "" })
   eq(r.message, "Skipped while you are away: Climbing. Litter box: Helga, Mon 28 Dec to Mon 4 Jan.", "given and not skipped")
   local hers
@@ -3237,7 +3237,8 @@ do
   setup()
   local friday = add("group", "event", "Football", { date = "2026-12-04", time = "16:00", repeats = "weekly" }, lena)
   r = say("stop football")
-  eq(r.message .. " " .. lib.group[football].meta.repeats_until .. " " .. lib.group[friday].meta.repeats_until, "Football: the last ones are Wed 23 Dec and Fri 25 Dec. 2026-12-23 2026-12-25", "both")
+  eq(r.message .. " " .. lib.group[football].meta.repeats_until .. " " .. lib.group[friday].meta.repeats_until, "Football: the last one is Wed 23 Dec. 2026-12-23 2026-12-18", "both, after the next one")
+  eq(r.offer and r.offer.label, "Stop now, without Wed 23 Dec", "or before it")
   post(r.undo)
   eq(tostring(lib.group[football].meta.repeats_until) .. tostring(lib.group[friday].meta.repeats_until), "nilnil", "undone, both")
   -- What is nothing of the hub's stays a job.
@@ -4043,9 +4044,9 @@ do
     for value, name in html:gmatch('<option value="note:' .. id .. " %d+\"([^>]*)>([^<]+)") do out[#out + 1] = name .. value end
     return table.concat(out, ", ")
   end
-  eq(offers(hers), "Theo selected, Jonas, Mira", "Theo first, and chosen")
-  eq(offers(his), "Theo selected, Jonas, Mira", "also when the one that is due now is his")
-  eq(offers(alone), "Jonas, Mira", "a chore of hers alone is nothing for a child of six")
+  eq(offers(hers), "Theo selected, Jonas, Mira, nobody, skip it", "Theo first, and chosen")
+  eq(offers(his), "Theo selected, Jonas, Mira, nobody, skip it", "also when the one that is due now is his")
+  eq(offers(alone), "Jonas, Mira, nobody, skip it", "a chore of hers alone is nothing for a child of six")
   local rows, given = { persons = { items = { lib.group[mira], lib.group[jonas], lib.group[lena], lib.group[theo] } }, todos = { items = { lib.note[hers] } } }, {}
   local items = FH.hub.agenda(TODAY, rows, "2026-12-28", "2026-12-30")
   for i, item in ipairs(items) do
@@ -5041,6 +5042,45 @@ do
   -- The lorry has been: bins that were missed are let go a day later.
   truthy(FH.rules.lets_go({ repeats = "weekly", bins_of = 7 }, "Bins out: Main Home"), "bins")
   eq(FH.rules.lets_go({ repeats = "weekly", bins_of = 7, let_go = false }, "Bins out: Main Home"), false, "unless she said that they wait")
+
+  -- Who picks him up every week, and once somebody else.
+  r = send({ op = "capture", text = "Mira picks up theo every Wednesday 13:00" })
+  local wednesdays = named("group", "Pick up Theo")
+  eq(wednesdays and wednesdays.meta.with, "Mira", "it is named after what it is: " .. r.message)
+  for _, words in ipairs({ "Mira can't pick up Theo tomorrow", "Mira can not pick up Theo tomorrow", "mira cant collect theo on wednesday" }) do
+    local got = parse(words)
+    eq(tostring(got.says) .. " " .. (got.ask and got.ask.text or ""), "Pick up Theo, Wed 23 Dec 13:00, without Mira: who does it then? Tap who does it:", words)
+  end
+  r = parse("Mira can't pick up Theo tomorrow").ask.choices
+  eq(r[1].label .. " / " .. r[#r].label, "Lena / Nobody yet", "those who can")
+  r = send(r[1].op)
+  local by_lena = nil
+  for _, row in pairs(lib.group) do if row.name == "Pick up Theo" and row.meta.round then by_lena = row end end
+  eq(by_lena and by_lena.meta.with .. " " .. by_lena.meta.date .. " " .. tostring(by_lena.meta.time), "Lena 2026-12-23 13:00", r.message)
+  send(r.undo)
+  local none = send({ op = "capture", text = "Mira can't pick up Theo tomorrow" })
+  eq(tostring(none.error or none.message), "Pick up Theo, Wed 23 Dec 13:00, without Mira: who does it then?", "sent without an answer")
+  eq(parse("Lena picks up Theo tomorrow").ask.choices[1].label, "Lena does “Pick up Theo”, Wed 23 Dec 13:00, instead of Mira, this time", "in other words")
+  for id, row in pairs(lib.group) do if row.name == "Pick up Theo" then lib.group[id] = nil end end
+
+  -- A second weekday of what is there.
+  send({ op = "capture", text = "Lena rowing every Thursday 17:00" })
+  local both_days = parse("rowing every Tuesday and Thursday 17:00")
+  eq(both_days.ask and both_days.ask.text .. " " .. both_days.ask.choices[1].label .. " / " .. both_days.ask.choices[2].label, "“rowing” is there already, every Thursday at 17:00. Add only Tuesday for Lena / Don't add it again", "said before")
+  r = send(both_days.ask.choices[1].op)
+  eq(rounds("rowing"), "2026-12-22 weekly, 2026-12-24 weekly", r.message)
+  truthy(r.message:find("added for Lena", 1, true), "hers")
+  truthy(parse("rowing every Tuesday and Thursday 17:00").ask.text, "both are there")
+  r = send({ op = "capture", text = "rowing every Tuesday and Thursday 17:00" })
+  truthy(r.message:find("so now it is there twice.", 1, true) and r.offer.label == "Remove the new ones", r.message)
+  send(r.offer.op)
+  eq(rounds("rowing"), "2026-12-22 weekly, 2026-12-24 weekly", "as before")
+  eq((parse("rowing every Monday and Friday 17:00").ask or {}).text, nil, "other days are new")
+  clear("rowing")
+
+  -- When it begins does not make a job an event.
+  for words, want in pairs({ ["Theo reading practice every day from 15 December"] = "todo", ["Lena reading practice every day from 28 December"] = "todo", ["school lunch money first Monday of the month Mira"] = "todo",
+    ["Lena choir every Monday from 11 January"] = "event" }) do eq(parse(words).kind, want, words) end
 
   -- On two weekdays from one day to another.
   truthy(parse("rowing Theo every Tue and Thu 16:00 from 2 March to 24 June").says:find("Tue 2 Mar and Thu 4 Mar", 1, true), "in their order")
