@@ -3337,6 +3337,7 @@ test('who is away for some days goes on another day as a whole, and the first an
 
 test('a bag that was missed is let go after a day, and the menu says so', async () => {
   const bag = async (name: string, meta: Record<string, unknown>) => createNote(hub.admin, { name, noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', repeats: 'weekly', due: addDays(today, -3), ...meta } });
+  await page.setViewportSize({ width: 1280, height: 800 });
   const gone = await bag('Pack the curling kit', { let_go: true });
   const late = await bag('Oil the garden gate', {});
   await page.goto(HUB_PATH);
@@ -3345,8 +3346,6 @@ test('a bag that was missed is let go after a day, and the menu says so', async 
   await page.goto(`${WEEK}?week=${addDays(today, 4)}`);
   await page.getByLabel('Change: Pack the curling kit').first().click();
   const pop = page.locator('.fh-pop[open]');
-  const fold = pop.locator('.fh-change > summary');
-  if (await fold.isVisible()) await fold.click();
   const box = pop.getByLabel('If it is missed, let it go after a day');
   await expect(box).toBeChecked();
   await box.uncheck();
