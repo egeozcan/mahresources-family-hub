@@ -1962,10 +1962,14 @@ test('what was done stays in its week, round by round, also when it is ticked on
   await expect(done(sunday)).toHaveCount(1);
   await expect(done(sunday).getByRole('button')).toHaveCount(0);
 
-  // The last one can be named without looking for "Until".
+  // The last one can be named without looking for "Until", and on a phone what opens there is on the screen.
+  const wide = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${WEEK}?week=${addDays(monday, 7)}`);
   const pop = await openPop('Change: feed the turtle');
   await pop.getByText('Stop or remove').click();
+  await expect(pop.locator('.fh-more .fh-btn').last()).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize(wide);
   await pop.getByRole('button', { name: /^Stop after this one/ }).click();
   await expect(status()).toContainText('until');
   await page.goto(`${WEEK}?week=${addDays(monday, 14)}`);

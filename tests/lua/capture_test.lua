@@ -1862,6 +1862,16 @@ do -- What somebody says: "we need to buy milk", two people on one day, medicine
   local swap = parse("Jonas swapped shift with Karin, works Sunday")
   eq(many(swap) .. " / " .. tostring(swap.note), "event Jonas works 2026-12-27 - - / Jonas swapped shift with Karin, works Sunday", "with whom stands with it")
   eq(many(parse("eye clinic is at 11:00 not 10:00")), "event eye clinic 2026-12-22 11:00 -", "not is instead of")
+  -- For a while only.
+  for line, want in pairs({ ["feed the rabbits every day for a week"] = "feed the rabbits 2026-12-22 2026-12-28", ["feed the rabbits every day for two weeks"] = "feed the rabbits 2026-12-22 2027-01-04", ["water the plants every day this week"] = "water the plants 2026-12-22 2026-12-27",
+    ["every day this week water the plants"] = "water the plants 2026-12-22 2026-12-27", ["feed the rabbits every day next week"] = "feed the rabbits 2026-12-28 2027-01-03", ["feed the rabbits every day over the weekend"] = "feed the rabbits 2026-12-26 2026-12-27",
+    ["bins every thursday this month"] = "bins 2026-12-24 2026-12-31", ["bins every thursday next month"] = "bins 2027-01-07 2027-01-31", ["Theo antibiotic 3 times a day for a week"] = "Theo antibiotic 3 times a day 2026-12-22 2026-12-28",
+    ["practise piano every day for the next 2 weeks"] = "practise piano 2026-12-22 2027-01-04", ["feed the rabbits every day for a month"] = "feed the rabbits 2026-12-22 2027-01-20", ["feed the rabbits every day starting next week"] = "feed the rabbits 2026-12-28 nil" }) do
+    local read = parse(line)
+    eq(read.title .. " " .. tostring(read.date) .. " " .. tostring(read.until_day), want, line)
+  end
+  truthy(tostring(parse("feed the rabbits every day while we are at the lake").hint):find("No end is set", 1, true), "an end nobody knows is asked for")
+  eq(many(parse("Theo cough syrup every day until 30 december Mira")):match("^(.-) 2026") .. " " .. tostring(parse("Theo cough syrup every day until 30 december Mira").person_name), "todo Theo cough syrup Mira Example", "the last name does it")
 end
 
 H.finish()

@@ -1977,6 +1977,16 @@ do
   eq(r.message .. " " .. tostring(lib.group[club].meta.repeats_until), "Chess club: the last one was " .. FH.dates.short(FH.dates.add(TODAY, -7), TODAY) .. ". " .. FH.dates.add(TODAY, -7), "stopped before today's")
   post(r.undo)
   eq(lib.group[club].meta.repeats_until, nil, "and back")
+  -- The rent of January, paid in February, leaves that of February where it is.
+  local rent = add("note", "todo", "Pay the rent", { status = "open", due = "2027-01-01", repeats = "monthly" }, mira)
+  r = post({ op = "move", rule = "todo_due", id = rent, date = "2027-02-03" })
+  eq(r.message .. " " .. lib.note[rent].meta.due, "Pay the rent: this time on Wed 3 Feb, instead of Fri 1 Jan. 2027-02-01", "both are there")
+  post(r.undo)
+  eq(lib.note[rent].meta.due, "2027-01-01", "undone")
+  post({ op = "move", rule = "todo_due", id = rent, date = "2027-01-05" })
+  eq(lib.note[rent].meta.due, "2027-01-05", "before the next one it is only moved")
+  lib.note[rent] = nil
+
   -- A lesson that had another hour was one as well, and stays.
   local d = function(days) return FH.dates.add(TODAY, days) end
   lib.breaks = true

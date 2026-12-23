@@ -9646,6 +9646,48 @@ local function said(text)
     return FH.util.trim(line)
 end
 
+-- "Feed the rabbits every day for a week", "... this week", "... next month": a rhythm with an end, which is said here in
+-- the words that C.parse reads. `today` is the day the line is read on.
+local MANY = { a = 1, one = 1, two = 2, three = 3, four = 4, five = 5, six = 6, seven = 7, eight = 8, nine = 9, ten = 10, eleven = 11, twelve = 12, fourteen = 14 }
+local NOT_BEFORE = set_of("starting from beginning since until till by before after every each last once twice times per a except not of")
+local OVER = set_of("in during all for over on")
+local function in_words(iso)
+    local _, month, day = D.parse(iso)
+    return day .. " " .. D.MONTH_NAMES[month]
+end
+local function for_a_while(text, today)
+    local line = " " .. text .. " "
+    local lower = line:lower()
+    local daily = lower:find("%severy%s+day[%s,;%.]") or lower:find("%sdaily[%s,;%.]") or lower:find("%severy%s+weekday[%s,;%.]") or lower:find("%severy%s+%a+ing[%s,;%.]") or lower:find("%severy%s+night[%s,;%.]")
+        or lower:find("%sa%s+day[%s,;%.]") or lower:find("%sper%s+day[%s,;%.]") or lower:find("%seach%s+day[%s,;%.]") or false
+    if not daily and not rhythm_at(words_of(line)) then return text end
+    for _, over in ipairs({ "", "about%s+", "the%s+next%s+", "the%s+" }) do
+        line = line:gsub("(%s[fF]or%s+)" .. over .. "(%w+)%s+(%a+)([%s,;%.])", function(lead, count, unit, rest)
+            local digits = count:match("^%d+$") or ""
+            local n = MANY[count:lower()] or tonumber(digits)
+            local what = unit:lower():match("^(day)s?$") or unit:lower():match("^(week)s?$") or unit:lower():match("^(month)s?$")
+            if not n or not what then return nil end
+            if n == 1 then return what ~= "day" and lead .. (what == "week" and "7 days" or daily and "30 days" or "31 days") .. rest or nil end
+            return lead .. n .. " " .. what .. "s" .. rest
+        end)
+    end
+    local monday = D.week_start(today)
+    for _, one in ipairs({ { "this", "week" }, { "next", "week" }, { "this", "month" }, { "next", "month" }, { "this", "weekend" }, { "next", "weekend" }, { "the", "weekend" } }) do
+        local from, to = line:lower():find("%s" .. one[1] .. "%s+" .. one[2] .. "[%s,;%.]")
+        local before_it = from and line:sub(1, from - 1) or ""
+        local lead = before_it:lower():match("(%S+)$") or ""
+        local month, coming = one[2] == "month", one[1] == "next"
+        if from and not NOT_BEFORE[lead] and (month or daily) and (one[1] ~= "the" or lead == "over") then
+            local first = month and (coming and D.month_end_exclusive(today) or today) or coming and D.add(monday, 7) or monday
+            local last = D.add(month and D.month_end_exclusive(first) or D.add(first, 7), -1)
+            if one[2] == "weekend" then first = D.add(first, 5) end
+            if OVER[lead] then before_it = before_it:gsub("%s*%S+$", "") end
+            line = before_it .. (first > today and " from " .. in_words(first) or "") .. " until " .. in_words(last) .. line:sub(to)
+        end
+    end
+    return FH.util.trim(line)
+end
+
 -- "Paint the fence on Friday this week" is on Friday, where that is still to come.
 local function this_week(text, today)
     if text:lower():find("%sinstead%s") then return text end
@@ -9721,6 +9763,7 @@ local function two_hours(text)
     return one and two and one ~= two and { lead .. " " .. one, lead .. " " .. two } or nil
 end
 
+local LINKS = set_of("and & with for to from of at by the a my our her his your or bei like ask call tell visit")
 -- "Lena practises piano every day", "Theo's packed lunch every school day" want a tick.
 local DOES = set_of("packs practises practices tidies empties feeds cleans brushes reads learns waters sets makes")
 local PACKED = { "packed lunch", "lunch box", "lunchbox", "lunch bag", "school bag", "schoolbag", "gym bag", "snack box" }
@@ -9758,7 +9801,7 @@ end
 function C.parse(text, opts)
     text = tostring(text or "")
     if not opts.people or opts.photos or #text > 200 or text:find("\n") then return before(text, opts) end
-    local line = day_first(this_week(said(text), opts.today))
+    local line = day_first(this_week(for_a_while(said(text), opts.day or opts.today), opts.today))
     local bare, on = nil, nil
     if rhythm_at(words_of(line)) then bare, on = last_time(line, opts) end
     if on then
@@ -9786,6 +9829,22 @@ function C.parse(text, opts)
         local job = before(line, with(opts, { kind = "todo" }))
         job.no_verb = nil
         return job
+    end
+    if read.kind == "todo" and read.repeats and not read.more then
+        -- "Theo cough syrup every day until Friday Mira": the last name does it.
+        local rest, last = read.title:match("^(.-%S)[%s,]+(%S+)$")
+        local p = (read.with or "") == "" and last and C.person_named(opts.people, last:lower())
+        local lead = rest and words_of(rest)
+        local small = p and p.birthday and D.age_on(p.birthday, opts.today, false) < FH.hub.GOES_ALONE
+        local first = p and lead[1] and C.person_named(opts.people, (lead[1].key:gsub("'s$", "")))
+        if first and first.id ~= p.id and p.role ~= "child" and (not read.person_id or read.person_id == first.id) and #lead > 1 and not small and not LINKS[lead[#lead].key] and line:lower():find("%s" .. last:lower() .. "[%.!]*$") then
+            read.title, read.person_id, read.person_name = rest, p.id, p.name
+        end
+        -- "While we are at the lake" has an end that nobody knows here.
+        local lower = " " .. line:lower() .. " "
+        if not read.until_day and not read.hint and (lower:find("%swhile%s") or lower:find("%sduring%s+the%s") or lower:find("%sin%s+the%s+holidays?%s")) then
+            read.hint = "No end is set. Write “until 4 January”, or choose it under Until."
+        end
     end
     return read
 end
@@ -15432,7 +15491,14 @@ local function move_round(kind, row, args, env)
         meta.usual = D.short(round):match("^%a+") .. (row.meta.time and (" " .. row.meta.time) or "")
     end
     local undo, back
-    if night then undo, back = cut_day(row, night, env) else undo = { skip_round(kind, row, round) } end
+    if night then undo, back = cut_day(row, night, env)
+    elseif not event and row.meta.due == round then
+        -- The one that is due now: the entry goes on with the next.
+        local nxt, changes = A.next_due(row.meta, env.today)
+        if not nxt then A.fail("That one was moved or skipped already. Reload the page.") end
+        changes.skips = (type(row.meta.skips) == "string" and row.meta.skips ~= "" and (row.meta.skips .. ", ") or "") .. round
+        undo = { next_round(kind, row, changes, env) }
+    else undo = { skip_round(kind, row, round) } end
     -- On its own page nothing else would say that there are more of these.
     local copy = copy_of(kind, row, meta, owner, env, often and ("Only this time, in place of " .. D.short(round, env.today) .. ". It comes " .. often .. ".") or nil)
     table.insert(undo, 1, { op = "remove", carrier = event and "event" or "todo", id = copy.id })
@@ -15580,6 +15646,15 @@ local function move(rule, kind, row, args, env)
     local night = event and args.day and not args.only and D.parse(row.meta.ends_on) and A.need_date(args.day) or nil
     local ends_on = event and args.ends_on ~= nil and args.ends_on ~= (row.meta.ends_on or "") and (A.date(args.ends_on) or "") or nil
     if night and ends_on and not every then A.fail("The last day is about all of them. Save it with the button for all days.") end
+    -- The rent of January that goes to the 3rd of February does not take that of February along.
+    local target = not event and not every and not later and args.date and args.date ~= "" and row.meta.repeats and row.meta.repeats ~= "" and D.parse(row.meta.due) and A.date(args.date)
+    if target and row.meta.due >= env.today and not FH.hub.DAILY[row.meta.repeats] and not A.EVERY_N[row.meta.repeats] and not row.meta.bins_of then
+        local nxt = D.next_round(FH.rules.todo_series(row.meta), row.meta.repeats, D.add(row.meta.due, 1), row.meta.skips, row.meta.repeats_until)
+        if nxt and nxt <= target then
+            args.only = row.meta.due
+            return move_round(kind, row, args, env)
+        end
+    end
     if (later or night) and not every then return move_round(kind, row, args, env) end
     local parts, changes = {}, {}
     local meta, date = row.meta, A.date(args.date)

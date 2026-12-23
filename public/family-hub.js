@@ -1759,6 +1759,13 @@
     target.querySelector('input').focus({ preventScroll: true });
     bring(body.top, body.bottom);
   }, true);
+  // "Stop or remove" at the end of a panel opens below the edge of a phone.
+  root.addEventListener('toggle', ({ target }) => {
+    if (!target.open || !target.matches('.fh-pop .fh-more, .fh-pop .fh-about')) return;
+    target.lastElementChild.scrollIntoView({ block: 'nearest' });
+    const { top, bottom } = target.getBoundingClientRect();
+    bring(top, bottom);
+  }, true);
   // Closed and opened again, a panel begins with its buttons, and not with the form she had open in it.
   root.addEventListener('toggle', ({ target }) => {
     if (!target.open && target.matches('.fh-pop')) target.querySelectorAll('details[open]').forEach((rest) => { rest.open = false; });

@@ -1953,7 +1953,14 @@ local function move_round(kind, row, args, env)
         meta.usual = D.short(round):match("^%a+") .. (row.meta.time and (" " .. row.meta.time) or "")
     end
     local undo, back
-    if night then undo, back = cut_day(row, night, env) else undo = { skip_round(kind, row, round) } end
+    if night then undo, back = cut_day(row, night, env)
+    elseif not event and row.meta.due == round then
+        -- The one that is due now: the entry goes on with the next.
+        local nxt, changes = A.next_due(row.meta, env.today)
+        if not nxt then A.fail("That one was moved or skipped already. Reload the page.") end
+        changes.skips = (type(row.meta.skips) == "string" and row.meta.skips ~= "" and (row.meta.skips .. ", ") or "") .. round
+        undo = { next_round(kind, row, changes, env) }
+    else undo = { skip_round(kind, row, round) } end
     -- On its own page nothing else would say that there are more of these.
     local copy = copy_of(kind, row, meta, owner, env, often and ("Only this time, in place of " .. D.short(round, env.today) .. ". It comes " .. often .. ".") or nil)
     table.insert(undo, 1, { op = "remove", carrier = event and "event" or "todo", id = copy.id })
@@ -2101,6 +2108,15 @@ local function move(rule, kind, row, args, env)
     local night = event and args.day and not args.only and D.parse(row.meta.ends_on) and A.need_date(args.day) or nil
     local ends_on = event and args.ends_on ~= nil and args.ends_on ~= (row.meta.ends_on or "") and (A.date(args.ends_on) or "") or nil
     if night and ends_on and not every then A.fail("The last day is about all of them. Save it with the button for all days.") end
+    -- The rent of January that goes to the 3rd of February does not take that of February along.
+    local target = not event and not every and not later and args.date and args.date ~= "" and row.meta.repeats and row.meta.repeats ~= "" and D.parse(row.meta.due) and A.date(args.date)
+    if target and row.meta.due >= env.today and not FH.hub.DAILY[row.meta.repeats] and not A.EVERY_N[row.meta.repeats] and not row.meta.bins_of then
+        local nxt = D.next_round(FH.rules.todo_series(row.meta), row.meta.repeats, D.add(row.meta.due, 1), row.meta.skips, row.meta.repeats_until)
+        if nxt and nxt <= target then
+            args.only = row.meta.due
+            return move_round(kind, row, args, env)
+        end
+    end
     if (later or night) and not every then return move_round(kind, row, args, env) end
     local parts, changes = {}, {}
     local meta, date = row.meta, A.date(args.date)
