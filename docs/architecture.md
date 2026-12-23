@@ -139,13 +139,18 @@ A chore ticked late leaves out a round that is close by: `A.next_due` returns th
 `near`, for rhythms of 14 days and more, and the message offers "Keep Wed 23 Dec" (op
 `keep_near`). `put_back` takes a date out of `skips` and `called_off` again. `usual` deletes the copy of one round (`round_of`) and puts that date back as well; `not_yet` writes nothing and says why a later round cannot be ticked.
 
+`skip_until` leaves out the rounds of an event or a to-do from `from` (or today) to the day before
+`date`: `pause_part` does it for each part of a series and for its stand-ins (`round_of`), `also` are its
+other weekdays. `K.pauses` in `src/37-asks.lua` reads it from a line, the menu has it as "Pause until …".
+`A.move_too` offers to move what is packed for an event that moved for good.
+
 `one_day` skips or gives away one day of what comes every day; of a late one, today is the round that waits.
 
 `turn_into` writes an event again as a to-do, or the other way round, and deletes the first.
 
 `away` (`src/51-away.lua`) skips the rounds of several entries for the days of a trip, or of an event
-of several days (`carrier = "event"`; `Y.sort_of` tells from its name whether it is a break, and
-`?skip=<id>` on the Week page shows the list of any). Each row is
+of several days (`carrier = "event"`; `Y.sort_of` tells from its name whether it is "school", "away" or the break of "one" thing, for
+which only the series it names is ticked (`Y.is_of`), and `?skip=<id>` on the Week page shows the list of any). Each row is
 written once: `skips` and `called_off` get all of its rounds, and a to-do that is due in those days
 moves on to its first round after them, by `next_round`. Of "every 3 days" the days between are left
 out too, because its count shifts with the day it is done. The trip keeps in `goes_on` what was
@@ -153,7 +158,7 @@ unticked, and in `skipped` which rounds it left out ("group:7 2026-12-30 2027-01
 2026-12-28"; ">" is what somebody else has meanwhile, a copy with `round_of` (`Y.give`; with a rhythm
 and an end for more than one round), while the series skips these days without calling them off).
 When only some of them are away, `Y.list` has only their rounds (`who_has` counts the turns), and
-`concerned` ticks nothing but their own events. A row that somebody can take has `ask` ("job" or
+`concerned` ticks nothing but their own events. `Y.travels` leaves out who does not come along. A row that somebody can take has `ask` ("job" or
 "child"), `takers` and `preset`. Bin days that are no chore are rows of the kind "bins", which `away`
 makes a chore first. `Y.takers` gives who is not away on a day, for "whose job?" and the panels.
 A trip is deleted on the host's page, which tells the hub nothing: `Y.remember` keeps a copy of its

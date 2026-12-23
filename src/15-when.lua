@@ -816,6 +816,7 @@ local function repeat_at(w, i, today)
     if (k3 == "day" or k3 == "days") and (k2 == "3" or k2 == "three" or k2 == "third" or k2 == "3rd") then return "third_day", 3 end
     if k3 == "days" and EVERY_DAYS[k2] then return EVERY_DAYS[k2], 3 end
     if (k3 == "months" or k3 == "month") and (other or k2 == "2" or k2 == "two") then return "two_monthly", 3 end
+    if other and (k3 == "year" or k3 == "years") then return "two_yearly", 3 end
     if k2 == "school" and (k3 == "day" or k3 == "days") then return "weekdays", 3, D.next_repeat("2000-01-03", "weekdays", today) end
     -- "Theo's birthday every 3 March"
     if not bare and (k2:find("^%d") and MONTHS[k3] or MONTHS[k2] and k3:find("^%d")) then

@@ -2319,6 +2319,7 @@ local function grid_html(view)
         if first > env.today and first > view.monday and (item.starts or D.diff(env.today, first) > 1) and not (item.repeats == "weekdays" and D.diff(env.today, first) < 4 and not item.starts) then said[#said + 1] = "from " .. D.short(first):match("^%a+") end
         local whose = not item.usually and H.whose_html(item, env, "every-" .. U.int(item.id)) or ""
         if item.repeats == "weekdays" then said[#said + 1] = "weekdays" end
+        if H.stops(item, env.today) then said[#said + 1] = H.stops(item, env.today) end
         local did = item.rule == TODO and done_of[item.id] or nil
         if did then
             said[#said + 1] = esc(days_done(did))

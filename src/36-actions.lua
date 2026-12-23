@@ -964,6 +964,29 @@ function A.skip_too(event, round, env)
     return too and { label = "Skip " .. A.brief(too.name) .. " too", op = { op = "skip", rule = "todo_due", id = too.id, date = iso } } or nil
 end
 
+-- It is on another weekday from `round` on, `shift` days later: what is packed for it may go along. Adds that to
+-- `offer`. `event` is as it was before.
+function A.move_too(offer, event, round, shift, env)
+    local too, iso = nil, nil
+    if shift ~= 0 and FH.rules.event_repeats(event.meta) then too, iso = FH.away.left_over(event, round, env) end
+    if not too then return offer end
+    local date = D.add(iso, shift)
+    if date < env.today then date = env.today end
+    if date == iso then return offer end
+    local one = { label = "Move " .. A.brief(too.name) .. " too", op = { op = "move", rule = "todo_due", id = too.id, only = iso, date = date, span = "every" } }
+    if not offer then return one end
+    local choices = { one }
+    for _, other in ipairs(offer.choices or { offer }) do choices[#choices + 1] = other end
+    return { choices = choices }
+end
+
+-- "That was the last time", unless it goes on in another way (A.later_parts): then when.
+local function last_said(row, said, env)
+    local nxt = nil
+    for _, part in ipairs(row.meta.series and A.later_parts("todo", "note", row, row.meta.due, env) or {}) do if part.meta.status ~= "done" then nxt = nxt or part.meta.due end end
+    return nxt and "Next time " .. D.short(nxt, env.today) .. "." or said
+end
+
 -- Deletes a to-do or an event from its panel. The undo writes it again, so only an
 -- entry that holds nothing more than that can be deleted here.
 local PLAIN = { todo = true, event = true, gift_idea = true, note = true }
@@ -1281,7 +1304,7 @@ local function tick(row, rule_id, env)
     local changes, message = A.RULES[rule_id].done(row, env.today)
     message = message:gsub("^Done%.", function() return "Done: " .. A.brief(row.name) .. "." end)
     if rule_id ~= "todo_due" then return message, next_round(kind, row, changes, env) end
-    if row.meta.repeats and row.meta.repeats_until and changes.status == "done" then message = message .. " That was the last time." end
+    if row.meta.repeats and row.meta.repeats_until and changes.status == "done" then message = message .. " " .. last_said(row, "That was the last time.", env) end
     local login = type(env.ctx.principal) == "table" and env.ctx.principal.username or nil
     changes.done_by = env.me and env.me.name or login or row.meta.done_by and A.NONE or nil
     local at = tostring(mah.util.now())
@@ -1572,7 +1595,7 @@ function A.skip_item(rule, kind, row, round, env, today_too)
             changes.skips, changes.called_off = with(row.meta.skips), with(row.meta.called_off)
         end
         if not nxt and row.meta.repeats_until then
-            return { message = A.brief(row.name) .. ": skipped. That was the last one.", undo = A.set_meta(kind, row, { status = "done" }) }
+            return { message = A.brief(row.name) .. ": skipped. " .. last_said(row, "That was the last one.", env), undo = A.set_meta(kind, row, { status = "done" }) }
         end
     end
     if not nxt then A.fail("That one was moved or skipped already. Reload the page.") end
@@ -1759,18 +1782,19 @@ local function split_series(kind, row, args, env)
     local time, with, stop = time_and_company(args, meta)
     local person = args.person_id ~= nil and A.person(args.person_id, env)
     -- Who goes along by then, and the others after that.
-    local on = event and select(2, FH.rules.goes_along(meta, round)) or nil
+    local on, holder = event and select(2, FH.rules.goes_along(meta, round)) or nil, row.ownerId
+    if not event then holder, on = whose_round(row, round, env) end
     if target == round and time == meta.time and with == (args.with ~= nil and on or meta.with) and stop == meta.time_to
-        and (args.person_id == nil or (person and person.id) == row.ownerId) and (args.repeats == nil or args.repeats == freq) then
+        and (args.person_id == nil or (person and person.id) == holder) and (args.repeats == nil or args.repeats == freq) then
         return nil
     end
     local last = D.add(D.diff(target, round) > 0 and target or round, -1)
     local changes, owner = { [field] = round, skips = skips_after(meta.skips, round) or A.NONE }, nil
-    if on then changes.with = on end
+    if event and on then changes.with = on end
     if not event then
         changes.moved, changes.repeat_from, changes.usually = A.NONE, A.NONE, A.NONE
         -- Whose it is by then: whoever is covered this once, or has the turn.
-        local holder = A.person_id_of(meta.usually, env) or row.ownerId
+        holder = A.person_id_of(meta.usually, env) or row.ownerId
         local turn, turned = FH.rules.turn(meta.with, holder, env.people, event and 0 or FH.rules.turns_between(meta, first, meta.due, round))
         owner = A.person_id_of(meta.usually, env)
         if meta.usually == "Everyone" then owner = A.nobody() or 0 end
@@ -2016,6 +2040,7 @@ local function moved(rule, kind, row, args, env)
     args.third = nil
     -- Nobody goes along with himself: better a question than one of the two gone.
     local turns, begins = tostring(args.with):find(FH.rules.TURNS, 1, true) == 1, nil
+    local later = false
     if (rule.carrier == "event" or turns) and args.with ~= nil then
         local goes = args.person_id ~= nil and U.positive_int(args.person_id) or args.person_id == nil and row.ownerId
         local who = goes and FH.hub.person_in(env, goes)
@@ -2028,11 +2053,16 @@ local function moved(rule, kind, row, args, env)
             if seen[name] then A.fail(name .. " is chosen twice. Choose somebody else.") end
             seen[name] = true
         end
-        if turns and args.first_on and who then args.person_id, args.with, begins = A.first_on(row.meta, who, args, env) end
+        -- On the page of a later week the new order starts there, and what comes before it stays as it is.
+        later = turns and args.first_on and who and rule.id == "todo_due" and args.only and D.parse(row.meta.due) and args.only > row.meta.due or false
+        if later then
+            begins = "from " .. D.short(args.only, env.today) .. " on " .. who.short .. " " .. FH.hub.with_text(args.with) .. ". What comes before that stays as it is."
+        elseif turns and args.first_on and who then args.person_id, args.with, begins = A.first_on(row.meta, who, args, env) end
     end
     -- From this round on, or, for how often it comes, wherever that is said.
     local was = row.meta
     local split = (rule.carrier == "event" or rule.id == "todo_due") and args.only and args.span == "every" and split_series(kind, row, args, env) or nil
+    if later and not split then A.fail("They take turns like that already.") end
     args.starts = split and split.from
     if takes then
         local _, all = FH.rules.turned(args.with, 0)
@@ -2204,7 +2234,7 @@ local function same_elsewhere(rule, row, before, args, env)
     local given = args.span == "every" and ((row.ownerId or 0) ~= (before.owner or 0) or (row.meta.with or "") ~= (before.with or ""))
     -- To stop, or to remove, is offered for the other day also when that has another time by now.
     local stops = D.parse(args.repeats_until) and not timed and not named and not given and args.repeats_until or nil
-    local ends = args.gone_for_good or stops or args.turned
+    local ends = args.gone_for_good or stops or args.turned or args.paused
     if before.repeats ~= "weekly" or not timed and not named and not given and not ends or before.name:find('["\\]') then return nil end
     local day = D.parse(before.date) and D.weekday(before.date)
     local found = mah.db.mrql_query(FH.rules.entity_clause(rule.carrier, env.tax) .. ' AND name = "' .. before.name .. '"', { limit = 20, scope = "global" })
@@ -2230,7 +2260,7 @@ local function same_elsewhere(rule, row, before, args, env)
             local round = D.next_round(meta[rule.field]:sub(1, 10), "weekly", env.today, meta.skips, meta.repeats_until)
             if round and not (stops and D.parse(meta.repeats_until) and D.diff(meta.repeats_until, stops) >= 0) then
                 offers[#offers + 1] = { label = (args.gone_for_good and "Remove " or stops and "Stop " or "") .. D.long(round):match("^%S+") .. " as well",
-                    op = args.turned and { op = "turn_into", carrier = rule.carrier, id = other.id } or args.gone_for_good and { op = "delete", carrier = rule.carrier, id = other.id } or
+                    op = args.paused and { op = "skip_until", rule = rule.id, id = other.id, date = args.paused.date, from = args.paused.from } or args.turned and { op = "turn_into", carrier = rule.carrier, id = other.id } or args.gone_for_good and { op = "delete", carrier = rule.carrier, id = other.id } or
                         stops and { op = "move", rule = rule.id, id = other.id, repeats_until = D.diff(round, stops) >= 0 and stops or round }
                         or { op = "move", rule = rule.id, id = other.id, only = (timed or given) and round or nil, span = (timed or given) and "every" or nil, person_id = given and args.person_id or nil, with = given and args.with or nil, third = given and args.third or nil, time = timed and args.time or nil, time_to = timed and args.time_to or nil, name = named and A.text(args.name) or nil } }
                 stays[#stays + 1] = D.long(round):match("^%S+")
@@ -2473,6 +2503,7 @@ A.op("move", function(args, env)
         if offer and not out.offer then out.offer, out.message = offer, out.message .. stays end
     end
     out.offer = out.offer or fine and swap or nil
+    if fine and rule.id == "event_date" and shift ~= 0 then out.offer = A.move_too(out.offer, { name = before.name, meta = before.meta }, now.only or from, shift, env) end
     -- The holidays were moved: what repeats on the days they have now is offered like at first.
     if fine and rule.id == "event_date" and not args.day and (row.meta.date ~= old.date or row.meta.ends_on ~= old.ends_on) then out.offer = out.offer or FH.away.offer(env, row, old) end
     return out
@@ -2487,6 +2518,7 @@ A.op("from_now_on", function(args, env)
     local round, id, event = row.meta.round, U.positive_int(row.meta.round_of), kind == "group"
     if not id or not D.parse(round) then A.fail("That cannot be done from here.") end
     local series, skips = A.entry(kind, id, rule.carrier, env.tax), {}
+    local before = { name = series.name, meta = series.meta }
     for iso in (series.meta.skips or ""):gmatch("%d%d%d%d%-%d%d%-%d%d") do if iso ~= round then skips[#skips + 1] = iso end end
     local back = A.set_meta(kind, series, { skips = #skips > 0 and table.concat(skips, ", ") or A.NONE })
     local out = moved(rule, kind, series, { rule = rule.id, id = series.id, gone = row.id, only = round, span = "every", date = row.meta[rule.field], time = row.meta.time or "",
@@ -2495,7 +2527,8 @@ A.op("from_now_on", function(args, env)
     local undo = out.undo.op == "undo_all" and out.undo.ops or { out.undo }
     undo[#undo] = one_undo(back, undo[#undo])
     undo[#undo + 1] = A.OPS.delete({ carrier = rule.carrier, id = row.id }, env).undo
-    return { message = out.message, undo = { op = "undo_all", ops = undo }, url = FH.core.entity_url(kind, U.int(series.id)) }
+    return { message = out.message, undo = { op = "undo_all", ops = undo }, url = FH.core.entity_url(kind, U.int(series.id)),
+        offer = event and A.move_too(nil, before, round, D.diff(round, row.meta.date), env) or nil }
 end)
 
 A.op("contract_cancelled", function(args, env)

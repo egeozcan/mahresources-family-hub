@@ -221,14 +221,95 @@ end
 -- How far ahead an entry is looked for that a line names without its day.
 K.AHEAD = 120
 
--- "No piano until 11 January": all of its times before that day.
+-- Takes out one part of a series from day to day: its rounds, and those of them that stand on another
+-- day. Adds the days to out.days, the lessons to out.rounds, what holds something and stays to
+-- out.stay, and to out.ops.
+local function pause_part(rule, kind, row, from, stop, out, env)
+    local note, last = kind == "note", D.add(stop, -1)
+    -- Of a late one the round that waits is meant as well.
+    if not from then from = note and D.parse(row.meta.due) and row.meta.due < env.today and row.meta.due or env.today end
+    if not note and from < env.today then from = env.today end
+    local rounds, now = FH.away.rounds(kind, row.meta, from, last, env.today)
+    for _, iso in ipairs(rounds) do out.days[#out.days + 1] = iso end
+    for _, one in ipairs(A.stand_ins(rule.carrier, kind, row, env)) do
+        local on, till = one.meta[rule.field], (one.meta.repeats or "") ~= "" and (one.meta.repeats_until or "9999-12-31") or nil
+        if on >= from and on <= last then
+            -- Before anything is written, delete refuses what has something attached to it.
+            local fine, gone = false, nil
+            if not till or till <= last then fine, gone = pcall(A.OPS.delete, { carrier = rule.carrier, id = one.id, once = true, along = true }, env) end
+            if fine then
+                out.ops[#out.ops + 1] = gone.undo
+                for _, iso in ipairs(till and D.occurrences(on, one.meta.repeats, on, D.add(till, 1), one.meta.skips) or { on }) do
+                    out.days[#out.days + 1] = iso
+                    rounds[#rounds + 1] = till and iso or one.meta.round
+                end
+            else
+                out.stay[#out.stay + 1] = one
+            end
+        end
+        if on > last and not (out.next and out.next <= on) then out.next = on end
+    end
+    if #rounds > 0 then
+        local undo = FH.away.skip({ kind = kind, row = row, rounds = rounds, now = now }, from, last, env)
+        out.ops[#out.ops + 1] = undo
+        out.whose = now and FH.hub.person_in(env, undo.owner_now) or nil
+        for _, iso in ipairs(rounds) do out.rounds[#out.rounds + 1] = { iso = iso, row = row } end
+    end
+    -- The first one after it.
+    local first, freq, nxt = row.meta.date, FH.rules.event_repeats(row.meta), nil
+    if note then first, freq = FH.rules.todo_series(row.meta), row.meta.repeats end
+    if note and row.meta.due >= stop then nxt = row.meta.due elseif row.meta.status ~= "done" then nxt = D.next_round(first, freq, stop, row.meta.skips, row.meta.repeats_until) end
+    if nxt and not (out.next and out.next <= nxt) then out.next = nxt end
+end
+
+-- "No piano until 11 January", "Pause until ...": all of its times before that day, from args.from
+-- on, or from now on. args.also are its other weekdays, for one that comes twice a week.
 A.op("skip_until", function(args, env)
-    local row, stop = A.entry("group", args.id, "event", env.tax), A.need_date(args.date)
-    local rounds = FH.away.rounds("group", row.meta, env.today, D.add(stop, -1), env.today)
-    if #rounds == 0 then A.fail("There is nothing left to skip before that day.") end
-    return { message = A.brief(row.name) .. ": not on " .. FH.week.days_text(rounds) .. ". It goes on " .. D.short(stop, env.today) .. " or after.",
-        undo = FH.away.skip({ kind = "group", row = row, rounds = rounds }, env.today, D.add(stop, -1), env) }
+    local rule, stop, from = FH.rules.get(args.rule or "event_date"), A.need_date(args.date), A.date(args.from)
+    if not rule or rule.id ~= "event_date" and rule.id ~= "todo_due" then A.fail("That cannot be done from here.") end
+    if stop <= env.today or from and stop <= from then A.fail("Choose a later day on which it goes on.") end
+    local kind, out = rule.id == "todo_due" and "note" or "group", { days = {}, rounds = {}, ops = {}, stay = {} }
+    local row, seen = nil, {}
+    for _, id in ipairs({ args.id, unpack(type(args.also) == "table" and args.also or {}) }) do
+        local one = A.entry(kind, id, rule.carrier, env.tax)
+        row = row or one
+        -- What was changed "from now on" on the way is in several parts.
+        local parts = A.later_parts(rule.carrier, kind, one, env.today, env, true)
+        table.insert(parts, 1, one)
+        for _, part in ipairs(parts) do
+            if not seen[part.id] and part.meta.status ~= "done" then pause_part(rule, kind, part, from, stop, out, env) end
+            seen[part.id] = true
+        end
+    end
+    if #out.days == 0 then A.fail(#out.stay > 0 and "Something is attached to it. Open it to delete it." or "There is nothing left to skip before that day.") end
+    table.sort(out.days)
+    table.sort(out.rounds, function(a, b) return a.iso < b.iso end)
+    local first, last = out.days[1], out.days[#out.days]
+    local message = A.brief(row.name) .. ": " .. (#out.days > 4 and "off from " .. D.short(first, env.today) .. " to " .. D.short(last, env.today) or "not on " .. K.days_text(out.days, env)) .. ". "
+        .. (out.next and "It goes on " .. D.short(out.next, env.today) .. (out.whose and ", " .. out.whose.short .. "'s turn" or "") .. "." or "There is none after that.")
+    if #out.stay > 0 then message = message .. " " .. A.days_of(out.stay, env) .. (#out.stay == 1 and not A.span_of(out.stay[1], env) and " stays as it is." or " stay as they are.") end
+    local choices, stays = {}, ""
+    -- What is packed for these lessons.
+    for _, at in ipairs(kind == "group" and { out.rounds[1], #out.rounds > 1 and out.rounds[#out.rounds] or nil } or {}) do
+        local too, iso = FH.away.left_over(at.row, at.iso, env)
+        if too and not choices[1] then choices[1] = { label = "Skip " .. A.brief(too.name) .. " too", op = { op = "skip_until", rule = "todo_due", id = too.id, from = iso } } end
+        if too and too.id == choices[1].op.id then choices[1].op.date = D.add(iso, 1) end
+    end
+    if not args.also then
+        local other, said = A.same_elsewhere(rule, row, { name = row.name or "", owner = row.ownerId, repeats = row.meta.repeats, date = row.meta[rule.field] }, { paused = { from = from, date = stop } }, env)
+        for _, one in ipairs(other and other.choices or {}) do choices[#choices + 1] = one end
+        stays = other and said or ""
+    end
+    return { message = message .. stays, undo = #out.ops == 1 and out.ops[1] or { op = "undo_all", ops = out.ops },
+        offer = #choices > 1 and { choices = choices } or choices[1] }
 end)
+
+-- "Thu 24 Dec, Thu 31 Dec and Thu 7 Jan"
+function K.days_text(days, env)
+    local out = {}
+    for i, iso in ipairs(days) do out[i] = D.short(iso, env.today) end
+    return FH.shopping.names(out)
+end
 
 -- The one home with bin days, or nil: with two of them nobody knows whose bins are meant.
 local BINS = { bins = true, bin = true, rubbish = true, trash = true, garbage = true }
@@ -255,6 +336,84 @@ local function bin_round(words, date, env)
     return { label = "Skip Bins out on " .. D.short(date, env.today), op = { op = "skip", rule = "bin_day " .. date, id = home.id, date = date }, clears = true }
 end
 
+-- The series among what K.find found, { { item, ids, rounds = { iso, ... } } }: one round of it that stands on
+-- another day, what it is after a change from some day on, and its other weekday belong to it. What takes place once is
+-- left out.
+function K.series(found)
+    local out, at, later = {}, {}, {}
+    for _, one in ipairs(found) do if one.item.goes_on then later[one.item.goes_on.id] = one.item.goes_on end end
+    for _, stand_in in ipairs({ false, true }) do
+        for _, one in ipairs(found) do
+            local item = one.item
+            local id = item.stands_for or item.id
+            if (item.stands_for ~= nil) == stand_in and ((item.repeats or "") ~= "" or stand_in) then
+                local name = item.rule .. item.title:lower() .. tostring(item.owner_id)
+                local group = at[item.rule .. id] or not stand_in and at[name]
+                if not group then
+                    group = { item = item, ids = {}, rounds = {} }
+                    out[#out + 1] = group
+                end
+                at[item.rule .. id], at[name] = group, at[name] or group
+                if not FH.util.contains(group.ids, id) and not later[id] then group.ids[#group.ids + 1] = id end
+                for _, round in ipairs(one.rounds) do group.rounds[#group.rounds + 1] = round.date end
+            end
+        end
+    end
+    for _, group in ipairs(out) do
+        if #group.ids == 0 then group.ids[1] = group.item.stands_for or group.item.id end
+        table.sort(group.rounds)
+    end
+    return out
+end
+
+-- "Climbing break 24 December to 6 January", "no ballet in January", "pause piano until 24 January": what
+-- pauses, as words, and the days: from (nil for from now on), the day on which it goes on again, and
+-- how that is said. nil when a line is no such thing.
+local function pause_in(read, env, text)
+    if read.also or read.repeats or not read.date or read.kind ~= "todo" and read.kind ~= "event" then return nil end
+    local lower, words = tostring(text):lower():gsub("%p+$", ""), K.off_words(read.title, env.people)
+    local said = (" " .. read.title:lower()):gsub("%s+on$", ""):gsub("%s+from$", "")
+    local pause = not words and (said:match("^%s+pause%s+(.+)$") or said:match("^(.+)%s+paused?$"))
+    local rest = not words and not pause and (said:match("^(.+)%s+on%s+a%s+break$") or said:match("^(.+)%s+break$")) or nil
+    words = words or (pause or rest) and K.words_for(pause or rest, env.people) or {}
+    -- "Winter break" and "no school" are holidays, and no lesson of that name.
+    if #words == 0 or #words == 1 and FH.capture.OFFICES[words[1]] or FH.away.sort_of(read.title) == "school" then return nil end
+    if read.ends_on then return words, read.date, D.add(read.ends_on, 1), " from " .. D.short(read.date, env.today) .. " to " .. D.short(read.ends_on, env.today) end
+    local month = lower:match("%sin%s+(%a+)$")
+    if month and #month > 2 and D.MONTH_NAMES[tonumber(read.date:sub(6, 7))]:lower():sub(1, #month) == month then
+        return words, D.month_start(read.date), D.month_start(D.add(D.month_start(read.date), 31)), " in " .. D.MONTH_NAMES[tonumber(read.date:sub(6, 7))]
+    end
+    -- "A break until 10 January" is also on the 10th; "no piano until 11 January" is not, and what is
+    -- paused until then goes on.
+    if lower:find("%suntil%s") or lower:find("%still%s") then return words, nil, rest and D.add(read.date, 1) or read.date, " until " .. D.short(read.date, env.today) end
+    return nil
+end
+
+-- The series that a line pauses for some days: { label, op, clears, says, sure }, or { choices } where it may be one of
+-- several. `sure` when there is no doubt: "no homework" may be the homework check, or not.
+local function pauses(read, env, text)
+    local words, from, stop, said = pause_in(read, env, text)
+    if not words or stop <= env.today then return nil end
+    if from and from < env.today then from = env.today end
+    local found, theirs = K.find(words, FH.capture.all_mentioned(read.title, env.people), env, from or env.today, stop)
+    local choices = {}
+    for _, one in ipairs(theirs and K.series(found) or {}) do
+        local item, todo, off = one.item, one.item.rule == "todo_due", nil
+        for _, word in ipairs(todo and words or {}) do off = off or FH.capture.is_event(word) or FH.capture.GOES[word] or nil end
+        -- "No climbing" is not about "Pack the climbing kit".
+        if not (off and #K.words_for(item.title, env.people) > #words) then
+            local owner = FH.hub.person_in(env, item.owner_id)
+            choices[#choices + 1] = { label = "Skip " .. A.brief(item.title) .. (read.ends_on and " then" or " until then"), clears = true, owner = owner and owner.short,
+                op = { op = "skip_until", rule = item.rule, id = one.ids[1], also = #one.ids > 1 and { unpack(one.ids, 2) } or nil, from = from, date = stop },
+                says = "Skip " .. A.brief(item.title) .. said .. ": " .. (#one.rounds > 4 and #one.rounds .. " times" or K.days_text(one.rounds, env)),
+                sure = not todo or #K.words_for(item.title, env.people) <= #words }
+        end
+    end
+    if #choices < 2 then return choices[1] end
+    for i, one in ipairs(choices) do choices[i] = { label = one.says .. (one.owner and " · " .. one.owner or ""), op = one.op, clears = true } end
+    return { choices = choices, sure = true }
+end
+
 -- The one event which the line calls off, as a choice: of that day, or the next one.
 local function skips(read, env, text)
     -- "Climbing off this week", and not "Jonas off this week".
@@ -263,25 +422,12 @@ local function skips(read, env, text)
         text = "no " .. off:gsub("%s+is$", "") .. " this week"
         read = { kind = "todo", title = text }
     end
-    if read.also or read.repeats or read.ends_on or read.kind ~= "todo" and read.kind ~= "event" or read.date and read.date < env.today then return nil end
+    local long = pauses(read, env, text)
+    if long and long.op then return long end
+    if long or read.also or read.repeats or read.ends_on or read.kind ~= "todo" and read.kind ~= "event" or read.date and read.date < env.today then return nil end
     local words = K.off_words(read.title, env.people)
     local from = read.date or env.today
-    local pause = nil
-    if not words and read.date and tostring(text):lower():find("%suntil%s") then
-        -- "Lena piano break until 10 January": also on the 10th.
-        local said = (" " .. read.title:lower()):gsub("%s+on$", "")
-        pause = said:match("^(.+)%s+on%s+a%s+break$") or said:match("^(.+)%s+break$") or said:match("^(.+)%s+paused?$")
-        words = pause and K.words_for(pause, env.people) or nil
-        if words and #words == 0 then words = nil end
-    end
-    if not words then return nil end
-    if read.date and (pause or read.kind == "todo") and tostring(text):lower():find("%suntil%s") then
-        local found, theirs = K.find(words, FH.capture.all_mentioned(read.title, env.people), env, env.today, read.date)
-        local item = found[1] and theirs and found[1].item
-        for _, one in ipairs(item and found or {}) do if one.item.id ~= item.id or one.item.rule ~= "event_date" then return nil end end
-        if not item or (item.repeats or "") == "" then return nil end
-        return { label = "Skip " .. A.brief(item.title) .. " until then", op = { op = "skip_until", id = item.id, date = pause and D.add(read.date, 1) or read.date }, clears = true }
-    end
+    if not words or read.date and read.kind == "todo" and tostring(text):lower():find("%suntil%s") then return nil end
     local named, whole = FH.capture.all_mentioned(read.title, env.people), (" " .. tostring(text):lower() .. " "):find("%snext%s+week%W") ~= nil
     -- "isn't going to climbing", of Lena: her name is not in it any more.
     local whose = #named == 0 and read.title:lower():find("going%s") and FH.hub.person_in(env, read.person_id)
@@ -310,6 +456,11 @@ function K.cancelled(read, env, text)
         read = setmetatable({ title = FH.util.trim(title) }, { __index = read })
     end
     title = read.title:lower():gsub("[%.!]+$", "")
+    local long = pauses(read, env, text)
+    if long and long.sure then
+        if long.choices then return { kind = "move", title = title, says = "Which one?", choices = long.choices, asks = "Tap the one that pauses:" } end
+        return { kind = "move", title = title, op = long.op, says = long.says }
+    end
     local said, sure = " " .. title .. " ", false
     for _, words in ipairs(OFF) do sure = sure or words ~= " off " and said:sub(-#words) == words or false end
     -- "No climbing tomorrow", "Lena not climbing tomorrow": with its day there is no doubt either, but "next week" has seven.
@@ -321,11 +472,8 @@ function K.cancelled(read, env, text)
     -- Two dentists: which of them is for her to say.
     local words = read.kind ~= "note" and not (read.also or read.repeats or read.ends_on) and K.off_words(read.title, env.people) or nil
     local from = read.date or env.today
-    if words and read.date and tostring(text):lower():find("%suntil%s") then
-        local skip = skips(read, env, text)
-        return skip and skip.op.op == "skip_until" and { kind = "move", title = title, op = skip.op, says = skip.label:gsub("then$", D.short(read.date, env.today)) } or nil
-    end
-    if words and from >= env.today and not tostring(text):lower():find("%suntil%s") then
+    if words and read.date and tostring(text):lower():find("%suntil%s") then return nil end
+    if words and from >= env.today then
         local found = K.find(words, FH.capture.all_mentioned(read.title, env.people), env, from, D.add(from, read.date and 1 or K.AHEAD), true)
         local choices = {}
         for _, one in ipairs(found) do
@@ -622,8 +770,22 @@ local function named_by(what, env, office, from, ahead)
     return found, theirs
 end
 
-function K.move(text, env, day, office)
+function K.move(text, env, day, office, this_week)
     text = FH.capture.owners(text, env.people)
+    -- "Piano moved to Wednesday 17:00 this week"
+    local short = text:match("^(.-%S)%s+[tT]his%s+[wW]eek%p*$")
+    if short then
+        local there = K.move(short, env, day, office, true)
+        return there and there.op and there or nil
+    end
+    -- "Piano lesson tomorrow instead": the shortest name behind which there are only a day and a time.
+    local instead = text:match("^(.-%S)%s+[iI]nstead%p*$")
+    for before, behind in (instead or ""):gmatch("()%s+()") do
+        if when_only(instead:sub(behind):lower(), env.today) then
+            local there = K.move(instead:sub(1, before - 1) .. " moved to " .. instead:sub(behind), env, day, office)
+            return there and (there.op or there.choices) and there or nil
+        end
+    end
     -- "Eye clinic moved to 11": o'clock, and in the afternoon below 7.
     text = text:gsub("(%smoved%s+to%s+)(%d%d?)$", function(lead, hour)
         hour = tonumber(hour)
@@ -702,6 +864,23 @@ function K.move(text, env, day, office)
         from = env.today
         found, theirs = K.find(K.words_for(what, env.people), FH.capture.all_mentioned(what, env.people), env, from, D.add(from, 1))
     end
+    -- The one of this week, also when its day was yesterday, goes to that day of this week.
+    if this_week and to.date and not from then
+        local monday, target = D.week_start(env.today), D.add(D.week_start(env.today), D.diff(D.week_start(to.date), to.date))
+        local there = target >= env.today and K.find(K.words_for(what, env.people), FH.capture.all_mentioned(what, env.people), env, monday, D.add(monday, 7)) or {}
+        if #there == 1 then
+            found, theirs = there, true
+            to.date = target
+        end
+    end
+    -- It comes on another day from now on: that is about the series, from its first part on, and not about one round of it
+    -- that was moved.
+    if to.repeats then
+        local again, later = {}, {}
+        for _, one in ipairs(found) do if one.item.goes_on then later[one.item.goes_on.id] = true end end
+        for _, one in ipairs(found) do if (one.item.repeats or "") ~= "" and not one.item.stands_for and not later[one.item.id] then again[#again + 1] = one end end
+        if #again > 0 then found = again end
+    end
     if #found == 0 then
         return how.said and #K.words_for(what, env.people) > 0 and { text = name .. " " .. said, hint = "Nothing called “" .. name .. "” was found, so this is a new entry." } or nil
     end
@@ -710,7 +889,7 @@ function K.move(text, env, day, office)
     local choices, only = {}, nil
     for i, one in ipairs(found) do
         local op, says, same, item = move_op(one, to, from, env)
-        local owner = #found > 1 and FH.hub.person_in(env, item.owner_id)
+        local owner = op and #found > 1 and FH.hub.person_in(env, item.owner_id)
         if op and i <= 4 then
             choices[#choices + 1] = { label = "Move " .. says .. (owner and " · " .. owner.short or ""), op = op, clears = true }
             only = { kind = "move", text = plain, title = item.title, op = not same and op or nil, says = same and A.brief(item.title) .. " is down for " .. D.short(item.date, env.today) .. (item.time and (" " .. item.time) or "") .. " already." or "Move " .. says }
@@ -924,7 +1103,7 @@ function K.preview(read, args, env)
     if (args.day or "") ~= "" then
         local skip = skips(read, env, text)
         skip = skip or other_time(read, env)
-        return skip and { text = (not skip.item or skip.item.rule ~= "event_date") and skip.op.op == "skip" and "It is an open to-do." or "It is on the calendar.", choices = { skip } } or nil
+        return skip and { text = (not skip.item or skip.item.rule ~= "event_date") and (skip.op.op == "skip" or skip.op.rule == "todo_due") and "It is an open to-do." or "It is on the calendar.", choices = { skip } } or nil
     end
     local along = goes_along(read, env, text)
     if along then return { text = "It is on the calendar.", choices = { along } } end
@@ -951,7 +1130,7 @@ function K.preview(read, args, env)
     if gone then return { text = A.brief(gone.name) .. " is off on " .. D.short(read.date, env.today) .. " already.", choices = { { label = "Don't add it again", op = { op = "keep_old", name = gone.name }, clears = true } } } end
     local skip = skips(read, env, text)
     skip = skip or other_time(read, env)
-    if skip then return { text = (not skip.item or skip.item.rule ~= "event_date") and skip.op.op == "skip" and "It is an open to-do." or "It is on the calendar.", choices = { skip } } end
+    if skip then return { text = (not skip.item or skip.item.rule ~= "event_date") and (skip.op.op == "skip" or skip.op.rule == "todo_due") and "It is an open to-do." or "It is on the calendar.", choices = { skip } } end
     if read.both and open("both") then return { text = "Read as one entry.", choices = { { label = "Make it two", set = { both = "1" } } } } end
     if read.week == "weekdays" and read.ends_on and read.time and open("repeats") then
         return { text = "One entry over 5 days.", choices = { { label = "Every weekday", set = { repeats = "weekdays" } } } }
@@ -1108,7 +1287,7 @@ function K.saved(read, args, env, id)
         return { text = "", offer = { label = "Also " .. D.long(read.date):match("^%a+") .. "'s dinner", op = { op = "capture", text = dish .. " on " .. read.date, touched = "kind", kind = "dinner" } } }
     end
     local skip = skips(read, env, text)
-    if skip then return { text = " " .. (skip.op.op ~= "delete" and (skip.item and skip.item.rule == "event_date" and "It is still on the calendar." or "It is still to be done.") or "The event is still there."), offer = { label = skip.label, op = K.instead(read.kind, id, skip.op) } } end
+    if skip then return { text = " " .. (skip.op.op ~= "delete" and (skip.op.rule == "event_date" and "It is still on the calendar." or "It is still to be done.") or "The event is still there."), offer = { label = skip.label, op = K.instead(read.kind, id, skip.op) } } end
     local other = other_time(read, env, id)
     if other then return { text = " It is there at " .. other.item.time .. " too.", offer = { label = other.label, op = K.instead(read.kind, id, other.op) } } end
     if read.week == "weekdays" and read.ends_on and read.time and touched == "" then

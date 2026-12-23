@@ -1859,7 +1859,7 @@ test('two days of one course change together when she says so, and two people ta
   await page.locator('.fh-pop[open]').getByLabel('Then', { exact: true }).selectOption({ label: 'Mira' });
   await page.locator('.fh-pop[open]').getByLabel('And then').selectOption({ label: 'Lena' });
   await page.getByRole('button', { name: 'Take turns' }).click();
-  await expect(status()).toContainText(/in turns with \w+ and \w+\. .*, and Jonas Sat /);
+  await expect(status()).toContainText(/from Sat .* on Jonas in turns with Mira and Lena\. What comes before that stays as it is\./);
 
   // Every day by turns: the line above the week says who has which day.
   await page.goto(HUB_PATH);
@@ -2331,7 +2331,7 @@ test('while Jonas is away only what is his waits, and Mira has his turn', async 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${WEEK}?week=${at(0)}`);
   const list = page.locator('.fh-away', { hasText: 'Jonas away' });
-  await list.getByText('Skip what repeats on these days').click();
+  await list.getByText('Skip or give away what Jonas has then').click();
   await expect(list).toContainText('Say who does it meanwhile, or tick what nobody has to do.');
   await expect(list.getByRole('checkbox', { name: /^Sweep the stairs/ })).not.toBeChecked();
   await expect(list.getByRole('checkbox', { name: /^Rowing/ })).not.toBeChecked();
@@ -2461,4 +2461,62 @@ test('an idea leaves its place to the next one, and the others stay', async () =
   await expect(page.locator('#plan-tuesday')).toHaveValue(before[1]);
   await expect(page.locator('#plan-wednesday')).toHaveValue(before[2]);
   await plan({ week, monday: '', tuesday: '', wednesday: '' });
+});
+
+test('one series is paused from its menu on a phone, and its kit with it', async () => {
+  const at = (n: number) => addDays(monday, 294 + n);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await createGroup(hub.admin, { name: 'Fencing', categoryId: tax!.groups.event, ownerId: ids.lena, meta: { date: at(1), time: '16:00', repeats: 'weekly' } });
+  await createNote(hub.admin, { name: 'Pack the fencing kit', noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', due: at(1), repeats: 'weekly' } });
+  await page.goto(`${WEEK}?week=${at(0)}`);
+  let pop = await openPop('Change: Fencing');
+  await pop.getByText('Pause until …').click();
+  const day = pop.getByLabel('It goes on from');
+  await expect(day).toBeFocused();
+  await expect(day).toBeInViewport();
+  expect((await new AxeBuilder({ page }).include('.fh-pop[open]').analyze()).violations).toEqual([]);
+  await day.fill(at(14));
+  await pop.getByRole('button', { name: 'Pause it' }).click();
+  await expect(status()).toContainText(/^Fencing: not on Tue .* and Tue .*\. It goes on Tue /);
+  await page.getByRole('button', { name: 'Skip Pack the fencing kit too' }).click();
+  await expect(status()).toContainText(/^Pack the fencing kit: not on /);
+  await expect(col(at(1)).locator('.fh-item--off')).toHaveCount(2);
+
+  // The whole form is in view, with its button, and nothing runs out at the side.
+  await page.goto(`${WEEK}?week=${at(14)}`);
+  pop = await openPop('Change: Fencing');
+  await pop.getByText('Time, who or how often').click();
+  await expect(pop.getByLabel('Day', { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(pop.getByRole('button', { name: 'Save this time' })).toBeInViewport({ ratio: 1 });
+  await expect(pop.getByRole('button', { name: 'Remove for good' })).toBeHidden();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  expect(errors).toEqual([]);
+});
+
+test('a page that is out of date brings itself up to date', async () => {
+  const at = (n: number) => addDays(monday, 308 + n);
+  const id = await createGroup(hub.admin, { name: 'Trampoline', categoryId: tax!.groups.event, ownerId: ids.lena, meta: { date: at(2), time: '16:00', repeats: 'weekly' } });
+  await page.goto(`${WEEK}?week=${at(0)}`);
+  const pop = await openPop('Change: Trampoline');
+  // Somebody else skips it meanwhile.
+  expect((await hub.admin.postJSON('/v1/plugins/family-hub/api/do', { op: 'skip', rule: 'event_date', id, date: at(2) })).ok()).toBe(true);
+  await pop.getByRole('button', { name: 'Skip it this time' }).click();
+  await expect(status()).toHaveText('That one was moved or skipped already. The page is up to date now.');
+  await expect(col(at(2)).locator('.fh-item--off', { hasText: 'Trampoline' })).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test('while one of them is in another town, his turn is marked and offered', async () => {
+  const at = (n: number) => addDays(monday, 322 + n);
+  await createNote(hub.admin, { name: 'Descale the kettle', noteTypeId: tax!.notes.todo, ownerId: ids.jonas, meta: { status: 'open', due: at(2), repeats: 'monthly' } });
+  await createGroup(hub.admin, { name: 'Jonas in Lisbon', categoryId: tax!.groups.event, ownerId: ids.jonas, meta: { date: at(0), ends_on: at(4) } });
+  await page.goto(`${WEEK}?week=${at(0)}`);
+  await expect(col(at(2)).getByText('Jonas in Lisbon that day')).toBeVisible();
+  const list = page.locator('.fh-away', { hasText: 'Jonas in Lisbon' });
+  await list.getByText('Skip or give away what Jonas has then').click();
+  await expect(list.getByLabel(/^Meanwhile, Descale the kettle/)).toBeVisible();
+  // What is Lena's or everybody's is none of his.
+  await expect(list).not.toContainText('Climbing');
+  expect((await new AxeBuilder({ page }).include('.fh-away').analyze()).violations).toEqual([]);
 });

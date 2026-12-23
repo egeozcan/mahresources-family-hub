@@ -3,7 +3,7 @@
 --
 --   FH.away.link(env, item)     the way there from a trip on Today or in Coming up
 --   FH.away.week_html(view)     the trips and holidays of a week, above it, each with its list
---   FH.away.sort_of(name)       "school" or "away" for the name of an event that is one of those
+--   FH.away.sort_of(name, people, owner)  "school", "away" or "one" for an event that is one of those
 --   FH.away.no_dinner(env)      the days on which nobody eats at home, for the shopping list
 --   op "away"                   skips the rounds of what stayed ticked, as one change
 --   op "away_page"              leads to the list of an event
@@ -33,20 +33,62 @@ local function days_in(text)
     return out
 end
 
+-- "Jonas in Berlin", of an event that is his. Not "Lena in bed", "Theo in school" or "Helga in January".
+local HERE = {}
+for word in ("a an bed quarantine isolation charge pain class year grade court town person two three spring summer autumn fall winter"):gmatch("%a+") do HERE[word] = true end
+local function in_a_place(name, people, owner)
+    local who, between, place = tostring(name):match("^(%S+)(.-)%s+in%s+(.+)$")
+    for word in (between or ""):lower():gmatch("%S+") do
+        if word ~= "and" and word ~= "&" and word ~= "is" and word ~= "conference" and not FH.capture.mentioned(word, people or {}) then return false end
+    end
+    for _, p in ipairs(owner and who and people or {}) do
+        if p.id == owner and who:lower() == U.first_name(p.name):lower() then
+            local word = place:gsub("^[tT]he%s+(%u)", "%1"):lower():match("^[%a\128-\255]+") or "a"
+            local known = HERE[word] or word == "the" or FH.capture.OFFICES[word] or FH.capture.is_event(word) or FH.capture.is_event((word:gsub("s$", ""))) or false
+            for _, month in ipairs(D.MONTH_NAMES) do known = known or #word > 2 and month:lower():sub(1, #word) == word or false end
+            return not known
+        end
+    end
+    return false
+end
+
+-- What one goes to every week: "gym holiday", "violin break" and "pool closed" are about that alone.
+local WEEKLY = {}
+for word in ("gym pool club studio course class lesson lessons training practice rehearsal violin guitar flute drums cello recorder music karate playgroup library"):gmatch("%a+") do WEEKLY[word] = true end
+
 -- An event of several days may be a break as well: "Winter holidays", in which the lessons
--- pause and the chores do not, or "We are away". nil for a camp or a week of night shifts.
-function Y.sort_of(name)
+-- pause and the chores do not, "We are away" or, of one of the `people`, "Jonas in Berlin" ("away"), or the
+-- "gym holiday" ("one"). nil for a camp or a week of night shifts.
+function Y.sort_of(name, people, owner)
     local text = " " .. tostring(name):lower():gsub("[%-%p]", " ") .. " "
     local function any(words) for word in words:gmatch("[^,]+") do if text:find(" " .. word .. " ", 1, true) then return true end end return false end
     local pause = any("holiday,holidays,break,closed,closes,shut,ferien,vacation,vacations")
     if any("half term,school holidays,schulferien,ferien,term break") or pause and any("school,kita,nursery,kindergarten,winter,summer,autumn,spring,easter,christmas,xmas,october,february,whitsun") or text == " holidays " then return "school" end
-    return (any("away,trip,holiday,holidays,vacation,urlaub,travelling,traveling,abroad,camping") or false) and "away" or nil
+    for word in (pause and text or ""):gmatch("[%a\128-\255]+") do if WEEKLY[word] or FH.capture.SPORTS[word] and word ~= "office" then return "one" end end
+    return (any("away,trip,holiday,holidays,vacation,urlaub,travelling,traveling,abroad,camping") or in_a_place(name, people, owner) or false) and "away" or nil
+end
+local function sort_of(env, row) return Y.sort_of(row.name, env.people, row.ownerId) end
+
+-- Whether the break is one of this series: "gym holiday" of Gym, "piano break" of Piano lesson.
+local PAUSES = { holiday = true, holidays = true, ["break"] = true, closed = true, closes = true, shut = true, vacation = true, pause = true }
+function Y.is_of(name, series, people)
+    local pause, said, words = false, {}, FH.asks.words_for(tostring(series), people)
+    for word in tostring(name):lower():gmatch("[%w\128-\255]+") do
+        pause = pause or PAUSES[word] or false
+        said[word] = true
+    end
+    local known = false
+    -- "Bouldering break" is the bouldering course.
+    for _, word in ipairs(words) do
+        if said[word] then known = true elseif #words == 1 or not WEEKLY[word] then return false end
+    end
+    return pause and known
 end
 
 -- "Pack the climbing kit" goes with "Climbing": a telling word of its name.
 function Y.goes_with(todo, event)
     for word in tostring(event):lower():gmatch("[%a\128-\255]+") do
-        if #word > 3 and (" " .. tostring(todo):lower() .. " "):find("[^%w]" .. word .. "[^%w]") then return true end
+        if (#word > 3 or #word > 2 and word == tostring(event):lower()) and (" " .. tostring(todo):lower() .. " "):find("[^%w]" .. word .. "[^%w]") then return true end
     end
     return false
 end
@@ -116,6 +158,16 @@ local function everybody(env, trip)
     return true
 end
 
+-- Whether somebody of an entry comes along: its owner or its company. On a trip of everybody that is who
+-- lives here; Helga stays behind, and so does her physiotherapy.
+function Y.travels(env, going, owner_id, with)
+    for _, id in ipairs({ owner_id or 0, unpack(with or {}) }) do
+        local p = H.person_in(env, id)
+        if p and (going and FH.util.contains(going, id) or not going and (p.home or not p.role)) then return true end
+    end
+    return false
+end
+
 -- What of a trip goes on, as a set of lower-case names.
 local function goes_on(meta)
     local out = {}
@@ -157,7 +209,7 @@ function Y.no_dinner(env)
         -- What an op has just written is not found by a query yet.
         if env.away_now and env.away_now.id == row.id then meta = env.away_now.meta end
         local first, last = first_day(meta), day(meta.ends_on)
-        local off = first and last and (day(meta.starts_on) or not FH.rules.event_repeats(meta) and meta.kind ~= "shift" and Y.sort_of(row.name) == "away")
+        local off = first and last and (day(meta.starts_on) or not FH.rules.event_repeats(meta) and meta.kind ~= "shift" and sort_of(env, row) == "away")
         if off and everybody(env, { meta = meta, ownerId = row.ownerId }) then
             for i = 0, D.diff(first, last) - 1 do out[D.add(first, i)] = { trip = row.name, stays = goes_on(meta) } end
         end
@@ -176,7 +228,7 @@ function Y.takers(env, date)
         local meta = type(row.meta) == "table" and row.meta or {}
         local first, last, trip = first_day(meta), day(meta.ends_on), day(meta.starts_on)
         if first and last and (trip and first < date and date < last or not trip and first <= date and date <= last
-            and not FH.rules.event_repeats(meta) and meta.kind ~= "shift" and Y.sort_of(row.name) == "away") then
+            and not FH.rules.event_repeats(meta) and meta.kind ~= "shift" and sort_of(env, row) == "away") then
             local going = H.travellers(meta, row.ownerId, env.people)
             for _, id in ipairs(going or {}) do gone[id] = true end
             whole = whole or not going
@@ -211,22 +263,24 @@ end
 -- Whether an entry is one that a trip, or the holidays, are about, so that it is skipped for it. The
 -- second value is true for the school holidays, in which the children's lessons pause and everything
 -- at home goes on. When only some of them are away, their jobs wait for somebody else, and an
--- appointment takes place unless it is their own.
+-- appointment takes place unless it is their own. The break of one thing, and any other event of several
+-- days, is about nothing but what it names.
 local function concerned(env, trip)
     local going, young = H.travellers(trip.meta, trip.ownerId, env.people), {}
-    local school = not day(trip.meta.starts_on) and Y.sort_of(trip.name) == "school"
-    local some = not school and not everybody(env, trip)
+    local sort = day(trip.meta.starts_on) and "away" or sort_of(env, trip)
+    local school = sort == "school"
+    local some = not school and sort ~= "one" and not everybody(env, trip)
     for _, p in ipairs(school and env.people or {}) do young[p.id] = p.birthday and D.age_on(p.birthday, env.today, false) < H.IS_GROWN or nil end
     return function(kind, row)
         local owner, with = H.person_in(env, row.ownerId), FH.rules.company(row.meta.with, env.people)
+        if sort ~= "away" and not school then return Y.is_of(trip.name, row.name, env.people) end
         if some then
             local all = kind == "group" and not owner and #with > 0
             for _, id in ipairs(with) do if not FH.util.contains(going, id) then all = false end end
             return all or kind == "group" and owner ~= nil and FH.util.contains(going, owner.id) or false
         end
         -- With travellers named, only what is theirs or nobody's.
-        local ours = not going or not owner and #with == 0 or owner and FH.util.contains(going, owner.id)
-        for _, id in ipairs(going and with or {}) do ours = ours or FH.util.contains(going, id) end
+        local ours = not owner and #with == 0 or Y.travels(env, going, row.ownerId, with)
         if school then
             ours = kind == "group" and owner ~= nil and young[owner.id] or false
             for _, id in ipairs(kind == "group" and with or {}) do ours = ours or young[id] or false end
@@ -268,10 +322,17 @@ function Y.list(env, trip, plans, homes)
     })
     local out = { from = from, to = to, rows = {}, off = {}, given = {}, all = {}, others = {}, err = data.events.err or data.todos.err }
     local stays, seen, ours, school, some, going = goes_on(trip.meta), {}, concerned(env, trip)
+    -- "Cello holiday", where there is a Cello every week, is no journey either.
+    local sort = day(trip.meta.starts_on) and "away" or sort_of(env, trip)
+    for _, key in ipairs({ "events", "todos" }) do
+        for _, row in ipairs(sort == "away" and not day(trip.meta.starts_on) and data[key].items or {}) do if Y.is_of(trip.name, row.name, env.people) then out.one = true end end
+    end
+    if out.one then ours, some = function(_, row) return Y.is_of(trip.name, row.name, env.people) end, false end
+    out.one = out.one or sort == "one"
     out.school, out.some = school, some
     local function away(id) return FH.util.contains(going or {}, id) end
     -- Who could feed the cat meanwhile: whoever does not come along, wherever they live.
-    for _, p in ipairs((some or day(trip.meta.starts_on) or Y.sort_of(trip.name) == "away") and env.people or {}) do
+    for _, p in ipairs((some or sort == "away" and not out.one) and env.people or {}) do
         local small = p.birthday and D.age_on(p.birthday, env.today, false) < H.GOES_ALONE
         if not small and (going and not away(p.id) or not going and not p.home) then out.others[#out.others + 1] = p end
     end
@@ -290,7 +351,8 @@ function Y.list(env, trip, plans, homes)
             if meta.round_of and passed[kind .. tostring(meta.round_of):gsub("%.0$", "")] and (#rounds > 0 or (freq or "") == "" and on_day and on_day >= from and on_day <= to) then
                 local who = kind == "note" and owner or kind == "group" and H.person_in(env, with[1])
                 out.given[#out.given + 1] = (row.name or "") .. (who and " (" .. who.short .. ")" or "")
-            elseif #rounds > 0 then
+            -- What is only somebody's who stays behind goes on, and is nothing to ask about.
+            elseif #rounds > 0 and (some or sort ~= "away" or out.one or not owner and #with == 0 or Y.travels(env, going, row.ownerId, with)) then
                 local one = { kind = kind, row = row, freq = freq, daily = kind == "note" and Y.daily(freq) }
                 local turns = tostring(meta.with):find(FH.rules.TURNS, 1, true) == 1
                 local theirs = {}
@@ -329,7 +391,7 @@ function Y.list(env, trip, plans, homes)
         end
     end
     -- With the lesson goes what is packed for it.
-    for _, one in ipairs((school or some) and out.rows or {}) do
+    for _, one in ipairs((school or some or out.one) and out.rows or {}) do
         if one.kind == "note" and not one.daily and not one.on and not stays[(one.row.name or ""):lower()] then
             local idle = {}
             for _, other in ipairs(out.rows) do
@@ -356,7 +418,7 @@ function Y.list(env, trip, plans, homes)
         end
     end
     -- Nobody is there to eat them. In the holidays of the school, somebody is.
-    local empty = day(trip.meta.starts_on) or Y.sort_of(trip.name) == "away"
+    local empty = sort == "away" and not out.one
     for _, one in ipairs(dinners(env, trip, from, to, plans)) do
         one.on = empty and not stays[plain(one.row.name):lower()] or false
         out.rows[#out.rows + 1] = one
@@ -528,7 +590,7 @@ function Y.settle(env, trip, rest)
     for _, row in ipairs(rest) do own[row.id] = true end
     for _, row in ipairs(away_rows(env)) do
         row.meta = type(row.meta) == "table" and row.meta or {}
-        if not own[row.id] and (day(row.meta.starts_on) or not FH.rules.event_repeats(row.meta) and row.meta.kind ~= "shift" and Y.sort_of(row.name)) then
+        if not own[row.id] and (day(row.meta.starts_on) or not FH.rules.event_repeats(row.meta) and row.meta.kind ~= "shift" and sort_of(env, row)) then
             others[#others + 1] = { row = row, ours = concerned(env, row), stays = goes_on(row.meta), more = {} }
         end
     end
@@ -819,6 +881,12 @@ A.op("away_back", function(args, env)
     return { message = FH.util.trim(back.said), undo = { op = "undo_all", ops = back.ops } }
 end)
 
+-- What was skipped is named one by one: she cannot look it up anywhere else.
+local function in_full(names)
+    if #names > 12 then return table.concat(names, ", ", 1, 11) .. " and " .. #names - 11 .. " more" end
+    return #names > 1 and table.concat(names, ", ", 1, #names - 1) .. " and " .. names[#names] or names[1] or ""
+end
+
 A.op("away", function(args, env)
     local event = args.carrier == "event"
     local trip = A.entry("group", args.id, event and "event" or "trip", env.tax)
@@ -886,7 +954,7 @@ A.op("away", function(args, env)
     local left = #stay > 0 and table.concat(stay, "; ") or nil
     ops[#ops + 1] = A.set_meta("group", trip, { goes_on = left or A.NONE, skipped = written(out_now) })
     env.away_now = trip
-    local message = #names + #dishes == 0 and "" or "Skipped " .. ((event or list.some) and "from " .. D.short(list.from, env.today) .. " to " .. D.short(list.to, env.today) or "while you are away") .. ": " .. FH.shopping.names(#names > 0 and names or dishes) .. "." .. (#names > 0 and #dishes > 0 and " Dinners, too: " .. FH.shopping.names(dishes) .. "." or "")
+    local message = #names + #dishes == 0 and "" or "Skipped " .. ((event or list.some) and "from " .. D.short(list.from, env.today) .. " to " .. D.short(list.to, env.today) or "while you are away") .. ": " .. in_full(#names > 0 and names or dishes) .. "." .. (#names > 0 and #dishes > 0 and " Dinners, too: " .. in_full(dishes) .. "." or "")
     message = FH.util.trim(message .. table.concat(given))
     local out = next(dinner) and W.set_days(env, message, dinner) or { message = message }
     for _, op in ipairs(out.undo and (out.undo.op == "undo_all" and out.undo.ops or { out.undo }) or {}) do ops[#ops + 1] = op end
@@ -910,12 +978,24 @@ end)
 -- What is offered once such an event was added, if anything repeats on its days. `was` is what it
 -- was before it moved: then only for days it did not have.
 function Y.offer(env, row, was)
-    if not Y.sort_of(row.name) or not day(row.meta.ends_on) or FH.rules.event_repeats(row.meta) then return nil end
+    if not sort_of(env, row) or not day(row.meta.ends_on) or FH.rules.event_repeats(row.meta) then return nil end
     local list, new = Y.list(env, row), false
     for _, one in ipairs(list and list.rows or {}) do
         for _, iso in ipairs(one.rounds) do new = new or not was or not on_its_days(was, iso) end
     end
-    return new and { label = "Skip what repeats then", op = { op = "away_page", id = row.id } } or nil
+    if not new then return nil end
+    -- "Gym holiday": the gym, in one tap, and what is packed for it.
+    local names, keys = {}, {}
+    for _, one in ipairs(list.one and list.rows or {}) do
+        if one.on then
+            keys[#keys + 1] = Y.key(one)
+            if not FH.util.contains(names, A.brief(one.row.name)) then names[#names + 1] = A.brief(one.row.name) end
+        end
+    end
+    if #names > 0 and #names < 4 then
+        return { label = "Skip " .. in_full(names) .. " then", op = { op = "away", carrier = "event", id = row.id, starts = first_day(row.meta), ends = day(row.meta.ends_on), items = keys } }
+    end
+    return { label = sort_of(env, row) == "away" and not list.one and Y.label(env, row.ownerId, row.meta) or "Skip what repeats then", op = { op = "away_page", id = row.id } }
 end
 
 -- ---------------------------------------------------------------------------
@@ -924,15 +1004,31 @@ end
 
 Y.LABEL = "Skip what repeats while we are away"
 Y.LABEL_THEN = "Skip what repeats on these days"
+-- When only some of them are away it is about theirs: "Skip or give away what Jonas has then". `short` is
+-- what it is called otherwise.
+function Y.label(env, owner_id, meta, short)
+    local going, names = not everybody(env, { meta = meta, ownerId = owner_id }) and H.travellers(meta, owner_id, env.people) or {}, {}
+    for i, id in ipairs(going) do names[i] = H.person_in(env, id).short end
+    return #names == 0 and (short or "Skip what repeats then") or "Skip or give away what " .. FH.shopping.names(names) .. (#names == 1 and " has" or " have") .. " then"
+end
+
+-- Of an event: not for the break of one thing, or of the school.
+function Y.event_label(env, name, owner_id, meta)
+    local sort = Y.sort_of(name, env.people, owner_id)
+    if sort == "one" or sort == "school" then return Y.LABEL_THEN end
+    return Y.label(env, owner_id, { with = meta.company_text or meta.with }, Y.LABEL_THEN)
+end
 
 -- On Today and in Coming up: a button that leads to the list, above the first week of it. A trip
 -- stands there on every day it takes, and has the button once.
 function Y.link(env, item, scope)
     if not env or not env.can_write or item.first and scope ~= "today" then return nil end
     local date = item.date > env.today and item.date or env.today
-    if item.rule == "event_date" and item.last and not item.repeats and not item.shift and Y.sort_of(item.title) then return U.link(Y.url(item.id, date), Y.LABEL_THEN, "fh-btn") end
+    if item.rule == "event_date" and item.last and not item.repeats and not item.shift and Y.sort_of(item.title, env.people, item.owner_id) then
+        return U.link(Y.url(item.id, date), Y.event_label(env, item.title, item.owner_id, item), "fh-btn")
+    end
     if item.rule ~= "trip_start" then return nil end
-    return U.link(W.PATH .. "?week=" .. D.week_start(date) .. "#away-" .. U.int(item.id), Y.LABEL, "fh-btn")
+    return U.link(W.PATH .. "?week=" .. D.week_start(date) .. "#away-" .. U.int(item.id), Y.label(env, item.owner_id, { with = item.note }, Y.LABEL), "fh-btn")
 end
 
 -- "Wed 27 Jan", or how often.
@@ -1017,7 +1113,7 @@ function Y.week_html(view)
     for _, trip in ipairs(env.can_write and view.data.trips and view.data.trips.items or {}) do all[#all + 1] = trip end
     for _, row in ipairs(env.can_write and view.data.events and view.data.events.items or {}) do
         local meta = type(row.meta) == "table" and row.meta or {}
-        if day(meta.date) and day(meta.ends_on) and not FH.rules.event_repeats(meta) and (row.id == view.skip or meta.kind ~= "shift" and Y.sort_of(row.name)) then all[#all + 1] = row end
+        if day(meta.date) and day(meta.ends_on) and not FH.rules.event_repeats(meta) and (row.id == view.skip or meta.kind ~= "shift" and sort_of(env, row)) then all[#all + 1] = row end
     end
     local known = {}
     for _, key in ipairs({ "trips", "events" }) do for _, row in ipairs(view.data[key] and view.data[key].items or {}) do known[U.int(row.id)] = true end end
@@ -1039,8 +1135,8 @@ function Y.week_html(view)
             local id, first = "away-" .. U.int(trip.id), first_day(trip.meta)
             local off = #list.off > 0 and ('<p class="fh-muted">Skipped already: ' .. esc(FH.shopping.names(list.off)) .. ". The week shows it crossed out, with “Put back”.</p>") or ""
             if #list.given > 0 then off = off .. '<p class="fh-muted">Somebody does it meanwhile: ' .. esc(FH.shopping.names(list.given)) .. ".</p>" end
-            local open = '<details class="fh-reveal" id="' .. id .. '"><summary class="fh-btn">' .. (event and Y.LABEL_THEN or Y.LABEL) .. "</summary>"
-            if (not event or Y.sort_of(trip.name) == "away") and not list.some and #list.others == 0 then off = off .. Y.bins(view, from, to) end
+            local open = '<details class="fh-reveal" id="' .. id .. '"><summary class="fh-btn">' .. (list.some and Y.label(env, trip.ownerId, trip.meta) or event and Y.LABEL_THEN or Y.LABEL) .. "</summary>"
+            if (not event or sort_of(env, trip) == "away") and not list.some and #list.others == 0 then off = off .. Y.bins(view, from, to) end
             out[#out + 1] = '<div class="fh-away"><p><strong>' .. U.link(FH.core.entity_url("group", U.int(trip.id)), trip.name or "") .. "</strong> "
                 .. esc(D.short(first, env.today) .. (to ~= first and (" to " .. D.short(to, env.today)) or "")) .. "</p>"
                 .. (#gone > 0 and ('<p class="fh-away__moved">Its days have changed. ' .. U.action("Put back " .. some(gone, env), { op = "away_back", id = trip.id, carrier = event and "event" or nil }) .. "</p>") or "")

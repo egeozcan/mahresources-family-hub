@@ -127,7 +127,7 @@ local REPEAT_OPTIONS = {
     opt("three_weekly", "Every 3 weeks"), opt("four_weekly", "Every 4 weeks"), opt("five_weekly", "Every 5 weeks"),
     opt("six_weekly", "Every 6 weeks"), opt("eight_weekly", "Every 8 weeks"), opt("monthly", "Every month"),
     opt("month_weekday", "Every month, such as first Friday"), opt("month_last", "Every month, such as last Friday"),
-    opt("two_monthly", "Every 2 months"), opt("quarterly", "Every 3 months"), opt("half_yearly", "Every 6 months"), opt("yearly", "Every year"),
+    opt("two_monthly", "Every 2 months"), opt("quarterly", "Every 3 months"), opt("half_yearly", "Every 6 months"), opt("yearly", "Every year"), opt("two_yearly", "Every 2 years"),
 }
 FH.REPEAT_OPTIONS = REPEAT_OPTIONS
 

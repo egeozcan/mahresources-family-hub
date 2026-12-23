@@ -186,6 +186,8 @@ for _, c in ipairs({
   { "Sunday pasta with tomato sauce", "dinner | pasta with tomato sauce | 2026-12-27 | - | - | -" },
   { "pasta with Lena Sunday", "todo | pasta with Lena | 2026-12-27 | - | - | -" },
   { "judo every day except weekends", "event | judo | 2026-12-22 | - | weekdays | -" },
+  { "car inspection every 2 years from 20 January", "todo | car inspection | 2027-01-20 | - | two_yearly | -" },
+  { "renew the passports every other year", "todo | renew the passports | 2026-12-22 | - | two_yearly | -" },
   { "service the boiler every half year", "todo | service the boiler | 2026-12-22 | - | half_yearly | -" },
   { "water the cactus every 10 days", "todo | water the cactus | 2026-12-22 | - | ten_day | -" },
   { "Jonas collect parcel", "todo | collect parcel | - | - | - | Jonas" },

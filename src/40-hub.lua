@@ -319,6 +319,7 @@ end
 -- One dated row of a rule as a display item.
 -- One time of something that repeats, put elsewhere or given to somebody.
 function H.stands_in(item, meta)
+    item.stands_for = U.positive_int(meta.round_of) or nil
     if meta.round_of and type(meta.usual) == "string" and meta.usual ~= "" and not item.repeats then
         item.usual = meta.usual
         item.usual_day, item.round_of = iso_day(meta.round), U.positive_int(meta.round_of)
@@ -773,9 +774,20 @@ local function about_when(item) return item.time .. " " .. item.title end
 -- Whether a day of a trip lies between its first and its last.
 function H.under_way(trip) return trip.first and trip.last and trip.first < trip.date and trip.date < trip.last end
 
+-- Whether an item is a trip, or an event of several days on which somebody is away: "Jonas in Berlin".
+function H.journey(item, people)
+    return item.rule == "trip_start" or item.rule == "event_date" and item.last ~= nil and not item.repeats and not item.shift and FH.away.sort_of(item.title, people, item.owner_id) == "away"
+end
+
+-- Who goes, as ids; nil when that is everybody.
+function H.travels(item, people)
+    if item.rule == "trip_start" then return item.travellers end
+    return H.travellers({ with = item.company_text or item.with }, item.owner_id, people)
+end
+
 -- Says that somebody who goes is somewhere else at that time: once, on the later of the
 -- two. An appointment and a to-do at a time count, two to-dos do not.
-local function mark_clashes(rows, by_id)
+local function mark_clashes(rows, by_id, people)
     local seen, marked = {}, {}
     for _, at in ipairs(rows) do
         local item = at.item
@@ -803,13 +815,16 @@ local function mark_clashes(rows, by_id)
     -- last one that may well be, so these two are left out.
     local away = {}
     for _, at in ipairs(rows) do
-        if at.item.rule == "trip_start" and H.under_way(at.item) then away[#away + 1] = at.item end
+        if H.under_way(at.item) and H.journey(at.item, people) then away[#away + 1] = at.item end
     end
     for _, at in ipairs(rows) do
         -- The job of somebody who travels waits for somebody else as well.
         local job = at.item.rule == "todo_due" and at.id and not at.item.done
         for _, trip in ipairs((job or at.item.rule == "event_date" and at.item.time) and away or {}) do
-            if trip.date == at.item.date and at.item.owner_id ~= trip.id and (not trip.travellers and (not job or by_id[at.id].home) or trip.travellers and at.id and FH.util.contains(trip.travellers, at.id)) then
+            local going = H.travels(trip, people)
+            -- Helga does not come along, and her appointment takes place.
+            local home = not at.id and not job or at.id and (by_id[at.id].home or not by_id[at.id].role)
+            if trip.date == at.item.date and at.item.owner_id ~= trip.id and (at.item.carrier ~= trip.carrier or at.item.id ~= trip.id) and (not going and home or going and at.id and FH.util.contains(going, at.id)) then
                 local key = at.item.carrier .. int(at.item.id) .. " " .. at.item.date
                 marked[key] = marked[key] or {}
                 local said = false
@@ -838,7 +853,7 @@ function H.clash_text(env, event)
     going[1] = event.owner_id or event.person_id
     for _, id in ipairs(FH.rules.company(event.with, people)) do going[#going + 1] = id end
     local opts = { ahead = 1, grid_from = date, grid_to = D.add(date, 1) }
-    local events, trips, list = time and #going > 0 and H.events_query(env.tax, date, opts), H.trips_query(env.tax, date, opts), {}
+    local events, trips, list = #going > 0 and H.events_query(env.tax, date, opts), H.trips_query(env.tax, date, opts), {}
     if events then list[1] = { key = "events", query = events, complete = true } end
     if trips then list[#list + 1] = { key = "trips", query = trips } end
     local data = H.fetch(list)
@@ -847,13 +862,14 @@ function H.clash_text(env, event)
     -- `gone` is about to be removed for this one.
     for _, at in ipairs(H.agenda(env.today, data, date, D.add(date, 1))) do
         if at.id ~= event.gone then on[#on + 1] = at end
-        if at.rule == "trip_start" and H.under_way(at) then
-            local names = {}
-            for _, id in ipairs(at.travellers and going or {}) do
-                local p = FH.util.contains(at.travellers, id) and H.person_in(env, id)
-                if p then names[#names + 1] = p.short end
+        if H.under_way(at) and (event.kind == "todo" or at.id ~= event.id) and H.journey(at, env.people) then
+            local names, travel, home = {}, H.travels(at, env.people), #going == 0
+            for _, id in ipairs(going) do
+                local p = H.person_in(env, id)
+                if p and travel and FH.util.contains(travel, id) then names[#names + 1] = p.short end
+                home = home or p and (p.home or not p.role) or false
             end
-            if #names > 0 or not at.travellers then
+            if #names > 0 or not travel and home then
                 away = away .. " " .. (#names == 0 and "You are" or table.concat(names, " and ") .. (#names == 1 and " is" or " are")) .. " away that day: " .. at.title .. "."
             end
         end
@@ -894,7 +910,7 @@ function H.spread(items, people)
             end
         end
     end
-    mark_clashes(out, by_id)
+    mark_clashes(out, by_id, people)
     return out
 end
 
@@ -1268,7 +1284,7 @@ function H.turns_html(item, env, id, op)
         third[#third + 1] = U.option(p.short, p.short, #rest == 1 and rest[1] == p.short)
     end
     local on = not item.undated and (event and item.first or item.date) or nil
-    return U.form(id .. "-turns", op or "move", { rule = item.rule, id = item.id, span = "every", first_on = not event and on or nil, only = event and on or nil }) .. '<div class="fh-pair">'
+    return U.form(id .. "-turns", op or "move", { rule = item.rule, id = item.id, span = "every", first_on = not event and on or nil, only = not item.bins and on or nil }) .. '<div class="fh-pair">'
         .. U.field(id .. "-turns-a", on and "On " .. D.short(on, env.today) or "First", U.select(id .. "-turns-a", event and "takes" or "person_id", table.concat(first)))
         .. U.field(id .. "-turns-b", "Then", U.select(id .. "-turns-b", "with", table.concat(second))) .. "</div>"
         .. (#third > 3 and U.field(id .. "-turns-c", "And then", U.select(id .. "-turns-c", "third", table.concat(third))) or "") .. '<button type="submit" class="fh-btn">' .. (turns and "Change the turns" or "Take turns") .. "</button></form>"
@@ -1319,6 +1335,12 @@ end
 -- The last round of what repeats until a day.
 function H.is_last(item)
     return not item.goes_on and item.repeats and item.date and D.parse(item.until_day) and not D.next_round(item.round or item.date, item.repeats, D.add(item.date, 1), nil, item.until_day)
+end
+
+-- "until Thu 7 Jan", of what was stopped and ends soon; an end next summer is no news. nil otherwise.
+function H.stops(item, today)
+    if not today or item.goes_on or (item.repeats or "") == "" or not D.parse(item.until_day) or D.diff(today, item.until_day) > 60 then return nil end
+    return "until " .. D.short(item.until_day, today)
 end
 
 local function move_form(item, id, env)
@@ -1405,6 +1427,15 @@ local function move_form(item, id, env)
         -- The commonest exception stands with the days.
         days[#days + 1] = U.action(daily and D.diff(round, env.today) > 1 and "Skip what was missed" or daily and ("Skip " .. D.short(round)) or "Skip it this time", { op = "skip", rule = item.rule, id = item.id, date = round }, { name = item.title })
     end
+    -- For longer than once: until a day she chooses. From a round that was moved it is the same series.
+    local series, starts = only and item.id or item.round_of, only and round or item.date
+    local pause = series and starts and not item.bins and '<details class="fh-pause"><summary class="fh-btn" aria-label="' .. esc("Pause until …: " .. item.title) .. '">Pause until …</summary>'
+        .. U.form(id .. "-pause", "skip_until", { rule = item.rule, id = series, from = starts }) .. U.field(id .. "-pause-day", "It goes on from", U.input(id .. "-pause-day", "date", "date", "", 'required min="' .. D.add(starts > env.today and starts or env.today, 1) .. '"'))
+        .. '<button type="submit" class="fh-btn fh-btn--main">Pause it</button></form></details>' or ""
+    if #days > 0 then
+        days[#days + 1] = pause
+        pause = ""
+    end
     if night then
         foot[1] = U.action("Take out this day", { op = "skip", rule = item.rule, id = item.id, date = night }, { name = item.title })
     end
@@ -1421,7 +1452,7 @@ local function move_form(item, id, env)
             foot[#foot + 1] = U.action("Keep going after this one", { op = "move", rule = item.rule, id = item.id, repeats_until = "" }, { name = item.title })
         elseif only then foot[#foot + 1] = U.action("Stop after this one", { op = "move", rule = item.rule, id = item.id, repeats_until = round }, { name = item.title }) end
         if item.usual then foot[#foot + 1] = U.action("Like this from now on", { op = "from_now_on", rule = item.rule, id = item.id }, { name = item.title }) end
-        if night and not item.shift then foot[#foot + 1] = link(FH.away.url(item.id, item.date > env.today and item.date or env.today), FH.away.LABEL_THEN, "fh-btn") end
+        if night and not item.shift then foot[#foot + 1] = link(FH.away.url(item.id, item.date > env.today and item.date or env.today), FH.away.event_label(env, item.title, item.owner_id, item), "fh-btn") end
         -- What stands on the calendar may want a tick, and what waits for one may only take place.
         if round and not item.usual and not item.last and not item.turns and not (item.with or ""):find(FH.rules.TURNS, 1, true) and not (item.carrier == "todo" and item.title:find("^Bins out: ")) then
             foot[#foot + 1] = U.action(event and "Make it a to-do" or "Make it an event", { op = "turn_into", carrier = item.carrier, id = item.id }, { name = item.title })
@@ -1466,7 +1497,7 @@ local function move_form(item, id, env)
     local also_was = item.also_days and {} or nil
     for i = 0, also_was and 6 or -1 do if item.also_days[i] then also_was[#also_was + 1] = i end end
     local fold, stop = only and '<details class="fh-change"><summary class="fh-btn">Time, who or how often</summary>' or "", only and "</details>" or ""
-    return picks .. (#days > 0 and '<div class="fh-actions" role="group" aria-label="' .. (daily and "This time" or only and "Move this one to" or "Move to") .. '">' or "") .. (only and #days > 0 and '<span class="fh-muted fh-this-time">This time:</span>' or "") .. table.concat(days) .. (#days > 0 and "</div>" or "")
+    return picks .. (pause ~= "" and '<div class="fh-actions">' .. pause .. "</div>" or "") .. (#days > 0 and '<div class="fh-actions" role="group" aria-label="' .. (daily and "This time" or only and "Move this one to" or "Move to") .. '">' or "") .. (only and #days > 0 and '<span class="fh-muted fh-this-time">This time:</span>' or "") .. table.concat(days) .. (#days > 0 and "</div>" or "")
         .. (#give > 0 and ('<div class="fh-actions" role="group" aria-label="' .. (only and "Give this one to" or "Give it to") .. '"><span class="fh-muted fh-this-time">' .. (only and "Give this one to:" or "Give it to:") .. "</span>" .. table.concat(give) .. "</div>") or "")
         .. (rota and ('<details class="fh-about"><summary>' .. ((item.turns or H.in_turns(item)) and "Change the turns" or "Take turns from now on") .. "</summary>" .. H.turns_html(item, env, id) .. "</details>") or "")
         .. fold .. U.form(id .. "-move", "move", { rule = item.rule, id = item.id, only = only, day = night, also_was = also_was }):gsub(">$", " data-fh-partial>")
@@ -1725,6 +1756,7 @@ function H.item_html(item, env, scope)
         again = item.repeats == "weekly" and "usually " .. again or again .. ", this time not " .. D.short(item.round, today)
     end
     if again and H.is_last(item) then again = again .. ", for the last time" end
+    if again and not H.is_last(item) and H.stops(item, today) then again = again .. ", " .. H.stops(item, today) end
     -- The round before a change says what comes next.
     if again and item.goes_on and not D.next_round(item.round or item.date, item.repeats, D.add(item.date, 1), nil, item.until_day) then
         local on = item.goes_on

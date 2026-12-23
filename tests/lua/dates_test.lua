@@ -153,6 +153,7 @@ eq(D.next_repeat("2026-01-31", "monthly", "2026-02-01"), "2026-02-28", "monthly 
 eq(D.next_repeat("2026-01-31", "monthly", "2026-03-01"), "2026-03-31", "and does not drift afterwards")
 eq(D.next_repeat("2026-01-31", "monthly", "2026-12-31"), "2026-12-31", "monthly on the last day of the year")
 eq(D.next_repeat("2026-01-15", "monthly", "2026-12-20"), "2027-01-15", "monthly crosses the year")
+eq(D.next_repeat("2024-05-04", "two_yearly", "2026-05-05"), "2028-05-04", "every two years")
 eq(D.next_repeat("2024-02-29", "yearly", "2026-01-01"), "2026-03-01", "yearly follows the birthday rule")
 eq(D.next_repeat("2026-12-24", "weekly", "2026-12-20"), "2026-12-24", "nothing happens before the first day")
 eq(D.next_repeat("2026-12-19", nil, "2026-12-20"), nil, "a passed date that does not repeat has no next")

@@ -1038,6 +1038,12 @@
       } catch (error) {
         if (dinner && error.lost) return waits(dinner, source);
         if (dinner) drop(dinner);
+        // The page was out of date: it is brought up to date for her, and the message says so.
+        // What she has typed in a form of the page stays, but not in the small panel of an entry, which closes.
+        const old = error.message.includes('Reload the page.');
+        if (old && source?.matches('.fh-pop form')) delete now(source).dataset.dirty;
+        const fresh = old && await refresh({ from: source?.closest('.fh-pop') }).then(() => true, () => false);
+        if (fresh) error.message = error.message.replace('Reload the page.', 'The page is up to date now.');
         say(explain(error.message, error), { bad: true, undoOp: again, offered: error.offer ?? more(), url: error.url });
         return false;
       }
@@ -1248,7 +1254,7 @@
         waitingRows(next).forEach((row) => row.remove());
         if (next.op.op === 'dinners') unmarkDinner(next);
         if (next.earlier) next.earlier(null, error);
-        else say(next.failed?.(error) ?? error.message, { bad: true });
+        else say(next.failed?.(error) ?? error.message.replace('Reload the page.', 'The page is up to date now.'), { bad: true });
       }
       pause = Math.max(pause, next.pause ?? 0);
     }
@@ -1679,6 +1685,18 @@
       if (!open) pop.querySelector('summary').focus({ preventScroll: true });
     });
   });
+  // As much of a panel as fits under the header and the days of the week.
+  const bring = (top, bottom) => {
+    const over = bottom + 16 - innerHeight;
+    if (over > 0) scrollBy({ top: Math.min(over, top - 72), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  };
+  // On a phone the fields of a round take the place of its other buttons, and of the one just pressed.
+  root.addEventListener('toggle', ({ target }) => {
+    if (!target.open || !target.matches('.fh-pop .fh-pause') && (!target.matches('.fh-pop .fh-change') || matchMedia('(min-width: 40rem)').matches)) return;
+    const body = target.closest('.fh-pop__body').getBoundingClientRect();
+    target.querySelector('input').focus({ preventScroll: true });
+    bring(body.top, body.bottom);
+  }, true);
   // What opens below the edge of the screen is brought into view.
   root.addEventListener('toggle', (event) => {
     if (!event.target.open || !event.target.matches('.fh-pop, .fh-reveal')) return;
@@ -1695,8 +1713,7 @@
     // The dish as well, where that brings up no keyboard over the page.
     const dish = matchMedia('(hover: hover)').matches && panel.closest('.fh-week__dinner')?.querySelector('input[type=text]');
     (panel.querySelector('[data-fh-first]') ?? (dish || null))?.focus({ preventScroll: true });
-    const over = body.bottom + 16 - innerHeight;
-    if (over > 0) scrollBy({ top: Math.min(over, Math.min(box.top, body.top) - 72), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    bring(Math.min(box.top, body.top), body.bottom);
   }, true);
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
