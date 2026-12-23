@@ -118,6 +118,18 @@ local function in_turns(text, opts)
     return read
 end
 
+-- "Lena sets the table every day in turns with Theo": the two are named apart, and belong together.
+local function together(text, opts)
+    if opts.kind and opts.kind ~= "todo" or not opts.people then return nil end
+    local w, at = words_of(text), nil
+    local first = w[1] and C.person_named(opts.people, w[1].key)
+    for i = 4, first and #w - 3 or 0 do if w[i].key == "in" and w[i + 1].key == "turns" and w[i + 2].key == "with" then at = i end end
+    local other = at and C.person_named(opts.people, w[at + 3].key)
+    if not other or other.id == first.id or w[at + 4] and (ANDS[w[at + 4].key] or w[at + 3].raw:find(",$")) then return nil end
+    local read = before(join(w, 2, at - 1) .. " " .. join(w, at + 4) .. " " .. w[1].raw .. " in turns with " .. w[at + 3].raw, opts)
+    return read.kind == "todo" and read.person_id == first.id and tostring(read.with):find(FH.rules.TURNS, 1, true) == 1 and read or nil
+end
+
 -- ---------------------------------------------------------------------------
 -- Several days, again and again
 -- ---------------------------------------------------------------------------
@@ -213,7 +225,7 @@ function C.parse(text, opts)
             return read
         end
     end
-    local read = in_turns(text, opts) or before(text, opts)
+    local read = in_turns(text, opts) or together(text, opts) or before(text, opts)
     if not opts.people or opts.photos or read.kind ~= "event" and read.kind ~= "todo" then return read end
     return in_blocks(read, text, opts)
 end

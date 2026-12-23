@@ -1956,11 +1956,11 @@ do
   setup()
   job = add("note", "todo", "Job", { status = "open", due = "2027-01-07", repeats = "weekly" }, mira)
   local html = plain_text(FH.hub.move_form(item(), "x", env))
-  truthy(html:find("|This time:|Fri 8|Sat 9|Sun 10|Mon 11|Wed 6|Tue 5|Skip it this time|", 1, true), "the day after comes first")
+  truthy(html:find("|This time, move it to:|Fri 8|Sat 9|Sun 10|Mon 11|Wed 6|Tue 5|Skip it this time|", 1, true), "the day after comes first")
   html = plain_text(FH.hub.move_form(item({ date = "2026-12-23", due = "2026-12-23" }), "x", env))
-  truthy(html:find("|This time:|Thu 24|Fri 25|Sat 26|Sun 27|Today|Skip", 1, true), "the bins of tomorrow: Thursday first, and not yesterday")
+  truthy(html:find("|This time, move it to:|Thu 24|Fri 25|Sat 26|Sun 27|Today|Skip", 1, true), "the bins of tomorrow: Thursday first, and not yesterday")
   html = plain_text(FH.hub.move_form(item({ date = TODAY, due = "2026-12-18", late = 4 }), "x", env))
-  truthy(html:find("|This time:|Today|Tomorrow|Thu 24|Fri 25|Skip", 1, true), "a late one from today on")
+  truthy(html:find("|This time, move it to:|Today|Tomorrow|Thu 24|Fri 25|Skip", 1, true), "a late one from today on")
   html = plain_text(FH.hub.move_form(item({ repeats = "" }), "x", env))
   truthy(html:find("|Today|Tomorrow|Saturday|Next Monday|", 1, true), "what comes once has the days it had")
 
@@ -3865,7 +3865,8 @@ do
   eq(given[1] .. "/ " .. given[2], "Theo Jonas Mira / Jonas Mira ", "her round, and then his: she is not there to take it")
   eq(FH.week.is_away(env, items[1]), true, "she is away on it")
   eq(FH.week.is_away(env, items[2]), false, "and he is not")
-  eq(FH.week.away_html({}, 7) .. FH.week.away_html({ "2026-12-29" }, 1):gsub("<.->", "") .. FH.week.away_html({ "2026-12-29", "2026-12-31" }, 4):gsub("<.->", ""), " (away) (away Tue, Thu)", "said behind the name")
+  eq(FH.week.away_html({}, 7) .. FH.week.away_html({ "2026-12-29" }, 1):gsub("<.->", "") .. FH.week.away_html({ "2026-12-29", "2026-12-31" }, 4):gsub("<.->", ""), ", away, away Tue, Thu", "said behind the name")
+  eq(FH.week.away_html({ "2026-12-28", "2026-12-29", "2026-12-30" }, 7):gsub("<.->", "") .. "", ", away Mon to Wed", "three in a row")
   eq(post({ op = "away", carrier = "event", id = trip, starts = "2026-12-28", ends = "2027-01-01", items = {}, meanwhile = { "note:" .. his .. " " .. theo } }).message, "Dry the dishes: Theo, Tue 29 Dec, Thu 31 Dec.", "and it is saved")
 end
 

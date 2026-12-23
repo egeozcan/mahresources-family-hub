@@ -59,6 +59,7 @@ local PAGE = { [[
 .fh-gifts a{display:inline-flex;align-items:center;min-height:2.75rem}
 .fh-pair{display:grid;grid-template-columns:1fr 1fr;gap:.6rem}.fh-pair .fh-field{min-width:0}
 .fh-pair .fh-input{width:100%;min-width:0}
+.fh-pair>.fh-field:has([id$="-with"] option[value^="in turns"]){grid-column:1/-1}
 .fh-pop__body .fh-kinds{margin:0}.fh-pop__foot{border-top:1px solid var(--fh-line);padding-top:.6rem}
 .fh-hub .fh-pop__body .fh-pop__foot{margin:.6rem 0 0}
 .fh-about{border-top:1px solid var(--fh-line);padding-top:.25rem}

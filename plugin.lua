@@ -2165,6 +2165,7 @@ local PAGE = { [[
 .fh-gifts a{display:inline-flex;align-items:center;min-height:2.75rem}
 .fh-pair{display:grid;grid-template-columns:1fr 1fr;gap:.6rem}.fh-pair .fh-field{min-width:0}
 .fh-pair .fh-input{width:100%;min-width:0}
+.fh-pair>.fh-field:has([id$="-with"] option[value^="in turns"]){grid-column:1/-1}
 .fh-pop__body .fh-kinds{margin:0}.fh-pop__foot{border-top:1px solid var(--fh-line);padding-top:.6rem}
 .fh-hub .fh-pop__body .fh-pop__foot{margin:.6rem 0 0}
 .fh-about{border-top:1px solid var(--fh-line);padding-top:.25rem}
@@ -8816,6 +8817,18 @@ local function in_turns(text, opts)
     return read
 end
 
+-- "Lena sets the table every day in turns with Theo": the two are named apart, and belong together.
+local function together(text, opts)
+    if opts.kind and opts.kind ~= "todo" or not opts.people then return nil end
+    local w, at = words_of(text), nil
+    local first = w[1] and C.person_named(opts.people, w[1].key)
+    for i = 4, first and #w - 3 or 0 do if w[i].key == "in" and w[i + 1].key == "turns" and w[i + 2].key == "with" then at = i end end
+    local other = at and C.person_named(opts.people, w[at + 3].key)
+    if not other or other.id == first.id or w[at + 4] and (ANDS[w[at + 4].key] or w[at + 3].raw:find(",$")) then return nil end
+    local read = before(join(w, 2, at - 1) .. " " .. join(w, at + 4) .. " " .. w[1].raw .. " in turns with " .. w[at + 3].raw, opts)
+    return read.kind == "todo" and read.person_id == first.id and tostring(read.with):find(FH.rules.TURNS, 1, true) == 1 and read or nil
+end
+
 -- ---------------------------------------------------------------------------
 -- Several days, again and again
 -- ---------------------------------------------------------------------------
@@ -8911,7 +8924,7 @@ function C.parse(text, opts)
             return read
         end
     end
-    local read = in_turns(text, opts) or before(text, opts)
+    local read = in_turns(text, opts) or together(text, opts) or before(text, opts)
     if not opts.people or opts.photos or read.kind ~= "event" and read.kind ~= "todo" then return read end
     return in_blocks(read, text, opts)
 end
@@ -17748,7 +17761,7 @@ local function move_form(item, id, env)
     local also_was = item.also_days and {} or nil
     for i = 0, also_was and 6 or -1 do if item.also_days[i] then also_was[#also_was + 1] = i end end
     local fold, stop = only and '<details class="fh-change"><summary class="fh-btn">Time, who or how often</summary>' or "", only and "</details>" or ""
-    return picks .. (pause ~= "" and '<div class="fh-actions">' .. pause .. "</div>" or "") .. (#days > 0 and '<div class="fh-actions" role="group" aria-label="' .. (daily and "This time" or only and "Move this one to" or "Move to") .. '">' or "") .. (only and #days > 0 and '<span class="fh-muted fh-this-time">This time:</span>' or "") .. table.concat(days) .. (#days > 0 and "</div>" or "")
+    return picks .. (pause ~= "" and '<div class="fh-actions">' .. pause .. "</div>" or "") .. (#days > 0 and '<div class="fh-actions" role="group" aria-label="' .. (daily and "This time" or only and "Move this one to" or "Move to") .. '">' or "") .. (only and #days > 0 and '<span class="fh-muted fh-this-time">' .. (#offered > 0 and "This time, move it to:" or "This time:") .. "</span>" or "") .. table.concat(days) .. (#days > 0 and "</div>" or "")
         .. (#give > 0 and ('<div class="fh-actions" role="group" aria-label="' .. (only and "Give this one to" or "Give it to") .. '"><span class="fh-muted fh-this-time">' .. (only and "Give this one to:" or "Give it to:") .. "</span>" .. table.concat(give) .. "</div>") or "")
         .. (rota and ('<details class="fh-about"><summary>' .. ((item.turns or H.in_turns(item)) and "Change the turns" or "Take turns from now on") .. "</summary>" .. H.turns_html(item, env, id) .. "</details>") or "")
         .. fold .. U.form(id .. "-move", "move", { rule = item.rule, id = item.id, only = only, day = night, also_was = also_was }):gsub(">$", " data-fh-partial>")
@@ -22803,6 +22816,16 @@ function W.pause_html(off, date, dates, env, data)
     return pause and pause.on and pause.on > env.today and "paused until " .. D.short(pause.on, env.today) or nil, table.concat(back, " ")
 end
 
+-- The school holidays stand above the week with their days, so of the days only their first and their last say it again.
+function W.without_holidays(items, env, banner)
+    local out = {}
+    for _, item in ipairs(items) do
+        local between = item.rule == "event_date" and item.first and item.last and item.date < item.last and banner:find('id="away-' .. U.int(item.id) .. '"', 1, true)
+        if not between or FH.away.sort_of(item.title, env.people, item.owner_id, item.with) ~= "school" then out[#out + 1] = item end
+    end
+    return out
+end
+
 -- Whether whoever has this round is not there on its day.
 function W.is_away(env, item)
     if not item.owner_id or item.date < env.today then return false end
@@ -22810,12 +22833,13 @@ function W.is_away(env, item)
     return whole or gone[item.owner_id] or false
 end
 
--- "(away)" behind somebody who is away on all of `n` days, "(away Tue, Thu)" on some of them.
+-- ", away" behind somebody who is away on all of `n` days, ", away Tue, Thu" or ", away Mon to Fri" on some of them.
 function W.away_html(dates, n)
     if #dates == 0 then return "" end
     local days = {}
     for i, iso in ipairs(dates) do days[i] = D.short(iso):match("^%a+") end
-    return ' <span class="fh-week__gone">(away' .. (#dates < n and " " .. table.concat(days, ", ") or "") .. ")</span>"
+    local run = #days > 2 and D.diff(dates[1], dates[#dates]) == #dates - 1 and days[1] .. " to " .. days[#days] or table.concat(days, ", ")
+    return '<strong class="fh-week__gone">, away' .. (#dates < n and " " .. run or "") .. "</strong>"
 end
 
 -- What happens every day, or every day but the weekend, is said once above the week, with
@@ -22895,7 +22919,8 @@ local function grid_html(view)
         groups[p.id] = g
     end
     local cells = {}
-    local week_items, daily, daily_days = W.daily_apart(view.items)
+    local banner = FH.away.week_html(view)
+    local week_items, daily, daily_days = W.daily_apart(W.without_holidays(view.items, env, banner))
     env.agenda = H.spread(week_items, env.people)
     for _, at in ipairs(env.agenda) do
         local item, g = at.item, at.id and groups[at.id] or everyone
@@ -23078,7 +23103,7 @@ local function grid_html(view)
     end
     for _, off in ipairs(daily_off) do always[#always + 1] = W.daily_off(off, env, view.data) end
     local above = W.daily_html(always, tally)
-    return W.jump_html(view, any) .. W.people_html(view) .. FH.away.week_html(view) .. above .. earlier .. '<div class="fh-week"><div class="fh-week__labels" aria-hidden="true"><span class="fh-week__corner" style="grid-row:1/span ' .. line .. '"></span>' .. table.concat(labels) .. "</div>"
+    return W.jump_html(view, any) .. W.people_html(view) .. banner .. above .. earlier .. '<div class="fh-week"><div class="fh-week__labels" aria-hidden="true"><span class="fh-week__corner" style="grid-row:1/span ' .. line .. '"></span>' .. table.concat(labels) .. "</div>"
         .. table.concat(out) .. "</div>"
 end
 

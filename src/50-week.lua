@@ -2202,6 +2202,16 @@ function W.pause_html(off, date, dates, env, data)
     return pause and pause.on and pause.on > env.today and "paused until " .. D.short(pause.on, env.today) or nil, table.concat(back, " ")
 end
 
+-- The school holidays stand above the week with their days, so of the days only their first and their last say it again.
+function W.without_holidays(items, env, banner)
+    local out = {}
+    for _, item in ipairs(items) do
+        local between = item.rule == "event_date" and item.first and item.last and item.date < item.last and banner:find('id="away-' .. U.int(item.id) .. '"', 1, true)
+        if not between or FH.away.sort_of(item.title, env.people, item.owner_id, item.with) ~= "school" then out[#out + 1] = item end
+    end
+    return out
+end
+
 -- Whether whoever has this round is not there on its day.
 function W.is_away(env, item)
     if not item.owner_id or item.date < env.today then return false end
@@ -2209,12 +2219,13 @@ function W.is_away(env, item)
     return whole or gone[item.owner_id] or false
 end
 
--- "(away)" behind somebody who is away on all of `n` days, "(away Tue, Thu)" on some of them.
+-- ", away" behind somebody who is away on all of `n` days, ", away Tue, Thu" or ", away Mon to Fri" on some of them.
 function W.away_html(dates, n)
     if #dates == 0 then return "" end
     local days = {}
     for i, iso in ipairs(dates) do days[i] = D.short(iso):match("^%a+") end
-    return ' <span class="fh-week__gone">(away' .. (#dates < n and " " .. table.concat(days, ", ") or "") .. ")</span>"
+    local run = #days > 2 and D.diff(dates[1], dates[#dates]) == #dates - 1 and days[1] .. " to " .. days[#days] or table.concat(days, ", ")
+    return '<strong class="fh-week__gone">, away' .. (#dates < n and " " .. run or "") .. "</strong>"
 end
 
 -- What happens every day, or every day but the weekend, is said once above the week, with
@@ -2294,7 +2305,8 @@ local function grid_html(view)
         groups[p.id] = g
     end
     local cells = {}
-    local week_items, daily, daily_days = W.daily_apart(view.items)
+    local banner = FH.away.week_html(view)
+    local week_items, daily, daily_days = W.daily_apart(W.without_holidays(view.items, env, banner))
     env.agenda = H.spread(week_items, env.people)
     for _, at in ipairs(env.agenda) do
         local item, g = at.item, at.id and groups[at.id] or everyone
@@ -2477,7 +2489,7 @@ local function grid_html(view)
     end
     for _, off in ipairs(daily_off) do always[#always + 1] = W.daily_off(off, env, view.data) end
     local above = W.daily_html(always, tally)
-    return W.jump_html(view, any) .. W.people_html(view) .. FH.away.week_html(view) .. above .. earlier .. '<div class="fh-week"><div class="fh-week__labels" aria-hidden="true"><span class="fh-week__corner" style="grid-row:1/span ' .. line .. '"></span>' .. table.concat(labels) .. "</div>"
+    return W.jump_html(view, any) .. W.people_html(view) .. banner .. above .. earlier .. '<div class="fh-week"><div class="fh-week__labels" aria-hidden="true"><span class="fh-week__corner" style="grid-row:1/span ' .. line .. '"></span>' .. table.concat(labels) .. "</div>"
         .. table.concat(out) .. "</div>"
 end
 

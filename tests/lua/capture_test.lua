@@ -1644,6 +1644,8 @@ do
   eq((said("bath for Theo every Sunday, Mira and Jonas take turns")), "todo|bath for Theo|Mira|in turns with Jonas|2026-12-27|-|-|weekly|-", "a job for the two")
   eq((said("Mira and Jonas take turns putting Theo to bed every day")), "todo|putting Theo to bed|Mira|in turns with Jonas|2026-12-22|-|-|daily|-", "and another one")
 
+  eq((said("Lena sets the table every day in turns with Theo")), "todo|sets the table|Lena|in turns with Theo|2026-12-22|-|-|daily|-", "named apart")
+
   -- Blocks of days.
   eq((said("Jonas night duty 4 Jan to 7 Jan every 3 weeks")), "event|Jonas night duty|Jonas|-|2027-01-04|-|2027-01-07|three_weekly|-", "four days every three weeks")
   eq((said("Jonas nights mon-thu every 3 weeks")), "event|Jonas nights|Jonas|-|2026-12-28|-|2026-12-31|three_weekly|-", "by their weekdays")
