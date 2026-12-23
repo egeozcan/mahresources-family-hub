@@ -1266,7 +1266,7 @@ local function undecided(list)
     local n, seen = 0, {}
     for _, one in ipairs(list.rows) do
         -- And who takes Theo or feeds the cat, until somebody does.
-        if (one.on or one.ask and not one.preset and not one.waits) and not seen[one.row.name or ""] then n, seen[one.row.name or ""] = n + 1, true end
+        if (one.on or one.ask and not one.waits) and not seen[one.row.name or ""] then n, seen[one.row.name or ""] = n + 1, true end
     end
     return n
 end

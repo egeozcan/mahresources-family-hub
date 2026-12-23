@@ -5063,6 +5063,53 @@ do
   eq(parse("Lena picks up Theo tomorrow").ask.choices[1].label, "Lena does “Pick up Theo”, Wed 23 Dec 13:00, instead of Mira, this time", "in other words")
   for id, row in pairs(lib.group) do if row.name == "Pick up Theo" then lib.group[id] = nil end end
 
+  -- One day of a week of shifts that comes again and again.
+  line("Jonas early shift Monday to Friday 6:00 every 3 weeks from 11 January")
+  local shifts = named("group", "Jonas early shift")
+  eq(shifts.meta.date .. " " .. shifts.meta.ends_on .. " " .. shifts.meta.repeats, "2027-01-11 2027-01-15 three_weekly", "from that Monday on")
+  local function blocks()
+    local pieces = {}
+    for _, one in pairs(lib.group) do if one.name == "Jonas early shift" and one.id ~= shifts.id then pieces[#pieces + 1] = one.meta.date .. ">" .. tostring(one.meta.ends_on) .. " " .. tostring(one.meta.time) .. " " .. tostring(one.meta.round_of == shifts.id) end end
+    table.sort(pieces)
+    return table.concat(pieces, ", ")
+  end
+  calendar()
+  eq(parse("no early shift on 13 January").says, "Take Jonas early shift off on Wed 13 Jan. The other days stay", "that day")
+  r = send({ op = "capture", text = "no early shift on 13 January" })
+  eq(r.message, "Jonas early shift: not on Wed 13 Jan. The other days stay.", "said")
+  eq(blocks(), "2027-01-11>2027-01-12 06:00 true, 2027-01-14>2027-01-15 06:00 true", "two and two are left")
+  eq(shifts.meta.skips, "2027-01-11", "and the series goes on after it")
+  send(r.undo)
+  eq(blocks() .. tostring(shifts.meta.skips), "nil", "undone")
+  r = send({ op = "move", rule = "event_date", id = shifts.id, only = "2027-02-01", day = "2027-02-01", span = "day", date = "2027-02-01", time = "10:00", person_id = tostring(shifts.ownerId or "") })
+  eq(r.message, "Jonas early shift: Mon 1 Feb 10:00, only this day. The other days stay.", "at another hour")
+  eq(blocks(), "2027-02-01>nil 10:00 true, 2027-02-02>2027-02-05 06:00 true", "the first of them")
+  send(r.undo)
+  local no, code = post({ op = "block_day", rule = "event_date", id = shifts.id, only = "2027-02-01", day = "2027-02-09", to = "skip" })
+  eq(code .. no.error, "400That day was changed already. Reload the page.", "no day of that week")
+  r = send({ op = "move", rule = "event_date", id = shifts.id, only = "2027-02-01", day = "2027-02-03", span = "once", date = "2027-02-04" })
+  eq(blocks(), "2027-02-02>2027-02-06 06:00 true", "all of them a day later")
+  send(r.undo)
+  r = send({ op = "skip", rule = "event_date", id = shifts.id, date = "2027-02-01" })
+  eq(r.message, "Jonas early shift: not from Mon 1 Feb to Fri 5 Feb.", "all five")
+  lib.group[shifts.id] = nil
+  calendar()
+
+  -- How often they change is a change as well.
+  line("Lena and Theo take turns to fold the towels every day")
+  local towels = named("note", "fold the towels")
+  r = send({ op = "move", rule = "todo_due", id = towels.id, span = "every", first_on = "2027-01-06", only = "2027-01-06", person_id = tostring(FH.rules.turn(towels.meta.with, towels.ownerId, env().people, 15) or towels.ownerId), with = "in turns with Lena", third = "", turns_by = "week" })
+  eq(r.message:match("a week each"), "a week each", r.message)
+  for id, one in pairs(lib.note) do if one.name == "fold the towels" then lib.note[id] = nil end end
+
+  -- As people say it.
+  for words, want in pairs({ ["kids set the table in turns every day"] = "set the table/in turns with Theo/2026-12-22", ["the kids take turns feeding Oskar every day"] = "feeding Oskar/in turns with Theo/2026-12-22", ["feed Oskar every day, kids in turns"] = "feed Oskar/in turns with Theo/2026-12-22",
+    ["Lena camp Monday to Friday from 8 February"] = "Lena camp/nil/2027-02-08", ["clean gutters every spring and autumn"] = "clean gutters/nil/2027-03-01", ["water plants every 2 weeks since Monday 14 December"] = "water plants/nil/2026-12-28",
+    ["Jonas night shifts Mon 4 to Fri 8 January"] = "Jonas night shifts/nil/2027-01-04" }) do
+    local got = FH.capture.parse(words, { today = TODAY, people = env().people })
+    eq(got.title .. "/" .. tostring(got.with) .. "/" .. tostring(got.date), want, words)
+  end
+
   -- Who fetches him has no debt a day later, and who bakes with her keeps her.
   r = send({ op = "capture", text = "Pick up Theo every Tuesday Lena" })
   local fetched = named("note", "Pick up Theo")

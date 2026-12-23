@@ -52,6 +52,7 @@ notice, so `compat_test.lua` looks for it.
 | 51-no-school | C | `FH.away`: single days without school, what is for school, and what is off then by itself |
 | 51-amounts | C | `FH.amounts`: reading, comparing and adding amounts ("2 on the list, 6 more, 8 in total") |
 | 51-said | C | `FH.week`: sentences about dinners: none, eating out, "instead of", swaps, "for 8", `recipe ...`, `ingredients for ...`, "what is for dinner", and "Make it the dinner" for what became something else |
+| 51-block-days | C | The op `block_day`: one day of several that come again and again is taken out or changed; that week leaves the series as entries of its own (`round_of`). Wraps the op `move`, `A.skip_item` and `K.one_of_days` |
 | 51-bare | C | `FH.week`: dinners without a recipe or with an empty one, a line each, and recipes for more than are at home |
 | 51-cooks | C | `FH.week`: who cooks a dinner, and the ingredients of a recipe put on the list without a day |
 | 51-missed | C | Wraps `FH.capture.parse`: what is packed for something is let go when it was missed (`let_go`) |

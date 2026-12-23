@@ -746,7 +746,7 @@ local function skips(read, env, text)
     if one then return { label = "Take " .. A.brief(item.title) .. " off on " .. D.short(item.date, env.today), op = one, clears = true, item = item } end
     return {
         label = (again and "Skip " or "Delete ") .. A.brief(item.title) .. " on " .. D.short(item.date, env.today),
-        op = again and { op = "skip", rule = item.rule, id = item.id, date = chore and item.due or item.date } or { op = "delete", carrier = "event", id = item.id },
+        op = again and { op = "skip", rule = item.rule, id = item.id, date = chore and item.due or item.first or item.date } or { op = "delete", carrier = "event", id = item.id },
         clears = true, item = item,
     }
 end
@@ -784,7 +784,7 @@ function K.cancelled(read, env, text)
     end
     if not sure then return nil end
     local function reads(item, op)
-        if op.op == "skip" and K.one_of_days(item, read) then return "Take " .. A.brief(item.title) .. " off on " .. D.short(item.date, env.today) .. ". The other days stay" end
+        if op.op == "block_day" or op.op == "skip" and K.one_of_days(item, read) then return "Take " .. A.brief(item.title) .. " off on " .. D.short(item.date, env.today) .. ". The other days stay" end
         if op.op == "delete" and item.part and item.last then
             local first = D.add(item.last, 1 - tonumber((item.part:match("%d+$"))))
             return "Remove " .. A.brief(item.title) .. ", " .. D.short(first, env.today) .. " to " .. D.short(item.last, env.today) .. ", all " .. item.part:match("%d+$") .. " days"
@@ -801,7 +801,7 @@ function K.cancelled(read, env, text)
         for _, one in ipairs(found) do
             local item = one.item
             if item.rule == "event_date" and #choices < 4 then
-                local op = K.one_of_days(item, read) or (item.repeats or "") ~= "" and { op = "skip", rule = item.rule, id = item.id, date = item.date } or { op = "delete", carrier = "event", id = item.id, dated = true }
+                local op = K.one_of_days(item, read) or (item.repeats or "") ~= "" and { op = "skip", rule = item.rule, id = item.id, date = item.first or item.date } or { op = "delete", carrier = "event", id = item.id, dated = true }
                 local owner = FH.hub.person_in(env, item.owner_id)
                 choices[#choices + 1] = { label = reads(item, op) .. (owner and " · " .. owner.short or ""), op = op, clears = true }
             end

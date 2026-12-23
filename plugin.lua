@@ -8089,6 +8089,8 @@ local function children(opts)
     return out
 end
 
+C.children = children
+
 -- The line with their names in the place of "the kids", what was said there, and the names.
 local function named_kids(text, opts)
     local w = words_of(text)
@@ -8533,7 +8535,9 @@ function C.parse(text, opts)
             if from then seen.title = seen.title:sub(1, from - 1) .. said .. seen.title:sub(to + 1) end
             -- "Kids with Helga Friday": all of them, and Helga.
             local along = { unpack(names, 2) }
-            for name in ((seen.with or "") .. ","):gmatch("%s*(.-)%s*,") do
+            -- "The kids take turns" is said already, and nobody is there twice.
+            local turns = tostring(seen.with):find(FH.rules.TURNS, 1, true) == 1
+            for name in ((turns and "" or seen.with or "") .. ","):gmatch("%s*(.-)%s*,") do
                 local known = name == ""
                 for _, one in ipairs(names) do known = known or one == name end
                 if not known then
@@ -8541,7 +8545,7 @@ function C.parse(text, opts)
                     if seen.title == said then seen.title = said .. " with " .. name end
                 end
             end
-            seen.person_id, seen.person_name, seen.with = kids[1].id, kids[1].name, along[1] and table.concat(along, ", ") or nil
+            if not turns then seen.person_id, seen.person_name, seen.with = kids[1].id, kids[1].name, along[1] and table.concat(along, ", ") or nil end
             read = seen
         end
     end
@@ -15479,6 +15483,8 @@ local function skip_round(kind, row, round, off)
     return A.set_meta(kind, row, { skips = skips .. round, called_off = called })
 end
 
+A.skip_round = skip_round
+
 -- A second entry like `row`, with its description and tags. `said` goes above the text.
 local function copy_of(kind, row, meta, owner, env, said)
     local event, full = kind == "group", mah.db["get_" .. kind](row.id) or {}
@@ -15603,6 +15609,8 @@ local function time_and_company(args, meta)
     end
     return time, with, time and stop or nil
 end
+
+A.time_and_company = time_and_company
 
 -- Whose a later round of a to-do is, and who has the others then: whoever has one of them this
 -- once has only that one, and with turns it goes round.
@@ -15755,7 +15763,8 @@ local function split_series(kind, row, args, env)
     local on, holder = event and select(2, FH.rules.goes_along(meta, round)) or nil, row.ownerId
     if not event then holder, on = whose_round(row, round, env) end
     if target == round and time == meta.time and with == (args.with ~= nil and on or meta.with) and stop == meta.time_to
-        and (args.person_id == nil or (person and person.id) == holder) and (args.repeats == nil or args.repeats == freq) then
+        and (args.person_id == nil or (person and person.id) == holder) and (args.repeats == nil or args.repeats == freq)
+        and (args.turns_by == nil or (args.turns_by == "week") == FH.rules.by_week(meta)) then
         return nil
     end
     local last = D.add(D.diff(target, round) > 0 and target or round, -1)
@@ -17614,7 +17623,7 @@ local function skips(read, env, text)
     if one then return { label = "Take " .. A.brief(item.title) .. " off on " .. D.short(item.date, env.today), op = one, clears = true, item = item } end
     return {
         label = (again and "Skip " or "Delete ") .. A.brief(item.title) .. " on " .. D.short(item.date, env.today),
-        op = again and { op = "skip", rule = item.rule, id = item.id, date = chore and item.due or item.date } or { op = "delete", carrier = "event", id = item.id },
+        op = again and { op = "skip", rule = item.rule, id = item.id, date = chore and item.due or item.first or item.date } or { op = "delete", carrier = "event", id = item.id },
         clears = true, item = item,
     }
 end
@@ -17652,7 +17661,7 @@ function K.cancelled(read, env, text)
     end
     if not sure then return nil end
     local function reads(item, op)
-        if op.op == "skip" and K.one_of_days(item, read) then return "Take " .. A.brief(item.title) .. " off on " .. D.short(item.date, env.today) .. ". The other days stay" end
+        if op.op == "block_day" or op.op == "skip" and K.one_of_days(item, read) then return "Take " .. A.brief(item.title) .. " off on " .. D.short(item.date, env.today) .. ". The other days stay" end
         if op.op == "delete" and item.part and item.last then
             local first = D.add(item.last, 1 - tonumber((item.part:match("%d+$"))))
             return "Remove " .. A.brief(item.title) .. ", " .. D.short(first, env.today) .. " to " .. D.short(item.last, env.today) .. ", all " .. item.part:match("%d+$") .. " days"
@@ -17669,7 +17678,7 @@ function K.cancelled(read, env, text)
         for _, one in ipairs(found) do
             local item = one.item
             if item.rule == "event_date" and #choices < 4 then
-                local op = K.one_of_days(item, read) or (item.repeats or "") ~= "" and { op = "skip", rule = item.rule, id = item.id, date = item.date } or { op = "delete", carrier = "event", id = item.id, dated = true }
+                local op = K.one_of_days(item, read) or (item.repeats or "") ~= "" and { op = "skip", rule = item.rule, id = item.id, date = item.first or item.date } or { op = "delete", carrier = "event", id = item.id, dated = true }
                 local owner = FH.hub.person_in(env, item.owner_id)
                 choices[#choices + 1] = { label = reads(item, op) .. (owner and " · " .. owner.short or ""), op = op, clears = true }
             end
@@ -21826,6 +21835,15 @@ function H.turns_html(item, env, id, op)
             if p.id ~= now and not p.home then away[#away + 1] = p else table.insert(order, p.id == now and 1 or #order + 1, p) end
         end
         for _, p in ipairs(away) do order[#order + 1] = p end
+        -- A child takes turns with the other one before anybody else.
+        local at = 2
+        for _, p in ipairs(not event and order[1] and order[1].id == now and H.is_young(env, now) and env.people or {}) do
+            if p.id ~= now and p.home and H.is_young(env, p.id) then
+                for i = #order, 2, -1 do if order[i].id == p.id then table.remove(order, i) end end
+                table.insert(order, at, p)
+                at = at + 1
+            end
+        end
     end
     local all, first, second, third, fourth, rest = {}, {}, {}, {}, {}, {}
     for _, p in ipairs(event and H.go_along(item, env) or env.people) do if event or p.home or known[p.id] then all[#all + 1] = p end end
@@ -21979,6 +21997,8 @@ local function move_form(item, id, env)
     -- Somebody else has it for some days: the series is hers, and so are its rhythm and its end.
     local stand = only and item.stands_for and not item.usual or false
     if night then round = night end
+    -- One day of a week of early shifts that comes every third week (src/51-block-days.lua).
+    local block = event and only and not stand and item.part and item.part:match("%d+$") or nil
     local begins = night and D.add(night, 1 - (tonumber(tostring(item.part):match("^day (%d+)") or "") or 1)) or nil
     -- Who is away from Monday to Friday goes on another day as a whole; of three shifts it is this one.
     local starts_on = night and not item.time and not item.shift and not item.title:lower():find("shift", 1, true) and begins or nil
@@ -21994,7 +22014,7 @@ local function move_form(item, id, env)
         -- The days around this round, as they come. What comes every day is there tomorrow anyway.
         offered = {}
         local from = round < env.today and D.add(env.today, -1) or round
-        for _, n in ipairs(daily and {} or { -2, -1, 1, 2, 3, 4 }) do
+        for _, n in ipairs((daily or block) and {} or { -2, -1, 1, 2, 3, 4 }) do
             local iso = D.add(from, n)
             if iso >= env.today and iso ~= item.usual_day then offered[#offered + 1] = { day_name(iso, env.today), iso } end
         end
@@ -22019,7 +22039,7 @@ local function move_form(item, id, env)
     end
     -- An entry that belongs to a trip or a flat keeps that owner: no choice of person.
     local owner = item.owner_id and FH.hub.person_in(env, item.owner_id)
-    local fields = { U.field(id .. "-day", starts_on and "First day" or "Day", U.input(id .. "-day", "date", "date", starts_on or round)) }
+    local fields = { U.field(id .. "-day", starts_on and "First day" or "Day", U.input(id .. "-day", "date", "date", starts_on or block and item.date or round)) }
     if starts_on then fields[2] = U.field(id .. "-ends-on", "Last day", U.input(id .. "-ends-on", "ends_on", "date", item.last)) end
     if event or item.carrier == "todo" then fields[#fields + 1] = U.field(id .. "-time", "Time", U.input(id .. "-time", "time", "time", item.time)) end
     if event then fields[#fields + 1] = U.field(id .. "-time-to", "Ends at", U.input(id .. "-time-to", "time_to", "time", item.time_to)) end
@@ -22071,6 +22091,10 @@ local function move_form(item, id, env)
                 return '<button type="submit" class="fh-btn" name="span" value="all">' .. esc(every_one) .. ' from now on</button><button type="submit" class="fh-btn" name="span" value="every">Only ' .. D.short(item.round or item.date):match("^%a+") .. " from now on</button>"
             end)
         end
+        if block then
+            save = '<div class="fh-actions fh-save" role="group" aria-label="Save"><button type="submit" class="fh-btn fh-btn--main" name="span" value="day">Only ' .. D.short(item.date, env.today) .. "</button>"
+                .. '<button type="submit" class="fh-btn" name="span" value="once">All ' .. block .. ' days this time</button><button type="submit" class="fh-btn" name="span" value="every">From now on</button></div>'
+        end
     elseif night then
         save = '<div class="fh-actions fh-save" role="group" aria-label="Save"><button type="submit" class="fh-btn fh-btn--main" name="span" value="once">Save this day</button>'
             .. '<button type="submit" class="fh-btn" name="span" value="every">Save all days</button></div>'
@@ -22090,7 +22114,8 @@ local function move_form(item, id, env)
     end
     if only and not item.days_ahead then
         -- The commonest exception stands in front of everything.
-        table.insert(first, 1, U.action(daily and ("Skip " .. (round == env.today and "today" or D.short(round))) or "Skip it this time", { op = "skip", rule = item.rule, id = item.id, date = round }, { name = item.title }))
+        table.insert(first, 1, U.action(daily and ("Skip " .. (round == env.today and "today" or D.short(round))) or block and "Skip all " .. block .. " days" or "Skip it this time", { op = "skip", rule = item.rule, id = item.id, date = round }, { name = item.title }))
+        if block then table.insert(first, 1, U.action("Take out " .. D.short(item.date, env.today), { op = "block_day", rule = item.rule, id = item.id, only = round, day = item.date, to = "skip" }, { name = item.title })) end
     end
     -- For longer than once: until a day she chooses. From a round that was moved it is the same series.
     local series, starts = only and item.id or item.round_of, only and round or item.date
@@ -22204,7 +22229,7 @@ local function move_form(item, id, env)
     return picks .. (#first > 0 and '<div class="fh-actions fh-first">' .. table.concat(first) .. "</div>" or "") .. (#days > 0 and '<div class="fh-actions" role="group" aria-label="' .. (only and "Move this one to" or "Move to") .. '">' or "") .. (#days > 0 and '<span class="fh-muted fh-this-time">' .. (only and "This time, move it to:" or starts_on and "All days, begin on:" or night and "Only this day, move it to:" or "Move it to:") .. "</span>" or "") .. table.concat(days) .. (#days > 0 and "</div>" or "")
         .. (#give > 0 and ('<div class="fh-actions" role="group" aria-label="' .. (drives and "This time with" or only and "Give this one to" or "Give it to") .. '"><span class="fh-muted fh-this-time">' .. (drives and "This time with:" or only and "Give this one to:" or "Give it to:") .. "</span>" .. table.concat(give) .. "</div>") or "")
         .. (rota and ('<details class="fh-about"><summary>' .. ((item.turns or H.in_turns(item)) and "Change the turns" or event and "Take turns going along from now on" or "Take turns from now on") .. "</summary>" .. H.turns_html(item, env, id) .. "</details>") or "")
-        .. fold .. U.form(id .. "-move", "move", { rule = item.rule, id = item.id, only = only, day = night, begins = starts_on, also_was = also_was, all = all_of }):gsub(">$", " data-fh-partial>")
+        .. fold .. U.form(id .. "-move", "move", { rule = item.rule, id = item.id, only = only, day = night or block and item.date or nil, begins = starts_on, also_was = also_was, all = all_of }):gsub(">$", " data-fh-partial>")
         .. '<div class="fh-pair">' .. table.concat(fields) .. "</div>" .. rhythm .. about .. save .. "</form>" .. into .. stop
         .. (#foot > 0 and ('<div class="fh-actions fh-pop__foot">' .. table.concat(foot) .. "</div>") or "")
         .. (#more > 0 and ('<details class="fh-more"><summary>Stop or remove</summary>' .. (only and (item.had_some or item.begins and item.begins < round) and '<p class="fh-muted">Stop keeps the past ones on the calendar, and Remove takes them off as well.</p>' or "") .. '<div class="fh-actions">' .. table.concat(more) .. "</div></details>") or "")
@@ -30341,7 +30366,7 @@ local function undecided(list)
     local n, seen = 0, {}
     for _, one in ipairs(list.rows) do
         -- And who takes Theo or feeds the cat, until somebody does.
-        if (one.on or one.ask and not one.preset and not one.waits) and not seen[one.row.name or ""] then n, seen[one.row.name or ""] = n + 1, true end
+        if (one.on or one.ask and not one.waits) and not seen[one.row.name or ""] then n, seen[one.row.name or ""] = n + 1, true end
     end
     return n
 end
@@ -30702,6 +30727,105 @@ FH.css.add([[
 .fh-bare__two .fh-bare__dish{flex:1 0 100%}
 .fh-bare__two .fh-pop{margin-left:auto}
 ]])
+end
+
+-- ===== src/51-block-days.lua =====
+do
+-- FH.actions, one day of several that come again and again: "Early shift, Monday to Friday, every 3 weeks", and on the
+-- Wednesday of one of these weeks Jonas is free, or works at another hour. That week leaves the series and stands as entries of
+-- its own, as one that is moved does (`round_of`): what is before the day, the day where it only changes, and what is after it.
+
+local A, D, H, K = FH.actions, FH.dates, FH.hub, FH.asks
+
+-- What belongs to the series and to no single week of it.
+local OF_SERIES = { "repeats", "yearly", "called_off", "skips", "repeats_until", "repeat_from", "moved", "usually", "done_on", "rounds", "series", "skipped", "ends_on" }
+
+-- The last day of the week that begins on `round`, or nil when the entry is no such block.
+local function last_of(row, round)
+    local meta = row.meta
+    local length = D.parse(meta.date) and D.parse(meta.ends_on) and D.diff(meta.date, meta.ends_on) or 0
+    return length > 0 and FH.rules.event_repeats(meta) and D.add(round, length) or nil
+end
+
+-- args: rule, id, only (the first day of that week), day; `to` = "skip", or what a form changes about the day.
+A.op("block_day", function(args, env)
+    local row = A.entry("group", args.id, "event", env.tax)
+    local round, day = A.need_date(args.only), A.need_date(args.day)
+    local last = last_of(row, round)
+    if not last or day < round or day > last then A.fail("That day was changed already. Reload the page.") end
+    local with = FH.rules.goes_along(row.meta, round)
+    local undo = {}
+    local function piece(from, to)
+        local meta = {}
+        for k, v in pairs(row.meta) do meta[k] = v end
+        for _, k in ipairs(OF_SERIES) do meta[k] = nil end
+        meta.date, meta.with, meta.round_of = from, with, row.id
+        if to ~= from then meta.ends_on = to end
+        -- A shift begins every day anew, a journey only once.
+        if meta.kind ~= "shift" and from ~= round then meta.time, meta.time_to = nil, nil end
+        return meta
+    end
+    local function add(meta, owner)
+        local copy = A.copy_of("group", row, meta, owner, env)
+        undo[#undo + 1] = { op = "remove", carrier = "event", id = copy.id }
+        return copy
+    end
+    local said, url = ": not on " .. D.short(day, env.today) .. ". The other days stay.", nil
+    local one, owner = nil, row.ownerId
+    if args.to ~= "skip" then
+        one = piece(day, day)
+        local was = { time = one.time, time_to = one.time_to, with = one.with }
+        one.date = D.parse(args.date) and A.date(args.date) or day
+        one.time, one.with, one.time_to = A.time_and_company(args, one)
+        if args.person_id == "all" then one.with, owner = FH.rules.ALL_OF_US, nil
+        elseif args.person_id ~= nil then
+            local person = A.person(args.person_id, env)
+            owner = person and person.id or nil
+        end
+        if args.location ~= nil then one.location = A.text(args.location) ~= "" and A.text(args.location) or nil end
+        local same = (args.location or row.meta.location or "") == (row.meta.location or "")
+        if one.date == day and owner == row.ownerId and one.time == was.time and one.time_to == was.time_to and one.with == was.with and same then
+            A.fail("Nothing to change yet: choose another date, time or person.")
+        end
+        local who = owner ~= row.ownerId and (one.with == FH.rules.ALL_OF_US and "all of you" or owner and (H.person_in(env, owner) or {}).short or "nobody yet") or nil
+        said = ": " .. (one.date ~= day and D.short(day, env.today) .. " → " or "") .. D.short(one.date, env.today) .. (one.time and " " .. one.time or "") .. (who and ", " .. who or "") .. ", only this day. The other days stay."
+    end
+    local left = A.skip_round("group", row, round)
+    if day > round then add(piece(round, D.add(day, -1)), row.ownerId) end
+    if one then url = FH.core.entity_url("group", FH.ui.int(add(one, owner).id)) end
+    if day < last then add(piece(D.add(day, 1), last), row.ownerId) end
+    undo[#undo + 1] = left
+    return { message = A.brief(row.name) .. said, undo = { op = "undo_all", ops = undo }, url = url }
+end)
+
+-- The form shows the day she tapped. For all of that week, or from now on, it moves them by as much.
+local move = A.OPS.move
+A.OPS.move = function(args, env)
+    if args.only and args.day and (args.rule == "event_date") then
+        if args.span == "day" then return A.OPS.block_day(args, env) end
+        if D.parse(args.date) and D.parse(args.day) and D.parse(args.only) then args.date = D.add(args.only, D.diff(args.day, args.date)) end
+        args.day = nil
+    end
+    return move(args, env)
+end
+
+-- "Early shift: not on Mon 1 to Fri 5 Feb."
+local skip_item = A.skip_item
+function A.skip_item(rule, kind, row, round, env)
+    local last = rule.id == "event_date" and last_of(row, round)
+    local out = skip_item(rule, kind, row, round, env)
+    if last then out.message = A.brief(row.name) .. ": not from " .. D.short(round, env.today) .. " to " .. D.short(last, env.today) .. "." end
+    return out
+end
+
+-- "No early shift on Wednesday" is that one day, too.
+local one_of_days = K.one_of_days
+function K.one_of_days(item, read)
+    if item.rule == "event_date" and item.part and (item.repeats or "") ~= "" and read.date == item.date then
+        return { op = "block_day", rule = item.rule, id = item.id, only = item.first or item.date, day = item.date, to = "skip" }
+    end
+    return one_of_days(item, read)
+end
 end
 
 -- ===== src/51-cooks.lua =====
@@ -33280,9 +33404,83 @@ local function at_the_end(read, line, opts)
     end
 end
 
+local HALF_YEARS = { ["spring and autumn"] = "March", ["spring and fall"] = "March", ["autumn and spring"] = "March", ["fall and spring"] = "March", ["summer and winter"] = "June", ["winter and summer"] = "June" }
+-- The day `n` of a month by its name, this year, or nil.
+local function day_of(n, month, today)
+    n = tonumber(n)
+    local m, y = R.MONTHS[(month or ""):lower()], D.parse(today)
+    local iso = m and n and D.fmt(y, m, n) or nil
+    return iso and D.parse(iso) and iso or nil
+end
+local function weekday_of(word) local d = R.WEEKDAYS[(word or ""):lower()] return d and d % 7 or nil end
+
+-- Days as people write them for a rota.
+local function days_plainly(line, opts)
+    -- "Since Monday 14 December", which was last week.
+    line = line:gsub("(%s[%a]+%s+)(%a+)(%s+)(%d%d?)(%s+)(%a+)", function(lead, day, _, n, space, month)
+        local word, iso = lead:lower():match("%a+"), day_of(n, month, opts.today)
+        if word ~= "since" and word ~= "from" and word ~= "starting" or not iso or not weekday_of(day) then return nil end
+        return iso < opts.today and D.diff(iso, opts.today) < 100 and D.weekday(iso) == weekday_of(day) and lead .. n .. space .. month or nil
+    end)
+    -- "Mon 4 to Fri 8 January": the month is said once.
+    line = line:gsub("(%s%a+)(%s+)(%d%d?)(%s+to%s+)(%a+)(%s+)(%d%d?)(%s+)(%a+)", function(one, gap, n, to, two, space, m, blank, month)
+        if not weekday_of(one:sub(2)) or not weekday_of(two) or not day_of(m, month, opts.today) or tonumber(n) >= tonumber(m) then return nil end
+        return one .. gap .. n .. " " .. month .. to .. two .. space .. m .. blank .. month
+    end)
+    -- "Every spring and autumn"
+    line = line:gsub("([eE]very)%s+(%a+%s+and%s+%a+)", function(every, two) local from = HALF_YEARS[two:lower():gsub("%s+", " ")] return from and every .. " 6 months from " .. from or nil end)
+    -- "Feed Oskar every day, kids in turns", "the kids take turns with the dishwasher"
+    local before, behind = line:match("^(.-),?%s+[kK]ids%s+in%s+turns$"), ""
+    if not before then before = line:match("^(.-),?%s+[kK]ids%s+take%s+turns$") end
+    if not before then behind = line:match("^[tT]he%s+[kK]ids%s+take%s+turns(%s.+)$") or line:match("^[kK]ids%s+take%s+turns(%s.+)$") or line:match("^[cC]hildren%s+take%s+turns(%s.+)$") or line:match("^[tT]he%s+[cC]hildren%s+take%s+turns(%s.+)$") end
+    local kids = (before or behind) and C.children(opts) or {}
+    if #kids > 1 then
+        local names = {}
+        for i, p in ipairs(kids) do names[i] = p.short or FH.ui.first_name(p.name) end
+        local all = table.concat(names, ", ", 1, #names - 1) .. " and " .. names[#names]
+        if before then line = before:gsub(",?%s+[tT]he$", "") .. ", " .. all .. " in turns" else line = all .. " take turns" .. behind end
+    end
+    return line
+end
+
+-- "Early shift Monday to Friday from 11 January": the line without its start, and the start.
+local function week_from(line, opts)
+    local low = line:lower()
+    local one, two = low:match("%s(%a+)%s+to%s+(%a+)")
+    if not one or not weekday_of(one) or not weekday_of(two) then one, two = low:match("%s(%a+)%s*%-%s*(%a+)") end
+    if not one or not weekday_of(one) or not weekday_of(two) then return nil end
+    local from, to, n, month = low:find("%sfrom%s+(%d%d?)%s+(%a+)")
+    if not from then from, to, n, month = low:find("%sstarting%s+(%d%d?)%s+(%a+)") end
+    local iso = from and day_of(n, month, opts.today)
+    if not iso then return nil end
+    -- What began long ago is that of next year, and so is any that does not come again.
+    if D.diff(iso, opts.today) > (low:find("every", 1, true) and 60 or 0) then
+        local y, m, d = D.parse(iso)
+        iso = D.fmt(y + 1, m, d)
+    end
+    return line:sub(1, from - 1) .. line:sub(to + 1), iso
+end
+
 local parse = C.parse
 C.parse = function(text, opts)
     if type(text) ~= "string" then return parse(text, opts) end
+    local short, start = nil, nil
+    if D.parse(opts.today) then
+        text = days_plainly(text, opts)
+        short, start = week_from(text, opts)
+    end
+    if start then
+        local days = parse(short, opts)
+        local length = days and days.kind == "event" and D.parse(days.ends_on) and D.diff(days.date, days.ends_on) or 0
+        if length > 0 and length < 7 then
+            local on = start
+            while D.weekday(on) ~= D.weekday(days.date) do on = D.add(on, 1) end
+            -- A rhythm that began last week goes on in its own weeks.
+            if days.repeats and on < opts.today then on = D.next_repeat(on, days.repeats, D.add(opts.today, -length)) or on end
+            days.date, days.ends_on, days.week = on, D.add(on, length), nil
+            return days
+        end
+    end
     local line = text:gsub("(%s)[oO]nce%s+a%s+quarter", "%1every quarter")
     -- "Football Tue and Thu 16:00 from March to June" is every Tuesday and Thursday.
     local a, b = line:lower():match("%sfrom%s+(%a+)%s+to%s+(%a+)")

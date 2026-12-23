@@ -1379,6 +1379,15 @@ function H.turns_html(item, env, id, op)
             if p.id ~= now and not p.home then away[#away + 1] = p else table.insert(order, p.id == now and 1 or #order + 1, p) end
         end
         for _, p in ipairs(away) do order[#order + 1] = p end
+        -- A child takes turns with the other one before anybody else.
+        local at = 2
+        for _, p in ipairs(not event and order[1] and order[1].id == now and H.is_young(env, now) and env.people or {}) do
+            if p.id ~= now and p.home and H.is_young(env, p.id) then
+                for i = #order, 2, -1 do if order[i].id == p.id then table.remove(order, i) end end
+                table.insert(order, at, p)
+                at = at + 1
+            end
+        end
     end
     local all, first, second, third, fourth, rest = {}, {}, {}, {}, {}, {}
     for _, p in ipairs(event and H.go_along(item, env) or env.people) do if event or p.home or known[p.id] then all[#all + 1] = p end end
@@ -1532,6 +1541,8 @@ local function move_form(item, id, env)
     -- Somebody else has it for some days: the series is hers, and so are its rhythm and its end.
     local stand = only and item.stands_for and not item.usual or false
     if night then round = night end
+    -- One day of a week of early shifts that comes every third week (src/51-block-days.lua).
+    local block = event and only and not stand and item.part and item.part:match("%d+$") or nil
     local begins = night and D.add(night, 1 - (tonumber(tostring(item.part):match("^day (%d+)") or "") or 1)) or nil
     -- Who is away from Monday to Friday goes on another day as a whole; of three shifts it is this one.
     local starts_on = night and not item.time and not item.shift and not item.title:lower():find("shift", 1, true) and begins or nil
@@ -1547,7 +1558,7 @@ local function move_form(item, id, env)
         -- The days around this round, as they come. What comes every day is there tomorrow anyway.
         offered = {}
         local from = round < env.today and D.add(env.today, -1) or round
-        for _, n in ipairs(daily and {} or { -2, -1, 1, 2, 3, 4 }) do
+        for _, n in ipairs((daily or block) and {} or { -2, -1, 1, 2, 3, 4 }) do
             local iso = D.add(from, n)
             if iso >= env.today and iso ~= item.usual_day then offered[#offered + 1] = { day_name(iso, env.today), iso } end
         end
@@ -1572,7 +1583,7 @@ local function move_form(item, id, env)
     end
     -- An entry that belongs to a trip or a flat keeps that owner: no choice of person.
     local owner = item.owner_id and FH.hub.person_in(env, item.owner_id)
-    local fields = { U.field(id .. "-day", starts_on and "First day" or "Day", U.input(id .. "-day", "date", "date", starts_on or round)) }
+    local fields = { U.field(id .. "-day", starts_on and "First day" or "Day", U.input(id .. "-day", "date", "date", starts_on or block and item.date or round)) }
     if starts_on then fields[2] = U.field(id .. "-ends-on", "Last day", U.input(id .. "-ends-on", "ends_on", "date", item.last)) end
     if event or item.carrier == "todo" then fields[#fields + 1] = U.field(id .. "-time", "Time", U.input(id .. "-time", "time", "time", item.time)) end
     if event then fields[#fields + 1] = U.field(id .. "-time-to", "Ends at", U.input(id .. "-time-to", "time_to", "time", item.time_to)) end
@@ -1624,6 +1635,10 @@ local function move_form(item, id, env)
                 return '<button type="submit" class="fh-btn" name="span" value="all">' .. esc(every_one) .. ' from now on</button><button type="submit" class="fh-btn" name="span" value="every">Only ' .. D.short(item.round or item.date):match("^%a+") .. " from now on</button>"
             end)
         end
+        if block then
+            save = '<div class="fh-actions fh-save" role="group" aria-label="Save"><button type="submit" class="fh-btn fh-btn--main" name="span" value="day">Only ' .. D.short(item.date, env.today) .. "</button>"
+                .. '<button type="submit" class="fh-btn" name="span" value="once">All ' .. block .. ' days this time</button><button type="submit" class="fh-btn" name="span" value="every">From now on</button></div>'
+        end
     elseif night then
         save = '<div class="fh-actions fh-save" role="group" aria-label="Save"><button type="submit" class="fh-btn fh-btn--main" name="span" value="once">Save this day</button>'
             .. '<button type="submit" class="fh-btn" name="span" value="every">Save all days</button></div>'
@@ -1643,7 +1658,8 @@ local function move_form(item, id, env)
     end
     if only and not item.days_ahead then
         -- The commonest exception stands in front of everything.
-        table.insert(first, 1, U.action(daily and ("Skip " .. (round == env.today and "today" or D.short(round))) or "Skip it this time", { op = "skip", rule = item.rule, id = item.id, date = round }, { name = item.title }))
+        table.insert(first, 1, U.action(daily and ("Skip " .. (round == env.today and "today" or D.short(round))) or block and "Skip all " .. block .. " days" or "Skip it this time", { op = "skip", rule = item.rule, id = item.id, date = round }, { name = item.title }))
+        if block then table.insert(first, 1, U.action("Take out " .. D.short(item.date, env.today), { op = "block_day", rule = item.rule, id = item.id, only = round, day = item.date, to = "skip" }, { name = item.title })) end
     end
     -- For longer than once: until a day she chooses. From a round that was moved it is the same series.
     local series, starts = only and item.id or item.round_of, only and round or item.date
@@ -1757,7 +1773,7 @@ local function move_form(item, id, env)
     return picks .. (#first > 0 and '<div class="fh-actions fh-first">' .. table.concat(first) .. "</div>" or "") .. (#days > 0 and '<div class="fh-actions" role="group" aria-label="' .. (only and "Move this one to" or "Move to") .. '">' or "") .. (#days > 0 and '<span class="fh-muted fh-this-time">' .. (only and "This time, move it to:" or starts_on and "All days, begin on:" or night and "Only this day, move it to:" or "Move it to:") .. "</span>" or "") .. table.concat(days) .. (#days > 0 and "</div>" or "")
         .. (#give > 0 and ('<div class="fh-actions" role="group" aria-label="' .. (drives and "This time with" or only and "Give this one to" or "Give it to") .. '"><span class="fh-muted fh-this-time">' .. (drives and "This time with:" or only and "Give this one to:" or "Give it to:") .. "</span>" .. table.concat(give) .. "</div>") or "")
         .. (rota and ('<details class="fh-about"><summary>' .. ((item.turns or H.in_turns(item)) and "Change the turns" or event and "Take turns going along from now on" or "Take turns from now on") .. "</summary>" .. H.turns_html(item, env, id) .. "</details>") or "")
-        .. fold .. U.form(id .. "-move", "move", { rule = item.rule, id = item.id, only = only, day = night, begins = starts_on, also_was = also_was, all = all_of }):gsub(">$", " data-fh-partial>")
+        .. fold .. U.form(id .. "-move", "move", { rule = item.rule, id = item.id, only = only, day = night or block and item.date or nil, begins = starts_on, also_was = also_was, all = all_of }):gsub(">$", " data-fh-partial>")
         .. '<div class="fh-pair">' .. table.concat(fields) .. "</div>" .. rhythm .. about .. save .. "</form>" .. into .. stop
         .. (#foot > 0 and ('<div class="fh-actions fh-pop__foot">' .. table.concat(foot) .. "</div>") or "")
         .. (#more > 0 and ('<details class="fh-more"><summary>Stop or remove</summary>' .. (only and (item.had_some or item.begins and item.begins < round) and '<p class="fh-muted">Stop keeps the past ones on the calendar, and Remove takes them off as well.</p>' or "") .. '<div class="fh-actions">' .. table.concat(more) .. "</div></details>") or "")

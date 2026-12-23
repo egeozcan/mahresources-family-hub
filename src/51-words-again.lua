@@ -286,9 +286,83 @@ local function at_the_end(read, line, opts)
     end
 end
 
+local HALF_YEARS = { ["spring and autumn"] = "March", ["spring and fall"] = "March", ["autumn and spring"] = "March", ["fall and spring"] = "March", ["summer and winter"] = "June", ["winter and summer"] = "June" }
+-- The day `n` of a month by its name, this year, or nil.
+local function day_of(n, month, today)
+    n = tonumber(n)
+    local m, y = R.MONTHS[(month or ""):lower()], D.parse(today)
+    local iso = m and n and D.fmt(y, m, n) or nil
+    return iso and D.parse(iso) and iso or nil
+end
+local function weekday_of(word) local d = R.WEEKDAYS[(word or ""):lower()] return d and d % 7 or nil end
+
+-- Days as people write them for a rota.
+local function days_plainly(line, opts)
+    -- "Since Monday 14 December", which was last week.
+    line = line:gsub("(%s[%a]+%s+)(%a+)(%s+)(%d%d?)(%s+)(%a+)", function(lead, day, _, n, space, month)
+        local word, iso = lead:lower():match("%a+"), day_of(n, month, opts.today)
+        if word ~= "since" and word ~= "from" and word ~= "starting" or not iso or not weekday_of(day) then return nil end
+        return iso < opts.today and D.diff(iso, opts.today) < 100 and D.weekday(iso) == weekday_of(day) and lead .. n .. space .. month or nil
+    end)
+    -- "Mon 4 to Fri 8 January": the month is said once.
+    line = line:gsub("(%s%a+)(%s+)(%d%d?)(%s+to%s+)(%a+)(%s+)(%d%d?)(%s+)(%a+)", function(one, gap, n, to, two, space, m, blank, month)
+        if not weekday_of(one:sub(2)) or not weekday_of(two) or not day_of(m, month, opts.today) or tonumber(n) >= tonumber(m) then return nil end
+        return one .. gap .. n .. " " .. month .. to .. two .. space .. m .. blank .. month
+    end)
+    -- "Every spring and autumn"
+    line = line:gsub("([eE]very)%s+(%a+%s+and%s+%a+)", function(every, two) local from = HALF_YEARS[two:lower():gsub("%s+", " ")] return from and every .. " 6 months from " .. from or nil end)
+    -- "Feed Oskar every day, kids in turns", "the kids take turns with the dishwasher"
+    local before, behind = line:match("^(.-),?%s+[kK]ids%s+in%s+turns$"), ""
+    if not before then before = line:match("^(.-),?%s+[kK]ids%s+take%s+turns$") end
+    if not before then behind = line:match("^[tT]he%s+[kK]ids%s+take%s+turns(%s.+)$") or line:match("^[kK]ids%s+take%s+turns(%s.+)$") or line:match("^[cC]hildren%s+take%s+turns(%s.+)$") or line:match("^[tT]he%s+[cC]hildren%s+take%s+turns(%s.+)$") end
+    local kids = (before or behind) and C.children(opts) or {}
+    if #kids > 1 then
+        local names = {}
+        for i, p in ipairs(kids) do names[i] = p.short or FH.ui.first_name(p.name) end
+        local all = table.concat(names, ", ", 1, #names - 1) .. " and " .. names[#names]
+        if before then line = before:gsub(",?%s+[tT]he$", "") .. ", " .. all .. " in turns" else line = all .. " take turns" .. behind end
+    end
+    return line
+end
+
+-- "Early shift Monday to Friday from 11 January": the line without its start, and the start.
+local function week_from(line, opts)
+    local low = line:lower()
+    local one, two = low:match("%s(%a+)%s+to%s+(%a+)")
+    if not one or not weekday_of(one) or not weekday_of(two) then one, two = low:match("%s(%a+)%s*%-%s*(%a+)") end
+    if not one or not weekday_of(one) or not weekday_of(two) then return nil end
+    local from, to, n, month = low:find("%sfrom%s+(%d%d?)%s+(%a+)")
+    if not from then from, to, n, month = low:find("%sstarting%s+(%d%d?)%s+(%a+)") end
+    local iso = from and day_of(n, month, opts.today)
+    if not iso then return nil end
+    -- What began long ago is that of next year, and so is any that does not come again.
+    if D.diff(iso, opts.today) > (low:find("every", 1, true) and 60 or 0) then
+        local y, m, d = D.parse(iso)
+        iso = D.fmt(y + 1, m, d)
+    end
+    return line:sub(1, from - 1) .. line:sub(to + 1), iso
+end
+
 local parse = C.parse
 C.parse = function(text, opts)
     if type(text) ~= "string" then return parse(text, opts) end
+    local short, start = nil, nil
+    if D.parse(opts.today) then
+        text = days_plainly(text, opts)
+        short, start = week_from(text, opts)
+    end
+    if start then
+        local days = parse(short, opts)
+        local length = days and days.kind == "event" and D.parse(days.ends_on) and D.diff(days.date, days.ends_on) or 0
+        if length > 0 and length < 7 then
+            local on = start
+            while D.weekday(on) ~= D.weekday(days.date) do on = D.add(on, 1) end
+            -- A rhythm that began last week goes on in its own weeks.
+            if days.repeats and on < opts.today then on = D.next_repeat(on, days.repeats, D.add(opts.today, -length)) or on end
+            days.date, days.ends_on, days.week = on, D.add(on, length), nil
+            return days
+        end
+    end
     local line = text:gsub("(%s)[oO]nce%s+a%s+quarter", "%1every quarter")
     -- "Football Tue and Thu 16:00 from March to June" is every Tuesday and Thursday.
     local a, b = line:lower():match("%sfrom%s+(%a+)%s+to%s+(%a+)")

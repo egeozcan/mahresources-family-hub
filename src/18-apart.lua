@@ -251,6 +251,8 @@ local function children(opts)
     return out
 end
 
+C.children = children
+
 -- The line with their names in the place of "the kids", what was said there, and the names.
 local function named_kids(text, opts)
     local w = words_of(text)
@@ -695,7 +697,9 @@ function C.parse(text, opts)
             if from then seen.title = seen.title:sub(1, from - 1) .. said .. seen.title:sub(to + 1) end
             -- "Kids with Helga Friday": all of them, and Helga.
             local along = { unpack(names, 2) }
-            for name in ((seen.with or "") .. ","):gmatch("%s*(.-)%s*,") do
+            -- "The kids take turns" is said already, and nobody is there twice.
+            local turns = tostring(seen.with):find(FH.rules.TURNS, 1, true) == 1
+            for name in ((turns and "" or seen.with or "") .. ","):gmatch("%s*(.-)%s*,") do
                 local known = name == ""
                 for _, one in ipairs(names) do known = known or one == name end
                 if not known then
@@ -703,7 +707,7 @@ function C.parse(text, opts)
                     if seen.title == said then seen.title = said .. " with " .. name end
                 end
             end
-            seen.person_id, seen.person_name, seen.with = kids[1].id, kids[1].name, along[1] and table.concat(along, ", ") or nil
+            if not turns then seen.person_id, seen.person_name, seen.with = kids[1].id, kids[1].name, along[1] and table.concat(along, ", ") or nil end
             read = seen
         end
     end

@@ -8,7 +8,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { startHub, Hub, api } from '../fixtures/hub';
 import { prepare, signedIn, addDays, HUB_PATH } from '../fixtures/hub-data';
 import { seedMira } from '../fixtures/mira';
-import { createNote } from '../fixtures/seed';
+import { createGroup, createNote } from '../fixtures/seed';
 
 let hub: Hub;
 let tax: Awaited<ReturnType<typeof prepare>>;
@@ -1496,4 +1496,40 @@ test('where all of them are going is asked, and then there is the list of what t
   const trips = (await (await hub.admin.get('/v1/groups', { name: 'Portugal' })).json()) as { ID: number }[];
   for (const one of trips) await hub.admin.postForm(`/v1/group/delete?Id=${one.ID}`, {});
   await hub.admin.postForm(`/v1/note/delete?Id=${pick}`, {});
+});
+
+test('one day of a week of shifts that comes again and again is changed or taken out', async () => {
+  // The Monday of the week after next.
+  const monday = addDays(seeded!.today, 14 - ((new Date(`${seeded!.today}T12:00:00Z`).getUTCDay() + 6) % 7));
+  const shift = await createGroup(hub.admin, {
+    name: 'Baker shift', categoryId: tax!.groups.event, ownerId: seeded!.ids.jonas,
+    meta: { date: monday, ends_on: addDays(monday, 4), time: '06:00', repeats: 'three_weekly', kind: 'shift' },
+  });
+  const week = async (iso: string) => {
+    await page.goto(`${HUB_PATH}/week?week=${iso}`);
+    return page.locator('li', { has: page.getByRole('link', { name: 'Baker shift', exact: true }) });
+  };
+  let days = await week(monday);
+  await expect(days).toHaveCount(5);
+  await days.nth(2).locator('summary').first().click();
+  await expect(days.nth(2).getByRole('button', { name: /^Skip all 5 days/ })).toBeVisible();
+  await expect(days.nth(2).getByLabel('Day', { exact: true })).toHaveValue(addDays(monday, 2));
+  await days.nth(2).locator('.fh-change').evaluate((el) => { (el as HTMLDetailsElement).open = true; });
+  await days.nth(2).locator('input[name="time"]').first().fill('10:00');
+  await days.nth(2).getByRole('button', { name: /^Only Wed/ }).click();
+  await expect(status()).toContainText('10:00, only this day. The other days stay.');
+  days = await week(monday);
+  await expect(days).toHaveCount(5);
+  await expect(days.filter({ hasText: '10:00' })).toHaveCount(1);
+  // Three weeks later all of it is there, and one day is taken out.
+  days = await week(addDays(monday, 21));
+  await expect(days).toHaveCount(5);
+  await days.nth(4).locator('summary').first().click();
+  await days.nth(4).getByRole('button', { name: /^Take out Fri/ }).click();
+  await expect(status()).toContainText('The other days stay.');
+  await expect(await week(addDays(monday, 21))).toHaveCount(4);
+  const left = (await (await hub.admin.get('/v1/groups', { name: 'Baker shift' })).json()) as { ID: number }[];
+  expect(left.length).toBe(5);
+  for (const one of left) await hub.admin.postForm(`/v1/group/delete?Id=${one.ID}`, {});
+  expect(left.map((one) => one.ID)).toContain(shift);
 });

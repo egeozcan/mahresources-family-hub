@@ -1850,6 +1850,8 @@ local function skip_round(kind, row, round, off)
     return A.set_meta(kind, row, { skips = skips .. round, called_off = called })
 end
 
+A.skip_round = skip_round
+
 -- A second entry like `row`, with its description and tags. `said` goes above the text.
 local function copy_of(kind, row, meta, owner, env, said)
     local event, full = kind == "group", mah.db["get_" .. kind](row.id) or {}
@@ -1974,6 +1976,8 @@ local function time_and_company(args, meta)
     end
     return time, with, time and stop or nil
 end
+
+A.time_and_company = time_and_company
 
 -- Whose a later round of a to-do is, and who has the others then: whoever has one of them this
 -- once has only that one, and with turns it goes round.
@@ -2126,7 +2130,8 @@ local function split_series(kind, row, args, env)
     local on, holder = event and select(2, FH.rules.goes_along(meta, round)) or nil, row.ownerId
     if not event then holder, on = whose_round(row, round, env) end
     if target == round and time == meta.time and with == (args.with ~= nil and on or meta.with) and stop == meta.time_to
-        and (args.person_id == nil or (person and person.id) == holder) and (args.repeats == nil or args.repeats == freq) then
+        and (args.person_id == nil or (person and person.id) == holder) and (args.repeats == nil or args.repeats == freq)
+        and (args.turns_by == nil or (args.turns_by == "week") == FH.rules.by_week(meta)) then
         return nil
     end
     local last = D.add(D.diff(target, round) > 0 and target or round, -1)
