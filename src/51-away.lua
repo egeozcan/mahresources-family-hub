@@ -388,14 +388,15 @@ end
 -- now, freq, who, on }, `on` when it is ticked at first; `off` names what is skipped already.
 -- When only some of them are away, `rows` are what is theirs, and of what goes in turns only their
 -- turns (`turns`). `ask` says that somebody else can have it meanwhile, "job" or "child", out of
--- `takers`; `preset` is who has the turn after theirs. `given` names what somebody has already.
+-- `takers`; `preset` is who has the turn after theirs. `given` names what somebody has already, and
+-- `apart` what was changed for one time.
 -- `plans` are the week plans of these days, `homes` the residences and `data` what repeats, where they
 -- are read already.
 function Y.list(env, trip, plans, homes, data)
     local from, to = Y.days(trip.meta, env.today)
     data = from and (data or Y.repeating(env)) or nil
     if not from or not data then return nil end
-    local out = { from = from, to = to, rows = {}, off = {}, given = {}, all = {}, others = {}, err = data.events.err or data.todos.err }
+    local out = { from = from, to = to, rows = {}, off = {}, given = {}, apart = {}, all = {}, others = {}, err = data.events.err or data.todos.err }
     local stays, seen, ours, school, some, going = goes_on(trip.meta), {}, concerned(env, trip)
     -- "Cello holiday", where there is a Cello every week, is no journey either.
     local sort = day(trip.meta.starts_on) and "away" or sort_of(env, trip)
@@ -430,6 +431,12 @@ function Y.list(env, trip, plans, homes, data)
             if meta.round_of and passed[kind .. tostring(meta.round_of):gsub("%.0$", "")] and (#rounds > 0 or (freq or "") == "" and on_day and on_day >= from and on_day <= to) then
                 local who = kind == "note" and owner or kind == "group" and H.person_in(env, with[1])
                 out.given[#out.given + 1] = (row.name or "") .. (who and " (" .. who.short .. ")" or "")
+            -- What was changed for one time stands by itself, and is not skipped with the others.
+            elseif meta.round_of and (freq or "") == "" then
+                if on_day and on_day >= from and on_day <= to and ours(kind, row) then
+                    local who = kind == "note" and owner and owner.short or kind == "group" and with[1] and "with " .. H.person_in(env, with[1]).short
+                    out.apart[#out.apart + 1] = (row.name or "") .. " on " .. D.short(on_day, env.today) .. (who and " (" .. who .. ")" or "")
+                end
             -- What is only somebody's who stays behind goes on, and is nothing to ask about.
             elseif #rounds > 0 and (some or sort ~= "away" or out.one or not owner and #with == 0 or Y.travels(env, going, row.ownerId, with)) then
                 local one = { kind = kind, row = row, freq = freq, daily = kind == "note" and Y.daily(freq) }
@@ -1117,18 +1124,28 @@ function Y.event_label(env, name, owner_id, meta)
     return Y.label(env, owner_id, { with = meta.company_text or meta.with }, Y.LABEL_THEN)
 end
 
--- Whether the box behind the link has anything in it, by what the page has read (H.leave_away). When everybody
--- goes there is dinner to think of, which it has not read.
+-- What the box behind the link has in it, by what the page has read (H.leave_away): "rows" to skip, how many are
+-- "off" already, or false. nil when that is not known.
 local function has_rows(env, id)
     env.away_has = env.away_has or {}
     for _, row in ipairs(env.away_has[id] == nil and env.away_data and env.away_rows or {}) do
         if row.id == id then
             row.meta = type(row.meta) == "table" and row.meta or {}
             local list = Y.list(env, row, {}, {}, env.away_data)
-            env.away_has[id] = list ~= nil and (not list.some or #list.rows + #list.off + #list.given > 0)
+            local off = list and #list.off + #list.given or 0
+            -- Dinner and the bins, which the page has not read, are looked up only where nothing else is left.
+            if list and not list.some and #list.rows + off == 0 then list = Y.list(env, row, nil, nil, env.away_data) end
+            env.away_has[id] = list and (#list.rows > 0 and "rows" or off > 0 and { off = off, given = #list.off == 0 }) or false
         end
     end
-    return env.away_has[id] ~= false
+    return env.away_has[id]
+end
+
+-- The way to the list: `label` as long as there is something to skip, and then what is done. nil without either.
+function Y.way(env, id, url, label)
+    local has = has_rows(env, id)
+    if has == false then return nil end
+    return U.link(url, type(has) == "table" and (has.given and "Given away: " or "Skipped: ") .. has.off .. ", change" or label, "fh-btn")
 end
 
 -- On Today and in Coming up: a button that leads to the list, above the first week of it. A trip
@@ -1136,11 +1153,11 @@ end
 function Y.link(env, item, scope)
     if not env or not env.can_write or item.first and scope ~= "today" then return nil end
     local date = item.date > env.today and item.date or env.today
-    if item.rule == "event_date" and Y.absence(item.title, env.people, item.owner_id, item) and has_rows(env, item.id) then
-        return U.link(Y.url(item.id, date), Y.event_label(env, item.title, item.owner_id, item), "fh-btn")
+    if item.rule == "event_date" and Y.absence(item.title, env.people, item.owner_id, item) then
+        return Y.way(env, item.id, Y.url(item.id, date), Y.event_label(env, item.title, item.owner_id, item))
     end
-    if item.rule ~= "trip_start" or not has_rows(env, item.id) then return nil end
-    return U.link(W.PATH .. "?week=" .. D.week_start(date) .. "#away-" .. U.int(item.id), Y.label(env, item.owner_id, { with = item.note }, Y.LABEL), "fh-btn")
+    if item.rule ~= "trip_start" then return nil end
+    return Y.way(env, item.id, W.PATH .. "?week=" .. D.week_start(date) .. "#away-" .. U.int(item.id), Y.label(env, item.owner_id, { with = item.note }, Y.LABEL))
 end
 
 -- "Wed 27 Jan", or how often.
@@ -1245,10 +1262,11 @@ function Y.week_html(view)
         local from, to = Y.days(trip.meta, env.today)
         local list = from and from < stop and to >= view.monday and Y.list(env, trip, view.data.plans and view.data.plans.items, view.data.residences and view.data.residences.items or {}, data)
         local gone = list and stale(trip, list, env.today) or {}
-        if list and not (event and trip.id ~= view.skip and #list.rows + #list.off + #list.given + #gone == 0) then
+        if list and not (event and trip.id ~= view.skip and #list.rows + #list.off + #list.given + #list.apart + #gone == 0) then
             local id, first = "away-" .. U.int(trip.id), first_day(trip.meta)
             local off = #list.off > 0 and ('<p class="fh-muted">Skipped already: ' .. esc(FH.shopping.names(list.off)) .. ". The week shows it crossed out, with a way back.</p>") or ""
             if #list.given > 0 then off = off .. '<p class="fh-muted">Somebody does it meanwhile: ' .. esc(FH.shopping.names(list.given)) .. ".</p>" end
+            if #list.apart > 0 then off = off .. '<p class="fh-muted">Changed for one time, and still on: ' .. esc(FH.shopping.names(list.apart)) .. ". Skip it on its day if it is off.</p>" end
             local open = '<details class="fh-reveal" id="' .. id .. '"><summary class="fh-btn">' .. (list.some and Y.label(env, trip.ownerId, trip.meta) or event and Y.LABEL_THEN or Y.LABEL) .. "</summary>"
             if (not event or list.away) and not list.some and #list.others == 0 then off = off .. Y.bins(view, from, to) end
             out[#out + 1] = '<div class="fh-away"><p><strong>' .. U.link(FH.core.entity_url("group", U.int(trip.id)), trip.name or "") .. "</strong> "

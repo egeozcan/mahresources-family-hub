@@ -845,7 +845,7 @@ function K.double(read, env, id)
     data.persons = { items = people }
     local new = telling(read.title, env.people)
     for _, item in ipairs(FH.hub.agenda(env.today, data, from, to)) do
-        if (item.rule == "event_date" or item.rule == "todo_due") and item.date == read.date and item.time == read.time and item.id ~= env.gone and not (item.id == id and item.carrier == read.kind) then
+        if (item.rule == "event_date" or item.rule == "todo_due") and item.date == read.date and item.time == read.time and not K.is_gone(env, item.id) and not (item.id == id and item.carrier == read.kind) then
             local names, things, old = 0, 0, telling(item.title, env.people)
             for word, what in pairs(old) do
                 if new[word] and what == "name" then names = names + 1 elseif new[word] then things = things + 1 end
@@ -868,7 +868,7 @@ local function other_time(read, env, id)
     local all, theirs = K.find(words, named, env, read.date, D.add(read.date, 1))
     for _, one in ipairs(theirs and all or {}) do
         local item = one.item
-        local title, same = K.words_for(item.title, env.people), item.rule == "event_date" and item.time and item.id ~= id and item.id ~= env.gone
+        local title, same = K.words_for(item.title, env.people), item.rule == "event_date" and item.time and item.id ~= id and not K.is_gone(env, item.id)
         -- "Eye clinic" is "Eye clinic, drive Helga", and "party" is not "Staff party".
         for i, word in ipairs(words) do same = same and title[i] == word or false end
         if same then there[#there + 1] = item end
@@ -897,7 +897,7 @@ function K.untimed(read, env, id)
     for _, one in ipairs(theirs and all or {}) do
         local item, title = one.item, K.words_for(one.item.title, env.people)
         local same = table.concat(title, " ") == table.concat(words, " ") or shift and item.owner_id == whose.id and K.shift_kind(item.title, env.people) == shift
-        if same and item.rule == "event_date" and (item.time or shift) and item.id ~= id and item.id ~= env.gone then return item end
+        if same and item.rule == "event_date" and (item.time or shift) and item.id ~= id and not K.is_gone(env, item.id) then return item end
     end
     return nil
 end
@@ -1006,6 +1006,8 @@ local function near(time, item)
     return was and new and math.abs(new + 12 - was) < math.abs(new - was) and string.format("%02d", new + 12) .. time:sub(3) or time
 end
 
+K.near = near
+
 local function move_op(one, to, from, env)
     local item, again = one.item, (one.item.repeats or "") ~= ""
     if to.either and to.time and not to.time_to then
@@ -1016,15 +1018,26 @@ local function move_op(one, to, from, env)
     for _, round in ipairs(again and to.date and not from and one.rounds or {}) do
         if math.abs(D.diff(round.date, to.date)) < math.abs(D.diff(item.date, to.date)) then item = round end
     end
-    local date = to.date or item.date
+    local date, other = to.date or item.date, nil
+    -- "Moved to Friday", and it is on Monday the 28th: this Friday or the one of that week. Where the rounds before it are
+    -- skipped, this Friday is far from it.
+    if again and to.weekday and to.date and not from and not to.repeats then
+        local there = D.add(D.week_start(item.date), D.diff(D.week_start(to.date), to.date))
+        if there ~= date and there > env.today and there ~= item.date then
+            if math.abs(D.diff(date, item.date)) > 6 then date = there else other = there end
+        end
+    end
     -- "Next week" is the same weekday of it.
     if to.next_week then date = D.add(D.add(D.week_start(env.today), 7), D.diff(D.week_start(item.date), item.date)) end
-    local op = { op = "move", rule = item.rule, id = item.id, date = date, time = to.time, time_to = to.time_to, only = again and (item.due or item.date) or nil }
+    local op = { op = "move", rule = item.rule, id = item.id, date = date, time = to.time, time_to = to.time_to, only = again and (item.due or item.date) or nil, or_on = other }
     if to.repeats then
         if not again then return nil end
         op.span = "every"
     end
     local time = to.time or item.time
+    if again and not to.repeats and date ~= item.date then
+        return op, A.brief(item.title) .. " to " .. D.short(date, env.today) .. (time and " " .. time or "") .. ", only this time, instead of " .. D.short(item.date, env.today) .. (item.time and " " .. item.time or ""), false, item
+    end
     return op, A.brief(item.title) .. ": " .. D.short(item.date, env.today) .. (item.time and (" " .. item.time) or "") .. " → " .. D.short(date, env.today) .. (time and (" " .. time) or "")
         .. (to.repeats and ", from then on" or again and ", only this time" or ""), date == item.date and time == item.time and not to.repeats, item
 end
@@ -1046,6 +1059,17 @@ local function named_by(what, env, office, from, ahead)
         if booked and one.item.rule == "event_date" and (one.item.repeats or "") == "" then found[#found + 1], theirs = one, true end
     end
     return found, theirs
+end
+
+-- One round that a line moves, and it says "from now on": all of them.
+function K.for_good(there, env)
+    local op, item = there.op, there.moved
+    op.span, op.or_on = "every", nil
+    if item then
+        local time = op.time or item.time
+        there.says = "Move " .. A.brief(item.title) .. ": " .. D.short(item.date, env.today) .. (item.time and " " .. item.time or "") .. " → " .. D.short(op.date, env.today) .. (time and " " .. time or "") .. ", from then on"
+    end
+    return there
 end
 
 function K.move(text, env, day, office, this_week)
@@ -1070,8 +1094,7 @@ function K.move(text, env, day, office, this_week)
     if good then
         local there = K.move(good, env, day, office)
         if there and there.op and there.op.only then
-            there.op.span, there.says = "every", there.says:gsub(", only this time$", ", from then on")
-            return there
+            return K.for_good(there, env)
         end
         return nil
     end
@@ -1147,6 +1170,7 @@ function K.move(text, env, day, office, this_week)
             local target = what and when_only(when, day and not (when:find("today", 1, true) or when:find("tomorrow", 1, true)) and day or env.today)
             if target then
                 target.next_week = when == "next week"
+                target.weekday = not day and target.date and FH.capture.bare_weekday(when, target.date, env.today) or false
                 said, when = when, target
             else
                 what = nil
@@ -1223,8 +1247,9 @@ function K.move(text, env, day, office, this_week)
         local op, says, same, item = move_op(one, to, from, env)
         local owner = op and #found > 1 and FH.hub.person_in(env, item.owner_id)
         if op and i <= 7 then
-            choices[#choices + 1] = { label = "Move " .. says .. (owner and " · " .. owner.short or ""), op = op, clears = true }
-            only = { kind = "move", text = plain, title = item.title, op = not same and op or nil, says = same and A.brief(item.title) .. " is down for " .. D.short(item.date, env.today) .. (item.time and (" " .. item.time) or "") .. " already." or "Move " .. says .. (owner and " · " .. owner.short or "") }
+            choices[#choices + 1] = same and { label = A.brief(item.title) .. " is on " .. D.short(item.date, env.today) .. (item.time and " " .. item.time or "") .. " already", op = { op = "keep_old", name = item.title }, clears = true }
+                or { label = "Move " .. says .. (owner and " · " .. owner.short or ""), op = op, clears = true }
+            only = { kind = "move", text = plain, title = item.title, moved = item, op = not same and op or nil, says = same and A.brief(item.title) .. " is down for " .. D.short(item.date, env.today) .. (item.time and (" " .. item.time) or "") .. " already." or "Move " .. says .. (owner and " · " .. owner.short or "") }
         end
     end
     if #choices == 1 and #found == 1 and theirs then return only end
@@ -1420,6 +1445,13 @@ function K.preview(read, args, env)
     if read.bare then return { text = "Write them down first?", choices = { { label = "Write them down", op = { op = "dinner_page", week = env.today, change = read.bare } } } } end
     if read.kind == "move" and read.choices then return { text = read.asks or "Tap the one that moves:", choices = read.choices } end
     if read.ask ~= nil then return read.ask or nil end
+    local or_on = read.kind == "move" and read.op and read.op.or_on
+    if or_on then
+        local op = {}
+        for k, v in pairs(read.op) do op[k] = v end
+        op.date, op.or_on = or_on, nil
+        return { text = "Or:", choices = { { label = D.short(or_on, env.today) .. " instead", op = op, clears = true }, { label = "Make a new entry", set = { kind = "event" } } } }
+    end
     if read.kind == "move" then return read.op and { text = "Something else?", choices = { { label = "Make a new entry", set = { kind = "event" } } } } or nil end
     if read.moves and read.moves.choices and open("kind") then return { text = #read.moves.choices == 1 and "Do you mean this one?" or "Which one?", choices = read.moves.choices } end
     -- "Dinner Sunday" is an event, or the start of a plan.
@@ -1552,6 +1584,13 @@ function K.bin_day(read, env)
     return { label = "Change Bins out: " .. A.brief(home.name) .. " instead", op = op }
 end
 
+-- Whether an entry was deleted in this very step (op "instead"): it is still found until that is through.
+function K.is_gone(env, id)
+    if id == nil or id == env.gone then return id ~= nil end
+    for _, one in ipairs(type(env.gone_too) == "table" and env.gone_too or {}) do if U.positive_int(one) == U.positive_int(id) then return true end end
+    return false
+end
+
 -- The way from an entry that was just made to what else the line may be: args.run in its place.
 -- The undo of both puts the entry back.
 local INSTEAD = { capture = true, bins = true, skip = true, skip_until = true, delete = true, move = true, to_person = true, expires = true, done = true, shop_tick = true }
@@ -1560,12 +1599,17 @@ function K.instead(carrier, id, run)
 end
 A.op("instead", function(args, env)
     local run = type(args.run) == "table" and INSTEAD[args.run.op] and args.run or A.fail("That cannot be done here.")
-    local back = A.OPS.delete({ carrier = args.carrier, id = args.id, quiet = true }, env).undo
+    local back = {}
+    -- `also` are its other weekdays.
+    for _, id in ipairs({ args.id, unpack(type(args.also) == "table" and args.also or {}) }) do
+        local undo = A.OPS.delete({ carrier = args.carrier, id = id, quiet = true }, env).undo
+        for _, op in ipairs(undo.op == "undo_all" and undo.ops or { undo }) do back[#back + 1] = op end
+    end
     -- Queries still find it until this is through.
-    env.gone = U.positive_int(args.id)
+    env.gone, env.gone_too = U.positive_int(args.id), args.also
     local out = A.OPS[run.op](run, env)
     local ops = out.undo and (out.undo.op == "undo_all" and out.undo.ops or { out.undo }) or {}
-    ops[#ops + 1] = back
+    for _, op in ipairs(back) do ops[#ops + 1] = op end
     out.undo = { op = "undo_all", ops = ops }
     return out
 end)

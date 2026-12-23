@@ -382,6 +382,7 @@ local function reading(args, env)
     if read.unread and touched[read.unread] then read.hint = nil end
     if touched.until_day and read.repeats then read.until_day = A.date(args.until_day) end
     if read.left_out and (touched.date or touched.repeats or touched.until_day) then FH.capture.leave_out(read) end
+    FH.asks.without_holidays(read, args, env)
     if touched.person_id then
         local all = args.person_id == "all"
         local person = not all and A.person(args.person_id, env) or nil
@@ -557,7 +558,7 @@ local function entered_already(read, env)
     local day = read.date and D.lit(read.date)
     if not head or not todo and not day then return false end
     -- "Dentist" of Theo and "Dentist" of Lena are two.
-    local function alike(row) return tostring(row.name):lower() == read.title:lower() and not (row.ownerId and read.person_id and row.ownerId ~= read.person_id) end
+    local function alike(row) return not FH.asks.is_gone(env, row.id) and tostring(row.name):lower() == read.title:lower() and not (row.ownerId and read.person_id and row.ownerId ~= read.person_id) end
     local clause = day and ((todo and "meta.due = " or "meta.date = ") .. day) or '(meta.due IS NULL OR meta.due = "")'
     local found = mah.db.mrql_query(head .. " AND " .. clause .. (todo and " AND " .. FH.rules.TODO_OPEN or ""), { limit = 100, scope = "global" })
     for _, row in ipairs(found and found.items or {}) do
@@ -732,7 +733,7 @@ local function save(read, args, env, alone)
     local asks = whose and " Whose job is it?" or ""
     local kid = whose and read.date and FH.hub.about_child(read.title, env.people)
     if kid then asks = " It stands under " .. kid.short .. "." .. asks end
-    local ask = alone and #days == 1 and not with and FH.asks.saved(read, args, env, row.id) or nil
+    local ask = alone and #days == 1 and not with and FH.asks.saved(read, args, env, row.id) or alone and #days > 1 and not with and FH.asks.after_holidays(read, args, env, made) or nil
     if ask then
         other, asks = ask.offer, ask.text
         if ask.double then twice = nil end
@@ -1022,19 +1023,29 @@ function A.skip_too(event, round, env)
 end
 
 -- It is on another weekday from `round` on, `shift` days later: what is packed for it may go along. Adds that to
--- `offer`. `event` is as it was before.
-function A.move_too(offer, event, round, shift, env)
+-- `offer`. `event` is as it was before. With `once` only this time.
+function A.move_too(offer, event, round, shift, env, once)
     local too, iso = nil, nil
     if shift ~= 0 and FH.rules.event_repeats(event.meta) then too, iso = FH.away.left_over(event, round, env) end
     if not too then return offer end
     local date = D.add(iso, shift)
     if date < env.today then date = env.today end
     if date == iso then return offer end
-    local one = { label = "Move " .. A.brief(too.name) .. " too", op = { op = "move", rule = "todo_due", id = too.id, only = iso, date = date, span = "every" } }
+    local one = { label = "Move " .. A.brief(too.name) .. " too", op = { op = "move", rule = "todo_due", id = too.id, only = iso, date = date, span = not once and "every" or nil } }
     if not offer then return one end
     local choices = { one }
     for _, other in ipairs(offer.choices or { offer }) do choices[#choices + 1] = other end
     return { choices = choices }
+end
+
+-- The one that was moved along for that one time, as it goes on like this as well (op "from_now_on"), or nil.
+function A.moved_along(event, now, env)
+    local found = mah.db.mrql_query(FH.rules.entity_clause("todo", env.tax) .. " AND meta.round_of > 0 AND " .. FH.rules.TODO_OPEN, { limit = 100, scope = "global" })
+    for _, row in ipairs(found and found.items or {}) do
+        local apart = D.parse(row.meta.due) and D.diff(row.meta.due, now.meta.date) or -1
+        if apart >= 0 and apart <= 3 and FH.away.goes_with(row.name, event.name) then return { label = "Move " .. A.brief(row.name) .. " too", op = { op = "from_now_on", rule = "todo_due", id = row.id } } end
+    end
+    return nil
 end
 
 -- The parts of the series that `id` is the first of, itself in front.
@@ -1864,10 +1875,16 @@ local function move_round(kind, row, args, env)
     -- On its own page nothing else would say that there are more of these.
     local copy = copy_of(kind, row, meta, owner, env, often and ("Only this time, in place of " .. D.short(round, env.today) .. ". It comes " .. often .. ".") or nil)
     table.insert(undo, 1, { op = "remove", carrier = event and "event" or "todo", id = copy.id })
+    -- What is packed for it goes along, and the other Friday is one tap away.
+    local offer = event and often and A.move_too(nil, row, round, D.diff(round, date), env, true) or nil
+    local other = args.or_on and { label = D.short(A.need_date(args.or_on), env.today) .. " instead", op = { op = "move", rule = event and "event_date" or "todo_due", id = copy.id, date = args.or_on } }
+    if other then offer = offer and { choices = { other, offer } } or other end
     return {
         message = A.brief(row.name) .. (night and ": this day on " or ": this time on ") .. D.short(date, env.today) .. (meta.time and (" " .. meta.time) or "")
             .. (meta.time and meta.time_to and meta.time_to <= meta.time and meta.time_to ~= row.meta.time_to and (", " .. FH.hub.until_text(meta.time, meta.time_to)) or "")
-            .. (person and owner ~= mine and (", " .. person.short) or "") .. (args.with ~= nil and (meta.with or "") ~= (row.meta.with or "") and (", " .. (meta.with and FH.hub.with_text(meta.with) or "with nobody else")) or "") .. "." .. (back or ""),
+            .. (person and owner ~= mine and (", " .. person.short) or "") .. (args.with ~= nil and (meta.with or "") ~= (row.meta.with or "") and (", " .. (meta.with and FH.hub.with_text(meta.with) or "with nobody else")) or "")
+            .. (often and date ~= round and ", instead of " .. D.short(round, env.today) or "") .. "." .. (back or ""),
+        offer = offer,
         undo = { op = "undo_all", ops = undo },
         url = FH.core.entity_url(kind, U.int(copy.id)),
     }
@@ -2691,7 +2708,7 @@ A.op("move", function(args, env)
     out.offer = out.offer or fine and swap or nil
     if fine and rule.id == "event_date" and shift ~= 0 then out.offer = A.move_too(out.offer, { name = before.name, meta = before.meta }, now.only or from, shift, env) end
     -- The holidays were moved: what repeats on the days they have now is offered like at first.
-    if fine and rule.id == "event_date" and not args.day and (row.meta.date ~= old.date or row.meta.ends_on ~= old.ends_on) then out.offer = out.offer or FH.away.offer(env, row, old) end
+    if fine and rule.id == "event_date" and (not args.day or args.span == "every") and (row.meta.date ~= old.date or row.meta.ends_on ~= old.ends_on) then out.offer = out.offer or FH.away.offer(env, row, old) end
     return out
 end)
 
@@ -2714,7 +2731,7 @@ A.op("from_now_on", function(args, env)
     undo[#undo] = one_undo(back, undo[#undo])
     undo[#undo + 1] = A.OPS.delete({ carrier = rule.carrier, id = row.id }, env).undo
     return { message = out.message, undo = { op = "undo_all", ops = undo }, url = FH.core.entity_url(kind, U.int(series.id)),
-        offer = event and A.move_too(nil, before, round, D.diff(round, row.meta.date), env) or nil }
+        offer = event and (A.move_too(nil, before, round, D.diff(round, row.meta.date), env) or A.moved_along(series, row, env)) or nil }
 end)
 
 A.op("contract_cancelled", function(args, env)

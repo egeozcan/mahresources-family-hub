@@ -2338,6 +2338,22 @@ function W.daily_apart(items)
             if item.rule == TODO and not item.projected then daily[at[item.key]] = item end
         end
     end
+    -- Who has some of its days while somebody is away stands in the line of the job. The line is for the one that is due
+    -- first, and `meanwhile` is the other.
+    for i = #daily, 1, -1 do
+        local stand, whose = daily[i], nil
+        for k, one in ipairs(stand.stands_for and daily or {}) do if one.id == stand.stands_for and one.rule == stand.rule and one.time == stand.time then whose = k end end
+        if whose then
+            local usual = daily[whose]
+            local all = {}
+            for _, key in ipairs({ usual.key, stand.key }) do for _, one in ipairs(days[key]) do all[#all + 1] = one end end
+            table.sort(all, function(a, b) return a.date < b.date end)
+            local first, other = usual, stand
+            if not stand.projected and (usual.projected or stand.date < usual.date) then first, other = stand, usual end
+            days[first.key], first.meanwhile, daily[whose] = all, other, first
+            table.remove(daily, i)
+        end
+    end
     return out, daily, days
 end
 
@@ -2412,7 +2428,7 @@ local function grid_html(view)
         end
     end
     -- Called off, and not forgotten: what comes every day in one line above, like its rounds.
-    local daily_off, paused = {}, {}
+    local daily_off, paused, crossed = {}, {}, {}
     for _, off in ipairs(H.called_off(view.data, view.monday, D.add(view.monday, 7), env.people)) do
         local g, name = groups[off.who] or everyone, off.row.name or ""
         local here = shown(groups[off.who] and off.who)
@@ -2437,7 +2453,20 @@ local function grid_html(view)
             end
             table.insert(paused[cell].names, name)
             table.insert(paused[cell].rows, html)
-        else cells[cell][#cells[cell] + 1] = html end
+        else
+            cells[cell][#cells[cell] + 1] = html
+            crossed[cell] = crossed[cell] or {}
+            table.insert(crossed[cell], html)
+        end
+        end
+    end
+    -- Everybody is away, and a day would be nothing but crossed-out lines: one that opens.
+    for cell, rows in pairs(crossed) do
+        if #rows > 2 then
+            local left = {}
+            for _, html in ipairs(cells[cell]) do if not FH.util.contains(rows, html) then left[#left + 1] = html end end
+            left[#left + 1] = '<li class="fh-paused"><details class="fh-reveal" id="off-' .. cell .. '"><summary>Skipped: ' .. #rows .. '</summary><ul role="list">' .. table.concat(rows) .. "</ul></details></li>"
+            cells[cell] = left
         end
     end
     -- What is paused for weeks is one quiet line for each day of a person, and says more on a tap.
@@ -2564,7 +2593,7 @@ local function grid_html(view)
         end
         -- Which of its days is meant is said in its panel.
         for _, one in ipairs(days) do
-            if one.date >= env.today then
+            if one.date >= env.today and one.id == item.id then
                 item.days_ahead = item.days_ahead or {}
                 table.insert(item.days_ahead, { date = one.date, short = #order_of > 1 and (groups[one.owner_id] or everyone).name or nil })
             end
@@ -2574,8 +2603,17 @@ local function grid_html(view)
         if first > env.today and first > view.monday and (item.starts or D.diff(env.today, first) > 1) and not (item.repeats == "weekdays" and D.diff(env.today, first) < 4 and not item.starts) then said[#said + 1] = "from " .. D.short(first):match("^%a+") end
         local whose = not item.usually and H.whose_html(item, env, "every-" .. U.int(item.id)) or ""
         if item.repeats == "weekdays" then said[#said + 1] = "weekdays" end
-        if H.stops(item, env.today) then said[#said + 1] = H.stops(item, env.today) end
+        local other = item.meanwhile
+        local stand = other and (other.stands_for and other or item)
+        if stand then
+            said[#said + 1] = U.link(stand.url, "meanwhile " .. (H.stops(stand, env.today) or (groups[stand.owner_id] or everyone).name))
+        elseif H.stops(item, env.today) then said[#said + 1] = H.stops(item, env.today) end
         local did = item.rule == TODO and done_of[item.id] or nil
+        if other and done_of[other.id] and did then
+            for _, run in ipairs(done_of[other.id]) do did[#did + 1] = run end
+            did.today, done_of[other.id].shown = did.today or done_of[other.id].today, true
+        end
+        did = did or other and done_of[other.id] or nil
         if did then
             said[#said + 1] = esc(days_done(did))
             did.shown = true

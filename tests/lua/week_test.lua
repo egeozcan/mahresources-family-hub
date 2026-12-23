@@ -1273,4 +1273,14 @@ do
   eq(r.title .. r.time .. r.person_id, "swimming17:00502", "the rest of the line is still read")
 end
 
+
+-- Who has some days of a daily job while somebody is away stands in the line of the job.
+do
+  local usual = { id = 5, key = "todo:5", rule = "todo_due", repeats = "daily", date = "2026-12-24" }
+  local stand = { id = 9, key = "todo:9", rule = "todo_due", repeats = "daily", date = "2026-12-22", stands_for = 5 }
+  local _, daily, days = FH.week.daily_apart({ stand, usual })
+  eq(#daily .. " " .. daily[1].id .. " " .. daily[1].meanwhile.id, "1 9 5", "one line, for the one that is due first")
+  eq(days[daily[1].key][1].date .. " " .. days[daily[1].key][2].date, "2026-12-22 2026-12-24", "with the days of both")
+end
+
 H.finish()

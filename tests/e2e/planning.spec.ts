@@ -740,7 +740,7 @@ test('what moves is moved, and no second entry is made', async () => {
   const { ids, today } = seeded!;
   const entries = () => hub.admin.get('/v1/groups', { name: 'Climbing' }).then((response) => response.json()).then((found) => (found as unknown[]).length);
   await box().fill('climbing moved to friday 17:30');
-  await expect(says()).toHaveText(/^Move Climbing: .+ → Fri .+ 17:30, only this time$/);
+  await expect(says()).toHaveText(/^Move Climbing to Fri .+ 17:30, only this time, instead of .+$/);
   await expect(field('When')).toBeHidden();
   await expect(page.getByRole('button', { name: 'Change who or when' })).toBeHidden();
   await box().press('Enter');
