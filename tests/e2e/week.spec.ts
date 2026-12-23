@@ -1239,7 +1239,7 @@ test('a trip skips what repeats while they are away, and one Undo takes it back'
   }
   await expect(page.locator('.fh-item--off', { hasText: 'Climbing' }).or(page.locator('.fh-away', { hasText: 'Climbing' })).first()).toBeVisible();
   await expect(daily).toContainText('paused until ');
-  await daily.getByRole('button', { name: 'Only these days: Clean the litter box' }).click();
+  await daily.getByRole('button', { name: 'Do it on these days: Clean the litter box' }).click();
   await expect(status()).toContainText('Clean the litter box: back on');
   await expect(daily.locator('s')).toHaveCount(0);
   // A name has come to where the button was, and the card the host shows for it would lie over Undo.
@@ -1865,7 +1865,7 @@ test('two days of one course change together when she says so, and two people ta
   await expect(status()).toContainText('this time on');
   await page.goto(`${WEEK}?week=${addDays(week, 7)}`);
   await page.locator('.fh-week .fh-item', { hasText: 'piano' }).first().getByLabel('Change: piano').click();
-  await panel.getByRole('button', { name: 'Remove for good' }).click();
+  await panel.getByRole('button', { name: 'Remove every one of them' }).click();
   await expect(status()).toContainText(/^Removed piano on Monday, also Tue \d+ \w+\. Thursday stays as before/);
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(status()).toContainText('Undone.');
@@ -1892,7 +1892,8 @@ test('two days of one course change together when she says so, and two people ta
   await box.press('Enter');
   await expect(status()).toContainText('every day');
   await page.goto(`${WEEK}?week=${week}`);
-  await expect(page.locator('.fh-week__daily li', { hasText: 'feed the hamster' })).toContainText(/\((Jonas|Lena) Mon, Wed, Fri, Sun · (Lena|Jonas) Tue, Thu, Sat\)/);
+  // The holidays on the lake begin on that weekend.
+  await expect(page.locator('.fh-week__daily li', { hasText: 'feed the hamster' })).toContainText(/\((Jonas|Lena) Mon, Wed, Fri, Sun(, away \w+)? · (Lena|Jonas) Tue, Thu, Sat(, away \w+)?\)/);
   expect(errors).toEqual([]);
 });
 
@@ -2340,7 +2341,7 @@ test('a series that moves takes along what was left out of it, and one Undo brin
   for (const n of [9, 16]) {
     await page.goto(`${WEEK}?week=${at(n)}`);
     await expect(off(at(n))).toHaveCount(1);
-    await expect(off(at(n)).getByRole('button', { name: /^(Put back|Only this time): Unicycling$/ })).toBeVisible();
+    await expect(off(at(n)).getByRole('button', { name: /^(Put back|It takes place on .+): Unicycling$/ })).toBeVisible();
   }
   await page.goto(`${WEEK}?week=${at(21)}`);
   await expect(col(at(23)).getByRole('link', { name: 'Unicycling', exact: true })).toHaveCount(1);
@@ -2523,7 +2524,7 @@ test('one series is paused from its menu on a phone, and its kit with it', async
   await pop.getByText('Time, who or how often').click();
   await expect(pop.getByLabel('Day', { exact: true })).toBeInViewport({ ratio: 1 });
   await expect(pop.getByRole('button', { name: 'Save this time' })).toBeInViewport({ ratio: 1 });
-  await expect(pop.getByRole('button', { name: 'Remove for good' })).toBeHidden();
+  await expect(pop.getByRole('button', { name: 'Remove every one of them' })).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
   await page.setViewportSize({ width: 1280, height: 900 });
   expect(errors).toEqual([]);
@@ -2675,7 +2676,7 @@ test('a pause typed in the box says until when, and ends in one tap', async () =
   await expect(off(1)).toHaveCount(0);
   await undo();
   await expect(off(1)).toHaveCount(1);
-  await off(1).getByRole('button', { name: 'Only this time: Handball' }).click();
+  await off(1).getByRole('button', { name: /^It takes place on .+: Handball$/ }).click();
   await expect(status()).toContainText('Handball: back on');
   await page.goto(`${WEEK}?week=${addDays(monday, 14)}`);
   await expect(off(2)).toHaveCount(1);
@@ -2736,4 +2737,42 @@ test('what is about Theo stands in his row, and with him chosen the day adds for
   // Under the name of whoever does not do it, it still asks who does.
   await page.goto(`${WEEK}?week=${day}&person=${ids.theo}`);
   await expect(page.locator('.fh-week .fh-item', { hasText: 'Theo flippers' }).first()).toContainText('whose job?');
+});
+
+test('a series is removed by its name, stays offered under Today and the week, and comes back once', async () => {
+  const on = addDays(monday, 344);
+  await createGroup(hub.admin, { name: 'Archery', categoryId: tax!.groups.event, ownerId: ids.theo, meta: { date: on, time: '15:00', repeats: 'weekly' } });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${WEEK}?week=${on}`);
+  await col(on).getByLabel('Change: Archery').click();
+  // Its days say what they do.
+  await expect(col(on).locator('.fh-pop[open]')).toContainText('This time, move it to:');
+  await page.getByRole('button', { name: 'Remove every one of them: Archery' }).click();
+  await expect(status()).toContainText('Removed Archery');
+  for (const url of [HUB_PATH, `${WEEK}?week=${on}`]) {
+    await page.goto(url);
+    await expect(page.locator('.fh-removed')).toContainText(/Removed: Archery, every \w{3}/);
+    expect((await new AxeBuilder({ page }).include('.fh-removed').analyze()).violations).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  }
+  await page.getByRole('button', { name: /^Put it back: Archery/ }).click();
+  await expect(status()).toContainText('back again');
+  await expect(page.locator('.fh-removed')).toHaveCount(0);
+  await expect(col(on).locator('.fh-item', { hasText: 'Archery' })).toHaveCount(1);
+  await page.setViewportSize({ width: 1280, height: 800 });
+});
+
+test('the holidays are said once above the week, and who is away in the line of every day', async () => {
+  const from = addDays(monday, 357);
+  await createGroup(hub.admin, { name: 'School holidays', categoryId: tax!.groups.event, meta: { date: from, ends_on: addDays(from, 4) } });
+  await createGroup(hub.admin, { name: 'Lena class trip', categoryId: tax!.groups.event, ownerId: ids.lena, meta: { date: from, ends_on: addDays(from, 6) } });
+  await createNote(hub.admin, { name: 'Fold the napkins', noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', due: from, repeats: 'daily', with: 'in turns with Theo' } });
+  await page.goto(`${WEEK}?week=${from}`);
+  await expect(page.locator('.fh-away', { hasText: 'School holidays' })).toHaveCount(1);
+  for (const [n, count] of [[0, 1], [1, 0], [2, 0], [3, 0], [4, 1]]) await expect(col(addDays(from, n)).locator('.fh-item', { hasText: 'School holidays' })).toHaveCount(count);
+  await expect(page.locator('#week-every li', { hasText: 'Fold the napkins' })).toContainText('Lena Mon, Wed, Fri, Sun, away · Theo Tue, Thu, Sat)');
+  // Whoever takes turns with her is there, and first.
+  const meanwhile = page.locator('.fh-away', { hasText: 'Lena class trip' });
+  await meanwhile.locator('summary').click();
+  await expect(meanwhile.getByLabel(/^Meanwhile, Fold the napkins/).locator('option:checked')).toHaveText('Theo');
 });

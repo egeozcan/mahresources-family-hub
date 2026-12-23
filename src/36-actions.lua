@@ -257,7 +257,7 @@ local function reading(args, env)
     local kind = one_of(touched.kind and args.kind or nil, FH.capture.KINDS)
     -- Typed into a row of the week it is that person's, unless the line names another one.
     local cell = (args.cell or "") ~= "" and not touched.person_id and A.person(args.cell, env) or nil
-    local opts = { today = env.today, people = env.people, me = cell or env.me, kind = kind, day = A.date(args.day), both = touched.both }
+    local opts = { today = env.today, people = env.people, me = cell or env.me, kind = kind, day = A.date(args.day), both = touched.both, cell = cell }
     local text = A.text(args.text, A.LINE_MAX)
     if cell and not kind then text = FH.capture.in_row(text, env.today) end
     if FH.memories.photo_count(args) > 0 then
@@ -388,7 +388,7 @@ local function reading(args, env)
         if all then read.with = FH.rules.ALL_OF_US elseif read.with == FH.rules.ALL_OF_US then read.with = nil end
         -- "Swimming with Jonas" is for Theo, she says: with Jonas, and not with her who writes it.
         local along = person and read.kind == "event" and FH.capture.companions(text, env.people) or {}
-        if #along > 0 then
+        if #along > 0 and not read.turns then
             local names = {}
             for _, p in ipairs(along) do if p.id ~= person.id then names[#names + 1] = p.short end end
             read.with = #names > 0 and table.concat(names, ", ") or nil
@@ -398,7 +398,7 @@ local function reading(args, env)
     end
     -- "Museum with Oma" in her row is hers, with Oma.
     local along = cell and read.kind == "event" and FH.capture.companions(text, env.people) or {}
-    if #along > 0 then
+    if #along > 0 and not read.turns then
         local names = {}
         for _, p in ipairs(along) do if p.id ~= cell.id then names[#names + 1] = p.short end end
         read.person_id, read.person_name, read.with = cell.id, cell.name, #names > 0 and table.concat(names, ", ") or nil
@@ -737,7 +737,7 @@ local function save(read, args, env, alone)
     asks = (asks or "") .. (planned or "")
     return {
         message = read.message or message .. (who ~= "" and (" for " .. who) or "") .. (read.with and read.kind == "todo" and ((read.with == FH.rules.ALL_OF_US and " for " or who ~= "" and #FH.rules.company(read.with, env.people) > 0 and " and " or ", ") .. read.with) or "")
-            .. (read.with and read.kind == "event" and (read.with == FH.rules.ALL_OF_US and " for all of us" or ", " .. FH.hub.with_text(read.with)) or "")
+            .. (read.with and read.kind == "event" and (read.with == FH.rules.ALL_OF_US and " for all of us" or ", " .. FH.hub.along_text(read.with)) or "")
             .. (when ~= "" and (", " .. when) or read.kind == "todo" and #days == 1 and " under “To do, no date yet”" or "") .. (with and with.text or "") .. "." .. (with and with.after or "")
             .. (read.hint and read.hint ~= "" and (" " .. read.hint) or "")
             .. ((read.kind == "event" or read.kind == "todo") and FH.hub.clash_text(env, read) or "")
@@ -1019,6 +1019,42 @@ local function last_said(row, said, env)
     return nxt and "Next time " .. D.short(nxt, env.today) .. "." or said
 end
 
+-- The series that were removed today or yesterday, the newest first: { { key, date, text, undo } }. Its message is
+-- gone with the next page, and a year of lessons with it; until the next day one line offers it again.
+A.REMOVED, A.REMOVED_KEPT = "removed:series", 5
+function A.removed(today)
+    local out, kept = {}, mah.kv.get(A.REMOVED)
+    for _, one in ipairs(type(kept) == "table" and kept or {}) do
+        if type(one) == "table" and type(one.undo) == "table" and D.parse(one.date) and D.diff(one.date, today) <= 1 then out[#out + 1] = one end
+    end
+    return out
+end
+local function keep_removed(list) if #list > 0 then mah.kv.set(A.REMOVED, list) else mah.kv.delete(A.REMOVED) end end
+-- `back` is the op of `undo` that names the entry in the list, so that it can only come back once.
+local function remember_removed(id, text, back, undo, env)
+    local list = A.removed(env.today)
+    back.removed = U.int(id) .. "-" .. A.version()
+    table.insert(list, 1, { key = back.removed, date = env.today, text = text, undo = undo })
+    while #list > A.REMOVED_KEPT do table.remove(list) end
+    keep_removed(list)
+end
+local function came_back(key, env)
+    if type(key) ~= "string" then return end
+    local list, left = A.removed(env.today), {}
+    for _, one in ipairs(list) do if one.key ~= key then left[#left + 1] = one end end
+    if #left == #list then A.fail("That is back already, or it was removed too long ago. Reload the page.") end
+    keep_removed(left)
+end
+A.op("bring_back", function(args, env)
+    for _, one in ipairs(A.removed(env.today)) do
+        if one.key == args.key and A.OPS[one.undo.op] then
+            A.OPS[one.undo.op](one.undo, env)
+            return { message = one.text .. ": back again." }
+        end
+    end
+    A.fail("That is back already, or it was removed too long ago. Reload the page.")
+end)
+
 -- Deletes a to-do or an event from its panel. The undo writes it again, so only an
 -- entry that holds nothing more than that can be deleted here.
 local PLAIN = { todo = true, event = true, gift_idea = true, note = true, recipe = true }
@@ -1081,10 +1117,15 @@ A.op("delete", function(args, env)
         back.relink = #past > 0 and past or nil
         with = #ahead > 0 and ", also " .. A.days_of(ahead, env) or ""
     end
+    local undo = #parts > 1 and { op = "undo_all", ops = parts } or back
+    local freq = kind == "group" and FH.rules.event_repeats(row.meta) or kind == "note" and row.meta.repeats or ""
+    if carrier and freq ~= "" and not (args.once or args.part or args.quiet) then
+        remember_removed(row.id, A.brief(row.name) .. ", " .. (FH.hub.repeats_label(freq, row.meta.date or row.meta.due) or "again and again"), back, undo, env)
+    end
     if #memories > 0 then stay = (#memories == 1 and " Its memory stays" or " Its memories stay") .. " in the album." .. stay end
     return {
         message = (args.once and (A.brief(row.name) .. ": not on " .. D.short(row.meta.date or row.meta.due, env.today)) or ("Removed " .. (row.name or "") .. (args.dated and D.parse(row.meta.ends_on) and ", " .. D.short(row.meta.date, env.today) .. " to " .. D.short(row.meta.ends_on, env.today) or args.dated and ", " .. D.short(row.meta.date, env.today) .. (row.meta.time and " " .. row.meta.time or "") or "") .. ((also or "") ~= "" and " on " .. D.long(row.meta.date or row.meta.due):match("^%a+") or "") .. with)) .. "." .. (also or "") .. (back_on and back_on.said or "") .. stay, offer = offer,
-        undo = #parts > 1 and { op = "undo_all", ops = parts } or back,
+        undo = undo,
     }
 end)
 
@@ -1124,6 +1165,7 @@ end)
 
 A.op("recreate", function(args, env)
     if not PLAIN[args.carrier] or type(args.name) ~= "string" then A.fail("That cannot be undone here.") end
+    came_back(args.removed, env)
     local kind, carrier = A.stored_as(args.carrier)
     local row = A["create_" .. kind](env.tax, carrier, {
         name = args.name, description = type(args.description) == "string" and args.description or nil,
@@ -2743,7 +2785,7 @@ function says(read, env)
     if read.repeats and shown.date == env.today then out[#out] = "starting " .. out[#out] end
     if read.kind == "dinner" then return table.concat(out, " · ") end
     local who = who_text(read, env)
-    local with = read.with and FH.hub.with_text(read.with)
+    local with = read.with and (read.kind == "event" and FH.hub.along_text or FH.hub.with_text)(read.with)
     local child = who == "" and not with and read.kind == "todo" and FH.hub.about_child(read.title, env.people)
     if read.with == FH.rules.ALL_OF_US then out[#out + 1] = with else out[#out + 1] = (who ~= "" and who or read.kind == "memory" and #env.people > 0 and "about all of you" or child and "for " .. child.short .. ", nobody’s job yet" or "nobody yet") .. (with and (", " .. with) or "") end
     if read.kind == "event" and read.location then out[#out + 1] = read.location end

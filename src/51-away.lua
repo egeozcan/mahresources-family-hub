@@ -279,12 +279,11 @@ function Y.no_dinner(env)
 end
 function Y.eats_out(day_off, dish) return day_off ~= nil and not day_off.stays[plain(dish):lower()] end
 
--- Who can be given a job on `date`: H.takers without those who are away that day, and when nobody is
--- left whoever lives elsewhere. Only on a page that has read the trips. The days of departure and
--- return count like in H.under_way, but not those of an event such as "Jonas away" or "Mira sick". The second value
--- is true when somebody is away.
-function Y.takers(env, date)
-    local all, gone, whole = H.takers(env), {}, false
+-- Who is away (or ill) on `date`, as { [id] = true }; the second value is true for everybody. Only on a page that has
+-- read the trips. The days of departure and return count like in H.under_way, but not those of an event such as
+-- "Jonas away" or "Mira sick".
+function Y.gone(env, date)
+    local gone, whole = {}, false
     for _, row in ipairs(date and env.away_rows or {}) do
         local meta = type(row.meta) == "table" and row.meta or {}
         local first, trip = first_day(meta), day(meta.starts_on)
@@ -295,13 +294,20 @@ function Y.takers(env, date)
             whole = whole or not going
         end
     end
+    return gone, whole
+end
+
+-- Who can be given a job on `date`: H.takers without those who are away that day, and when nobody is
+-- left whoever lives elsewhere. The second value is true when somebody is away, and the third who.
+function Y.takers(env, date)
+    local all, gone, whole = H.takers(env), Y.gone(env, date)
     if not whole and not next(gone) then return all end
     local out, elsewhere = {}, {}
     for _, p in ipairs(whole and {} or all) do if not gone[p.id] then out[#out + 1] = p end end
     for _, p in ipairs(env.people) do
         if not p.home and not gone[p.id] and not (p.birthday and D.age_on(p.birthday, env.today, false) < H.GOES_ALONE) then elsewhere[#elsewhere + 1] = p end
     end
-    return #out > 0 and out or #elsewhere > 0 and elsewhere or all, true
+    return #out > 0 and out or #elsewhere > 0 and elsewhere or all, true, gone
 end
 
 -- The dinners planned from day to day, one row for each dish, in the shape of Y.list.
@@ -441,6 +447,16 @@ function Y.list(env, trip, plans, homes, data)
                 one.rounds, one.now = rounds, now and rounds[1] == day(meta.due)
                 local child = some and kind == "group" and not away(row.ownerId) and H.is_young(env, row.ownerId)
                 one.takers = kind == "note" and out.others or child and grown or {}
+                -- Who takes turns with them does it first, however young.
+                if some and turns and kind == "note" then
+                    local first, partner = {}, {}
+                    for _, id in ipairs({ row.ownerId or 0, unpack(FH.rules.company(meta.with:sub(#FH.rules.TURNS + 1), env.people)) }) do
+                        local p = not away(id) and not partner[id] and H.person_in(env, id)
+                        if p then first[#first + 1], partner[id] = p, true end
+                    end
+                    for _, p in ipairs(out.others) do if not partner[p.id] then first[#first + 1] = p end end
+                    one.takers, one.partners = first, true
+                end
                 one.ask = #one.takers > 0 and (child and "child" or "job") or nil
                 for k = 1, some and turns and rounds[1] and 9 or 0 do
                     local nxt = who_has(kind, row, rounds[1], env, k)[1]
@@ -1184,7 +1200,7 @@ function Y.form_html(trip, list)
             local owner = one.ask == "child" and one.who:match("^[^,]+")
             local who = { U.option("", owner and "still open" or one.kind == "bins" and "nobody yet" or "nobody else", not one.preset) }
             for _, p in ipairs(one.takers) do
-                if p.id ~= one.row.ownerId then who[#who + 1] = U.option(keys .. " " .. U.int(p.id), p.short, p.id == one.preset) end
+                if p.id ~= one.row.ownerId or one.partners then who[#who + 1] = U.option(keys .. " " .. U.int(p.id), p.short, p.id == one.preset) end
             end
             local at = id .. "-who-" .. (one.kind == "note" and "" or one.kind .. "-") .. U.int(one.row.id)
             meanwhile = '<div class="fh-away__who"><label for="' .. at .. '">' .. (owner and "Who takes " .. esc(owner) .. "?" or "Meanwhile") .. '<span class="fh-sr-only">, ' .. esc(name) .. "</span></label>" .. U.select(at, "meanwhile[]", table.concat(who)) .. "</div>"

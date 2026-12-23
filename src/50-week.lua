@@ -2201,7 +2201,7 @@ function W.pause_html(off, date, dates, env, data)
     for _, row in ipairs(off.row.meta.series and data[note and "todos" or "events"].items or {}) do
         if row.id ~= off.row.id and type(row.meta) == "table" and row.meta.series == off.row.meta.series then parts[#parts + 1] = row end
     end
-    local pause, left = FH.asks.pause_at(note and "note" or "group", parts, date), 0
+    local pause, left = FH.asks.pause_at(note and "note" or "group", parts, date, env), 0
     for _, round in ipairs(pause and pause.rounds or {}) do if round.iso >= env.today then left = left + 1 end end
     local name = off.row.name or ""
     local function button(label, op) return U.action(label, op, { name = name, class = "fh-link" }) end
@@ -2209,11 +2209,38 @@ function W.pause_html(off, date, dates, env, data)
     if env.can_write and #dates > 0 then
         if left <= #dates then back[1] = button("Put back", only)
         else
-            back[1] = button(#dates == 1 and "Only this time" or "Only these days", only)
+            -- What the press brings: these rounds, and the rest stays paused.
+            back[1] = button((note and "Do it" or "It takes place") .. (#dates == 1 and " on " .. D.short(dates[1], env.today) or " on these days"), only)
             back[2] = button("End the pause", { op = "end_pause", rule = off.rule, id = off.row.id, date = dates[1] })
         end
     end
     return pause and pause.on and pause.on > env.today and "paused until " .. D.short(pause.on, env.today) or nil, table.concat(back, " ")
+end
+
+-- The school holidays stand above the week with their days, so of the days only their first and their last say it again.
+function W.without_holidays(items, env, banner)
+    local out = {}
+    for _, item in ipairs(items) do
+        local between = item.rule == "event_date" and item.first and item.last and item.date < item.last and banner:find('id="away-' .. U.int(item.id) .. '"', 1, true)
+        if not between or FH.away.sort_of(item.title, env.people, item.owner_id, item.with) ~= "school" then out[#out + 1] = item end
+    end
+    return out
+end
+
+-- Whether whoever has this round is not there on its day.
+function W.is_away(env, item)
+    if not item.owner_id or item.date < env.today then return false end
+    local gone, whole = FH.away.gone(env, item.date)
+    return whole or gone[item.owner_id] or false
+end
+
+-- ", away" behind somebody who is away on all of `n` days, ", away Tue, Thu" or ", away Mon to Fri" on some of them.
+function W.away_html(dates, n)
+    if #dates == 0 then return "" end
+    local days = {}
+    for i, iso in ipairs(dates) do days[i] = D.short(iso):match("^%a+") end
+    local run = #days > 2 and D.diff(dates[1], dates[#dates]) == #dates - 1 and days[1] .. " to " .. days[#days] or table.concat(days, ", ")
+    return '<strong class="fh-week__gone">, away' .. (#dates < n and " " .. run or "") .. "</strong>"
 end
 
 -- What happens every day, or every day but the weekend, is said once above the week, with
@@ -2293,7 +2320,8 @@ local function grid_html(view)
         groups[p.id] = g
     end
     local cells = {}
-    local week_items, daily, daily_days = W.daily_apart(view.items)
+    local banner = FH.away.week_html(view)
+    local week_items, daily, daily_days = W.daily_apart(W.without_holidays(view.items, env, banner))
     env.agenda = H.spread(week_items, env.people, view.person)
     for _, at in ipairs(env.agenda) do
         local item, g = at.item, at.id and groups[at.id] or everyone
@@ -2423,22 +2451,25 @@ local function grid_html(view)
         elseif who then
             said[1] = esc(who.name)
         end
-        -- In turns: who has which day of this week.
-        local days, by, order_of = daily_days[item.key], {}, {}
+        -- In turns: who has which day of this week. `off` are the days on which whoever has it is not there.
+        local days, by, order_of, off = daily_days[item.key], {}, {}, {}
         for _, one in ipairs(days) do
             local whom = (groups[one.owner_id] or everyone).name
             if not by[whom] then
                 by[whom] = {}
                 order_of[#order_of + 1] = whom
+                off[whom] = {}
             end
+            if item.rule == TODO and W.is_away(env, one) then table.insert(off[whom], one.date) end
             table.insert(by[whom], D.short(one.date):match("^%a+"))
         end
         if #order_of > 1 then
             said = {}
-            for i, whom in ipairs(order_of) do said[i] = esc(whom .. " " .. table.concat(by[whom], ", ")) end
+            for i, whom in ipairs(order_of) do said[i] = esc(whom .. " " .. table.concat(by[whom], ", ")) .. W.away_html(off[whom], #by[whom]) end
             said = { table.concat(said, " · ") }
-        elseif item.with then
-            said[#said + 1] = esc(H.goes_text(item))
+        else
+            if #said > 0 and order_of[1] then said[#said] = said[#said] .. W.away_html(off[order_of[1]], #days) end
+            if item.with then said[#said + 1] = esc(H.goes_text(item)) end
         end
         -- Which of its days is meant is said in its panel.
         for _, one in ipairs(days) do
@@ -2473,7 +2504,7 @@ local function grid_html(view)
     end
     for _, off in ipairs(daily_off) do always[#always + 1] = W.daily_off(off, env, view.data) end
     local above = W.daily_html(always, tally)
-    return W.jump_html(view, any) .. W.people_html(view) .. FH.away.week_html(view) .. above .. earlier .. '<div class="fh-week"><div class="fh-week__labels" aria-hidden="true"><span class="fh-week__corner" style="grid-row:1/span ' .. line .. '"></span>' .. table.concat(labels) .. "</div>"
+    return W.jump_html(view, any) .. W.people_html(view) .. banner .. above .. earlier .. '<div class="fh-week"><div class="fh-week__labels" aria-hidden="true"><span class="fh-week__corner" style="grid-row:1/span ' .. line .. '"></span>' .. table.concat(labels) .. "</div>"
         .. table.concat(out) .. "</div>"
 end
 
@@ -3140,7 +3171,7 @@ function W.body(env)
     return '<div class="fh-week__top" id="weeks"><nav class="fh-actions fh-week__nav" aria-label="Choose a week" data-fh-watch data-fh-version="' .. version .. '">' .. table.concat(nav) .. "</nav>"
         .. '<div class="fh-week__open">' .. W.late_html(view) .. W.left_html(view) .. "</div></div>" .. pick_html(view)
         .. U.section("week", W.title(monday, today), (H.section_error(data, DATED) or H.section_error(data, { "plans" }) or "") .. grid_html(view)
-            .. H.truncation(data, { "todos" }, { todos = "to-dos" }))
+            .. H.truncation(data, { "todos" }, { todos = "to-dos" }) .. H.removed_html(env))
         .. FH.memories.week_line(env, monday) .. side .. W.later_html(view)
         .. (env.can_write and recipe_names(env, view) or "")
 end

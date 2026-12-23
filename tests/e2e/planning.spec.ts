@@ -11,6 +11,7 @@ import { seedMira } from '../fixtures/mira';
 import { createNote } from '../fixtures/seed';
 
 let hub: Hub;
+let tax: Awaited<ReturnType<typeof prepare>>;
 let seeded: Awaited<ReturnType<typeof seedMira>> | undefined;
 let context: BrowserContext;
 let page: Page;
@@ -19,7 +20,7 @@ test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async ({ browser }) => {
   hub = await startHub();
-  const tax = await prepare(hub);
+  tax = await prepare(hub);
   if (!tax) return;
   seeded = await seedMira(hub, tax);
   context = await signedIn(browser, hub, hub.editor);
@@ -1319,4 +1320,28 @@ test('a day that cannot be read is asked for, and picking it keeps the time', as
   await expect(says()).toContainText('16:00');
   await expect(says()).toContainText('Event: dentist');
   await box().fill('');
+});
+
+test('who takes a child in turns, and what a series is from now on, are typed in one line', async () => {
+  const add = async (line: string, read: RegExp) => {
+    await page.goto(HUB_PATH);
+    await box().fill(line);
+    await expect(says()).toHaveText(read);
+    await box().press('Enter');
+  };
+  await add('Theo trampoline every tuesday 16:00, Mira and Jonas take turns', /^Event: trampoline · .* 16:00, every week · Theo, with Mira and Jonas in turns$/);
+  await expect(status()).toContainText('added for Theo, with Mira and Jonas in turns');
+  await add('trampoline at 17:00 from now on', /^Move trampoline: .* 17:00, from then on$/);
+  await expect(status()).toContainText('trampoline: now at 17:00');
+  await add('Helga takes Theo to trampoline from now on', /^trampoline: Helga goes along, from /);
+  await expect(status()).toContainText('trampoline: with Helga');
+
+  // A chore that is there is given away, and nothing is written beside it.
+  const chore = await createNote(hub.admin, { name: 'Rake the leaves', noteTypeId: tax!.notes.todo, ownerId: seeded!.ids.mira, meta: { status: 'open', due: addDays(seeded!.today, 3), repeats: 'weekly' } });
+  await page.goto(HUB_PATH);
+  await box().fill('Jonas rakes the leaves');
+  await page.locator('#fh-capture').getByRole('button', { name: 'Give “Rake the leaves” to Jonas, from now on' }).click();
+  await expect(status()).toContainText('Rake the leaves: given to Jonas');
+  expect((await (await hub.admin.get('/v1/note', { id: chore })).json()).OwnerId).toBe(seeded!.ids.jonas);
+  await expect(box()).toHaveValue('');
 });

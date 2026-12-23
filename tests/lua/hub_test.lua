@@ -297,7 +297,7 @@ local function env_for(over)
   return env
 end
 do
-  _G.mah = { db = quiet_db, html_escape = function(s) return (s:gsub("[&<>\"'%[%]]", { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;", ["'"] = "&#39;", ["["] = "&#91;", ["]"] = "&#93;" })) end }
+  _G.mah = { kv = { get = function() end }, db = quiet_db, html_escape = function(s) return (s:gsub("[&<>\"'%[%]]", { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;", ["'"] = "&#39;", ["["] = "&#91;", ["]"] = "&#93;" })) end }
   local m = model({
     trips = { { id = 60, name = "<b>Lake</b> [mrql]", entity_type = "group", meta = { starts_on = "2026-12-28" } } },
   })
@@ -320,6 +320,7 @@ end
 do
   local function page_for(month)
     _G.mah = {
+      kv = { get = function() end },
       util = { today = function() return TODAY end },
       html_escape = function(s) return s end,
       log = function() end,
@@ -354,7 +355,7 @@ eq(Hub.first_char("alex"), "A", "an ASCII letter is upper-cased")
 eq(Hub.first_char("李明"), "李", "a three-byte character is kept whole")
 eq(Hub.first_char(""), "", "an empty name has no initial")
 do
-  _G.mah = { db = quiet_db, html_escape = function(s) return s end }
+  _G.mah = { kv = { get = function() end }, db = quiet_db, html_escape = function(s) return s end }
   local m = model({ persons = { person(5, "Özlem Demir", { birthday = "1990-12-24" }) } })
   local html = table.concat(Hub.sections(tax, m, {}, { path = Hub.PATH, mode = "hub" }, env_for()))
   truthy(html:find('aria-hidden="true">Ö</span>', 1, true), "the People avatar shows Ö")

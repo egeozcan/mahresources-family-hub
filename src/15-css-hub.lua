@@ -46,6 +46,7 @@ local PAGE = { [[
 .fh-tick--ahead{visibility:hidden}
 .fh-hub .fh-tick--later:hover span,.fh-hub .fh-tick--later:active span,.fh-hub .fh-tick--later.fh-busy span{background:none;border-color:#57534e}.fh-hub .fh-tick--later span{border-style:dashed;border-width:1.5px;opacity:.6}
 .fh-item--off s{color:var(--fh-muted)}
+.fh-removed{list-style:none;margin:.5rem 0 0;padding:0}
 .fh-week .fh-item--ticked .fh-item__main a{color:var(--fh-muted)}
 @media (max-width:40rem){.fh-pop__body .fh-save{position:sticky;bottom:0;z-index:1;margin:0;padding:.5rem 0;background:var(--fh-surface);border-top:1px solid var(--fh-line)}}
 .fh-pop__page{margin:.5rem 0 0;font-size:.875rem}
@@ -58,6 +59,7 @@ local PAGE = { [[
 .fh-gifts a{display:inline-flex;align-items:center;min-height:2.75rem}
 .fh-pair{display:grid;grid-template-columns:1fr 1fr;gap:.6rem}.fh-pair .fh-field{min-width:0}
 .fh-pair .fh-input{width:100%;min-width:0}
+.fh-pair>.fh-field:has([id$="-with"] option[value^="in turns"]){grid-column:1/-1}
 .fh-pop__body .fh-kinds{margin:0}.fh-pop__foot{border-top:1px solid var(--fh-line);padding-top:.6rem}
 .fh-hub .fh-pop__body .fh-pop__foot{margin:.6rem 0 0}
 .fh-about{border-top:1px solid var(--fh-line);padding-top:.25rem}
