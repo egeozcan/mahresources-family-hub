@@ -2946,6 +2946,7 @@ test('two people on one day, typed under it, are two entries, and the card of ne
   const week = addDays(monday, 357);
   await page.goto(`${WEEK}?week=${week}`);
   await page.getByLabel(/^Add: Saturday/).first().click();
+  await expect(page.locator('.fh-pop[open]').getByRole('textbox').first()).toBeFocused();
   await page.keyboard.type('Theo bouldering 9:00 and Lena fencing 11:00');
   await page.keyboard.press('Enter');
   await expect(status()).toContainText('fencing');
