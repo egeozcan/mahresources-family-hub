@@ -304,6 +304,101 @@ A.op("skip_until", function(args, env)
         offer = #choices > 1 and { choices = choices } or choices[1] }
 end)
 
+-- The pause a round is part of that was called off: { on, first, rounds = { { iso, row } } }, with the day it goes on,
+-- nil when nothing comes after it, and every round before that which is off, without one between
+-- them that takes place. `parts` are the rows of the series (one, unless it was changed on the way).
+-- Skipped once is no pause: nil.
+function K.pause_at(kind, parts, date)
+    local note = kind == "note"
+    local function goes_on(from)
+        local on = nil
+        for _, row in ipairs(parts) do
+            local meta, at = row.meta, nil
+            local first, freq = meta.date, FH.rules.event_repeats(meta)
+            if note then first, freq = FH.rules.todo_series(meta), meta.repeats end
+            if note and D.parse(meta.due) and meta.due >= from then
+                at = meta.status ~= "done" and meta.due:sub(1, 10) or nil
+            elseif D.parse(first) then
+                at = D.next_round(first:sub(1, 10), freq, from > first and from or first:sub(1, 10), meta.skips, meta.repeats_until)
+            end
+            if at and not (on and on <= at) then on = at end
+        end
+        return on
+    end
+    local off = {}
+    for _, row in ipairs(parts) do
+        for iso in tostring(row.meta.called_off or ""):gmatch("%d%d%d%d%-%d%d%-%d%d") do
+            if tostring(row.meta.skips):find(iso, 1, true) and not (D.parse(row.meta.repeats_until) and row.meta.repeats_until < iso)
+                -- What was ticked off since then took place.
+                and not (note and D.parse(row.meta.done_on) and row.meta.done_on > iso and date > row.meta.done_on) then off[#off + 1] = { iso = iso, row = row } end
+        end
+    end
+    table.sort(off, function(a, b) return a.iso < b.iso end)
+    local out = { on = goes_on(date), rounds = {} }
+    for _, one in ipairs(off) do
+        local before = one.iso < date and goes_on(one.iso)
+        if one.iso < date and before == out.on or one.iso >= date and not (out.on and one.iso > out.on) then out.rounds[#out.rounds + 1] = one end
+    end
+    return #out.rounds > 1 and out or nil
+end
+
+-- "End the pause": what is left of it takes place, in every part of the series. `args.date` is one of its rounds.
+A.op("end_pause", function(args, env)
+    local rule, date = FH.rules.get(args.rule or "event_date"), A.need_date(args.date)
+    if not rule or rule.id ~= "event_date" and rule.id ~= "todo_due" then A.fail("That cannot be done from here.") end
+    local kind = rule.id == "todo_due" and "note" or "group"
+    local row = A.entry(kind, args.id, rule.carrier, env.tax)
+    local function left_of(one, at)
+        local parts = A.later_parts(rule.carrier, kind, one, env.today, env, true)
+        table.insert(parts, 1, one)
+        local pause, days, by = K.pause_at(kind, parts, at), {}, {}
+        for _, round in ipairs(pause and pause.rounds or {}) do
+            if round.iso >= env.today then
+                days[#days + 1] = round.iso
+                local key = "id" .. U.int(round.row.id)
+                if not by[key] then
+                    by[key] = { row = round.row, days = {} }
+                    by[#by + 1] = by[key]
+                end
+                table.insert(by[key].days, round.iso)
+            end
+        end
+        return days, by
+    end
+    local days, by = left_of(row, date)
+    if #days == 0 then A.fail("That pause is over already. Reload the page.") end
+    local ops = {}
+    for i, one in ipairs(by) do ops[i] = A.bring_back(kind, one.row, one.days, env) end
+    -- Its other weekday, and what is packed for it, were paused with it.
+    local choices, more = {}, kind == "group" and FH.rules.entity_clause("todo", env.tax)
+    local others = row.name:find('["\\]') and {} or (mah.db.mrql_query(FH.rules.entity_clause(rule.carrier, env.tax) .. ' AND name = "' .. row.name .. '"', { limit = 20, scope = "global" }) or {}).items or {}
+    for _, other in ipairs(more and (mah.db.mrql_query(more .. ' AND meta.called_off != "" AND ' .. FH.rules.TODO_OPEN .. " ORDER BY name ASC", { limit = 100, scope = "global" }) or {}).items or {}) do
+        if FH.away.goes_with(other.name, row.name) then others[#others + 1] = other end
+    end
+    local seen = { ["id" .. U.int(row.id)] = true }
+    for _, one in ipairs(by) do seen["id" .. U.int(one.row.id)] = true end
+    for _, other in ipairs(others) do
+        local same = other.name == row.name
+        local at = type(other.meta) == "table" and not (row.meta.series and other.meta.series == row.meta.series) and not seen["id" .. U.int(other.id)] and other.ownerId == row.ownerId and K.first_off(other.meta, D.add(days[1], same and -6 or -3), days[#days], env)
+        if at and #choices < 3 then
+            choices[#choices + 1] = { label = "End it for " .. (same and D.long(at):match("^%S+") or A.brief(other.name)) .. " too",
+                op = { op = "end_pause", rule = same and rule.id or "todo_due", id = other.id, date = at } }
+        end
+    end
+    return { message = A.brief(row.name) .. ": the pause is over. Next time " .. D.short(days[1], env.today) .. ".",
+        undo = #ops == 1 and ops[1] or { op = "undo_all", ops = ops }, offer = #choices > 1 and { choices = choices } or choices[1] }
+end)
+-- The first round from day to day that is off, when more than one is.
+function K.first_off(meta, from, to, env)
+    local out, n = nil, 0
+    for iso in tostring(meta.called_off or ""):gmatch("%d%d%d%d%-%d%d%-%d%d") do
+        if iso >= from and iso >= env.today and iso <= to and tostring(meta.skips):find(iso, 1, true) then
+            n, out = n + 1, out and out < iso and out or iso
+        end
+    end
+    return n > 1 and out or nil
+end
+
 -- "Thu 24 Dec, Thu 31 Dec and Thu 7 Jan"
 function K.days_text(days, env)
     local out = {}

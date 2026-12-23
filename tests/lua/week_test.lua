@@ -297,7 +297,7 @@ do
   local meta = litter.meta
   litter.meta = { status = "open", due = "2026-12-22", repeats = "daily", skips = "2026-12-24, 2026-12-25, 2026-12-26", called_off = "2026-12-24, 2026-12-25, 2026-12-26" }
   html = W.body(env("2026-12-22"))
-  truthy(html:find('<s>Litter box</s> <span class="fh-muted">not Thu 24 Dec to Sat 26 Dec</span>', 1, true), "crossed out in the line of what comes every day")
+  truthy(html:find('<s>Litter box</s> <span class="fh-muted">not Thu 24 Dec to Sat 26 Dec, paused until Sun 27 Dec</span>', 1, true), "crossed out in the line of what comes every day")
   truthy(html:find("&quot;dates&quot;:[&quot;2026-12-24&quot;,&quot;2026-12-25&quot;,&quot;2026-12-26&quot;]", 1, true), "all of it can be put back")
   falsy(html:find("fh-item--off", 1, true), "and in no cell")
   html = W.body(env("2026-12-25"))

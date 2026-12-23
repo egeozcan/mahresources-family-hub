@@ -49,6 +49,10 @@ local function reset()
     for _, row in pairs(lib.note) do
       if row.noteTypeId == tax.notes.todo and (row.meta.repeats or row.meta.round_of and q:find("meta.round_of > 0", 1, true)) and row.meta.status ~= "done" and (q:find('meta.repeats != "" AND', 1, true) or q:find('(meta.repeats != "" OR meta.round_of > 0) AND', 1, true)) then items[#items + 1] = row end
     end
+    -- What was paused.
+    for _, row in pairs(q:find('meta.called_off != "" AND', 1, true) and lib.note or {}) do
+      if row.noteTypeId == tax.notes.todo and row.meta.called_off and row.meta.status ~= "done" then items[#items + 1] = row end
+    end
     for _, row in pairs(lib.group) do
       if row.categoryId == tax.groups.event and (row.meta.repeats or row.meta.round_of) and q:find('(meta.repeats != "" OR meta.yearly = true OR meta.round_of > 0) ORDER', 1, true)
         or row.categoryId == tax.groups.trip and q:find("category = " .. tax.groups.trip .. " ", 1, true) then items[#items + 1] = row end
@@ -3246,6 +3250,79 @@ do
   local said = post({ op = "capture", text = "Lena: feed the fish today" }).message
   lib.calendar = nil
   truthy(said:find("Lena sick that day.", 1, true), said)
+end
+
+-- A pause says until when, and can be ended early ----------------------------------------------
+do
+  local env, lena, theo, cat, football, friday, kit
+  local function setup()
+    reset()
+    lena, theo = add("group", "person", "Lena Example", { role = "child", birthday = "2015-05-02" }), add("group", "person", "Theo Example", { role = "child", birthday = "2020-05-02" })
+    cat = add("note", "todo", "Brush the cat", { status = "open", due = TODAY, repeats = "daily", with = "in turns with Theo" }, lena)
+    football = add("group", "event", "Football", { date = "2026-12-02", time = "16:00", repeats = "weekly" }, theo)
+    friday = add("group", "event", "Football", { date = "2026-12-04", time = "16:00", repeats = "weekly" }, theo)
+    kit = add("note", "todo", "Pack the football kit", { status = "open", due = "2026-12-23", repeats = "weekly" }, theo)
+    env = { tax = tax, today = TODAY, people = FH.ui.people(tax), can_write = true, ctx = {} }
+  end
+  local function state()
+    local out = {}
+    for _, kind in ipairs({ "note", "group" }) do for id, row in pairs(lib[kind]) do out[#out + 1] = kind .. id .. row.name .. tostring(row.ownerId) .. FH.json.encode(row.meta) end end
+    table.sort(out)
+    return table.concat(out, "\n")
+  end
+  -- What a round that is off says on the Week page, and its buttons.
+  local function said(rule, id, dates)
+    local kind = rule == "todo_due" and "note" or "group"
+    local text, back = FH.week.pause_html({ row = lib[kind][id], rule = rule }, dates[#dates], dates, env, { events = { items = { lib.group[football] } }, todos = { items = {} } })
+    local names = {}
+    for label in back:gmatch(">([^<]+)</button>") do names[#names + 1] = label end
+    return tostring(text) .. ": " .. table.concat(names, ", ")
+  end
+
+  setup()
+  post({ op = "skip_until", rule = "todo_due", id = cat, date = "2027-01-20" })
+  local paused = state()
+  eq(said("todo_due", cat, { "2026-12-22", "2026-12-23", "2026-12-24" }), "paused until Wed 20 Jan: Only these days, End the pause", "until when, and both ways back")
+  -- The way it was: these days are back, and the pause goes on after them.
+  local r = post({ op = "put_back", rule = "todo_due", id = cat, dates = { "2026-12-22", "2026-12-23" } })
+  eq(lib.note[cat].meta.due .. " " .. said("todo_due", cat, { "2026-12-24" }), "2026-12-22 paused until Wed 20 Jan: Only this time, End the pause", "the rest is still off")
+  post(r.undo)
+  r = post({ op = "end_pause", rule = "todo_due", id = cat, date = "2026-12-24" })
+  eq(r.message, "Brush the cat: the pause is over. Next time Tue 22 Dec.", "ended, from today on")
+  eq(lib.note[cat].meta.due .. tostring(lib.note[cat].meta.skips) .. tostring(lib.note[cat].meta.called_off) .. lib.note[cat].ownerId, "2026-12-22nilnil" .. lena, "all of it, and it is whose it was")
+  eq(post(r.undo).message .. state(), "Undone." .. paused, "one undo")
+  eq(select(2, post({ op = "end_pause", rule = "todo_due", id = cat, date = "2027-02-01" })), 400, "there is none in February")
+
+  -- A lesson every week, its Friday and its kit: each of them is offered.
+  setup()
+  post({ op = "skip_until", rule = "event_date", id = football, date = "2027-03-01", also = { friday } })
+  post({ op = "skip_until", rule = "todo_due", id = kit, date = "2027-03-01" })
+  eq(said("event_date", football, { "2026-12-30" }), "paused until Wed 3 Mar: Only this time, End the pause", "of a round in the middle")
+  r = post({ op = "end_pause", rule = "event_date", id = football, date = "2026-12-30" })
+  eq(r.message .. tostring(lib.group[football].meta.skips), "Football: the pause is over. Next time Wed 23 Dec.nil", "with the one before it")
+  local labels = {}
+  for i, one in ipairs(r.offer.choices) do labels[i] = one.label end
+  table.sort(labels)
+  eq(table.concat(labels, ", "), "End it for Friday too, End it for Pack the football kit too", "what was paused with it")
+  for _, one in ipairs(r.offer.choices) do post(one.op) end
+  eq(tostring(lib.group[friday].meta.skips) .. tostring(lib.note[kit].meta.skips) .. lib.note[kit].meta.due, "nilnil2026-12-23", "each in one tap")
+
+  -- Skipped once is skipped once; and a round that takes place in between ends a pause.
+  setup()
+  post({ op = "skip", rule = "event_date", id = football, date = "2026-12-23" })
+  eq(said("event_date", football, { "2026-12-23" }), "nil: Put back", "no pause")
+  post({ op = "skip", rule = "event_date", id = football, date = "2027-01-06" })
+  eq(said("event_date", football, { "2026-12-23" }), "nil: Put back", "nor two with one between them")
+  post({ op = "skip", rule = "event_date", id = football, date = "2026-12-30" })
+  eq(said("event_date", football, { "2027-01-06" }), "paused until Wed 13 Jan: Only this time, End the pause", "three in a row are one")
+
+  -- Changed "from now on" in the middle, it is in two parts and one pause.
+  setup()
+  post({ op = "move", rule = "event_date", id = football, only = "2027-01-06", time = "17:00", span = "every" })
+  local before = state()
+  post({ op = "skip_until", rule = "event_date", id = football, date = "2027-02-01" })
+  post({ op = "end_pause", rule = "event_date", id = football, date = "2026-12-23" })
+  eq((state()), before, "both parts are back")
 end
 
 -- Metadata survives a round trip through Lua -------------------------------------------------
