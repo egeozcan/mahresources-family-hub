@@ -1495,7 +1495,7 @@ function K.preview(read, args, env)
     -- Typed by both of them, before it is there twice.
     local _, same = nil, nil
     if (read.kind == "todo" or read.kind == "event") and not (read.also or read.more) then _, same = A.entered_already(read, env) end
-    if same then return { text = "“" .. A.brief(same.name) .. "” is there already" .. (read.repeats and ", " .. (FH.hub.repeats_label(same.meta.repeats, same.meta.due or same.meta.date) or "again and again") or read.date and ", " .. D.short(read.date, env.today) or "") .. ".", choices = { { label = "Don't add it again", op = { op = "keep_old", name = same.name }, clears = true } } } end
+    if same then return { text = "“" .. A.brief(same.name) .. "” is there already" .. (read.repeats and ", " .. (FH.hub.repeats_label(same.meta.repeats, same.meta.due or same.meta.date, same.meta.school_days) or "again and again") or read.date and ", " .. D.short(read.date, env.today) or "") .. ".", choices = { { label = "Don't add it again", op = { op = "keep_old", name = same.name }, clears = true } } } end
     local other = K.other_day(read, env)
     if other then return other end
     local at = open("time") and K.untimed(read, env)
@@ -1544,7 +1544,7 @@ function K.other_day(read, env)
     for _, row in ipairs(found and found.items or {}) do
         local due = D.parse(row.meta.due) and row.meta.due or nil
         if row.meta.repeats and K.comes_back(row, read, due) then
-            return { text = "“" .. A.brief(row.name) .. "” is there already, " .. (FH.hub.repeats_label(row.meta.repeats, due) or "again and again") .. ".", choices = { { label = "Don't add it again", op = { op = "keep_old", name = row.name }, clears = true } } }
+            return { text = "“" .. A.brief(row.name) .. "” is there already, " .. (FH.hub.repeats_label(row.meta.repeats, due, row.meta.school_days) or "again and again") .. ".", choices = { { label = "Don't add it again", op = { op = "keep_old", name = row.name }, clears = true } } }
         end
         if A.bare_words(row.name) == A.bare_words(read.title) and not (due == read.date and row.name:lower() == read.title:lower()) and not row.meta.repeats and not (row.ownerId and read.person_id and row.ownerId ~= read.person_id) then
             local text = "“" .. A.brief(row.name) .. "” is there already, " .. (due and "for " .. D.short(due, env.today) or "without a day") .. "."

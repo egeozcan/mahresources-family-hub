@@ -116,6 +116,8 @@ function Y.absence(name, people, owner, at)
     if at.ends_on or at.last then return sort end
     if not how or how == "place" and at.time then return nil end
     if sort == "ill" then return sort end
+    -- A day without school (src/51-no-school.lua) is a whole one.
+    if sort == "school" then return not at.time and sort or nil end
     local text = " " .. tostring(name):lower():gsub("[%-%p]", " ") .. " "
     for word in ("meeting evening talk info deadline payment money pay pack packing party planning plan form game match fixture kit take"):gmatch("%a+") do
         if text:find(" " .. word .. " ", 1, true) then return nil end
@@ -337,7 +339,7 @@ local function concerned(env, trip)
     local sort = day(trip.meta.starts_on) and "away" or sort_of(env, trip)
     local school = sort == "school"
     local some = not school and sort ~= "one" and not everybody(env, trip)
-    for _, p in ipairs(school and env.people or {}) do young[p.id] = p.birthday and D.age_on(p.birthday, env.today, false) < H.IS_GROWN or nil end
+    for _, p in ipairs(school and env.people or {}) do young[p.id] = p.birthday and D.age_on(p.birthday, env.today, false) < H.IS_GROWN and Y.frees(env, trip, p.id) or nil end
     return function(kind, row)
         local owner, with = H.person_in(env, row.ownerId), FH.rules.company(row.meta.with, env.people)
         if sort ~= "away" and sort ~= "ill" and not school then return Y.is_of(trip.name, row.name, env.people) end
@@ -349,6 +351,7 @@ local function concerned(env, trip)
         -- With travellers named, only what is theirs or nobody's.
         local ours = not owner and #with == 0 or Y.travels(env, going, row.ownerId, with)
         if school then
+            if kind == "note" then return Y.for_school(env, row) and Y.frees(env, trip, row.ownerId, row.name) end
             ours = kind == "group" and owner ~= nil and young[owner.id] or false
             for _, id in ipairs(kind == "group" and with or {}) do ours = ours or young[id] or false end
         end
@@ -481,7 +484,7 @@ function Y.list(env, trip, plans, homes, data)
                 end
                 one.who = who
                 -- The bins are there, whoever is not.
-                one.on = ours(kind, row) and Y.routine(freq) and not (kind == "note" and Y.daily(freq)) and not meta.bins_of and not (ill and kind == "note") and not stays[(row.name or ""):lower()] or false
+                one.on = ours(kind, row) and Y.routine(freq) and not (kind == "note" and Y.daily(freq) and not school) and not meta.bins_of and not (ill and kind == "note") and not stays[(row.name or ""):lower()] or false
                 if #rounds > 0 then out.rows[#out.rows + 1] = one end
             end
         end
@@ -631,10 +634,13 @@ local function note_down(list, key, dates)
     for _, iso in ipairs(dates) do if not FH.util.contains(at.dates, iso) then at.dates[#at.dates + 1] = iso end end
 end
 
+Y.left_out, Y.written, Y.note_down = left_out, written, note_down
+
 local function on_its_days(meta, iso)
     local first = first_day(meta)
     return first ~= nil and iso >= first and iso <= (day(meta.ends_on) or first)
 end
+Y.on_its_days = on_its_days
 -- `skipped` with the rounds of its own days only.
 function Y.of_its_days(text, meta)
     local list = left_out({ skipped = text })
@@ -751,6 +757,7 @@ function Y.settle(env, trip, rest)
             end
         end
     end
+    env.settled = rows
     for _, one in ipairs(days) do ops[#ops + 1] = A.bring_back(one.kind, one.row, one.row.back, env) end
     for _, other in ipairs(others) do
         if #other.more > 0 then
@@ -1082,9 +1089,9 @@ end)
 
 -- What is offered once such an event was added, if anything repeats on its days. `was` is what it
 -- was before it moved: then only for days it did not have.
-function Y.offer(env, row, was)
+function Y.offer(env, row, was, data)
     if not absence(env, row) then return nil end
-    local list, new = Y.list(env, row), false
+    local list, new = Y.list(env, row, nil, nil, data), false
     for _, one in ipairs(list and list.rows or {}) do
         for _, iso in ipairs(one.rounds) do new = new or not was or not on_its_days(was, iso) end
     end
@@ -1210,7 +1217,7 @@ function Y.form_html(trip, list)
         asks, daily = asks or one.ask ~= nil and not line.on or false, daily or one.daily or false
         ticked = ticked or line.on or false
         for n, iso in ipairs(line.days) do names[n] = D.short(iso):match("^%a+") end
-        said[#said + 1] = one.kind == "dinner" and "dinner" or #names > 1 and "every " .. FH.shopping.names(names) or H.repeats_label(one.freq, line.days[1])
+        said[#said + 1] = one.kind == "dinner" and "dinner" or #names > 1 and "every " .. FH.shopping.names(names) or H.repeats_label(one.freq, line.days[1], one.row.meta.school_days)
         said[#said + 1] = Y.when(line.rounds)
         local name, keys, meanwhile = one.row.name ~= "" and one.row.name or "(unnamed)", table.concat(line.keys, "+"), ""
         if one.ask then
@@ -1228,7 +1235,7 @@ function Y.form_html(trip, list)
     end
     local first = first_day(trip.meta)
     return U.form(id .. "-form", "away", { id = trip.id, carrier = not day(trip.meta.starts_on) and "event" or nil, starts = first, ends = day(trip.meta.ends_on) or first })
-        .. '<p id="' .. id .. '-says">' .. (list.school and "Ticked is what the children do every week. Untick what goes on."
+        .. '<p id="' .. id .. '-says">' .. (list.school and "Ticked is what the children go to, and what is for school. Untick what goes on."
             or asks and (ticked and "Ticked is what is skipped. For the rest, say" or "Say") .. " who does it meanwhile, or tick what nobody has to do."
             or daily and "Ticked is what is skipped. Who feeds the cat meanwhile? Tick only what nobody has to do." or "Untick what goes on.") .. "</p>"
         .. '<ul role="list" class="fh-away__list" aria-describedby="' .. id .. '-says">' .. table.concat(rows) .. "</ul>"

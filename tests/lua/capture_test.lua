@@ -365,7 +365,7 @@ do
     "Theo tooth fell out, call the dentist", "Theo tooth brush", "Lena's first payment today",
     "Lena has to call Jonas", "Theo dentist", "Jonas picks up Theo", "Theo calls the school", "Theo can bring cake", "Jonas can pick up Theo", "Theo can stay at Emma's",
     "Theo is at Emma's", "Theo is a guest at Emma's", "Theo lost his jacket", "Theo loves dinosaurs, buy a book", "Jonas believes the invoice is wrong",
-    "the washing machine leaks because the seal is broken", "no school because of snow", "the heating is off because the boiler is cold",
+    "the washing machine leaks because the seal is broken", "the heating is off because the boiler is cold",
     "call the plumber because the tap is dripping", "Broken lamp in the yard", "Snowman costume for Theo", "Mira told Jonas to buy milk", "Theo can't find his shoes",
     "Theo has toothache", "Theo has lost his jacket", "Theo has run out of socks", "Theo first swim was moved", "Theo has invented a cake, buy flour",
     "Theo needs new boots", "book the painted eggs workshop", "Mira feed the cat", "Jonas: fix the broken lamp", "Lena read chapter 5",

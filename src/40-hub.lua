@@ -333,7 +333,7 @@ end
 -- One dated row of a rule as a display item.
 -- One time of something that repeats, put elsewhere or given to somebody.
 function H.stands_in(item, meta)
-    item.stands_for = U.positive_int(meta.round_of) or nil
+    item.stands_for, item.school_days = U.positive_int(meta.round_of) or nil, meta.school_days
     if meta.round_of and type(meta.usual) == "string" and meta.usual ~= "" and not item.repeats then
         item.usual = meta.usual
         item.usual_day, item.round_of = iso_day(meta.round), U.positive_int(meta.round_of)
@@ -1688,7 +1688,8 @@ end
 
 -- "every Tue" for what is weekly, when its day is known: two entries of one name, for
 -- Tuesday and Thursday, are told apart.
-function H.repeats_label(freq, iso)
+function H.repeats_label(freq, iso, school)
+    if freq == "weekdays" and school == true then return "every school day" end
     if freq == "weekly" and iso then return "every " .. D.short(iso):match("^%a+") end
     if iso and (freq == "month_weekday" or freq == "month_last") then
         local _, _, day = D.parse(iso)
@@ -1879,7 +1880,7 @@ function H.item_html(item, env, scope)
         local gifts = FH.asks.gifts_html(item, env)
         if gifts ~= "" then meta[#meta + 1] = gifts end
     end
-    local again = item.rule == "bin_day" and by_day and item.date and H.repeats_label("weekly", item.date) or item.also_days and weekdays_text(item) or item.rule ~= "person_birthday" and (item.repeats ~= "yearly" or item.carrier == "todo") and H.repeats_label(item.repeats, item.round or item.date)
+    local again = item.rule == "bin_day" and by_day and item.date and H.repeats_label("weekly", item.date) or item.also_days and weekdays_text(item) or item.rule ~= "person_birthday" and (item.repeats ~= "yearly" or item.carrier == "todo") and H.repeats_label(item.repeats, item.round or item.date, item.school_days)
         or item.usual and (item.usual == D.short(item.date):match("^%a+") .. (item.time and (" " .. item.time) or "") and (item.instead and "instead of " .. item.instead or "changed this time") or "usually " .. item.usual .. (item.instead and ", instead of " .. item.instead or ""))
     -- A chore that is on another day this once.
     if again and item.rule == "todo_due" and item.due and item.round and not H.DAILY[item.repeats] and item.due ~= item.round then
