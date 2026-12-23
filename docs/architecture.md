@@ -137,7 +137,7 @@ is one note that moves on when it is ticked, so it stores more:
 | `called_off` | The `skips` that were skipped and not moved; the Week page shows them (`H.called_off`), also for events |
 
 What comes every day (`FH.rules.EVERY_DAY`: daily and weekdays) lapses at midnight. `due` in the note stays the
-day of its last tick, and `FH.rules.as_of(row, today, people)` works out on reading what holds today: the
+day the last tick has set, and `FH.rules.as_of(row, today, people)` works out on reading what holds today: the
 first round from today on, whoever's turn that is, and `lapsed.missed` for "not ticked yesterday"; after `repeats_until` it is
 over. `H.lapse` does it for the to-dos of a page (`H.agenda` and `H.model` begin with it), `A.entry` for
 the ops, and the first write of an op (`A.set_meta`) writes the day and the owner with it. No page view writes.
