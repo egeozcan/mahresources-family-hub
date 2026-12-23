@@ -424,6 +424,8 @@ local function gives(text, env, date)
         op = { op = "move", rule = "todo_due", id = row.id, person_id = tostring(p.id), span = "every", with = (in_turns or company or meta.with == FH.rules.ALL_OF_US) and "" or nil } }
 end
 
+K.gives, K.chore_named = gives, chore_named
+
 -- ---------------------------------------------------------------------------
 -- From now on
 -- ---------------------------------------------------------------------------

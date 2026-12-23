@@ -1039,7 +1039,7 @@ local function near(time, item)
     return was and new and math.abs(new + 12 - was) < math.abs(new - was) and string.format("%02d", new + 12) .. time:sub(3) or time
 end
 
-K.near = near
+K.near, K.says_day, K.when_only = near, says_day, when_only
 
 local function move_op(one, to, from, env)
     local item, again = one.item, (one.item.repeats or "") ~= ""

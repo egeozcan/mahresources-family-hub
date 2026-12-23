@@ -2453,6 +2453,21 @@ do
   eq(labels(parse("cancel judo tomorrow").ask), "Skip Judo on Wed 23 Dec", "one round of it")
   eq(parse("no judo next week").says, "Skip Judo, Wed 30 Dec 17:00, only this time", "the one of that week")
   eq(labels(parse("judo wednesday 18:00").ask), "Move Judo 17:00 → 18:00, only this time", "one round moves")
+  -- For one time, in other words.
+  eq(parse("change judo to friday").says, "Move Judo to Fri 25 Dec 17:00, only this time, instead of Wed 23 Dec 17:00", "changed is moved")
+  eq(parse("judo on friday this week").says, "Move Judo to Fri 25 Dec 17:00, only this time, instead of Wed 23 Dec 17:00", "on Friday this week")
+  eq(parse("judo on friday next week").says, "Move Judo to Fri 1 Jan 17:00, only this time, instead of Wed 30 Dec 17:00", "and of the next one")
+  eq(parse("chess on friday this week").title, "chess", "what is not there is new, without the words about the week")
+  eq(parse("change the light bulb").kind, "todo", "a job")
+  seen = parse("judo is now at 18:00")
+  eq(seen.says .. "|" .. labels(seen.ask), "Move Judo: Wed 23 Dec 17:00 → Wed 23 Dec 18:00, from then on|Only Wed 23 Dec Make a new entry", "now is from now on, or once")
+  seen = parse("no judo 23 dec and 6 jan")
+  eq(seen.says, "Skip Judo on Wed 23 Dec and Wed 6 Jan", "two of them")
+  local two = send({ op = "capture", text = "no judo 23 dec and 6 jan" })
+  eq(two.message .. " " .. lib.group[judo].meta.skips, "Judo: not on Wed 23 Dec and Wed 6 Jan. 2026-12-23, 2027-01-06", "both are left out")
+  send(two.undo)
+  eq(lib.group[judo].meta.skips, nil, "and come back")
+  eq(parse("no judo 24 dec and 6 jan").kind, "todo", "there is none on the first day")
   lib.group[judo] = nil
 
   -- Bin day, before it is a chore.
@@ -2460,6 +2475,9 @@ do
   lib.homes = home
   eq(labels(parse("skip bins on 6 january").ask), "Skip Bins out on Wed 6 Jan", "one collection")
   eq(parse("skip bins on 7 january").ask, nil, "not on another day")
+  eq(parse("bins on friday this week").says, "Move Bins out to Fri 25 Dec, only this time, instead of Wed 23 Dec", "a collection after a holiday")
+  eq(parse("bins moved to friday").says, "Move Bins out to Fri 25 Dec, only this time, instead of Wed 23 Dec", "in the usual words")
+  eq(parse("mira does the bins this week").says, "Give “Bins out” on Wed 23 Dec to Mira, only this time", "whose they are this week")
   eq(labels(parse("bins out done").ask), "Tick off Bins out, Wed 23 Dec", "tomorrow's are out")
   lib.homes, lib.group[home] = nil, nil
 
@@ -4295,6 +4313,15 @@ do
   add("note", "todo", "Water the plants", { status = "open", due = "2026-12-24", repeats = "weekly" }, lena)
   add("note", "todo", "Pack the gym bag", { status = "open", due = "2026-12-24", repeats = "weekly" }, mira)
   add("group", "event", "Climbing", { date = "2026-12-03", time = "17:00", repeats = "weekly" }, lena)
+
+  -- An adult's entry of every school day is off as well, whichever of them was there first.
+  local before = line("school run every school day 7:30 Mira")
+  local free_before = line("school holidays 24 December to 10 January")
+  truthy(free_before.message:find("school run", 1, true) and free_before.message:find("are off then: no school.", 1, true), "whoever drives: " .. free_before.message)
+  eq(named("group", "school run").meta.skips:sub(1, 10), "2026-12-24", "from the first day")
+  send(free_before.undo)
+  eq(named("group", "school run").meta.skips, nil, "and back with the undo")
+  send(before.undo)
 
   -- The holidays: it is off without a question, and what else is for school is ticked.
   local r = line("school holidays 24 December to 10 January")

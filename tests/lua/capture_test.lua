@@ -1013,6 +1013,9 @@ do
     ["nice cheese, wine"] = "shopping | nice cheese, wine | - | - | -", ["visit Helga Sunday"] = "event | visit Helga | 2026-12-27 | - | Helga", ["see Helga tomorrow"] = "event | see Helga | 2026-12-23 | - | Helga",
     ["Theo has to be picked up at 12 on Friday"] = "event | pick up Theo | 2026-12-25 | 12:00 | Theo", ["Uncle Peter arrives Tuesday 14:30 train station"] = "event | Uncle Peter arrives, train station | 2026-12-29 | 14:30 | -",
     ["Jonas in the office Thursday"] = "event | Jonas in the office | 2026-12-24 | - | Jonas", ["wifi guest network Blumenwiese"] = "note | wifi guest network Blumenwiese | - | - | -",
+    ["descale the kettle every 3 months, last done 1 October"] = "todo | descale the kettle | 2027-01-01 | - | -", ["vacuum every week, last done on Saturday"] = "todo | vacuum | 2026-12-26 | - | -", ["change filter every 3 months (last done 1 June)"] = "todo | change filter | 2026-12-22 | - | -",
+    ["rubbish every monday, recycling every other tuesday"] = "todo | rubbish | 2026-12-28 | - | - + todo | recycling | 2026-12-22 | - | -", ["paint the fence on friday this week"] = "todo | paint the fence | 2026-12-25 | - | -",
+    ["take pill every day at 8 and 20"] = "todo | take pill | 2026-12-22 | 08:00 | - + todo | take pill | 2026-12-22 | 20:00 | -", ["dentist check twice a year"] = "todo | dentist check | 2026-12-22 | - | -",
     ["Lena asked me to sign her test"] = "todo | sign her test (Lena asked) | - | - | -", ["Theo asked for new gloves"] = "todo | Theo needs new gloves | - | - | -", ["Theo asked if fish get thirsty"] = "memory | Theo asked if fish get thirsty | 2026-12-22 | - | Theo",
     ["swimming saturday 10, lunch with Anna 13:00"] = "event | swimming | 2026-12-26 | 10:00 | - + event | lunch with Anna | 2026-12-26 | 13:00 | -", ["work from home thursday"] = "event | work from home | 2026-12-24 | - | -",
     ["Theo has to bring 5 euros tomorrow"] = "todo | Theo has to bring 5 euros | 2026-12-23 | - | -", ["dentist theo 1530 tomorrow"] = "event | dentist theo | 2026-12-23 | 15:30 | Theo",
@@ -1192,7 +1195,7 @@ do
     { "wifi password for the lake is oak-tree-9", "note | wifi password for the lake is oak-tree-9" }, { "locker code lena 4711", "note | locker code lena 4711 | Lena" },
     { "change wifi password", "todo | change wifi password" }, { "call 030 12345", "todo | call 030 12345" }, { "new jacket for theo size 122", "todo | new jacket for theo size 122" },
   }) do eq(line(c[1]), c[2], c[1]) end
-  for text, want in pairs({ ["descale kettle every 5 months"] = "every 5 months", ["tetanus every 10 years"] = "every 10 years", ["call helga twice a week"] = "Which days?", ["smoke alarm test twice a year"] = "cannot repeat \226\128\156twice a year", ["swimming every Tuesday except holidays"] = "Holidays are not left out", ["violin daily except Sunday"] = "Sundays are not left out" }) do
+  for text, want in pairs({ ["descale kettle every 5 months"] = "every 5 months", ["tetanus every 10 years"] = "every 10 years", ["call helga twice a week"] = "Which days?", ["smoke alarm test twice a month"] = "cannot repeat \226\128\156twice a month", ["swimming every Tuesday except holidays"] = "Holidays are not left out", ["violin daily except Sunday"] = "Sundays are not left out" }) do
     truthy((read(text).hint or ""):find(want, 1, true), "a rhythm that is not kept is said: " .. text)
   end
   for _, text in ipairs({ "descale kettle every 5 months", "tetanus every 10 years", "call helga twice a week", "haircut every few weeks" }) do eq(read(text).unread, "repeats", "and Repeats opens: " .. text) end

@@ -29,6 +29,7 @@ notice, so `compat_test.lua` looks for it.
 | 18-apart | C | `FH.capture.apart`: several entries in one line. Also "the kids", shifts "until Sunday", birthdays, and what is to buy "for Saturday" |
 | 18-plain | C | Wraps `FH.capture.parse` once more: short everyday lines that say nothing of what they are. "Fish fingers for dinner", where a key is, tips and ideas, a child's saying, who has a temperature. `read.dish` and `read.books` are the kinds it may be besides |
 | 18-spoken | C | Wraps `FH.capture.parse`: whole sentences put as the shorter line that says the same ("we need to buy milk", "there is no bread"), two things on one day, medicine with its times, packed lunches, what was rather than what is to be done |
+| 19-more-rounds | C | Wraps `FH.capture.parse`: "last done 1 October", two rhythms in one line, twice a day, "twice a year", "in term time" |
 | 19-rounds | C | Wraps `FH.capture.parse` and `apart`: who takes a child in turns (`C.goes_in_turns`), blocks of days and weekends that come again, two weekdays with an hour each |
 | 19-two-things | C | Wraps `FH.capture.parse` once more: a line about two people, an event with a job behind its comma (`read.split`), everybody who is picked up, a week or a month without a day (`read.vague`), days written out in words |
 | 19-whereto | C | Wraps `FH.capture.parse` for short lines about somebody: where a child is ("Theo to Ben's"), who comes, wishes for Christmas, facts (allergy, phone number), two sentences joined by "and"; `C.in_cell` reads a cell of the week as the box reads the name in front |
@@ -39,6 +40,7 @@ notice, so `compat_test.lua` looks for it.
 | 37-asks | C | `FH.asks`: what the hub asks about a typed line, and the ops that answer |
 | 38-from-now-on | C | Wraps `K.move`, `cancelled`, `preview` and `saved` of `FH.asks`: "… from now on", "no more … after", whose chore it is, who goes along, and what would begin in the school holidays |
 | 39-same-days | C | Wraps `K.move`, `cancelled`, `untimed` and `bin_day` of `FH.asks`: an event of several days or a trip that is there already, the same to-do typed a second time (`K.there_already`), "delete …", "at 15:00 not 16:00" |
+| 39-this-time | C | Wraps `K.move`, `cancelled` and `preview` of `FH.asks`: one time that changes ("bins on Friday this week", "Mira does the bins this week", "no swimming 29 Dec and 5 Jan", op `skip_days`), and "is now at 17:00" for all that are to come |
 | 40-hub | C | `FH.hub`: the hub's queries, model, agenda and sections, the upcoming page |
 | 47-allergens | C | `FH.week`: the allergies at home and the words, English and German, that name them |
 | 48-dishes | C | `FH.week`: what the words of a dinner mean: recipes, sides, ready made, nothing to cook |

@@ -353,6 +353,8 @@ local function concerned(env, trip)
         if school then
             if kind == "note" then return Y.for_school(env, row) and Y.frees(env, trip, row.ownerId, row.name) end
             ours = kind == "group" and owner ~= nil and young[owner.id] or false
+            -- "School run every school day" is off as well, whoever drives.
+            if kind == "group" and not ours and (Y.on_school_days(row.meta) or Y.about_school(row.name) == "school") then return Y.for_school(env, row) and Y.frees(env, trip, nil, row.name) end
             for _, id in ipairs(kind == "group" and with or {}) do ours = ours or young[id] or false end
         end
         return ours
