@@ -1014,6 +1014,42 @@ local function last_said(row, said, env)
     return nxt and "Next time " .. D.short(nxt, env.today) .. "." or said
 end
 
+-- The series that were removed today or yesterday, the newest first: { { key, date, text, undo } }. Its message is
+-- gone with the next page, and a year of lessons with it; until the next day one line offers it again.
+A.REMOVED, A.REMOVED_KEPT = "removed:series", 5
+function A.removed(today)
+    local out, kept = {}, mah.kv.get(A.REMOVED)
+    for _, one in ipairs(type(kept) == "table" and kept or {}) do
+        if type(one) == "table" and type(one.undo) == "table" and D.parse(one.date) and D.diff(one.date, today) <= 1 then out[#out + 1] = one end
+    end
+    return out
+end
+local function keep_removed(list) if #list > 0 then mah.kv.set(A.REMOVED, list) else mah.kv.delete(A.REMOVED) end end
+-- `back` is the op of `undo` that names the entry in the list, so that it can only come back once.
+local function remember_removed(id, text, back, undo, env)
+    local list = A.removed(env.today)
+    back.removed = U.int(id) .. "-" .. A.version()
+    table.insert(list, 1, { key = back.removed, date = env.today, text = text, undo = undo })
+    while #list > A.REMOVED_KEPT do table.remove(list) end
+    keep_removed(list)
+end
+local function came_back(key, env)
+    if type(key) ~= "string" then return end
+    local list, left = A.removed(env.today), {}
+    for _, one in ipairs(list) do if one.key ~= key then left[#left + 1] = one end end
+    if #left == #list then A.fail("That is back already, or it was removed too long ago. Reload the page.") end
+    keep_removed(left)
+end
+A.op("bring_back", function(args, env)
+    for _, one in ipairs(A.removed(env.today)) do
+        if one.key == args.key and A.OPS[one.undo.op] then
+            A.OPS[one.undo.op](one.undo, env)
+            return { message = one.text .. ": back again." }
+        end
+    end
+    A.fail("That is back already, or it was removed too long ago. Reload the page.")
+end)
+
 -- Deletes a to-do or an event from its panel. The undo writes it again, so only an
 -- entry that holds nothing more than that can be deleted here.
 local PLAIN = { todo = true, event = true, gift_idea = true, note = true, recipe = true }
@@ -1076,10 +1112,15 @@ A.op("delete", function(args, env)
         back.relink = #past > 0 and past or nil
         with = #ahead > 0 and ", also " .. A.days_of(ahead, env) or ""
     end
+    local undo = #parts > 1 and { op = "undo_all", ops = parts } or back
+    local freq = kind == "group" and FH.rules.event_repeats(row.meta) or kind == "note" and row.meta.repeats or ""
+    if carrier and freq ~= "" and not (args.once or args.part or args.quiet) then
+        remember_removed(row.id, A.brief(row.name) .. ", " .. (FH.hub.repeats_label(freq, row.meta.date or row.meta.due) or "again and again"), back, undo, env)
+    end
     if #memories > 0 then stay = (#memories == 1 and " Its memory stays" or " Its memories stay") .. " in the album." .. stay end
     return {
         message = (args.once and (A.brief(row.name) .. ": not on " .. D.short(row.meta.date or row.meta.due, env.today)) or ("Removed " .. (row.name or "") .. (args.dated and D.parse(row.meta.ends_on) and ", " .. D.short(row.meta.date, env.today) .. " to " .. D.short(row.meta.ends_on, env.today) or args.dated and ", " .. D.short(row.meta.date, env.today) .. (row.meta.time and " " .. row.meta.time or "") or "") .. ((also or "") ~= "" and " on " .. D.long(row.meta.date or row.meta.due):match("^%a+") or "") .. with)) .. "." .. (also or "") .. (back_on and back_on.said or "") .. stay, offer = offer,
-        undo = #parts > 1 and { op = "undo_all", ops = parts } or back,
+        undo = undo,
     }
 end)
 
@@ -1119,6 +1160,7 @@ end)
 
 A.op("recreate", function(args, env)
     if not PLAIN[args.carrier] or type(args.name) ~= "string" then A.fail("That cannot be undone here.") end
+    came_back(args.removed, env)
     local kind, carrier = A.stored_as(args.carrier)
     local row = A["create_" .. kind](env.tax, carrier, {
         name = args.name, description = type(args.description) == "string" and args.description or nil,

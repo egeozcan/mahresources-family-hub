@@ -309,8 +309,15 @@ end)
 -- nil when nothing comes after it, and every round before that which is off, without one between
 -- them that takes place. `parts` are the rows of the series (one, unless it was changed on the way).
 -- Skipped once is no pause: nil.
-function K.pause_at(kind, parts, date)
+function K.pause_at(kind, parts, date, env)
     local note = kind == "note"
+    -- A round that was put on another day takes place there. It is looked for only when something was left out for it.
+    local moved = {}
+    for _, row in ipairs(parts) do
+        local others = false
+        for iso in tostring(row.meta.skips or ""):gmatch("%d%d%d%d%-%d%d%-%d%d") do others = others or not tostring(row.meta.called_off):find(iso, 1, true) end
+        for _, one in ipairs(others and A.stand_ins(note and "todo" or "event", kind, row, env) or {}) do moved[#moved + 1] = one.meta[note and "due" or "date"]:sub(1, 10) end
+    end
     local function goes_on(from)
         local on = nil
         for _, row in ipairs(parts) do
@@ -324,6 +331,7 @@ function K.pause_at(kind, parts, date)
             end
             if at and not (on and on <= at) then on = at end
         end
+        for _, at in ipairs(moved) do if at >= from and not (on and on <= at) then on = at end end
         return on
     end
     local off = {}
@@ -352,7 +360,7 @@ A.op("end_pause", function(args, env)
     local function left_of(one, at)
         local parts = A.later_parts(rule.carrier, kind, one, env.today, env, true)
         table.insert(parts, 1, one)
-        local pause, days, by = K.pause_at(kind, parts, at), {}, {}
+        local pause, days, by = K.pause_at(kind, parts, at, env), {}, {}
         for _, round in ipairs(pause and pause.rounds or {}) do
             if round.iso >= env.today then
                 days[#days + 1] = round.iso
@@ -1503,7 +1511,7 @@ function K.instead(carrier, id, run)
 end
 A.op("instead", function(args, env)
     local run = type(args.run) == "table" and INSTEAD[args.run.op] and args.run or A.fail("That cannot be done here.")
-    local back = A.OPS.delete({ carrier = args.carrier, id = args.id }, env).undo
+    local back = A.OPS.delete({ carrier = args.carrier, id = args.id, quiet = true }, env).undo
     -- Queries still find it until this is through.
     env.gone = U.positive_int(args.id)
     local out = A.OPS[run.op](run, env)

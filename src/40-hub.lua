@@ -1525,19 +1525,19 @@ local function move_form(item, id, env)
         if item.carrier == "todo" and not item.repeats then foot[#foot + 1] = U.action("Make it a memory", { op = "to_memory", id = item.id }, { name = item.title }) end
         -- Today's climbing is one, also when it is every Tuesday.
         if event and not item.shift and not item.undated and item.date and D.diff(item.date, env.today) >= 0 then foot[#foot + 1] = FH.memories.event_link(env, item) end
-        foot[#foot + 1] = item.bins and U.action("Remove for good", { op = "bins", id = item.id, date = item.date, stop = true }, { name = item.title }) or U.action(only and "Remove for good" or night and "Remove all days" or item.usual and "Skip it this time" or "Remove", { op = "delete", carrier = item.carrier, id = item.id, once = item.usual and true or nil }, { name = item.title })
+        foot[#foot + 1] = item.bins and U.action("Remove every one of them", { op = "bins", id = item.id, date = item.date, stop = true }, { name = item.title }) or U.action(only and "Remove every one of them" or night and "Remove all days" or item.usual and "Skip it this time" or "Remove", { op = "delete", carrier = item.carrier, id = item.id, once = item.usual and true or nil }, { name = item.title })
         if item.usual and item.round_of then foot[#foot + 1] = U.action("Remove every one of them", { op = "delete", carrier = item.carrier, id = item.round_of }, { name = item.title }) end
     end
     -- "Jonas can't, you do it tonight." Whose nobody's is asks that on its row (H.whose_html).
     local give = {}
     -- Whoever takes turns with her first, however young.
-    local able, some_away = {}, false
-    if item.carrier == "todo" and (item.owner_id or item.with or item.days_ahead) and round then able, some_away = FH.away.takers(env, not item.days_ahead and round or nil) end
+    local able, some_away, gone = {}, false, {}
+    if item.carrier == "todo" and (item.owner_id or item.with or item.days_ahead) and round then able, some_away, gone = FH.away.takers(env, not item.days_ahead and round or nil) end
     for _, one in ipairs(#able > 0 and item.days_ahead or {}) do
         for _, p in ipairs(FH.away.takers(env, one.date)) do if not FH.util.contains(able, p) then able[#able + 1] = p end end
     end
     for _, p in ipairs(#able > 0 and H.in_turns(item) and env.people or {}) do
-        if (", " .. item.with:sub(#FH.rules.TURNS + 1) .. ","):find(" " .. p.short .. ",", 1, true) and not (some_away and not FH.util.contains(able, p)) then
+        if (", " .. item.with:sub(#FH.rules.TURNS + 1) .. ","):find(" " .. p.short .. ",", 1, true) and not (some_away and (gone[p.id] or not next(gone))) then
             for i = #able, 1, -1 do if able[i].id == p.id then table.remove(able, i) end end
             table.insert(able, 1, p)
         end
@@ -2094,6 +2094,17 @@ function H.done_rounds(rows, owners, monday)
 end
 
 -- Today and tomorrow, by person, with tonight's dinner on top.
+-- "Removed: Swimming, every Tue · Put it back", under Today and the week until the next day is over.
+function H.removed_html(env)
+    local p, out = type(env.ctx) == "table" and type(env.ctx.principal) == "table" and env.ctx.principal or {}, {}
+    -- An account that sees only a part of the hub does not read here what the others had.
+    if not env.can_write or U.positive_int(p.scopeGroupId) then return "" end
+    for i, one in ipairs(FH.actions.removed(env.today)) do
+        out[i] = "<li><span>Removed: " .. esc(one.text) .. "</span> " .. U.action("Put it back", { op = "bring_back", key = one.key }, { name = one.text, class = "fh-link" }) .. "</li>"
+    end
+    return #out > 0 and '<ul class="fh-removed fh-muted" role="list">' .. table.concat(out) .. "</ul>" or ""
+end
+
 function H.today_html(m, data, env)
     local err = section_error(data, { "persons", "events", "todos", "trips", "residences" }) or ""
     local cols = {}
@@ -2137,7 +2148,7 @@ function H.today_html(m, data, env)
         names[#names + 1] = U.action("None of them", { op = "me" })
         ask = '<div class="fh-actions fh-ask" role="group" aria-label="Who are you?"><p>Who are you? Your own day then comes first.</p>' .. table.concat(names) .. "</div>"
     end
-    return section("today", "Today", err .. ask .. '<div class="fh-days" data-fh-watch="60">' .. table.concat(cols) .. "</div>")
+    return section("today", "Today", err .. ask .. '<div class="fh-days" data-fh-watch="60">' .. table.concat(cols) .. "</div>" .. H.removed_html(env))
 end
 
 -- Open to-dos nobody has put on a day yet.

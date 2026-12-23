@@ -1848,7 +1848,7 @@ test('two days of one course change together when she says so, and two people ta
   await expect(status()).toContainText('this time on');
   await page.goto(`${WEEK}?week=${addDays(week, 7)}`);
   await page.locator('.fh-week .fh-item', { hasText: 'piano' }).first().getByLabel('Change: piano').click();
-  await panel.getByRole('button', { name: 'Remove for good' }).click();
+  await panel.getByRole('button', { name: 'Remove every one of them' }).click();
   await expect(status()).toContainText(/^Removed piano on Monday, also Tue \d+ \w+\. Thursday stays as before/);
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(status()).toContainText('Undone.');
@@ -2323,7 +2323,7 @@ test('a series that moves takes along what was left out of it, and one Undo brin
   for (const n of [9, 16]) {
     await page.goto(`${WEEK}?week=${at(n)}`);
     await expect(off(at(n))).toHaveCount(1);
-    await expect(off(at(n)).getByRole('button', { name: /^(Put back|Only this time): Unicycling$/ })).toBeVisible();
+    await expect(off(at(n)).getByRole('button', { name: /^(Put back|It takes place on .+): Unicycling$/ })).toBeVisible();
   }
   await page.goto(`${WEEK}?week=${at(21)}`);
   await expect(col(at(23)).getByRole('link', { name: 'Unicycling', exact: true })).toHaveCount(1);
@@ -2506,7 +2506,7 @@ test('one series is paused from its menu on a phone, and its kit with it', async
   await pop.getByText('Time, who or how often').click();
   await expect(pop.getByLabel('Day', { exact: true })).toBeInViewport({ ratio: 1 });
   await expect(pop.getByRole('button', { name: 'Save this time' })).toBeInViewport({ ratio: 1 });
-  await expect(pop.getByRole('button', { name: 'Remove for good' })).toBeHidden();
+  await expect(pop.getByRole('button', { name: 'Remove every one of them' })).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
   await page.setViewportSize({ width: 1280, height: 900 });
   expect(errors).toEqual([]);
@@ -2658,7 +2658,7 @@ test('a pause typed in the box says until when, and ends in one tap', async () =
   await expect(off(1)).toHaveCount(0);
   await undo();
   await expect(off(1)).toHaveCount(1);
-  await off(1).getByRole('button', { name: 'Only this time: Handball' }).click();
+  await off(1).getByRole('button', { name: /^It takes place on .+: Handball$/ }).click();
   await expect(status()).toContainText('Handball: back on');
   await page.goto(`${WEEK}?week=${addDays(monday, 14)}`);
   await expect(off(2)).toHaveCount(1);

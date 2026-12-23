@@ -755,7 +755,7 @@ A.op("to_memory", function(args, env)
     local people, photos = FH.capture.all_mentioned(text, env.people), ids_of(M.held(kind, row.id))
     local whose, due = person_of(env, row.ownerId), real_day(env, row.meta.due or row.meta.date)
     if whose and not has(people, whose.id) then table.insert(people, 1, whose) end
-    local back = A.OPS.delete({ carrier = carrier, id = row.id }, env).undo
+    local back = A.OPS.delete({ carrier = carrier, id = row.id, quiet = true }, env).undo
     local made = M.create(env, { text = text, date = not args.text and due and due <= env.today and due or nil, people = people, resource_ids = photos, was_of = kind == "group" and row.id or nil, event = kind == "group" and false or nil })
     return { message = made.message, undo = { op = "undo_all", ops = { made.undo, back } }, url = M.place("note", made.id, made.date) }
 end)
