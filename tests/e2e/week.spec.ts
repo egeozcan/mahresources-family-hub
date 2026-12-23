@@ -1758,6 +1758,8 @@ test('a recipe that is only a photo shows it on its page and above the ingredien
   await form.locator('#recipe-photos').setInputFiles(photo);
   // The words of a recipe that was begun are kept, a photo cannot be.
   await page.reload();
+  await page.getByText('Unfinished recipe: Cheese dumplings').click();
+  await expect(page.locator('#recipe-draft')).toBeVisible();
   await expect(page.locator('#recipe-draft')).toContainText('It is not saved yet. Add the photo again.');
   await expect(form.getByLabel('Name of the dish')).toHaveValue('Cheese dumplings');
   await form.locator('#recipe-photos').setInputFiles(photo);
