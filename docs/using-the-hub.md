@@ -1,0 +1,337 @@
+# Using the hub
+
+How the pages of the hub behave, in detail. [The README](../README.md) has the short version.
+
+- [The box: one line in](#the-box-one-line-in)
+- [Undo](#undo)
+- [Today](#today)
+- [Changing a to-do or an event](#changing-a-to-do-or-an-event)
+- [What comes back](#what-comes-back)
+- [Whose job it is](#whose-job-it-is)
+- [Needs attention](#needs-attention)
+- [Week](#week)
+- [Going away](#going-away)
+- [Dinners and recipes](#dinners-and-recipes)
+- [Allergies](#allergies)
+- [Shopping](#shopping)
+- [Memories](#memories)
+- [Photos](#photos)
+- [The printed year](#the-printed-year)
+
+## The box: one line in
+
+Before you press Add, the box shows how it read the line: the kind, who, when, what time, how often. "Change who or when" opens the fields. With photos the line also says which day they get and where it is from, "Sun 1 Jun 2025, from the photo". After Undo the line is back in the box, and a line you have begun waits there while you look at another page, with its photos and with what you chose yourself. What the hub only guessed is read again. On a phone the two likeliest other kinds stand beside "More" and "Change". A guess begins with "Not sure:", and the other kind it may be is marked with a question mark. What somebody of the family did, *Theo wrote his name for the first time*, and *Theo's face when he saw the snow* or *The zoo was great* are memories without a "Not sure".
+
+Paste a list and each of its lines is read as if you had typed it alone: "4 lines: 2 for shopping, 1 event, 1 to-do". Each has a row with what it becomes, and the × behind it leaves that line out. Add saves the others, with one Undo. Up to 40 lines go in at once.
+
+A line may hold several things, too: `get milk, call the dentist and sign the form` is "3 entries: 1 for shopping, 2 to-dos". A day behind the last job is that of all of them, `call school and email the landlord tomorrow`. "No, it is one to-do" keeps the line whole.
+
+A letter or a message can be pasted as it is. The greeting and "Kind regards, Mrs Brandt" are left out, and a list under "Please bring:" goes into the description of the entry above it. Of `Hi all, Ben's party is on Sat 9 Jan 2-5pm at Jump House, please rsvp by 3 Jan!` the hub makes an event with its place and a to-do for the answer, and keeps the whole message in the description.
+
+**Days**
+
+- "Sat" and "sun" are days at the start or end of a line. Where one may be a verb or the weather, the box asks "Is that Sat 26 Dec?". Short forms and slips are days, too: "weds", "tmr", "2moro", "2nite", "wensday".
+- With a time and a word that only looks like a day, the box asks "Which day is “wdnsday”?" and chooses none. German weekdays ("mi", "Freitag") are not read: with a time the box names the word and leaves the day to you. With a time and no day at all it says "today" in front of the date.
+- Shifts, stays, holidays and being away or ill take all of "next week" or "this weekend", what is off at school Monday to Friday: `Jonas nights next week`. "Dentist next week" is still one entry. `Jonas nights until Sunday` begins today, and `Jonas early Mon Tue, late Thu Fri` is an entry for each kind of shift.
+- What is to buy goes on the list with its day: `milk, eggs and wine for Saturday`. A shop with a colon is a list, too: `pharmacy: cough syrup, plasters`. With a day of its own an errand is a to-do, `pick up cake Friday`, and so is `a costume for the 15th`. Under the "Add" of a day the message offers the same as a to-do on that day. "The kids" are the children at home, and a birthday with its day comes every year. If the hub knows another day for somebody at home, it says so.
+- Of two weekdays the nearest comes first: on a Tuesday `PE kit Monday and Thursday` is this Thursday and next Monday. A span such as `Jonas nights mon-wed` has a "Last day" under "Change who or when".
+- "Before 7 Jan" is due the day before. A weekday that does not fit its date ("Fri 2 Jan") is pointed out.
+- A date or a repeat it cannot read ("31 Feb", "every 10 years", "twice a week") is said, and the fields open. Such a line becomes a to-do without a date, and never lands on the wrong day.
+- On the Week page a weekday means the next one, and one tap takes the one of the week you look at.
+- The hub knows no holidays: with `swimming every Tuesday except holidays` it says so. School holidays that stand on the calendar can be skipped there.
+- `Descale the kettle 6 weeks after last time` is every 6 weeks, and `swim camp every day from 4 January to 8 January` has its end. A weekly line typed on its weekday when the time is over begins next week.
+- `Bins every other Wednesday` offers to change the bin day of your home, so that the bins do not stand there twice.
+
+**Times**
+
+- "At 3" and `3:30` are the afternoon unless you write `am`, `03:30` or "early". `5:30` is taken as written, and "half 4" is 15:30; the box says so.
+- "Tonight at 7", "Saturday evening at 8", "dinner at 8" and "babysitter Friday 7" are the evening. Where it can be either (`yoga Friday 7`), a button beside the reading makes it 19:00. A bare hour behind the day counts, too (`Sat 11 hairdresser`), and what comes in numbers does not (`Sat 2 loads of washing`).
+- What looks like a time and was not read, "25:00" or "before 6", stays in the name, and the box says so.
+- `14h30`, `19 uhr`, `14-16h` and "8 o'clock" are times, and so is a bare hour beside the day: `haircut Sat 11 Jonas`.
+- When somebody in the line already has something then, the box says that too ("At that time Jonas has 13:30 Late shift"), and saves it all the same if you want.
+
+**Who**
+
+- "Me", "my dentist" and "I have yoga Thursday" are you, once the hub knows who you are, and so is the other half of `lunch with Helga Friday 12:30` and `drive Helga to the clinic 17:30`.
+- "Jonas picks up Theo 15:00" is an event about Theo with Jonas along, so it stands in both their days.
+- A to-do for nobody asks whose job it is and offers the names. So does what is about a small child: `Theo needs new boots` and `swimming bag for Theo` are no jobs of Theo's, while `Theo: tidy your room` is.
+- `Jonas can you call the plumber`, `Lena pls feed the fish`: a to-do for whoever is asked. "Mira says call the bank" is a to-do for nobody yet.
+- "Mum" and "Dad" are somebody else for each of you, so the hub asks each of you once, and what you answer counts for the lines you type. "Mia's mum" is never yours. A name the whole family uses, such as "Granny", can stand on the person's page under "Also called"; your own answer comes before it.
+- Several names in a row are all of them: `haircut Sat 11:00 Theo, Lena`, `Theo, Lena and I to the zoo Saturday`.
+
+**What it becomes**
+
+- What takes place is an event, also without a time: `parents evening 14 Jan`, `babysitter Friday`, `Helga has Theo Wednesday`. Where it may be either (`Christmas cards Friday`), it is a to-do, and the message has "Make it an event".
+- A dish and a day ("pizza tonight") or "dinner" and a dish (`dinner lasagne Thu`) is a dinner. Without a day it is today's. `For dinner on Thursday: fish`, `Dinner is pasta tomorrow` and `cook lentil soup tomorrow` are dinners, too, the last one when lentil soup is a recipe or a dish the hub knows and nobody is named. With a time, with guests or at somebody's place it is an event. A dinner also says what it takes the place of ("Wed 23 Dec has Pizza already"). "Pizza every Friday" is the dinner of the next 12 weeks, see [Dinners](#dinners-and-recipes).
+- `No dinner on Friday` and `dinner cancelled Friday` clear that day, `we eat out Friday` makes it "Eating out", `pizza on Friday instead of lasagne` replaces the lasagne, `swap dinner Friday and Saturday` changes the two, and `move lentil soup to Friday` moves it from the day it is planned for. Is that day taken, nothing happens until you press "Swap them". "Dinner Sunday" without a dish is an event, and "What's for dinner?" leads to the field of that day. `What is for dinner?`, typed into the box, is answered below it and adds nothing.
+- When a line about a dinner or with the name of a recipe became an event, a to-do or a note, its message has "Make it the dinner". That takes the place of the entry, and one Undo brings it back. "Save as recipe" does the same for `pasta bake: pasta, cheese, cream` and for the address of a page with a recipe.
+- `Lena cooks lentil soup Thursday` is Lena's to-do, and "Also Thursday's dinner" plans the soup when there is a recipe for it.
+- "No milk left", "ran out of coffee" and "milk is out" go on the shopping list. In `milk, call the plumber` the milk goes on the list and the call becomes a to-do, also with a day: `buy milk, call the plumber tomorrow`.
+- A wish, `Lena would love a headlamp for Christmas` or `Lego set for Theo's birthday`, is a gift idea. It stands under the birthday it is for, except for the one who gets it. What may be a present or a job, `wool socks for Helga`, is a to-do with "Gift idea" marked among the kinds.
+- `Theo dentist cancelled` is read as "Remove Dentist, Fri 25 Dec 15:30" when there is only one it can be, and Add does that; of something that repeats it skips the next time. With its day, `no climbing Wednesday` and `climbing is off Wednesday` do the same. With two dentists the hub asks which one, and Enter removes none. When it is less clear, `climbing off Wednesday`, one tap skips it. So does `Lena piano break until 10 January`, up to and with that day. `Cancel climbing tomorrow` and `Lena is not going climbing tomorrow` stay a to-do, with the same tap beside it.
+- `Climbing Wed 18:00`, while Climbing stands on that Wednesday at 17:00, offers to move it. `Dentist called, move Theo's appointment to Monday 9am` finds the dentist by itself, when Theo has only that one.
+- `Jonas takes Theo to the dentist` offers to put Jonas down for the appointment that is on the calendar.
+- `Bought milk` and `school form signed` tick off the milk on the list and "Sign the school form", where there is only one it can be; "Make a new entry" writes it down instead. `Bins out done` offers to tick off the bin day of today or tomorrow, and `skip bins on 6 January` leaves one out.
+- `Theo football Friday 4pm, Helga drives` is Theo's football with Helga. `Cinema Friday 20:15 Mira Jonas` is for both.
+- `Jonas early Mon Tue, late Wed, nights Fri-Sun`, or `Jonas: Mon early, Tue late, Wed off`, is a whole roster: one entry for each kind of shift, each later than the one before.
+- What somebody cannot do, `Helga can't pick up Theo Wednesday`, is an event of that day, and the message asks who does it then.
+- When something of the same day and time with the same words is there already, the box asks whether it is that one.
+- `Passport Theo expires 3 March` offers to put the day on his passport among the ID documents.
+- What somebody of the household did is a memory (`Lena got her orange belt`), unless it is news to be seen to, such as `Theo lost his jacket`. See [Memories](#memories).
+- `need milk` is for the shopping list. `need a babysitter Friday`, `need 5 euros for Theo Thursday` and `need a dentist appointment` are to-dos, and so is what is needed by a day. Beside money, a number such as 12.50 is an amount and no time.
+- What is there already is asked about before it is added twice: an open to-do of the same name (`return library books` is "Return the library books"), an appointment at that time, and a "climbing cancelled" when that one is off.
+- Under the "Add" of a day, `pack bags for Monday` is a job for the day you tapped. What happened (`Theo fell off his bike`) is a memory there, too, unless the day is still to come.
+- A fact with no field of its own, a phone number, a size, a password, becomes an ordinary note. With a day and a time, `party at Ben's Saturday 2-5pm, Ben's mum 0170 1234567`, it is the event with the number in its name. Allergies, sizes, the blood type and phone numbers go to the person's page with one tap. Everybody who can open the hub can read a note, and with a password the box says so.
+
+## Undo
+
+Changes to your plans, dinners, shopping and memories offer Undo. Starting or putting away a shopping list, and deleting a photo for good, do not. When you type the next line, the message shrinks to its Undo with a few words of what it takes back.
+
+After you have answered "Whose job is it?" in the message, Undo takes the name back and "Remove it" the whole entry.
+
+## Today
+
+Today and tomorrow by person and in order of time: to-dos (late ones included), events, trips under way, birthdays, bin day and tonight's dinner.
+
+- Tick a to-do where it stands; a repeating one moves to its next date. "Done today" keeps what was ticked and by whom, and a tap there opens it again.
+- What is over by now turns grey. Under **Needs attention** a missed round of what comes every day says "since Sat 19 Dec".
+- A job of two, `Jonas and Lena clean the bikes`, is in the day of both, and an event stands under everybody who goes.
+- While nobody is down to go with a child under ten, its row says so and offers who could; the same for an older child who is to be collected or taken somewhere, and for a parents' evening; for a weekly lesson, for once or from now on.
+- When one person has two things at the same time, the later one says so. The hub counts an hour for an appointment and seven for a shift, unless it has an end.
+- Your own day comes first. The hub knows you by your user name when that is a first name in the household, and otherwise asks once. "This is me" on a person's page changes the answer.
+- A person filter narrows the page to one person and to what concerns everyone. What is overdue about a child is in its parents' list as well.
+
+Below come Shopping, To do, no date yet, Coming up with a month calendar, and the folded sections: Inbox, People, Recently added, Shared publicly, Add with all details, Household, Browse. Today refreshes itself, so a screen on the kitchen wall stays current.
+
+## Changing a to-do or an event
+
+A tap on the name, or on "⋯", opens its panel.
+
+- It moves the entry to another day, changes the time, the name, the place and who comes along, gives it to somebody else, sets how often it comes and until when, and removes it.
+- "No date" puts a to-do back among those without one.
+- "Open its page" leads to everything else about it. On its own page a chore has "Done this time", which goes on to the next date like the tick on the hub.
+- Of an event over several days, such as three night shifts, one day can be moved, given away or taken out by itself.
+
+For something that repeats there are two buttons. The first changes this one time. "Save from now on" changes the series from that round on: what comes before stays as it was, in an entry that ends there. Its last round says what comes next ("every Wed, from Wed 6 Jan at 18:00").
+
+- A new name is for all rounds.
+- When a series moves to another day, what was left out of it goes along. What you skipped yourself is skipped in the same week, or the same month. What was skipped for a trip or the holidays is worked out again from their days, so a round that falls outside them takes place. The message says so ("Wed 27 Jan stays skipped: Lake Holiday"), and Undo brings all of it back.
+- One time that was changed says when it is as a rule, and "Like this from now on" makes the change the rule.
+- When a lesson that comes on Monday and Thursday changes on one of them, the message offers "Thursday as well". Under "Repeats" the panel ticks further weekdays for something weekly; a day it is on already is ticked, and unticking it ends it there. They show as soon as "Every week" is chosen, for a single event as well.
+- One time that was put on another day belongs to its series: when that is removed or stops, it goes too, and it takes a new name over. Another person from now on has it as well, unless you gave that one to somebody. Another time leaves it as it is. The message says which.
+- What is skipped once stays on the Week page, crossed out, with "Put back". What was moved once says "usually Wed 17:00", and "⋯" has "Back to Wed 23 Dec".
+- What comes every two weeks or less often and was ticked well off its day offers "Count from today": five days for what is counted in weeks, two weeks for what comes every two months or less often. What comes every month, such as the rent, keeps its day.
+- "Stop after this one" ends a series and keeps its past weeks ("Keep going after this one" takes that back); "Remove for good" does not. Both offer the other weekday as well. When a daily chore is late, "Skip what was missed" leaves today's to be done.
+- Of something that comes every day you choose the day first, on the Week page, then "Skip it" or whom to give it to.
+
+## What comes back
+
+- The rhythms go from every day and every working day over every two to eight weeks to every year.
+- The box understands `piano weekly on Mondays`, `early shift every Mon-Fri`, `recycling biweekly`, `every quarter`, `on weekends`, `end of every month`, `rent first of the month`, `cellar every last Friday`, `cinema on the last Friday of every month` and `every weekday except Wednesday`.
+- `football Theo Mon and Wed 17:00` is two single days; "Every Mon and Wed" makes both of them weekly.
+- The monthly rhythms name their day: "Every month on the fourth Tuesday", or on the last one. A fifth one is not offered.
+- What comes every day at a time and is something to do, such as `tablet for Oskar every day 7:00`, is a to-do. "Make it a to-do" and "Make it an event" in "⋯" change one into the other, with its day, time, rhythm and people.
+- "Every 3 days" is counted from the day it was done; "every Tuesday" stays a Tuesday.
+- What comes every two weeks or less often and was done late is not asked for again a day later: the next round is left out when it is close, and the message says so and can keep it.
+
+## Whose job it is
+
+- A to-do that is nobody's asks "whose job?" on its row, also without a date and in the weeks ahead. An appointment that is nobody's asks "who goes?". "All of us" settles either.
+- When it repeats, "whose job?" asks whether the name is meant from now on or only this time, for bin day as well.
+- "Give this one to: Mira" gives one round away, and next time it is Jonas again. In turns, "Jonas takes Tue 9 Feb instead" swaps it for the next one of hers. On a day on which people are away, only those who are not are offered, and when everybody is, those who live elsewhere, such as Grandma.
+- Two or three can take turns: `Lena and Jonas take turns emptying the dishwasher every day`, `clean the bathroom weekly, me and Jonas alternate`, "In turns" under "whose job?", or "Take turns from now on" in the panel. You say who has the round you look at, and the hub works out the ones before it. Each tick hands the chore to the next. "Change the turns" shows them as they are.
+- Who takes a child goes in turns as well: "In turns" under "who takes Theo?", or in the panel of an event that repeats. The row says whose turn it is ("with Jonas, in turns with Mira"), and "Give this one to" changes one time. An event is not ticked, so the turns are counted by its dates.
+- A round that is skipped, moved or done by somebody else counts as a turn: nobody's later rounds change. The message says whose the next one is, and "Lena does that one" lets the turns go on from her.
+- Bin day, which you set on the residence, can become somebody's weekly chore or go in turns, from "whose job?" on its row or by ticking it off. "⋯" is the menu of every chore: one collection on another day after a public holiday, another rhythm, an end.
+
+## Needs attention
+
+What is overdue, and each row has what clears it: Done, Booked (an inspection or a check-up with an appointment stops asking and stands on its day), Renewed (with the usual next date filled in), Keep it or Cancelled for a contract whose dates have passed, Filed.
+
+## Week
+
+Seven days side by side, one row per person, with every appointment and to-do on its day, and one dinner a day.
+
+- Add straight onto a day, or into a cell for that person. The line is read as in the box: `violin every Friday` typed under a Tuesday begins on the Friday, `buy candles` goes to the shopping list, and a name in the line wins over the cell. An undated to-do gets a day in two taps.
+- What is overdue and no to-do, such as the car inspection, is one line with a count above this week and the next, and opens with the same buttons as under Needs attention.
+- What is done stays on its day, ticked, and in the weeks gone by as well: the last hundred rounds of each chore are kept, with whose they were. What a past week left undone moves on in one press.
+- What comes every day stands above the days, on a phone as one line to open ("Every day: 1 of 3 open"). Each has a line, `done Mon, Tue Lena, Wed Jonas`, with its tick for today and, when it goes in turns, who has which day.
+- A dashed circle is a round that comes after one that is still open: it can be ticked when that one is done. A tap on it says so and offers that one.
+- On a laptop the names of the days stay in view, and "+" in a cell opens below or above it, so that the other days of that person stay in view.
+- On a phone a strip from Monday to Sunday stays at the top, with a dot for each thing on a day, and leads to each day. The names above the days show the week of one person, with what is nobody's in particular.
+
+## Going away
+
+"Skip what repeats while we are away" stands with the trip on Today, in Coming up and above its week. It lists the chores and events that come back in those days, a line each, and what is ticked is skipped with one Undo.
+
+- What comes every day, such as feeding the cat, is not ticked at first, and neither is what comes once a month or less, such as the rent. Bin day goes on.
+- "Meanwhile" beside a chore gives it to somebody who stays at home, or lives elsewhere, for these days. They have it as a chore of their own that ends with the trip. Bin day that is nobody's stands in the list as well: whoever has it meanwhile makes it a chore, and after the trip it is nobody's again.
+- When only some of you go, such as `Jonas away 11 to 13 January`, the list has only what is theirs, and of what goes in turns only their turns. Their own appointments are ticked. Their chores are not: "Meanwhile" has the next one in the turns, or nobody yet. Where one of them takes a child, it asks "Who takes Theo?", and the lesson takes place.
+- When the trip or the holidays are removed, end sooner or move, what was skipped for them comes back, and the message says what. What you put back or skipped yourself is left alone, and what another trip or holiday covers stays off. After a change on the page of the trip itself, or when it was deleted there, the Week page of its days offers "Put back Climbing on Wed 6 Jan and 3 more". Dinners taken off the plan do not come back.
+- Each skipped round stays on the Week page, crossed out, with "Put back"; a daily chore is one line.
+- When everybody goes, the dinners of those days are in the list, too, and they are not counted in "Check ingredients". On the last day you are home for dinner, so that one counts, and so does a dinner you left unticked when you skipped the others.
+- What you left unticked is remembered for that trip, so a trip that gets longer asks only for the new days.
+- An event of several days does the same: `We are away 2 to 5 January`, or `School holidays 23 December to 6 January`, where the children's lessons are ticked, with what is packed for them on that day or up to three days before, and the chores are not. The message that it was added offers it, and it stands on Today and above the week. For any other event of several days it is in "⋯".
+- `No piano until 11 January` offers to skip every piano lesson before that day. When one lesson is skipped, "Skip Pack the piano bag too" is offered.
+- An appointment or somebody's chore on a day of the trip says "Lake Holiday that day", and the box says it before you add one. The days of departure and return are left out, because there may be time.
+- A trip is everybody's unless it names who travels ("Who travels", or its owner).
+
+## Dinners and recipes
+
+Each day on the Week page is saved as you type it, from your recipes or in any words. A dish without a recipe, such as tacos, is suggested again for eight weeks.
+
+**Ideas**
+
+- For an empty day there are up to four recipes, and up to two dishes without one, that were not had lately and are not planned. Where that is not enough, the others follow with the reason they come later, "had Thu" or "planned Fri". What somebody at home may not eat comes last.
+- The ideas are for the empty day you are at. While you type one dinner they go on to the next empty day, so typing and tapping can take turns.
+- On Saturday and Sunday, Today and Shopping lead to the dinners of the next week until its working days have some. "Dinners of next week" below the days always does, and "Read all recipes" opens the recipes themselves.
+- Dinners without a recipe can go on the shopping list with one button. One that may be a slip for a recipe ("lentil sup") is asked about by itself.
+- "N more recipes" has all the others, and "All recipes" in the panel of a day on the Week page leads there.
+
+**None, or for more people**
+
+- "No dinner" and "we eat out" work in the field of a day as they do in the box.
+- "Chili con carne x2" takes everything twice, and "Potato pancakes for 8" takes the recipe for eight: the list, the sums of the week and what is left over use the larger amounts, rounded up to what can be bought. For that the recipe has to say for how many it is ("For how many" in its form, or a line such as "Serves 4"). When it does not, the amounts stay as written, and the message says so. When a recipe is for more or fewer than you are at home, the message after planning it and "Check ingredients" say "The recipe is for 8", with "Make it for 4".
+
+**Every week**
+
+- "Pizza every Friday", in the field of a day or in the box, puts pizza on the Fridays of the next 12 weeks, or until the day you name ("until March"). "Every other Friday" and "every Tuesday and Thursday" work as well.
+- A day with another dinner keeps it, and the message says which ("Fri 8 Jan keeps Lentil soup"). Only the dinner in the field you write in gives way, and with it the others of a dish that was there every week: "tacos every Friday" over Friday's pizza takes the place of all of these pizzas. One Undo takes everything back.
+- Such a dinner says "every Fri" beside it. When you clear or change one of them, "Later Fridays too" does the same with the others, and one Undo takes all of it back.
+- "No more pizza Fridays", "stop pizza every Friday" and "no dinner every Friday" end it, in the field of a day or in the box.
+- In its last two weeks the Week page says "Pizza every Friday ends on 19 March", and so does Today when it is tonight's dinner, with "Go on for 12 more weeks".
+- Without "every" a dish is for that one day.
+
+**What it needs**
+
+- After each dinner the message says which ingredients are not on the shopping list and adds them in one press; so do the dinner lines on Today and Shopping. Up to three are named, and more are a number that leads to the list. "Add all 7" adds what the other dinners of the week lack as well, "Add ingredients" only what this one needs.
+- "potatoes" on the list without an amount becomes "1 kg potatoes" for the dinner. Undo gives your own line back.
+- "Check ingredients" shows first what is missing, and the rest is folded below. Untick what is at home: it is left out that week, and "Always at home" in the message keeps it unticked from then on. Water, salt, a spoon of oil and a teaspoon of a dried spice count as at home.
+- Dinners on days when everybody is away are not counted, and the list names them.
+- The bold amount is what the tick adds, and the line below says what is there already ("2 carrots", "for Vegetable curry, besides the 2 in the basket"). Half an onion is a whole one on the list. Tinned tomatoes and fresh ones are two things, and so are frozen peas and peas.
+- What was bought for one dinner counts for that dinner only, so the next dish with carrots asks for its own, and garlic or parsley without an amount count for their week. When a dinner moves or is dropped, its things count for any dinner that still needs them, and only when none does the page offer to take them off.
+
+**Names**
+
+- A dish with a side keeps its recipe: "lentil soup and bread" is Lentil soup, with bread as one more ingredient, and "lentil soup / pasta" is two recipes. "2x lentil soup" and "Lentil soup (double)" need twice the amounts.
+- A dish that is nearly the name of a recipe ("pasta", "vegetable cury") is asked about, never changed by itself. A recipe that gets a new name keeps the dinners it is planned for.
+- Leftovers, takeaway, eating out, "Pizza from Luigi" and "Lena cooks" ask for nothing. "Lentil soup from Sunday" does so when it was the dinner in the week before. "Needs nothing" says so of any other dish, and is remembered. Guests ("with Lena's parents", "with the neighbours") are not put on the list. "Put it on the list" buys a dish ready made, and remembers it for the next time.
+- A dinner without a recipe, or with a recipe that has no ingredients yet, has a line of its own on the Week and the Shopping page: one button puts it on the list, and the dots have "Write it down" or "Add the ingredients", and "Needs nothing". For two and more there is one button that puts all of them on the list.
+- "Fish curry (Jonas cooks)" is fish curry: what stands in brackets about its cook is only shown.
+
+**Writing a recipe**
+
+- A dish becomes a recipe in place: its name and its ingredients, one per line ("frozen peas, 1 bag" is one) or with commas. The message says how they were read. A line such as "For the sauce" is a heading.
+- Only the name is needed. The ingredients can come later, and a recipe can be a link or a photo of a page. The page of the recipe shows the link; one that is typed among the ingredients goes there as well.
+- A link typed as the dinner of a day opens the form with it and suggests the name that the address has. Copy the ingredients from the page and paste them, all at once. Then it is planned for that day.
+- A line in the box that begins with "recipe" is one: `recipe goulash`, `recipe ramen https://example.org/ramen`, and `Recipe lasagne` with a photo. `Buy ingredients for vegetable curry` or `add the ingredients for vegetable curry` puts what that recipe needs on the list, also for two dishes at once.
+- A recipe that is only a photo shows it first on its page, and above the field while you type the ingredients.
+- The page of a recipe says what it takes when it is planned for more or fewer people in the next days: "Tonight it is for 8", with the amounts.
+- What you have begun is there again when you come back to the page, until you save or discard it; photos have to be added again. Once it is saved, "Plan it" asks for the day.
+- "Change this recipe" on the page of a recipe opens the same form, filled in; so do the names of the recipes under "Check ingredients". What else the recipe says stays as it is, and a change that somebody else made meanwhile is never overwritten unseen.
+
+**Changes**
+
+- A dinner moves to another day from its panel, also to the week before or after, and changes places with the one there. The dots at the dinner on Today and Shopping open the same panel.
+- A dinner typed without reception stays in its field, marked "not sent yet", and is sent when the line is back or you open the hub again.
+- When somebody else changed that day in the meantime, the message says whose dinner yours replaces, with Undo.
+- The page refreshes itself, never while you type or have a panel open.
+
+## Allergies
+
+When somebody at home has an allergy on their page, a dinner, an idea for one, an ingredient or the page of a recipe that names it is marked, "Peanuts: Theo", and the message after planning a dinner or saving a recipe says "Contains peanuts: Theo". The common allergens are known in English and German, with what is made of them: "Milk" marks Sahne and cheese, "mixed nuts" and "trail mix" say "May have peanuts", "Erdnuss" marks peanut butter and satay. "Peanut-free satay" and "satay without peanuts" say "Check: peanuts (Theo)".
+
+That is a reminder and no check. It compares words, so **a dinner or recipe without a mark says nothing about what is in it**.
+
+## Shopping
+
+One list for the household. Type `milk, bread, eggs` to add three items, tick them in the shop, and clear the ticked ones afterwards. A list pasted from a message becomes one item per line.
+
+**Amounts and names**
+
+- `2 l milk`, `milk 2 l` and `milk` are one line, and an item you rename to one that is there joins it.
+- When both have an amount, the message asks: `3 carrots` beside 5 carrots offers "Make it 8 carrots". `another 3 carrots` or `3 more carrots` adds them at once.
+- `tomatoes` and `2 tins of tomatoes` are two lines. `eggs 6` is six eggs, while `vitamin b 12` and `7 up` are names.
+- Cooking amounts such as spoons and cloves, and how a thing is cut ("onions, chopped"), are left out; the dots show them.
+- An item for a dinner names the dish and its day, and how much of it is for tonight when the rest is for later ("1 for tonight"). When there is not enough for all of them, the earliest dinners are named. It names this week and the next, then "and later". One whose dinner is gone says "no dinner needs this now".
+- Something that is on two lists is said when you add it, and one tap leaves it on one. The dots change an item or move it to another store's list.
+
+**In the shop**
+
+- The list stands in the usual order of a shop, from the vegetables to the household things, where the words say what a thing is (English and German). With more than 12 things there is a small heading for each part of the shop.
+- When you clear the basket after a proper trip, at least six things and at least half of the list, the list learns the order in which you ticked them. "Usual order" beside the heading forgets it, until you choose "Learn the order I tick in" under Lists.
+- While you use the list no row moves: a ticked one stays in its place, struck through. The ticked rows go to the basket below when nobody has touched the page for half a minute, or when you put the phone away.
+- What somebody else ticks shows up within about 15 seconds.
+- Without reception you can go on ticking and adding. Changes wait on the phone, marked "not sent yet", also when the page is closed, and are sent the next time you open the hub, which says so.
+
+What you bought before is one tap away, first what you bought more than once. The list is an ordinary Shopping List note with a Todos block, so it also opens and ticks as a note.
+
+## Memories
+
+A sentence, the people in it and photos, saved in one step, straight from the phone's camera roll.
+
+**What comes back**
+
+- What happened on this day in other years, is a small strip on Today, with the words of one year, pictures of others and, beside them, one thing somebody said, and stands in full on the Memories page, one block for each year and the newest first. A memory that comes back because a photo of it is from this day says how old the children are on that photo.
+- On a phone, with more than a few things to do, a line under the date ("On this day, 1 year ago: Theo says the moon…") leads down to it.
+- What is about nobody in particular is about all of you, and stands in the album of each person as well.
+- When you correct the words of a memory and they name somebody or a day that is not set, the message offers "Add Lena" or "Use 3 Mar 2026".
+- On a day without one, a single memory of the album stands there that is at least a month old, the same all day and another one each day: first those of this month in other years, and when there are none left the one you have not seen for the longest time. None comes twice within two weeks unless the album is still small, and then not within one. One whose own day comes soon waits for it. With only a few memories, photos that are in none take their turn as well, and on some days there is nothing.
+- The Memories page shows all of the days around today in other years below those of the day itself.
+- The one on Today has the first lines of its story, and a photo of the same day when it has none itself. The Week page has a line for the week you look at: the three newest, and a link when there are more.
+- The album goes by month, narrowed by person or year. The page of a person has a link to theirs. In the album of one person are the memories about them, and those about nobody in particular. A photo of Theo that belongs to a memory about somebody else stands there by itself, with a link to that memory.
+- "Find in the album" looks for your words in the memories and in the words under photos, each of them anywhere, together with the person and the year you have chosen. A line says how much was found, and "Show all" leads back. A memory is also found by the words under one of its photos.
+- Under a chosen year stand its months that have something; each leads down to that month.
+
+**Writing one**
+
+- A line that begins with "memory" is one, with or without a colon: *memory Lena swam a length*. The word itself is left out; a *memory card* is still a thing.
+- A line such as *Theo: why is the moon following us?*, *Lena and Theo built a snowman* or *today was the best day of the holidays* is read as a memory. A line with a full date that is past is one as well.
+- When a line could be either, the other kind is marked with a question mark before you add it, and the message afterwards has a button for it, "Make it a memory", "Make it a to-do" or "Make it a gift idea". Later "Make it a memory" is behind the dots of the to-do.
+- When the words name an event of that day, such as *Very brave at the dentist*, the memory is about the people of that event, unless you or the words name others. The line says "with the event “Dentist”". The memory then stands on the page of the event, and its card has a link there. An event that is about somebody else is not meant, nor one that somebody only talks about: *Lena said she wants to be a dentist*.
+- When the hub is wrong there, "Not about “Dentist”" takes the event off: under the line on Today, in the form of the Memories page, and behind the dots of the card.
+- An event of today or of a day that is past has "Make it a memory" behind its dots, too. It opens the form with the day and the people of the event, and nothing is saved before you press Save. "Back to Today" leads back, also once it is saved: then you see the new memory in the album. The event stays on the calendar. With photos and no words the memory has the name of the event.
+- A day at the start or end of the words is left out of the text, because the card shows it. A day inside of a saying, as in *Theo says he will marry the moon on Friday*, does not date it.
+- A memory you have begun is there again when you come back to the page; so are its photos, which stay on the device for a day at most. When the browser has no room for them it says that they have to be chosen again.
+
+**Changing one**
+
+- The dots on a card change the words, the people and the day, and add or take out photos. A long text unfolds in its card.
+- With another day, the photos of the old day move along, and for the others the message has a button that dates them too.
+- When somebody else has changed a memory since you opened it, yours is not saved over it: you can load the newer one or save yours anyway.
+- With a photo a line is a memory, also when it tells what somebody does every week or begins like a job: *Every Sunday we walk to the lake*, *Call me captain, said Theo*. What is on paper stays a plan: *Swimming every Tuesday 16:30*.
+- Under a photo, *Raspberries!* or *Picking apples* says what is on it. Only *buy raspberries* goes on the shopping list, and Memory is one tap away there too, because the list keeps no photo.
+- "Me" is whoever writes, once the hub knows who you are: *Papa and me on the ferry*. Who "Papa" is it asks once. Here it may also be yourself, when you write as the children say it.
+- Several lines in the form of the Memories page are one story, not several entries.
+- When you remove a memory its photos stay in the album. The message can delete the ones that were uploaded for it as well: it asks before that, because nothing brings them back, and never takes one that was in the album before. A memory from before version 0.2.0 does not know which photos came with it, so it does not offer that; the dots of each photo do.
+- Undo after saving also deletes the photos that were uploaded with it, and puts your words and the photos back into the form.
+- On a phone, "Cancel" folds the form up again, and the message can bring back what was in it.
+
+## Photos
+
+**Which day**
+
+- A photo is filed under the day it was taken, from the file itself or from a name like `IMG_20261203_…`.
+- The memory takes that day unless you set one: the day more than half of the photos are from, else the day your words name, else the day with the most photos, and the latest of these when there are several. When the words name a day outright, such as "yesterday" or "12 August", the words count, whatever day the photos are from. A holiday stands on the last of its days, and the card, the print and "On this day" show all of them, "4 to 9 Aug 2025", unless you set the day yourself. The form shows the day before you save, and where it is from; that day is the one saved.
+- Words that name only a month, a season, a feast or a year, such as "Skiing in February 2024", "Beach day in August" or "Christmas 2024 at Helga's", put the memory in its place in the album and stay in the text. The album and the print then say "February 2024" and no day, and "On this day" leaves it out, except for a feast. If you know the day, set it. A photo from that time knows better, and its day is taken.
+- A photo without a date that is in the album already has the day it has there.
+- A photo without a date takes the day of the ones it was saved with; the message says so and lets you change it. By itself it says "added Tue 22 Dec, day not known", and a tap on that lets you set the day.
+- The photos of a memory stand in the order they were taken, and those without a day last.
+- A photo stands in the album with its memory, whatever day it is from, and brings that memory back on its own day. One that is more than two weeks older or newer than its memory says which day it is from, and one of another year stands in its own year too, with a link to the memory.
+
+**Adding them**
+
+- The form shows small pictures of what you chose, each with a cross to take it out again; photos you pick later are added.
+- On Today, the camera button beside Add puts photos into the album with or without words. A line with a photo is a memory, and its days are read backwards: with *Lena and Jonas at the zoo on Sunday* it is last Sunday. It is a plan only when the words clearly say so, such as *Dentist Friday 15:30 Theo*, *Sign the form by Friday* or *Invitation Saturday*: then the photo goes with the event, to-do or gift idea, the row on Today has a link to it, and it stays out of the album. After an event or a to-do the message has "Make it a memory", in case it was one. `Recipe lasagne` is a recipe with that photo. Dinners and the shopping list keep no photo, and the line says so before you save.
+- The form takes photos only. A video among them is left out, and the message has a button that puts it into the library: with the memory you have just saved or save next, where the album shows a still of it that opens the video, and otherwise by itself.
+- A photo you put into the library with its ordinary upload form moves to the day in its file as soon as somebody who may write opens Today or the Memories page, and a message with Undo says so.
+- A picture that nobody filed as a photo waits below the album, with "Add to the album" and "Keep out of the album"; a line above the album leads there.
+- The dots on a photo by itself change its words, people and day, for it or for all photos of that month at once, and offer to put it with a memory of the days around it.
+
+## The printed year
+
+A year can be printed: with all memories and all photos that have words, and up to twelve of the other photos a month. A memory with more photos than that has twelve of them on paper as well, and the others wait below its month. It has no videos. The photos of a memory stand in full rows, whatever their shape: two side by side, three as a large one with two below it, four as two and two. A memory with up to four photos stays together in one column, unless its story is long; with more of them a page can end between two rows. The page shows the photos as they are printed.
+
+The photos are made sharp for paper first. On a computer that happens as soon as the page is open, on a phone when you press "Print or save as PDF", which waits for them. A photo your browser cannot open, such as HEIC in most of them, is printed from the smaller picture of the album.
+
+"Leave out" takes a memory or a photo off the paper, and "Show the others" below each month has what is not on it, with "Put in". The hub keeps these choices for that year, for everybody and on every device, until you press "Forget these choices". The print of one person has choices of its own: what you leave out of the family's year is still in theirs, and the other way round.

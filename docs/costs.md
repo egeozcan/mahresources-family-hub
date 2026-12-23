@@ -18,6 +18,9 @@ are cached and charged once.
 | `[lazy]`, `[tab ... lazy="true"]` | 0 at render. The cost moves to a later fetch, made only when the reader opens it. |
 | `[meta]`, `[property]`, `[datetime]`, `[pills]`, `[conditional path=...]`, `[calc]`, `[link]` | 0. They read the entity already in hand. |
 | `[plugin:family-hub:due]` | One serialized plugin VM call, no database query. |
+| `[plugin:family-hub:recipe-allergies]` | One VM call with up to four queries: the people, the recipe, and the dinners of the coming days with the recipes they name; and one for its photos when it has no text. |
+| `[plugin:family-hub:album]` | One VM call and one query, on a Person page. |
+| `[plugin:family-hub:who]` | One VM call and three queries, on a Memory page: the note, the people, and who is linked to it. |
 | `[plugin:family-hub:list-overview]` | One VM call, plus one `mah.db.mrql_query` per rule of the carrier. A contract list adds one grouped summary query. |
 
 The tables below count shortcodes, which is what the budgets bound. A deferred
@@ -47,23 +50,23 @@ prints the current table.
 
 | Carrier | Detail query shortcodes | Of which deferred | Detail plugin calls | Due badges | List header query shortcodes | List-overview queries |
 |---|---|---|---|---|---|---|
-| person | 6 | 5 | 1 | 1 | 1 | 1 |
+| person | 6 | 5 | 2 | 1 | 1 | 1 |
 | residence | 3 | 2 | 0 | 0 | 1 | 0 |
 | vehicle | 3 | 2 | 2 | 2 | 1 | 2 |
 | contract | 3 | 2 | 1 | 1 | 1 | 2 |
 | institution | 3 | 1 | 0 | 0 | 1 | 0 |
 | trip | 3 | 2 | 1 | 1 | 2 | 1 |
-| event | 3 | 2 | 1 | 1 | 2 | 1 |
+| event | 4 | 2 | 1 | 1 | 2 | 1 |
 | project | 3 | 2 | 1 | 1 | 2 | 1 |
 | todo | 1 | 0 | 1 | 1 | 1 | 1 |
 | week_plan | 1 | 0 | 0 | 0 | 1 | 0 |
-| recipe | 1 | 0 | 0 | 0 | 1 | 0 |
+| recipe | 2 | 0 | 1 | 0 | 1 | 0 |
 | checklist | 1 | 0 | 0 | 0 | 1 | 0 |
 | shopping_list | 1 | 0 | 0 | 0 | 1 | 0 |
 | itinerary | 1 | 0 | 1 | 1 | 1 | 1 |
 | house_manual | 1 | 0 | 0 | 0 | 1 | 0 |
 | visit_log | 1 | 0 | 1 | 1 | 1 | 1 |
-| memory | 1 | 0 | 0 | 0 | 3 | 0 |
+| memory | 1 | 0 | 1 | 0 | 3 | 0 |
 | gift_idea | 1 | 0 | 0 | 0 | 1 | 0 |
 | id_document | 1 | 0 | 1 | 1 | 1 | 1 |
 | receipt | 1 | 0 | 1 | 1 | 1 | 1 |
@@ -78,7 +81,7 @@ prints the current table.
 - The Person detail count is one eager ID-documents query plus the lazy tabs.
 - Group footers are Related (`[relations]`), then a lazy Documents list and a lazy
   Notes list. Institution replaces the Notes list with a "Notes about this"
-  `[relations kind="notes"]` section.
+  `[relations kind="notes"]` section. So does Event, for the memories of it.
 - A list header always carries one count query (`COUNT() AS n`). Trip and Event add
   a `[calendar]`, Memory adds a `[calendar]` plus a "Latest 12" `[mrql]`, Medical
   adds a `[calendar]`, and Project adds a `[chart]`. Medical has no "Latest 12" so
@@ -94,3 +97,28 @@ prints the current table.
   already at its budget of six query shortcodes, so next-due shows in the Medical
   list header overview only.
 - Photo detail adds one `[similar]`.
+
+## The Memories page
+
+On this day takes two queries (memories and photos of these days), and a third one when a photo
+belongs to a memory of another day. On a day with nothing the third one finds the memory from the
+album instead: one row for each memory and person, with name, day and people only. With fewer than 30 memories
+a fourth one reads the photos that are in none. The Memories page needs these only when the days around today are empty as well.
+Whose turn it is takes 0.07 seconds with 1,000 memories of three years.
+
+The buttons of the years are only for years with something in them. That takes one grouped
+query for each kind of entry, five in all, whatever is shown. Today and the Memories page ask
+for photos without a day (`api/undated`, one query) after they are drawn, and read up to 20
+files, four at a time and 128 KB of each. Each file is read once, not once a visit.
+
+## Gift ideas under a birthday
+
+Today and Upcoming run one more query when they show a birthday: the open gift ideas, 100 at most,
+read once for the page and counted by person in Lua. The one whose birthday it is gets no such
+query for their own row.
+
+## The capture box
+
+The preview (`api/parse`) reads the people for every line. A short line without a day or a
+person runs one query for a recipe of exactly that name, and one for the dinners of two weeks when
+there is one. A line that calls something off runs one query for the events of that day.
