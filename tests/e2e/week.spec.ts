@@ -2573,7 +2573,9 @@ test('the further weekdays show as soon as a single event comes every week, and 
   const pop = page.locator('.fh-pop[open]');
   const days = pop.locator('[data-fh-weekly]');
   await expect(days).toBeHidden();
+  await expect(pop.getByLabel('Until', { exact: true })).toBeHidden();
   await pop.getByLabel('Repeats', { exact: true }).selectOption('weekly');
+  await expect(pop.getByLabel('Until', { exact: true })).toBeVisible();
   await expect(pop.getByRole('group', { name: 'Every Thu, and as well on' })).toBeVisible();
   await expect(days.getByRole('checkbox')).toHaveCount(6);
   await pop.getByLabel('Day', { exact: true }).fill(at(4));
