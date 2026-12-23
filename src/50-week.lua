@@ -103,6 +103,20 @@ function W.tie(env, id, name, written)
     end
 end
 
+-- Before recipe `id`, called `name`, is deleted: the plans that knew it by an earlier name get this one,
+-- as nothing tells them of it any more.
+function W.untie(env, id, name)
+    local now = D.week_start(env.today)
+    local query = W.plans_query(env.tax, D.add(now, -W.LOOK_BACK), D.add(now, 371))
+    for _, row in ipairs(query and fetch("plans", query).items or {}) do
+        local old = W.named_by(row)[id]
+        if old and old ~= name then
+            W.follow_names({ row }, { { id = id, name = name } })
+            A.set_meta("note", row, { dinners = row.meta.dinners })
+        end
+    end
+end
+
 -- The Week Plan notes of the weeks in [from, to), or nil when setup is older than
 -- the plan type.
 function W.plans_query(tax, from, to)

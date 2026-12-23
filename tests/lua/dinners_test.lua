@@ -1453,22 +1453,25 @@ do
     return g
   end
   -- Deleted, and back with its dinner.
-  run("dinners", { week = THIS, friday = "Bread salad" })
+  run("dinners", { week = THIS, friday = "Old bread for 6" })
+  run("recipe_change", { id = note.id, was_name = "Bread salad", name = "Old bread" })
+  run("recipe_change", { id = note.id, was_name = "Old bread", name = "Bread salad" })
   local gone = run("delete", { carrier = "recipe", id = note.id })
   eq(host.stores.note[note.id], nil, "a recipe is deleted: " .. gone.message)
+  eq(W.dinners(W.plans_of(env(), THIS))["2026-12-25"], "Bread salad for 6", "its dinner has its last name")
   take(gone.undo)
   local back = mrql("noteType = " .. tax.notes.recipe).items[1]
   run("recipe_change", { id = back.id, was_name = "Bread salad", name = "Panzanella" })
-  eq(W.dinners(W.plans_of(env(), THIS))["2026-12-25"], "Panzanella", "its dinner knows it again")
+  eq(W.dinners(W.plans_of(env(), THIS))["2026-12-25"], "Panzanella for 6", "its dinner knows it again")
 
   -- "Friday dinner at Helga's" while there is something planned.
   local eaten = run("capture", { text = "Friday dinner at Helga's 19:00" })
-  truthy(eaten.message:find("Panzanella is the dinner planned for that day.", 1, true), "it says what is planned: " .. eaten.message)
-  eq(eaten.offer.choices[1].label, "No Panzanella on Fri 25 Dec", "and offers to call it off")
+  truthy(eaten.message:find("Panzanella for 6 is the dinner planned for that day.", 1, true), "it says what is planned: " .. eaten.message)
+  eq(eaten.offer.choices[1].label, "No Panzanella for 6 on Fri 25 Dec", "and offers to call it off")
   eq(eaten.offer.choices[2].label, "Have it on Sat 26 Dec", "or to have it the day after")
   take(eaten.offer.choices[2].op)
   local dinners = W.dinners(W.plans_of(env(), THIS))
-  eq(tostring(dinners["2026-12-25"]) .. " " .. tostring(dinners["2026-12-26"]), "nil Panzanella", "moved")
+  eq(tostring(dinners["2026-12-25"]) .. " " .. tostring(dinners["2026-12-26"]), "nil Panzanella for 6", "moved")
   local html = W.body(env())
   truthy(html:find("19:00 Dinner at Helga&#39;s", 1, true) or html:find("19:00 [dD]inner at Helga"), "the evening stands by its dinner")
   local free = run("capture", { text = "Friday dinner with Anna 20:00" })

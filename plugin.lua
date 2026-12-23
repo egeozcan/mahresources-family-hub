@@ -11744,6 +11744,7 @@ A.op("delete", function(args, env)
     for _, tag in ipairs(type(full.tags) == "table" and full.tags or {}) do tags[#tags + 1] = tag.id end
     local files = FH.memories.held(kind, row.id)
     local photos, stay, offer = FH.memories.lib.ids_of(files), FH.memories.left_behind(env, kind, row.id, files)
+    if args.carrier == "recipe" then FH.week.untie(env, row.id, row.name) end
     A.must(mah.db["delete_" .. kind](row.id))
     -- "For good" is all of it, also the parts before and after some round it was changed from.
     local parts = {}
@@ -19346,6 +19347,20 @@ function W.tie(env, id, name, written)
     end
 end
 
+-- Before recipe `id`, called `name`, is deleted: the plans that knew it by an earlier name get this one,
+-- as nothing tells them of it any more.
+function W.untie(env, id, name)
+    local now = D.week_start(env.today)
+    local query = W.plans_query(env.tax, D.add(now, -W.LOOK_BACK), D.add(now, 371))
+    for _, row in ipairs(query and fetch("plans", query).items or {}) do
+        local old = W.named_by(row)[id]
+        if old and old ~= name then
+            W.follow_names({ row }, { { id = id, name = name } })
+            A.set_meta("note", row, { dinners = row.meta.dinners })
+        end
+    end
+end
+
 -- The Week Plan notes of the weeks in [from, to), or nil when setup is older than
 -- the plan type.
 function W.plans_query(tax, from, to)
@@ -25055,7 +25070,7 @@ function W.eaten_out(env, read)
     local monday = D.week_start(read.date)
     local dinners = W.dinners(W.plans_of(env, monday, D.add(monday, MOVES_TO)))
     local dish = dinners[read.date]
-    if not dish or W.no_dish(dish) then return nil end
+    if not dish or W.no_dish((W.for_people(dish))) then return nil end
     local key, choices = W.day_key(read.date), {}
     choices[1] = { label = "No " .. FH.actions.brief(dish) .. " on " .. D.short(read.date, env.today), op = { op = "dinners", week = monday, [key] = "", ["was_" .. key] = dish } }
     for i = 1, 6 do

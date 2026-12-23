@@ -583,7 +583,7 @@ function W.eaten_out(env, read)
     local monday = D.week_start(read.date)
     local dinners = W.dinners(W.plans_of(env, monday, D.add(monday, MOVES_TO)))
     local dish = dinners[read.date]
-    if not dish or W.no_dish(dish) then return nil end
+    if not dish or W.no_dish((W.for_people(dish))) then return nil end
     local key, choices = W.day_key(read.date), {}
     choices[1] = { label = "No " .. FH.actions.brief(dish) .. " on " .. D.short(read.date, env.today), op = { op = "dinners", week = monday, [key] = "", ["was_" .. key] = dish } }
     for i = 1, 6 do

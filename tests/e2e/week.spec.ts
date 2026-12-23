@@ -2551,7 +2551,7 @@ test('a recipe is changed on a page of its own, and its dinner follows the name 
   await page.getByRole('button', { name: 'Delete this recipe: Winter hotpot' }).click();
   await expect(status()).toContainText('Removed Winter hotpot');
   await expect(page.locator('#change')).toContainText('That recipe is gone.');
-  await status().getByRole('button', { name: 'Undo' }).click();
+  await page.locator('#fh-toast').getByRole('button', { name: 'Undo' }).click();
   await expect(status()).toContainText('Back again.');
   await page.goto(`${WEEK}?week=${week}#dinners`);
   await expect(page.locator('#plan-tuesday')).toHaveValue('Winter hotpot');
@@ -2581,9 +2581,11 @@ test('a dinner stands beside what else there is that evening, and is called off 
   await page.goto(`${WEEK}?week=${week}#dinners`);
   await expect(page.locator('#plan-friday-evening')).toHaveText('18:00 Origami club');
   await expect(page.locator('#plan-friday')).toHaveAttribute('aria-describedby', 'plan-friday-evening');
-  await capture(page, `dinner at the Bergers on ${friday.slice(8)}.${friday.slice(5, 7)}.${friday.slice(0, 4)} at 19:00`);
+  const box = page.getByLabel('What do you want to remember?');
+  await box.fill(`dinner at the Bergers ${friday.slice(8)}.${friday.slice(5, 7)}.${friday.slice(0, 4)} 19:00`);
+  await box.press('Enter');
   await expect(status()).toContainText('Fennel bake is the dinner planned for that day.');
-  await status().getByRole('button', { name: /^No Fennel bake on/ }).click();
+  await page.locator('#fh-toast').getByRole('button', { name: /^No Fennel bake on/ }).click();
   await expect(page.locator('#plan-friday')).toHaveValue('');
 });
 
