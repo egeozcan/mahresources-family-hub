@@ -90,7 +90,15 @@ test('a round that is called off stays in sight, and can be put back', async () 
 });
 
 /** What is about the series and seldom asked for: last day, weekdays, school holidays, name. */
-const everyTime = (pop: Locator) => pop.locator('.fh-change .fh-about > summary').first().click();
+// The form of what repeats is folded until it is wanted.
+const unfold = async (pop: Locator) => {
+  const fold = pop.locator('.fh-change:not([open]) > summary').first();
+  if (await fold.isVisible()) await fold.click();
+};
+const everyTime = async (pop: Locator) => {
+  await unfold(pop);
+  await pop.locator('.fh-change .fh-about > summary').first().click();
+};
 
 async function openPop(name: string) {
   await page.locator(`summary[aria-label="${name}"]`).click();
@@ -243,6 +251,7 @@ test('one time that differs can become the rule', async () => {
   await page.goto(`${WEEK}?week=${addDays(day, 7)}`);
   const line = page.locator(`#week [data-date="${addDays(day, 7)}"] li`, { has: page.getByRole('link', { name: 'Climbing', exact: true }) });
   await line.getByLabel('Change: Climbing', { exact: true }).click();
+  await unfold(line);
   await line.getByLabel('Time', { exact: true }).fill('16:15');
   await line.getByRole('button', { name: 'Save this time' }).click();
   await expect(line).toContainText(`usually ${short} 17:00`);
@@ -1870,6 +1879,7 @@ test('two days of one course change together when she says so, and two people ta
   await page.goto(`${WEEK}?week=${week}`);
   await page.getByLabel('Change: piano').first().click();
   const panel = page.locator('.fh-pop[open]');
+  await unfold(panel);
   await panel.getByLabel('Time', { exact: true }).fill('18:00');
   await panel.getByRole('button', { name: 'Only Mon from now on' }).click();
   await expect(status()).toContainText('now at 18:00');
@@ -1891,6 +1901,7 @@ test('two days of one course change together when she says so, and two people ta
 
   // The round before a change does not say that it is the last one.
   await page.getByLabel('Change: piano').last().click();
+  await unfold(panel);
   await panel.getByLabel('Time', { exact: true }).fill('18:30');
   await panel.getByRole('button', { name: 'Only Thu from now on' }).click();
   await expect(status()).toContainText('now at 18:30');
@@ -1902,6 +1913,7 @@ test('two days of one course change together when she says so, and two people ta
 
   // One time that was moved goes with the series, and comes back with it.
   await page.getByLabel('Change: piano').first().click();
+  await unfold(panel);
   await panel.getByLabel('Day', { exact: true }).fill(addDays(week, 1));
   await panel.getByRole('button', { name: /^Only \w+ \d/ }).click();
   await expect(status()).toContainText('this time on');
@@ -1987,6 +1999,7 @@ test('bins that are nobody\'s can go out on another day after a holiday, and one
   await page.goto(`${WEEK}?week=${monday}`);
   // Nobody's yet, it has the menu of every chore.
   const menu = await openPop('Change: Bins out: Garden Shed');
+  await unfold(menu);
   await menu.getByLabel('Repeats').selectOption('biweekly');
   await menu.getByRole('button', { name: /from now on/ }).click();
   await expect(status()).toContainText('every 2 weeks');
@@ -2012,10 +2025,12 @@ test('bins that are nobody\'s can go out on another day after a holiday, and one
   const week = addDays(monday, 14);
   await page.goto(`${WEEK}?week=${week}`);
   let pop = await openPop('Change: Lena chess');
+  await unfold(pop);
   await pop.getByLabel('Day').first().fill(addDays(week, 5));
   await pop.getByRole('button', { name: /^Only Sat/ }).click();
   await expect(status()).toContainText('this time on');
   pop = await openPop('Change: Lena chess');
+  await unfold(pop);
   await pop.locator('.fh-about > summary').click();
   await expect(pop).toContainText('Once in place of Fri 16:00');
   await expect(pop.getByLabel('Repeats')).toHaveCount(0);
@@ -2045,6 +2060,7 @@ test('one time that was moved goes back with one tap, and a later round says why
 
   // Another weekday, with a time changed in the same go: nothing typed is lost, one Undo.
   pop = await openPop('Change: recorder');
+  await unfold(pop);
   await pop.getByLabel('Time', { exact: true }).fill('16:45');
   await everyTime(pop);
   await pop.getByRole('group', { name: 'Every Wed, and as well on' }).getByLabel('Fri', { exact: true }).check();
@@ -2243,6 +2259,7 @@ test('each daily chore has its own tick, and what was changed and then skipped c
   const next = `${WEEK}?week=${monday}`;
   await page.goto(next);
   let pop = await openPop('Change: Fencing');
+  await unfold(pop);
   await pop.getByLabel('Time', { exact: true }).fill('18:00');
   await pop.getByRole('button', { name: 'Save this time' }).click();
   await expect(status()).toContainText('this time on');
@@ -2465,7 +2482,7 @@ test('a series that moves takes along what was left out of it, and one Undo brin
 
   await page.goto(`${WEEK}?week=${at(0)}`);
   await openPop('Change: Unicycling');
-  await pop.locator('.fh-about > summary, summary:has-text("Time, who or how often")').first().click();
+  await unfold(pop);
   await pop.getByLabel('Day', { exact: true }).fill(at(2));
   await pop.getByRole('button', { name: 'Wed from now on' }).click();
   await expect(status()).toContainText(/Wed .* is skipped in place of Tue /);
@@ -2478,7 +2495,7 @@ test('a series that moves takes along what was left out of it, and one Undo brin
 
   await page.goto(`${WEEK}?week=${at(0)}`);
   await openPop('Change: Unicycling');
-  await pop.locator('.fh-about > summary, summary:has-text("Time, who or how often")').first().click();
+  await unfold(pop);
   await pop.getByLabel('Day', { exact: true }).fill(at(2));
   await pop.getByRole('button', { name: 'Wed from now on' }).click();
   await expect(status()).toContainText('stays skipped');
@@ -3271,6 +3288,7 @@ test('a course that is over stops without this one, and Save is in sight on a la
   await page.goto(`${WEEK}?week=${iso}`);
   await page.getByLabel(/^Change: Falconry/).first().click();
   const pop = page.locator('.fh-pop[open]');
+  await unfold(pop);
   await expect(pop.getByRole('button', { name: /^Save this time/ })).toBeInViewport({ ratio: 1 });
   await pop.getByText('Stop or remove').click();
   await pop.getByRole('button', { name: /^Stop now, without this one/ }).click();
@@ -3517,9 +3535,11 @@ test('the day chosen for a daily chore goes for all of its menu, and who fetches
     return page.locator('.fh-pop[open]');
   };
   let pop = await open();
+  await unfold(pop);
   await expect(pop.getByRole('button', { name: `Only ${short(at(0))}` })).toBeVisible();
   await pop.getByRole('radio').nth(3).check();
   await expect(pop.getByLabel('Day', { exact: true })).toHaveValue(at(3));
+  await unfold(pop);
   await pop.getByLabel('Who', { exact: true }).selectOption({ label: 'Mira' });
   await pop.getByRole('button', { name: `Only ${short(at(3))}` }).click();
   await expect(status()).toContainText(short(at(3)));

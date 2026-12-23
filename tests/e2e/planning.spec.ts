@@ -47,7 +47,7 @@ const row = (section: string, key: string) => page.locator(`#${section} li[data-
 const who = (day: Locator, name: string) => day.locator(`.fh-who[data-who="${seeded!.ids[name]}"]`);
 const meta = async (kind: 'note' | 'group', id: number) => (await (await hub.admin.get(`/v1/${kind}`, { id })).json()).Meta;
 
-// On a phone the time, who and how often of a panel are behind one more tap.
+// The time, who and how often of a panel are behind one more tap.
 const unfold = async (p: Page) => {
   const fold = p.locator('.fh-pop[open] .fh-change');
   if (await fold.evaluate((el: HTMLDetailsElement) => !el.open)) await fold.locator('> summary').click();
@@ -425,6 +425,7 @@ test('two forms of one entry keep what the other has changed', async () => {
   const line = (p: Page) => p.locator('#today [data-day="tomorrow"] li', { has: p.getByRole('link', { name: 'Climbing', exact: true }) });
   await line(page).getByLabel('Change: Climbing').click();
   await line(other).getByLabel('Change: Climbing').click();
+  await unfold(other);
   await line(other).getByLabel('Ends at').fill('18:45');
   await line(other).getByRole('button', { name: 'Save from now on' }).click();
   await expect(other.locator('#fh-status')).toContainText('until 18:45');
@@ -1571,4 +1572,29 @@ test('days from one to another are once or every week, and nobody has the floor 
   }).toBe(`${seeded!.ids.jonas} ${addDays(monday, 7)} in turns with Lena`);
   await hub.admin.postForm(`/v1/note/delete?Id=${polish}`, {});
   await hub.admin.postForm(`/v1/group/delete?Id=${away}`, {});
+});
+
+test('a late job without a day of its own counts from today, and a course keeps its length', async () => {
+  await page.goto(HUB_PATH);
+  await box().fill('Descale the samovar every 6 weeks');
+  await page.keyboard.press('Enter');
+  await expect(status()).toContainText('Descale the samovar');
+  const row = page.locator('#today li', { hasText: 'Descale the samovar' }).first();
+  await expect(row).toBeVisible();
+  const samovar = ((await (await hub.admin.get('/v1/notes', { Name: 'Descale the samovar' })).json()) as { ID: number; Meta: Record<string, unknown> }[])[0];
+  expect(samovar.Meta.from_done).toBe(true);
+  await hub.admin.postForm(`/v1/note/delete?Id=${samovar.ID}`, {});
+  const late = await createNote(hub.admin, { name: 'Descale the teapot', noteTypeId: tax!.notes.todo, meta: { status: 'open', due: addDays(seeded!.today, -35), repeats: 'six_weekly', from_done: true } });
+  await page.goto(HUB_PATH);
+  await page.getByRole('button', { name: 'Done: Descale the teapot' }).first().click();
+  await expect(status()).toContainText('counted from today');
+  await page.locator('#fh-toast').getByRole('button', { name: /^Keep to / }).click();
+  await expect(status()).toContainText('Descale the teapot: next time');
+  expect((await meta('note', late)).due).toBe(addDays(seeded!.today, 7));
+  await hub.admin.postForm(`/v1/note/delete?Id=${late}`, {});
+  await box().fill('Curling Theo Tue and Thu 16:00 for 8 weeks');
+  await expect(page.locator('#fh-capture')).toContainText('2 events: Curling');
+  await box().fill('Vacuum Mira and Jonas every Saturday');
+  await expect(page.locator('#fh-capture').getByRole('button', { name: 'In turns' })).toBeVisible();
+  await box().fill('');
 });
