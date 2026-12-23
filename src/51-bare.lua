@@ -33,6 +33,15 @@ function W.bare_of(view)
     return out
 end
 
+-- Those of these rows that can go on the list as they are called.
+function W.by_name_only(env, rows)
+    local out = {}
+    for _, row in ipairs(rows) do
+        if not row.empty and #row.near == 0 and to_buy(env, row.dish) then out[#out + 1] = row end
+    end
+    return out
+end
+
 -- The op that puts one of the recipes in the place of the dish, on all of its days.
 local function use(row, near)
     local op, view = { op = "dinners", week = row.week }, row.view
@@ -52,7 +61,7 @@ function W.bare_html(env, rows, id)
         local buy = to_buy(env, row.dish) and U.action("Put it on the list", { op = "dish_buy", week = row.week, dish = row.dish }, { name = row.dish }) or nil
         -- What may be a slip for a recipe is asked about by itself.
         if buy and #row.near == 0 then all[#all + 1] = { week = row.week, dish = row.dish } end
-        local write = row.empty and W.PATH .. "?change=" .. U.int(row.empty.id) .. "#change" or W.write_url(row.week, row.dish)
+        local write = row.empty and W.change_url(row.empty.id, row.week) or W.write_url(row.week, row.dish)
         local choices = {}
         for n = 1, math.min(#row.near, W.IDEAS) do choices[n] = use(row, row.near[n]) end
         -- Whoever has no such recipe finds the other answer beside it.

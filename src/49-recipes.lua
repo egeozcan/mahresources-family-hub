@@ -355,6 +355,47 @@ local function need_bullets(v)
 end
 
 -- The same with the heading that W.ingredients looks for.
+-- A whole recipe, copied from its page into the field for the ingredients: what comes under "Method" is how
+-- to make it, and "Serves 4" for how many it is. Returns the ingredients, the steps or nil, and the number
+-- or nil. Pure.
+local METHOD = {}
+for _, words in ipairs({ "method", "directions", "instructions", "preparation", "steps", "how to make it", "how to cook it", "cooking instructions", "cooking method", "zubereitung", "anleitung", "so geht's", "so gehts" }) do METHOD[words] = true end
+local TIMES = { "prep", "cook", "total", "bake", "baking", "zubereitungszeit", "kochzeit", "gesamtzeit" }
+-- "Prep time: 10 mins", and not "cooking oil: 2 tbsp".
+local function is_time(bare)
+    if #bare > 60 or not (bare:find("%d%s*min") or bare:find("%d%s*h") or bare:find("%d%s*std")) then return false end
+    for _, word in ipairs(TIMES) do
+        if bare:find("^" .. word .. "[%s%a]*:") or bare:find("^" .. word .. "%a*%s+time") then return true end
+    end
+    return bare:find("^ready in") ~= nil
+end
+function W.pasted(typed)
+    local items, steps, times, number, below = {}, {}, {}, nil, false
+    for line in (typed .. "\n"):gmatch("(.-)\n") do
+        local bare = plain((line:gsub("^%s*#+%s*", ""))):lower()
+        local said = bare:gsub("%s*:$", "")
+        local many = not below and (bare:match("^serves:?%s+(%d+)") or bare:match("^servings?:?%s+(%d+)") or bare:match("^makes:?%s+(%d+)%s+servings") or bare:match("^makes:?%s+(%d+)%s+portions")
+            or bare:match("^(%d+)[%s%d%-]*%s+servings?$") or bare:match("^(%d+)%s+portion%a*$") or bare:match("^yield:?%s+(%d+)") or bare:match("^for%s+(%d+)[%s%d%-]*%s+people:?$") or bare:match("^f\195\188r%s+(%d+)%s+person%a*:?$"))
+        local time = not below and is_time(bare)
+        local n = tonumber(many or nil)
+        many = n and n > 0 and n < 100 and many or nil
+        if METHOD[said] and #items > 0 then
+            below = true
+        elseif below then
+            steps[#steps + 1] = line
+        elseif many then
+            number = number or many
+        elseif time then
+            times[#times + 1] = plain(line)
+        else
+            items[#items + 1] = line
+        end
+    end
+    local how = FH.util.trim(table.concat(steps, "\n"))
+    if #times > 0 then how = FH.util.trim(how .. "\n\n" .. table.concat(times, "\n")) end
+    return FH.util.trim(table.concat(items, "\n")), how ~= "" and how or nil, number
+end
+
 local function need_ingredients(v)
     local text, items = need_bullets(v)
     return "## Ingredients\n\n" .. text, items
@@ -435,11 +476,15 @@ A.op("recipe_add", function(args, env)
             url = FH.core.entity_url("note", U.int(known.id)) }, 0)
     end
     local typed, link = take_link(long_text(args.ingredients), need_link(args.link))
+    local rest, steps, many = W.pasted(typed)
+    typed = rest
     local how, text, items, servings, range = long_text(args.how), "", {}, need_servings(args.servings)
+    servings = servings or many and need_servings(many) or nil
+    if steps then how = FH.util.trim(how .. "\n\n" .. steps) end
     if typed ~= "" then text, items = need_ingredients(typed) end
     if link then how = from_link(link) .. (how ~= "" and "\n\n" .. how or "") end
     -- A recipe that is a link says nothing else.
-    if how ~= "" then text = (text ~= "" and text .. "\n\n" or "") .. (link and #items == 0 and A.text(args.how, 15000) == "" and "" or W.HOW .. "\n\n") .. how end
+    if how ~= "" then text = (text ~= "" and text .. "\n\n" or "") .. (link and #items == 0 and A.text(args.how, 15000) == "" and not steps and "" or W.HOW .. "\n\n") .. how end
     local meta = { servings = servings, course = args.meal == "other" and "baking" or nil }
     local note = A.create_note(env.tax, "recipe", { name = name, description = text, meta = next(meta) and meta or nil })
     env.written = { id = note.id, name = name, meta = meta }
@@ -470,7 +515,7 @@ A.op("recipe_add", function(args, env)
     -- There is nothing to put on the list yet.
     if #items == 0 and offer.op.op == "week_add" then offer = nil end
     return {
-        message = "Recipe saved: " .. name .. (with and with.text or "") .. ". " .. (#items > 0 and counted(items) or "No ingredients yet.") .. (range and " It is for " .. servings .. "." or "") .. (with and with.after or "") .. planned .. warned(env, name, items, how),
+        message = "Recipe saved: " .. name .. (with and with.text or "") .. ". " .. (#items > 0 and counted(items) or "No ingredients yet.") .. ((range or many) and servings and " It is for " .. servings .. "." or "") .. (steps and " The steps are under “How to make it”." or "") .. (with and with.after or "") .. planned .. warned(env, name, items, how),
         url = FH.core.entity_url("note", U.int(note.id)), undo = undo, offer = offer, drop = with and with.drop,
     }
 end)
@@ -697,6 +742,12 @@ A.op("recipe_change", function(args, env)
         link = found ~= own and found or link
         if typed == FH.util.trim(parts.ingredients or "") then typed = nil end
     end
+    local steps = nil
+    if typed and parts.how then
+        local rest, below, many = W.pasted(typed)
+        typed, steps = rest, { many = many }
+        if below then how = FH.util.trim((how or parts.how) .. "\n\n" .. below) end
+    end
     if link and not parts.how then A.fail("Open this recipe to add the link.") end
     if how or new or link then
         how = how or parts.how
@@ -704,7 +755,8 @@ A.op("recipe_change", function(args, env)
         if link then how = FH.util.trim(from_link(link) .. "\n\n" .. how) end
         if parts.how and how == FH.util.trim(parts.said or "") then how = nil end
     end
-    local servings = args.servings ~= nil and (need_servings(args.servings) or A.NONE) or nil
+    local many = steps and steps.many
+    local servings = args.servings ~= nil and (need_servings(args.servings) or A.NONE) or many and (parts.servings or "") == "" and need_servings(many) or nil
     if servings == (tonumber(parts.servings) or A.NONE) then servings = nil end
     -- "No dinner" is any course that is none; which one it is stays as it was chosen on its page.
     local course = (args.meal == "other" or args.meal == "dinner") and args.meal ~= parts.meal and (args.meal == "other" and "baking" or "main") or nil

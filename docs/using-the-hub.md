@@ -208,7 +208,7 @@ Each day on the Week page is saved as you type it, from your recipes or in any w
 **None, or for more people**
 
 - "No dinner" and "we eat out" work in the field of a day as they do in the box.
-- "Chili con carne x2" takes everything twice, and "Potato pancakes for 8" takes the recipe for eight: the list, the sums of the week and what is left over use the larger amounts, rounded up to what can be bought. For that the recipe has to say for how many it is ("For how many" in its form, or a line such as "Serves 4"). When it does not, the amounts stay as written, and the message says so. When a recipe is for more or fewer than you are at home, the message after planning it and "Check ingredients" say "The recipe is for 8", with "Make it for 4".
+- "Chili con carne x2" takes everything twice, and "Potato pancakes for 8" takes the recipe for eight: the list, the sums of the week and what is left over use the larger amounts, rounded up to what can be bought. For that the recipe has to say for how many it is ("For how many" in its form, or a line such as "Serves 4"). When it does not, the amounts stay as written, and the message says so; "Check ingredients" has a field for the number. When a recipe is for more or fewer than you are at home, the message after planning it and "Check ingredients" say "The recipe is for 8", with "Make it for 4".
 
 **Every week**
 
@@ -223,7 +223,7 @@ Each day on the Week page is saved as you type it, from your recipes or in any w
 
 - After each dinner the message says which ingredients are not on the shopping list and adds them in one press; so do the dinner lines on Today and Shopping. Up to three are named, and more are a number that leads to the list. "Add all 7" adds what the other dinners of the week lack as well, "Add ingredients" only what this one needs.
 - "potatoes" on the list without an amount becomes "1 kg potatoes" for the dinner. Undo gives your own line back.
-- "Check ingredients" shows first what is missing, and the rest is folded below. Untick what is at home: it is left out that week, and "Usually at home" in the message keeps it unticked from then on. Water, salt, a spoon of oil and a teaspoon of a dried spice count as at home.
+- "Check ingredients" shows first what is missing, and the rest is folded below. Untick what is at home: it is left out that week, and "Usually at home" in the message keeps it unticked from then on. Water, salt, a spoon of oil and a teaspoon of a dried spice count as at home. A dinner without a recipe stands there by its name, to go on the list in the same go.
 - Dinners on days when everybody is away are not counted, and the list names them.
 - The bold amount is what the tick adds, and the line below says what is there already ("2 carrots", "for Vegetable curry, besides the 2 in the basket"). Half an onion is a whole one on the list. Tinned tomatoes and fresh ones are two things, and so are frozen peas and peas.
 - What was bought for one dinner counts for that dinner only, so the next dish with carrots asks for its own, and garlic or parsley without an amount count for their week. When a dinner moves or is dropped, its things count for any dinner that still needs them, and only when none does the page offer to take them off.
@@ -248,6 +248,7 @@ Each day on the Week page is saved as you type it, from your recipes or in any w
 - A dinner that was planned before its recipe was written follows the recipe, also when that gets another name.
 - What you have begun is there again when you come back to the page, until you save or discard it; photos have to be added again. Once it is saved, "Plan it" asks for the day.
 - "Change this recipe" on the page of a recipe opens the same form, filled in, on a page of its own with the way back and "Delete this recipe" (which has an Undo); so do the names of the recipes under "Check ingredients". What else the recipe says stays as it is, and a change that somebody else made meanwhile is never overwritten unseen.
+- A whole recipe can be pasted into "Ingredients". What comes under "Method", "Directions", "Instructions", "Preparation" or "Steps" moves to "How to make it", and so do the times; "Serves 4" becomes "For how many". The message says what was understood.
 
 **Changes**
 

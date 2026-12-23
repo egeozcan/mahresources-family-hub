@@ -200,14 +200,13 @@ do
   falsy(W.body(env()):find("fh-bare", 1, true), "nor on the page")
 
   local fondue = run("dinners", { week = THIS, saturday = "Fondue" })
-  local choice = fondue.offer.choices[3]
-  eq(choice.label, "Needs nothing", "the third answer, beside the list and the recipe")
+  eq(#fondue.offer.choices, 2, "the list and the recipe: the third answer is on the page, and the message stays small")
   run("dinners", { week = THIS, sunday = "Fish pie" })
   run("week_add", { from = TODAY, to = "2026-12-27" })
   truthy(W.body(env()):find('Fondue <small>no recipe</small>', 1, true) and W.body(env()):find(">Check ingredients</summary>", 1, true), "until then its line says what the button cannot know")
   truthy(W.body(env()):find('aria-label="Needs nothing: Fondue">Needs nothing</button>', 1, true), "on the page as well")
   truthy(select(2, S.body_html(env()):gsub('aria%-label="Needs nothing: Fondue"', "")) == 1, "and on Shopping")
-  local settled = take(choice.op)
+  local settled = run("dish_nothing", { dish = "Fondue" })
   eq(settled.message, "Fondue needs nothing, from now on.", "one tap")
   eq(P.decode(host.stores.note[S.lists(tax)[1].id].meta).needs_nothing, "Fondue", "kept where the ready made dishes are")
   local html = W.body(env())
@@ -217,7 +216,7 @@ do
   run("dinners", { week = NEXT, monday = "" })
   run(settled.undo.op, settled.undo)
   truthy(W.body(env()):find('Fondue <small>no recipe</small>', 1, true), "undo asks again")
-  take(choice.op)
+  run("dish_nothing", { dish = "Fondue" })
   recipe("Fondue", "- 800 g cheese")
   truthy(W.body(env()):find("1 missing", 1, true), "a recipe of that name counts all the same")
 end
@@ -772,7 +771,8 @@ do
   start()
   local chilli = run("recipe_add", { name = "Chilli", ingredients = "Serves 4\nFor the chilli:\n500 g mince\nFor the topping:\n1 lime", week = NEXT })
   local text = host.stores.note[chilli.undo.id].description
-  truthy(text:find("Serves 4\n\nFor the chilli:", 1, true), "a line of its own: " .. text)
+  truthy(text:find("## Ingredients\n\nFor the chilli:", 1, true), "a line of its own: " .. text)
+  eq(W.servings(host.stores.note[chilli.undo.id]), 4, "and for how many it is, is noted")
 
   -- One letter wrong is no other dish.
   start({ Goulash = "- 500 g beef" })
@@ -1038,7 +1038,7 @@ do
   kitchen()
   local soup = box("lentil soup for 8 on Sunday")
   truthy(soup.message:find("Lentil soup does not say for how many it is, so the amounts stay as written.", 1, true), "said when the recipe has no number")
-  truthy(soup.url_text == "Say for how many" and soup.url:find("change=%d+#change"), "with the way to its form")
+  truthy(soup.url_text == "Say for how many" and soup.url:find("change=%d+&week=[%d%-]+#change"), "with the way to its form")
   local Q = FH.amounts
   eq(W.servings({ description = "Makes 12", meta = "{}" }), nil, "pieces are no people")
   eq(W.servings({ description = "", meta = '{"servings":6}' }), 6, "the field of the recipe")
@@ -1149,8 +1149,8 @@ do
     start()
     local id = mah.db.create_note({ name = "tacos", note_type_id = tax.notes.recipe, meta = "{}", description = text }).id
     local out = run("dinners", { week = THIS, friday = "tacos" })
-    eq(out.message .. " " .. labels(out), "Dinner on Fri 25 Dec: tacos. No ingredients yet. Add them|Put it on the list|Needs nothing", "said: " .. text)
-    eq(take(out.offer.choices[1].op).goto_url, "/plugins/family-hub/week?change=" .. id .. "#change", "to the form")
+    eq(out.message .. " " .. labels(out), "Dinner on Fri 25 Dec: tacos. No ingredients yet. Add them|Put it on the list", "said: " .. text)
+    eq(take(out.offer.choices[1].op).goto_url, "/plugins/family-hub/week?change=" .. id .. "&week=" .. THIS .. "#change", "to the form")
     truthy(S.body_html(env()):find("tacos <small>no ingredients yet</small>", 1, true), "on Shopping")
     truthy(W.body(env()):find("tacos <small>no ingredients yet</small>", 1, true), "on Week")
     truthy(W.body(env(nil, { change = tostring(id) })):find('id="recipe-' .. id .. '-text"', 1, true), "a field for them")
@@ -1159,7 +1159,7 @@ do
     falsy(S.body_html(env()):find("fh-bare", 1, true) or W.body(env()):find("fh-bare", 1, true), "then nothing is asked")
     take(bought.undo)
     eq(shown(), "", "and back")
-    take(out.offer.choices[3].op)
+    run("dish_nothing", { dish = "tacos" })
     falsy(S.body_html(env()):find("fh-bare", 1, true), "it needs nothing")
     eq(run("dinners", { week = NEXT, monday = "Tacos" }).message, "Dinner on Mon 28 Dec: tacos.", "nor the next time")
     run("dinners", { week = NEXT, monday = "" })
@@ -1483,6 +1483,90 @@ do
   recipe("Vegetable curry", "1 onion")
   local all = W.all_recipes(tax)
   eq(all[2].name .. all[3].name, "spaghettiVegetable curry", "sorted whatever the case")
+end
+
+-- A whole recipe pasted into the field for the ingredients ---------------------------
+do
+  start()
+  local page = "Serves 2\nPrep time: 10 mins\nCook: 25 min\nIngredients\n1 leek\n2 parsnips\n1 tbsp cooking oil\nMethod\n1. Heat the oil in a pan and fry the leek for 5 minutes.\n2. Add 200 ml water."
+  local saved = run("recipe_add", { name = "Leek soup", ingredients = page })
+  local note = host.stores.note[saved.undo.id]
+  truthy(saved.message:find("3 ingredients: 1 leek, 2 parsnips and 1 tbsp cooking oil. It is for 2. The steps are under “How to make it”.", 1, true), "it says what was understood: " .. saved.message)
+  eq(table.concat(W.ingredients(note), "|"), "1 leek|2 parsnips|1 tbsp cooking oil", "only these are shopped for")
+  eq(W.servings(note), 2, "for how many it is")
+  truthy(note.description:find("## How to make it\n\n1. Heat the oil in a pan and fry the leek for 5 minutes.\n2. Add 200 ml water.\n\nPrep time: 10 mins\nCook: 25 min", 1, true), "the rest is how to make it: " .. note.description)
+  for _, head in ipairs({ "Method:", "## Instructions", "**Directions**", "Preparation", "STEPS", "Zubereitung" }) do
+    local items, how = W.pasted("1 leek\n" .. head .. "\nFry it.")
+    eq(items .. "|" .. tostring(how), "1 leek|Fry it.", "a heading: " .. head)
+  end
+  for _, line in ipairs({ "cooking oil: 2 tbsp", "500 g bread flour", "prepared mustard", "1 total mess of herbs" }) do
+    local items, how = W.pasted("1 leek\n" .. line)
+    eq(items .. "|" .. tostring(how), "1 leek\n" .. line .. "|nil", "an ingredient: " .. line)
+  end
+  eq(select(3, W.pasted("Serves 400\n1 leek")), nil, "nobody cooks for that many")
+
+  -- The same when she corrects one.
+  recipe("Risotto", "- 300 g rice")
+  local id
+  for _, n in pairs(host.stores.note) do if n.name == "Risotto" then id = n.id end end
+  local changed, why = run("recipe_change", { id = id, ingredients = "Serves 4\n300 g rice\n1 onion\nMethod\nStir." })
+  truthy(changed, tostring(why))
+  eq(table.concat(W.ingredients(host.stores.note[id]), "|") .. "/" .. tostring(W.servings(host.stores.note[id])), "300 g rice|1 onion/4", "corrected with a pasted page")
+  truthy(host.stores.note[id].description:find("## How to make it\n\nStir.", 1, true), "with its steps: " .. host.stores.note[id].description)
+end
+
+-- One line for two dinners of different weeks ----------------------------------------
+do
+  start()
+  run("dinners", { week = NEXT, thursday = "Pizza" })
+  run("dish_buy", { week = NEXT, dish = "Pizza" })
+  run("dinners", { week = THIS, thursday = "Pizza" })
+  tick_all()
+  falsy(S.body_html(env("2026-12-24")):find("ot on the list", 1, true), "in the basket is no more missing for tonight")
+  clear()
+  falsy(S.body_html(env("2026-12-24")):find("ot on the list", 1, true), "nor when it is bought")
+end
+
+-- With the ingredients, in one go ------------------------------------------------------
+do
+  start({ ["Fish pie"] = "- 600 g cod\n- 1 leek" })
+  run("dinners", { week = THIS, thursday = "Fish pie", friday = "Pizza", saturday = "Burgers" })
+  truthy(W.body(env()):find('name="dishes[]" value="Pizza" checked', 1, true), "the pizza stands among the ingredients")
+  local r = run("week_shop", { plan = plan(THIS).id, items = { "600 g cod" }, dishes = { "Pizza" }, shown = {} })
+  eq(shown(), "600 g cod | Pizza", "one button for both: " .. r.message)
+  eq(P.decode(host.stores.note[S.lists(tax)[1].id].meta).ready_made, "Pizza", "remembered as bought by its name")
+  truthy(W.body(env()):find('name="dishes[]" value="Burgers" checked', 1, true) and not W.body(env()):find('name="dishes[]" value="Pizza"', 1, true), "the other one is still asked about")
+  take(r.undo)
+  eq(shown(), "", "and one Undo")
+end
+
+-- On Shopping what is not needed any more is one notice ----------------------------------
+do
+  start({ ["Fish pie"] = "- 600 g cod", Curry = "- 1 leek" })
+  run("dinners", { week = THIS, thursday = "Fish pie" }) run("week_add", { from = THIS, to = "2026-12-27" })
+  run("dinners", { week = NEXT, thursday = "Curry" }) run("week_add", { from = NEXT, to = "2027-01-03" })
+  run("dinners", { week = THIS, thursday = "" }) run("dinners", { week = NEXT, thursday = "" })
+  local html = S.body_html(env())
+  eq(select(2, html:gsub("no dinner needs it", "")), 1, "one notice for both weeks")
+  local ops = {}
+  for _, week in ipairs({ THIS, NEXT }) do for _, c in ipairs({ "cod", "leek" }) do ops[#ops + 1] = { week = week, keys = { c } } end end
+  local r = run("week_take_off", { weeks = ops })
+  eq(shown(), "", "one tap: " .. tostring(r and r.message))
+  take(r.undo)
+  truthy(shown():find("cod", 1, true) and shown():find("leek", 1, true), "and one Undo: " .. shown())
+end
+
+-- For how many it is, said beside the plan ---------------------------------------------
+do
+  start({ ["Fish pie"] = "- 600 g cod" })
+  run("dinners", { week = NEXT, thursday = "Fish pie for 6" })
+  local html = W.body(env(nil, { week = NEXT }))
+  truthy(html:find('class="fh-unsized"', 1, true) and html:find('name="servings"', 1, true), "a field right there")
+  local id
+  for _, n in pairs(host.stores.note) do if n.name == "Fish pie" then id = n.id end end
+  run("recipe_change", { id = id, servings = "3", was_servings = "" })
+  truthy(panel("cod", NEXT):find("1.2 kg", 1, true), "and the amounts follow: " .. tostring(panel("cod", NEXT)))
+  truthy(W.body(env(nil, { change = tostring(id), week = NEXT })):find("Back to the dinners of", 1, true), "the way back is to the week she plans")
 end
 
 H.finish()

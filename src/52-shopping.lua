@@ -822,20 +822,24 @@ end)
 
 -- Remembers on the everyday list that some dishes are bought as they are, or with `nothing` that they
 -- need nothing at all. Returns the op that forgets it again.
-function S.mark_dish(env, dishes, nothing)
-    local list = S.standing(S.lists(env.tax)) or create_list(env, S.NAME)
+local function dishes_kept(list, dishes, nothing)
     local out, seen = {}, {}
     for _, group in ipairs({ dishes, nothing and list.nothing or list.ready }) do
         for _, name in ipairs(group) do
             if not seen[norm(name)] and #out < S.HOME_KEPT then out[#out + 1], seen[norm(name)] = name:gsub(";", ","), true end
         end
     end
-    return A.set_meta("note", list, { [nothing and "needs_nothing" or "ready_made"] = table.concat(out, "; ") })
+    return table.concat(out, "; ")
+end
+function S.mark_dish(env, dishes, nothing)
+    local list = S.standing(S.lists(env.tax)) or create_list(env, S.NAME)
+    return A.set_meta("note", list, { [nothing and "needs_nothing" or "ready_made"] = dishes_kept(list, dishes, nothing) })
 end
 
 -- Notes on the everyday list what is usually at home, the newest first, and forgets the
--- things of `needed`, a set of keys. Returns the op that takes it back.
-function S.keep_at_home(env, names, needed)
+-- things of `needed`, a set of keys. `dishes` are marked in the same go, as in S.mark_dish: a list is
+-- written once in an action. Returns the op that takes it back.
+function S.keep_at_home(env, names, needed, dishes)
     local list = S.standing(S.lists(env.tax)) or create_list(env, S.NAME)
     local out, seen = {}, {}
     for _, group in ipairs({ names, list.home }) do
@@ -847,7 +851,8 @@ function S.keep_at_home(env, names, needed)
             end
         end
     end
-    return A.set_meta("note", list, { at_home = #out > 0 and table.concat(out, "; ") or A.NONE })
+    return A.set_meta("note", list, { at_home = #out > 0 and table.concat(out, "; ") or A.NONE,
+        ready_made = dishes and #dishes > 0 and dishes_kept(list, dishes) or nil })
 end
 
 -- The shop is done: the ticked things leave the list and are remembered, with the way

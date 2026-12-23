@@ -1038,7 +1038,8 @@ test('a dinner that needs nothing is not asked about again', async () => {
   await page.keyboard.press('Tab');
   await expect(status()).toContainText('Fondue with the Millers. No recipe yet.');
   await expect(page.locator('#dinners').getByRole('button', { name: 'Put it on the list: Fondue with the Millers' })).toBeVisible();
-  await page.locator('#fh-toast').getByRole('button', { name: 'Needs nothing' }).click();
+  await page.getByLabel('More for: Fondue with the Millers').click();
+  await page.getByRole('button', { name: 'Needs nothing: Fondue with the Millers' }).click();
   await expect(status()).toContainText('Fondue with the Millers needs nothing, from now on.');
   await expect(page.locator('#week-bare')).toHaveCount(0);
   await undo();
@@ -2596,4 +2597,34 @@ test('"early" in the row of a person is a shift', async () => {
   const read = async (text: string) => (await hub.editor.ctx.get('/v1/plugins/family-hub/api/parse', { params: { text, day, cell } })).json();
   expect(await read('early')).toMatchObject({ kind: 'event', title: 'early shift', person_id: people.person_id });
   expect(await read('late for school')).toMatchObject({ kind: 'todo' });
+});
+
+test('a pasted recipe is sorted, and how many it is for is said beside the plan', async () => {
+  const week = addDays(monday, 77);
+  await page.goto(`${WEEK}?week=${week}#dinners`);
+  await page.locator('#week-recipe-open').click();
+  const recipe = page.locator('#recipe-form');
+  await recipe.getByLabel('Name of the dish').fill('Salsify stew');
+  await recipe.getByLabel(/^Ingredients/).fill('Prep time: 10 mins\nIngredients\n500 g salsify\n1 shallot\nMethod\n1. Fry the shallot.\n2. Add the salsify.');
+  await page.locator('#recipe-save').click();
+  await expect(status()).toContainText('2 ingredients: 500 g salsify and 1 shallot. The steps are under “How to make it”.');
+  const form = page.locator('#plan-form');
+  await form.getByLabel('Monday').fill('Salsify stew for 6');
+  await page.keyboard.press('Tab');
+  await expect(status()).toContainText('Salsify stew does not say for how many it is');
+  await form.getByLabel('Tuesday').fill('Pizza rustica');
+  await page.keyboard.press('Tab');
+  await expect(status()).toContainText('Pizza rustica');
+  await page.locator('#week-shop-open').click();
+  await page.getByLabel(/For how many is it\?.*Salsify stew/).fill('3');
+  await page.locator('.fh-unsized').getByRole('button', { name: 'Save' }).click();
+  // The plan stays where it is, and the amounts follow.
+  await expect(page.locator('.fh-unsized')).toHaveCount(0);
+  await expect(page.locator('#week-shop-form')).toContainText('1 kg salsify');
+  await expect(page.locator('#week-shop-dishes')).toContainText('Pizza rustica');
+  await page.locator('#week-shop-form').getByRole('button', { name: 'Add the ticked ones to the list' }).click();
+  await expect(status()).toContainText('to the shopping list');
+  await page.goto('/plugins/family-hub/shopping');
+  await expect(page.locator('.fh-buy', { hasText: '1 kg salsify' })).toBeVisible();
+  await expect(page.locator('.fh-buy', { hasText: 'Pizza rustica' })).toBeVisible();
 });
