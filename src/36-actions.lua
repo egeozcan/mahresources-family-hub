@@ -693,7 +693,9 @@ local function save(read, args, env, alone)
         -- "fennel", "bike pump": a thing and no job, so it may as well be bought.
         -- "Beer for Jonas" may be a present besides.
         local gift = read.may_be_gift and { label = "Make it a gift idea", op = FH.asks.instead("todo", row.id, { op = "capture", text = typed, kind = "gift_idea", touched = "kind" }) } or nil
-        if (read.thing or read.short) and (args.touched or "") == "" and not with then
+        if read.dish and (args.touched or "") == "" and not with then
+            other = { label = "Make it tonight's dinner", op = FH.asks.instead("todo", row.id, { op = "capture", text = typed, kind = "dinner", touched = "kind" }), choices = whose }
+        elseif (read.thing or read.short) and (args.touched or "") == "" and not with then
             other = { label = "Put it on the shopping list", op = { op = "to_shopping", id = row.id }, choices = whose }
             if gift and whose then table.insert(whose, gift) end
         elseif gift and (args.touched or "") == "" and not with then
@@ -2788,7 +2790,7 @@ function A.parse(ctx)
         return answer(ctx, 400, { ok = false, error = type(read) == "table" and read.user or "That could not be read." })
     end
     -- What is only guessed is asked before it is saved: the other thing it may be.
-    local other = (read.kind == "note" and read.guess) and "todo" or read.kind == "todo" and read.states and "note" or read.kind == "todo" and (read.unsure or read.may_be_past) and "memory" or read.kind == "memory" and read.guess and not read.sure and "todo" or read.kind == "gift_idea" and read.wished and "todo" or read.may_be_gift and "gift_idea" or (read.thing or read.short) and "shopping" or ""
+    local other = (read.kind == "note" and read.guess) and "todo" or read.kind == "todo" and read.states and "note" or read.kind == "todo" and (read.unsure or read.may_be_past) and "memory" or read.kind == "memory" and read.guess and not read.sure and "todo" or read.kind == "gift_idea" and read.wished and "todo" or read.may_be_gift and "gift_idea" or read.dish and "dinner" or read.books and "event" or (read.thing or read.short) and "shopping" or ""
     if tostring(args.touched or ""):find("kind", 1, true) then other = "" end
     -- "Friday" is a day and says nothing yet.
     if read.kind == "todo" and read.thing and FH.when.WEEKDAYS[read.title:lower():gsub("%p+$", "")] then other = "event" end

@@ -1624,4 +1624,34 @@ do
     "Emma's birthday party Sunday 3pm | buy a present (Emma's birthday party) by 26.12.", "for whom, and in time")
 end
 
+-- Short everyday lines in which nothing says what they are
+do
+  local function read(text, day)
+    local r = FH.capture.parse(text, { today = "2026-12-22", people = PEOPLE, me = PEOPLE[1], day = day })
+    return r.kind .. " " .. (r.kind == "shopping" and table.concat(r.items, ", ") or r.title) .. " " .. tostring(r.date) .. (r.time and " " .. r.time or "") .. (r.repeats and " " .. r.repeats or ""), r
+  end
+  for text, want in pairs({
+    ["fish fingers for dinner"] = "dinner fish fingers 2026-12-22", ["Pasta for dinner."] = "dinner Pasta 2026-12-22", ["buy fish for dinner"] = "shopping fish for dinner nil", ["we need rolls for dinner"] = "shopping rolls for dinner nil",
+    ["pasta"] = "shopping pasta nil", ["chips for the party"] = "shopping chips for the party nil",
+    ["cellar key is in the blue box"] = "note cellar key is in the blue box nil", ["neighbour has our spare key"] = "note neighbour has our spare key nil", ["restaurant tip: Trattoria Roma"] = "note restaurant tip: Trattoria Roma nil",
+    ["idea for summer: camping in Denmark"] = "note idea for summer: camping in Denmark nil", ["book recommendation The Hobbit"] = "note book recommendation The Hobbit nil", ["new wifi password sunflower22"] = "note new wifi password sunflower22 nil",
+    ["change the wifi password"] = "todo change the wifi password nil", ["tip the hairdresser"] = "todo tip the hairdresser nil", ["get idea for Theo's costume"] = "todo get idea for Theo's costume nil",
+    ["babysitter every other Friday"] = "event babysitter 2026-12-25 biweekly", ["cleaning lady every other Tuesday"] = "event cleaning lady 2026-12-22 biweekly", ["Lena first day at new school 11 January"] = "event Lena first day at new school 2027-01-11",
+    ["Pick up cake Saturday 10"] = "todo Pick up cake 2026-12-26 10:00", ["pick up milk"] = "shopping milk nil",
+    ["Theo called broccoli tiny trees at dinner"] = "memory Theo called broccoli tiny trees at dinner 2026-12-22", ["quote Theo: clouds are sky pillows"] = "memory quote Theo: clouds are sky pillows 2026-12-22",
+    ["Lena got a B in maths"] = "memory Lena got a B in maths 2026-12-22", ["Oskar caught a mouse today"] = "memory Oskar caught a mouse today 2026-12-22",
+    ["Theo lost his jacket"] = "todo Theo lost his jacket nil", ["Jonas called the insurance about the car"] = "todo Jonas called the insurance about the car nil",
+  }) do eq((read(text)), want, text) end
+  local function hints(text)
+    local _, r = read(text)
+    return tostring(r.dish) .. " " .. tostring(r.books) .. " " .. tostring(r.thing)
+  end
+  eq(hints("spaghetti") .. " / " .. hints("dentist") .. " / " .. hints("dishes") .. " / " .. hints("bike pump"), "true nil true / nil true nil / nil nil nil / nil nil true", "a dinner, something with a day, a chore, or a thing to buy")
+  -- Under a day of the plan
+  eq((read("pasta", "2026-12-25")), "dinner pasta 2026-12-25", "what there is that day")
+  eq((read("fish fingers for dinner", "2026-12-25")), "dinner fish fingers 2026-12-25", "and so said")
+  eq((read("rice", "2026-12-25")), "shopping rice nil", "nobody eats only that")
+  eq((read("Christmas Eve at Helga's", "2026-12-25")), "event Christmas Eve at Helga's 2026-12-24", "its own day comes before the one it is typed under")
+end
+
 H.finish()

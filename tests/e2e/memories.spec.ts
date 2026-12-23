@@ -847,6 +847,7 @@ test('Today: a saying that was taken for a to-do is one tap from a memory', asyn
   // Later from the menu of any to-do, also one with a day, here and on the Week page. Not for a chore.
   await page.goto(HUB_PATH);
   await page.locator('#today').getByLabel('Change: Sign the school form').click();
+  await page.locator('.fh-pop[open]').getByText('It is no to-do').click();
   await page.getByRole('button', { name: 'Make it a memory: Sign the school form' }).click();
   await expect(status()).toContainText('Memory about Mira saved.');
   await expect(page.locator('#today').getByRole('link', { name: 'Sign the school form' })).toHaveCount(0);

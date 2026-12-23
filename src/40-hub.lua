@@ -1513,7 +1513,7 @@ local function move_form(item, id, env)
     if night then
         foot[1] = U.action("Take out this day", { op = "skip", rule = item.rule, id = item.id, date = night }, { name = item.title })
     end
-    local about, rhythm = "", ""
+    local about, rhythm, other = "", "", {}
     if item.carrier == "todo" or event then
         rhythm = item.usual and "" or '<div class="fh-pair fh-every">' .. U.field(id .. "-repeats", "Repeats", U.select(id .. "-repeats", "repeats", H.repeat_options(item.repeats, item.round or round)))
             .. U.field(id .. "-until-day", "Until", U.input(id .. "-until-day", "repeats_until", "date", item.until_day)) .. also_on(item, id, round or env.today) .. "</div>"
@@ -1529,10 +1529,16 @@ local function move_form(item, id, env)
         if night and not item.shift then foot[#foot + 1] = link(FH.away.url(item.id, item.date > env.today and item.date or env.today), FH.away.event_label(env, item.title, item.owner_id, item), "fh-btn") end
         -- What stands on the calendar may want a tick, and what waits for one may only take place.
         if round and not item.usual and not item.last and not item.turns and not (item.with or ""):find(FH.rules.TURNS, 1, true) and not (item.carrier == "todo" and item.title:find("^Bins out: ")) then
-            foot[#foot + 1] = U.action(event and "Make it a to-do" or "Make it an event", { op = "turn_into", carrier = item.carrier, id = item.id }, { name = item.title })
+            local turn = U.action(event and "Make it a to-do" or "Make it an event", { op = "turn_into", carrier = item.carrier, id = item.id }, { name = item.title })
+            if event or item.repeats then foot[#foot + 1] = turn else other[1] = turn end
         end
-        -- A chore that comes back is no moment.
-        if item.carrier == "todo" and not item.repeats then foot[#foot + 1] = U.action("Make it a memory", { op = "to_memory", id = item.id }, { name = item.title }) end
+        -- What was taken for a to-do. A chore that comes back is no moment, and nothing to buy.
+        if item.carrier == "todo" and not item.repeats then
+            other[#other + 1] = U.action("Make it a memory", { op = "to_memory", id = item.id }, { name = item.title })
+            other[#other + 1] = U.action("Make it a note", FH.asks.instead("todo", item.id, { op = "capture", text = item.title, kind = "note", touched = "kind,person_id", person_id = item.owner_id }), { name = item.title })
+            other[#other + 1] = U.action("Put it on the shopping list", { op = "to_shopping", id = item.id }, { name = item.title })
+            about = about .. '<details class="fh-about"><summary>It is no to-do</summary><div class="fh-actions">' .. table.concat(other) .. "</div></details>"
+        end
         -- Today's climbing is one, also when it is every Tuesday.
         if event and not item.shift and not item.undated and item.date and D.diff(item.date, env.today) >= 0 then foot[#foot + 1] = FH.memories.event_link(env, item) end
         foot[#foot + 1] = item.bins and U.action("Remove for good", { op = "bins", id = item.id, date = item.date, stop = true }, { name = item.title }) or U.action(only and "Remove for good" or night and "Remove all days" or item.usual and "Skip it this time" or "Remove", { op = "delete", carrier = item.carrier, id = item.id, once = item.usual and true or nil }, { name = item.title })

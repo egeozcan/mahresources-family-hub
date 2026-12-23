@@ -3259,9 +3259,8 @@ html:has(.fh-week){scroll-padding-top:7.25rem}
 .fh-week__add{padding-top:.6rem}
 .fh-week__plus{display:block;min-height:2.75rem;border:0;background:none;color:#a8a29e;font-size:1.25rem;cursor:pointer;border-radius:.375rem}
 .fh-week__plus:hover{background:var(--fh-info-bg);color:var(--fh-info-ink)}
-.fh-week__plus--more{align-self:end;justify-self:end;min-height:1.25rem;width:1.75rem;line-height:1;opacity:0}
+.fh-week__plus--more{align-self:end;justify-self:end;min-height:1.25rem;width:1.75rem;line-height:1}
 .fh-week .fh-whose{min-height:1.5rem}
-.fh-week__col .fh-who:hover+.fh-week__plus--more,.fh-week__plus--more:hover{opacity:1}
 .fh-week__plus[hidden]{display:none}
 @media (prefers-reduced-motion:no-preference){.fh-item--new{animation:fh-new 2.5s ease-out}@keyframes fh-new{from{background:var(--fh-info-bg)}}}
 /* A strip of its own, or the dots of the last row lie over it. */

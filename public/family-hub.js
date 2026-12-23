@@ -2822,8 +2822,11 @@
     }
     // Hidden by her they stay so, whatever she types on.
     let folded = false;
+    // Opened by the hub, because something was to be put right there: they go when it is.
+    let shownToHer = false;
     change.addEventListener('click', () => {
       folded = !box.hidden;
+      shownToHer = false;
       openFields(box.hidden);
     });
     // On a phone only the two kinds that a line of this kind is most often besides stand there,
@@ -2998,7 +3001,13 @@
       rhythms(capture);
       // What she chose, a day or a rhythm that was not understood, and an event without a day:
       // those have to be seen. The day of photos is in the line, with where it is from.
-      if (!folded && (seen.unread || (seen.kind === 'event' && !seen.date) || [...fields, 'person_ids'].some((name) => touched.has(name)))) openFields(true);
+      if (!folded && (seen.unread || (seen.kind === 'event' && !seen.date) || [...fields, 'person_ids'].some((name) => touched.has(name)))) {
+        shownToHer ||= box.hidden;
+        openFields(true);
+      } else if (shownToHer && !box.contains(document.activeElement)) {
+        shownToHer = false;
+        openFields(false);
+      }
       // Only a memory can do without words.
       const reads = line ? seen.says : seen.kind === 'memory' ? `${seen.says}. Add a few words if you like.` : 'Type a few words first.';
       if (says.textContent !== reads) says.textContent = reads;

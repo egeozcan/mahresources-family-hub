@@ -3702,6 +3702,10 @@ do
   eq(table.concat(FH.away.list(env, lib.group[journey]).off, ", "), "Choir", "only hers")
   journey = add("group", "event", "Lena away", { date = "2026-12-28", ends_on = "2026-12-31" }, lena)
   eq(table.concat(FH.away.list(env, lib.group[journey]).off, ", "), "Swimming, Water the plants", "and Lena's under Lena's")
+  -- "Spaghetti" may be what there is tonight --------------------------------------------------
+  local r = A.OPS.capture({ text = "spaghetti", touched = "" }, env)
+  eq(r.offer.label .. " " .. r.offer.op.op .. " " .. r.offer.op.run.kind, "Make it tonight's dinner instead dinner", "offered beside whose job it is")
+  eq(A.OPS[r.offer.op.op](r.offer.op, env).message:match("^Dinner on [^:]+: spaghetti"), "Dinner on Tue 22 Dec: spaghetti", "and one tap plans it")
 end
 
 -- Metadata survives a round trip through Lua -------------------------------------------------
