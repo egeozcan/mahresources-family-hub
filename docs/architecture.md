@@ -28,6 +28,7 @@ notice, so `compat_test.lua` looks for it.
 | 17-simpler | C | `FH.capture.simpler`: a line said the way the rest reads it ("swapped shifts, now late on Friday") |
 | 18-apart | C | `FH.capture.apart`: several entries in one line. Also "the kids", shifts "until Sunday", birthdays, and what is to buy "for Saturday" |
 | 18-plain | C | Wraps `FH.capture.parse` once more: short everyday lines that say nothing of what they are. "Fish fingers for dinner", where a key is, tips and ideas, a child's saying, who has a temperature. `read.dish` and `read.books` are the kinds it may be besides |
+| 18-spoken | C | Wraps `FH.capture.parse`: whole sentences put as the shorter line that says the same ("we need to buy milk", "there is no bread"), two things on one day, medicine with its times |
 | 19-rounds | C | Wraps `FH.capture.parse` and `apart`: who takes a child in turns (`C.goes_in_turns`), blocks of days and weekends that come again, two weekdays with an hour each |
 | 35-ui | C | `FH.ui`: the page frame, sections, buttons, panels, form fields, the capture box |
 | 36-actions | C | `FH.actions`: the ops behind the buttons, each with its undo |
@@ -42,6 +43,7 @@ notice, so `compat_test.lua` looks for it.
 | 51-amounts | C | `FH.amounts`: reading, comparing and adding amounts ("2 on the list, 6 more, 8 in total") |
 | 51-said | C | `FH.week`: sentences about dinners: none, eating out, "instead of", swaps, "for 8", `recipe ...`, `ingredients for ...`, "what is for dinner", and "Make it the dinner" for what became something else |
 | 51-bare | C | `FH.week`: dinners without a recipe or with an empty one, a line each, and recipes for more than are at home |
+| 51-cooks | C | `FH.week`: who cooks a dinner, and the ingredients of a recipe put on the list without a day |
 | 51-rounds | C | `FH.week`: a dinner that comes back every week: said, stopped, gone on with |
 | 52-shopping | C | `FH.shopping`: the Shopping page, the hub section, ingredients |
 | 53-shelves | C | `FH.shelves`: where a thing probably stands in the shop, by its word |

@@ -365,7 +365,7 @@ local TIMES = { "prep", "cook", "total", "bake", "baking", "zubereitungszeit", "
 local function is_time(bare)
     if #bare > 60 or not (bare:find("%d%s*min") or bare:find("%d%s*h") or bare:find("%d%s*std")) then return false end
     for _, word in ipairs(TIMES) do
-        if bare:find("^" .. word .. "[%s%a]*:") or bare:find("^" .. word .. "%a*%s+time") then return true end
+        if bare:find("^" .. word .. "[%s%a]*:") or bare:find("^" .. word .. "%a*%s+time") or bare:find("^" .. word .. "%a*%s+%d+%s*%a+$") then return true end
     end
     return bare:find("^ready in") ~= nil
 end
@@ -520,6 +520,8 @@ A.op("recipe_add", function(args, env)
         undo = { op = "undo_all", ops = { FH.shopping.change(env, { stand_in })[1], undo } }
         planned = planned .. " “" .. stand_in.label .. "” is off the shopping list, for its ingredients can go there now."
     end
+    -- A cake is not planned for a dinner, but its ingredients are bought.
+    if #items > 0 and args.meal == "other" and offer.op.op ~= "week_add" then offer = { label = "Put its ingredients on the list", op = { op = "recipe_shop", id = note.id } } end
     -- There is nothing to put on the list yet.
     if #items == 0 and offer.op.op == "week_add" then offer = nil end
     return {

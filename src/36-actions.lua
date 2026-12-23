@@ -638,7 +638,11 @@ local function save(read, args, env, alone)
             out.message, out.offer = out.message .. evening.text, out.offer or {}
             out.offer.choices = evening.offer.choices
         end
-        if read.recipe and read.hint then out.message = out.message .. " " .. read.hint end
+        if read.kind == "shopping" and read.hint and not (read.job or read.list) then out.message = out.message .. " " .. read.hint end
+        if read.may_be_guests and alone and out.undo and out.undo.op == "dinners" and not tostring(args.touched or ""):find("kind", 1, true) then
+            local others = out.offer and (out.offer.choices or { out.offer }) or {}
+            out.offer = { choices = { { label = "They are guests", op = { op = "to_guests", back = out.undo, text = A.text(args.text, A.LINE_MAX) } }, others[1], others[2] } }
+        end
         local photos = FH.memories.photo_count(args)
         if photos > 0 then out.message = out.message .. (photos == 1 and " The photo was not kept." or " The photos were not kept.") end
         -- "We are out of milk, call the plumber"
@@ -706,7 +710,10 @@ local function save(read, args, env, alone)
     if alone and read.kind == "todo" and #days == 1 and not read.person_id and not read.with and not other and not tostring(args.touched or ""):find("person_id", 1, true) then
         whose = {}
         local gets = FH.capture.receivers(read, env.people)
-        for _, p in ipairs(FH.hub.takers(env)) do
+        local takers = FH.hub.takers(env)
+        -- Who types it is asked for first.
+        for i, p in ipairs(takers) do if env.me and p.id == env.me.id then table.insert(takers, 1, table.remove(takers, i)) end end
+        for _, p in ipairs(takers) do
             if not gets[p.id] then whose[#whose + 1] = { label = p.short, op = { op = "move", rule = "todo_due", id = row.id, person_id = p.id, span = "every" } } end
         end
         if #whose == 0 then whose = nil elseif not next(gets) then

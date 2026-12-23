@@ -478,7 +478,7 @@ test('tonight\'s dinner stands on the hub, and an empty evening leads to the pla
   await page.locator('#today').getByRole('link', { name: 'Plan dinners' }).click();
   await expect(page.locator('#dinners')).toBeVisible();
   await page.goto(`/note?id=${ids.pasta}`);
-  await page.getByRole('link', { name: 'Plan it for dinner' }).click();
+  await page.getByRole('link', { name: 'Plan it or shop for it' }).click();
   await expect(page.locator('#pick')).toContainText('Which day for Pasta with tomato sauce?');
   await page.locator('#pick button').first().click();
   await expect(status()).toContainText('Pasta with tomato sauce');
@@ -1105,7 +1105,7 @@ test('a recipe is changed from its own page, and not over what somebody else wro
 test('a recipe is planned from the top of its page, on a phone', async () => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/note?id=${ids.pasta}`);
-  const link = page.getByRole('link', { name: 'Plan it for dinner' });
+  const link = page.getByRole('link', { name: 'Plan it or shop for it' });
   await expect(link).toBeVisible();
   expect((await link.boundingBox())!.y).toBeLessThan(844);
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -2874,4 +2874,72 @@ test('what a stand-in does goes on with whose it is, and the menu names the week
   await expect(status()).toContainText('at 18:00 on Mon and Wed');
   await box('no curling next week');
   await expect(page.locator('#fh-capture-says')).toContainText('next week');
+});
+
+test('a cake goes on the shopping list without a day, and Shopping knows the recipes', async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${WEEK}?recipes=1`);
+  await page.locator('#week-recipe-open').click();
+  const form = page.locator('#recipe-form');
+  await form.getByLabel('Name of the dish').fill('Quince cake');
+  await form.getByLabel('Ingredients, one per line').fill('3 quinces\n1 tbsp mixed nuts');
+  await page.locator('#recipe-more-open').click();
+  await form.getByLabel('What it is').selectOption('other');
+  await page.locator('#recipe-save').click();
+  await expect(page.locator('#fh-toast').getByRole('button', { name: 'Put its ingredients on the list' })).toBeVisible();
+  await page.locator('#recipes-list').getByRole('button', { name: 'Onto the list: the ingredients of Quince cake' }).click();
+  await expect(status()).toContainText('3 quinces');
+  await page.locator('#fh-toast').getByRole('button', { name: /^Undo/ }).click();
+  await expect(status()).toContainText('Undone');
+
+  await page.goto('/plugins/family-hub/shopping');
+  const field = page.locator('form[data-fh-form="shop_add"] [name="text"]').first();
+  await field.fill('Quince cake');
+  await field.press('Enter');
+  await page.locator('#fh-toast').getByRole('button', { name: 'Add its 2 ingredients instead' }).click();
+  await expect(status()).toContainText('3 quinces');
+  await expect(page.locator('main')).toContainText('mixed nuts');
+  await expect(page.getByRole('checkbox', { name: /Quince cake/ })).toHaveCount(0);
+  await page.locator('#fh-toast').getByRole('button', { name: /^Undo/ }).click();
+  await expect(page.getByRole('checkbox', { name: /Quince cake/ })).toHaveCount(1);
+
+  // On a laptop the mark of a dinner leaves the dots of its day where they belong.
+  const week = addDays(monday, 343);
+  await plan({ week, monday: 'Quince cake', tuesday: 'Omelette' });
+  for (const width of [1024, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${WEEK}?week=${week}`);
+    const dots = (await page.locator('summary[aria-label^="Change dinner: Monday"]').boundingBox())!;
+    const next = (await page.locator('.fh-week__dinner', { hasText: 'Omelette' }).boundingBox())!;
+    expect(dots.x + dots.width).toBeLessThanOrEqual(next.x);
+  }
+});
+
+test('who cooks is one tap in the menu of a dinner', async () => {
+  const week = addDays(monday, 350);
+  await plan({ week, friday: 'Jonas cooks vegetable curry' });
+  await page.goto(`${WEEK}?week=${week}`);
+  const dots = page.locator('summary[aria-label^="Change dinner: Friday"]');
+  await dots.click();
+  const menu = page.locator('.fh-pop[open]').getByRole('group', { name: 'Who cooks?' });
+  await expect(menu.getByRole('button', { name: /^Jonas/ })).toHaveAttribute('aria-pressed', 'true');
+  expect((await new AxeBuilder({ page }).include('.fh-pop[open]').analyze()).violations).toEqual([]);
+  await menu.getByRole('button', { name: /^Mira/ }).click();
+  await expect(status()).toContainText('Vegetable curry (Mira cooks)');
+  await expect(page.locator('.fh-week__dinner', { hasText: 'Mira cooks' }).getByRole('link', { name: 'Vegetable curry' })).toBeVisible();
+  await plan({ week, friday: '' });
+});
+
+test('two people on one day, typed under it, are two entries, and the card of neither opens', async () => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const week = addDays(monday, 357);
+  await page.goto(`${WEEK}?week=${week}`);
+  await page.getByLabel(/^Add: Saturday/).first().click();
+  await page.keyboard.type('Theo bouldering 9:00 and Lena fencing 11:00');
+  await page.keyboard.press('Enter');
+  await expect(status()).toContainText('fencing');
+  const day = page.locator('.fh-week');
+  await expect(day.getByRole('link', { name: /bouldering/ })).toHaveCount(1);
+  await expect(day.getByRole('link', { name: /fencing/ })).toHaveCount(1);
+  await expect(page.locator('#hovercard-popover')).toBeHidden();
 });

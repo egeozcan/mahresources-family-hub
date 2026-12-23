@@ -134,7 +134,7 @@ test('a shareable note header is read-only and public-safe', () => {
     // share.spec.ts and memories.spec.ts check that the names stay off it. Nothing else of the kind is allowed.
     // A recipe has two links and the allergy marks behind a query, which a share page does not run
     // either: share.spec.ts checks that a shared recipe has neither.
-    const plan = /\[conditional mrql='type = note AND noteType = \d+' limit="1" scope="global" gt="0"\]<p class="fh-actions"><a class="fh-btn" href="\/plugins\/family-hub\/week\?recipe=\[property path="ID"\]">Plan it for dinner<\/a> <a class="fh-btn" href="\/plugins\/family-hub\/week\?change=\[property path="ID"\]#change">Change this recipe<\/a><\/p>\[plugin:family-hub:recipe-allergies\]\[\/conditional\]/;
+    const plan = /\[conditional mrql='type = note AND noteType = \d+' limit="1" scope="global" gt="0"\]<p class="fh-actions"><a class="fh-btn" href="\/plugins\/family-hub\/week\?recipe=\[property path="ID"\]">Plan it or shop for it<\/a> <a class="fh-btn" href="\/plugins\/family-hub\/week\?change=\[property path="ID"\]#change">Change this recipe<\/a><\/p>\[plugin:family-hub:recipe-allergies\]\[\/conditional\]/;
     if (name === 'Recipe') expect(r.row.CustomHeader).toMatch(plan);
     const header: string = r.row.CustomHeader.replace(/^(<div[^>]*><dl[^>]*>)\[plugin:family-hub:who\]/, name === 'Memory' ? '$1' : '$&')
       .replace(plan, name === 'Recipe' ? '' : '$&');

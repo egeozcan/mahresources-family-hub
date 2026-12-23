@@ -76,7 +76,7 @@ local function told(w, people)
     return DID[w[2].key] == true
 end
 
-local HAPPENS = { "first day at .*school$", "first day at kita$", "first day at nursery$", "first day at work$", "last day at .*school$", "last day of school$" }
+local HAPPENS = { "first day at .*school$", "first day at kita$", "first day at nursery$", "first day at work$", "last day at .*school$", "last day of school$", "^back to school$", "^back to kindergarten$" }
 
 -- "Anna and Tom for dinner Saturday", "the neighbours for lunch": who eats, and not what.
 local GUESTS = set_of("friends friend neighbours neighbors neighbour neighbor guests visitors family grandparents parents in-laws inlaws cousins colleagues everyone everybody mum mom dad mama papa aunt auntie uncle "

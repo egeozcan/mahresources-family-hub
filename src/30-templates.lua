@@ -524,7 +524,7 @@ function H.plan_dinner(tax)
     local clause = FH.rules.entity_clause("recipe", tax)
     if not clause then return "" end
     return "[conditional mrql='" .. clause .. "' limit=\"1\" scope=\"global\" gt=\"0\"]" .. '<p class="fh-actions"><a class="fh-btn" href="' .. H.HUB_URL
-        .. '/week?recipe=[property path="ID"]">Plan it for dinner</a> <a class="fh-btn" href="' .. H.HUB_URL
+        .. '/week?recipe=[property path="ID"]">Plan it or shop for it</a> <a class="fh-btn" href="' .. H.HUB_URL
         .. '/week?change=[property path="ID"]#change">Change this recipe</a></p>[plugin:family-hub:recipe-allergies][/conditional]'
 end
 

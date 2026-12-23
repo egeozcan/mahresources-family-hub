@@ -502,6 +502,11 @@ function S.add(env, items, opts)
             list = S.standing(lists) or create_list(env, S.NAME)
         end
         list.blocks[1] = list.blocks[1] or { items = {} }
+        -- What stood there for all of these leaves the list.
+        local stood, from, place = nil, nil, nil
+        if opts.gone then stood, from, place = find(list, tostring(opts.gone)) end
+        local back = stood and not stood.checked and { { id = stood.id, label = stood.label, block = from.id, at = place, nth = stood.nth } } or nil
+        if back then table.remove(from.items, place) end
         local block, added, there, again, changed = list.blocks[1], {}, {}, {}, {}
         -- What each touched line was before, by its id; "" for one that is new.
         local lines, ids, asks = {}, {}, {}
@@ -574,7 +579,7 @@ function S.add(env, items, opts)
         if #there > 0 then said[#said + 1] = "Already there: " .. S.names(there) .. "." end
         return {
             message = table.concat(said, " ") .. elsewhere,
-            undo = { op = "shop_take_back", list = list.id, lines = undo, tick = again },
+            undo = { op = "shop_take_back", list = list.id, lines = undo, tick = again, items = back },
             url = list_url(list), offer = offer,
         }
     end)
@@ -654,8 +659,15 @@ A.op("shop_add", function(args, env)
     local items = args.items
     if type(args.text) == "string" then
         if #args.text > 2000 then A.fail("That is too much at once.") end
+        local needs = FH.week.shop_line(env, args.text, { list = args.list })
+        if needs then
+            needs.url = nil
+            return needs
+        end
         items = FH.capture.items(args.text)
         for i, item in ipairs(items) do
+            item = FH.capture.spoken_thing(item)
+            items[i] = item
             for _, words in ipairs(HABIT) do
                 local _, last = item:lower():find(words)
                 if last then
@@ -667,6 +679,9 @@ A.op("shop_add", function(args, env)
     end
     local result = S.add(env, items, { list = args.list, sum = args.sum == true, larger = args.larger == true })
     result.url = nil
+    if type(args.text) == "string" and #items == 1 and not result.offer and result.undo then
+        result.offer = FH.week.shop_instead(env, FH.util.trim(items[1]), result.undo.list, result.undo.lines)
+    end
     return result
 end)
 

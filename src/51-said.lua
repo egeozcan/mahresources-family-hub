@@ -410,7 +410,10 @@ local function dish_of(env, head, tail, behind, day)
     local rest, many = words_in(tail:sub(1, #tail - #remark), env)
     if not rest or #rest.days + #line.days > 1 or behind == ":" and #rest.days > 0 then return nil end
     local dish = dish_in(rest)
-    if dish == "" or names_somebody(dish, env) or no_dish(dish) then return nil end
+    -- "Dinner Sunday: raclette with Helga" is a dinner with a guest.
+    local eaten = behind == ":" and dish:match("^(.-%S)%s+[wW]ith%s") or dish
+    if eaten ~= dish and not (FH.capture.is_dish(eaten:lower()) or W.recipes_named(env.tax, { eaten })[eaten:lower()]) then eaten = dish end
+    if dish == "" or names_somebody(eaten, env) or no_dish(dish) then return nil end
     if behind == "is" and (NO_DISH[rest.raw[1][2]] or not (day or rest.days[1] or line.days[1]) and not FH.capture.is_dish(dish:lower())) then return nil end
     return { kind = "dinner", title = dish .. many .. remark:gsub("[%s%.!]+$", ""), date = line.days[1] or rest.days[1] or day or env.today }
 end
@@ -508,6 +511,13 @@ function W.dinner_words(env, text, day)
     if lower:find("dinner", 1, true) then
         local head, tail = text:match("^([^:]+):%s+(%S.*)$")
         local out = asked(env, text, day) or head and dish_of(env, head, tail, ":", day)
+        -- "Dinner tomorrow Jonas cooks curry"
+        local said, who, what = text:match("^%s*([dD]inner.-)[%s,:]+(%S+)%s+cooks%s+(%S.*)$")
+        local meant, cook = W.who_cooks(who and who .. " cooks " .. what or "", env.people)
+        if not out and cook then
+            out = dish_of(env, said, (meant:gsub("%s*%([^%(%)]*%)$", "")), ":", day)
+            if out then out.title = out.title .. " (" .. cook .. " cooks)" end
+        end
         for _, is in ipairs(out and {} or { "%s+is%s+", "%s+will%s+be%s+" }) do
             local from, to = lower:find(is)
             out = out or from and dish_of(env, text:sub(1, from - 1), text:sub(to + 1), "is", day) or nil

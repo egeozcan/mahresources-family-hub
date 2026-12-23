@@ -1668,4 +1668,67 @@ do
   eq(table.concat({ tostring(goes_on("2027-03-01")), tostring(goes_on("2027-03-08")), tostring(goes_on("2027-03-15")) }, " "), "false true true", "seen from December")
 end
 
+do -- Who cooks, and what a recipe needs without a day
+  for typed, want in pairs({ ["Jonas cooks lentil soup"] = "lentil soup (Jonas cooks)", ["Lentil soup (Jonas)"] = "Lentil soup (Jonas cooks)", ["lentil soup, jonas cooks"] = "lentil soup (Jonas cooks)",
+      ["Lentil soup (Jonas cooks)"] = "Lentil soup (Jonas cooks)", ["Lentil soup"] = "Lentil soup", ["Jonas cooks"] = "Jonas cooks", ["Lena and Jonas cook"] = "Lena and Jonas cook",
+      ["Helga cooks goulash"] = "Helga cooks goulash", ["Lentil soup (spicy)"] = "Lentil soup (spicy)", ["Jonas cooks for the team"] = "Jonas cooks for the team" }) do
+    eq((W.who_cooks(typed, env().people)), want, typed)
+  end
+  start({ ["Lentil soup"] = "- 250 g red lentils\n- 2 carrots\n- salt", ["Lemon cake"] = "- 200 g flour\n- 4 eggs" })
+  eq(run("dinners", { week = THIS, friday = "Jonas cooks lentil soup" }).message:match("^[^%.]+"), "Dinner on Fri 25 Dec: Lentil soup (Jonas cooks)", "the cook stands behind the dish")
+  local menu = W.body(env(nil, { week = THIS })):match('aria%-label="Who cooks%?".-</div>')
+  truthy(menu and menu:find('aria%-pressed="true">Jonas'), "and is marked in the menu")
+  truthy(menu and menu:find('aria%-label="Mira: cooks Lentil soup"'), "the others are one tap away")
+  local box = run("capture", { text = "Dinner tomorrow Jonas cooks lentil soup" })
+  truthy(box.message:find("Dinner on Wed 23 Dec: Lentil soup (Jonas cooks)", 1, true), box.message)
+  box = run("capture", { text = "Dinner Sunday: raclette with Helga" })
+  truthy(box.message:find("Dinner on Sun 27 Dec: raclette with Helga", 1, true) or box.message:find("Raclette with Helga", 1, true), "a guest leaves it a dinner: " .. box.message)
+
+  start({ ["Lentil soup"] = "- 250 g red lentils\n- 2 carrots\n- salt", ["Lemon cake"] = "- 200 g flour\n- 4 eggs" })
+  local out = run("shop_add", { text = "buy ingredients for lentil soup" })
+  local listed = " " .. shown() .. " "
+  truthy(listed:find("red lentils", 1, true) and listed:find("2 carrots", 1, true) and not listed:find("ingredients", 1, true), "typed on the Shopping page, too: " .. listed)
+  truthy(out.message:find("Usually at home: salt", 1, true), out.message)
+  run("undo_all", { ops = { out.undo } })
+  out = run("shop_add", { text = "Lemon cake" })
+  eq(out.offer and out.offer.label, "Add its 2 ingredients instead", "a name of a recipe")
+  out = run(out.offer.op.op, out.offer.op)
+  listed = " " .. shown() .. " "
+  truthy(listed:find("4 eggs", 1, true) and not listed:lower():find("lemon cake", 1, true), "in its place: " .. listed)
+  run(out.undo.op, out.undo)
+  truthy(shown():lower():find("lemon cake", 1, true) and not shown():find("4 eggs", 1, true), "and one Undo brings the name back: " .. shown())
+  run("shop_add", { text = "we have no more butter" })
+  run("shop_add", { text = "we need to buy bin bags" })
+  listed = " " .. shown() .. " "
+  truthy(listed:lower():find("[ |]butter ") and listed:lower():find("[ |]bin bags ") and not listed:find("no more", 1, true) and not listed:find("need", 1, true), "whole sentences, too: " .. listed)
+  out = run("shop_add", { text = "ingredients for lentl soup" })
+  truthy(out.message:find("Nothing was added", 1, true) and out.offer.choices[1].label == "Lentil soup", "a slip is asked about: " .. out.message)
+
+  out = run("recipe_add", { name = "Nut roll", meal = "other", ingredients = "200 g walnuts", week = THIS })
+  eq(out.offer and out.offer.label, "Put its ingredients on the list", "a cake is not planned")
+  local page = W.body(env(nil, { recipes = "1" }))
+  truthy(page:find("Onto the list: the ingredients of Nut roll", 1, true), "on the page of all recipes")
+  local items = W.pasted("Serves 4\nPrep 10 min\nIngredients\n1 leek")
+  falsy(items:find("Prep", 1, true), "a time is no ingredient: " .. items)
+
+  start({ Soup = "- 1 onion", Pasta = "- 2 onions", Curry = "- 1 onion", Stew = "- 1 onion" })
+  run("dinners", { week = NEXT, monday = "Soup", tuesday = "Pasta" })
+  run("week_add", { week = NEXT, from = NEXT, to = "2027-01-03", shown = { "onion" }, keys = { "onion" } })
+  run("dinners", { week = NEXT, wednesday = "Curry", thursday = "Stew" })
+  local line = W.body(env(nil, { week = NEXT })):match("besides the [^<]+") or "no such line"
+  falsy(line:find("for Pasta$"), "the two onions are not said to be for the pasta: " .. line)
+end
+
+do -- "Kellers for dinner Saturday": a dish, or who comes?
+  start()
+  local out = run("capture", { text = "Kellers for dinner Saturday" })
+  eq(out.offer.choices[1].label, "They are guests", "asked beside the message")
+  local create = mah.db.create_group
+  mah.db.create_group = function(o) return { id = 9001, name = o.name } end
+  local came = run(out.offer.choices[1].op.op, out.offer.choices[1].op)
+  mah.db.create_group = create
+  truthy(came.message:find("Kellers for dinner", 1, true) and came.message:find("26 Dec", 1, true), came.message)
+  falsy(W.body(env(nil, { week = THIS })):find('value="Kellers"', 1, true), "the dish is off the plan")
+end
+
 H.finish()

@@ -1218,6 +1218,7 @@ local function goods(text)
     return #items > 0
 end
 
+C.goods = goods
 -- "We are out of town" is nothing to buy.
 C.IDEAS = set_of("xmas christmas birthday bday gift present")
 -- "idea theo drum", "theo xmas idea train set", "helga scarf idea": as "gift idea for ...", or nil.

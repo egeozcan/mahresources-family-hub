@@ -1726,4 +1726,37 @@ do
   end
 end
 
+do -- What somebody says: "we need to buy milk", two people on one day, medicine with its times
+  local function parse(text, more)
+    local opts = { today = "2026-12-22", people = PEOPLE, me = PEOPLE[1] }
+    for k, v in pairs(more or {}) do opts[k] = v end
+    return FH.capture.parse(text, opts)
+  end
+  local function many(read)
+    local out = { read.kind .. " " .. (read.title or "") .. " " .. (read.date or "-") .. " " .. (read.time or "-") .. " " .. (read.repeats or "-") }
+    for _, part in ipairs(read.more or {}) do out[#out + 1] = type(part) == "table" and part.kind .. " " .. part.title .. " " .. (part.date or "-") .. " " .. (part.time or "-") .. " " .. (part.repeats or "-") or part end
+    return table.concat(out, " | ")
+  end
+  for text, want in pairs({ ["we need to buy milk"] = "milk", ["need to buy milk and eggs"] = "milk, eggs", ["we have to buy milk"] = "milk", ["must get milk"] = "milk", ["remember to buy bin bags"] = "bin bags",
+      ["we need to buy light bulbs"] = "light bulbs", ["we have no more butter"] = "butter", ["We have no milk"] = "milk", ["there is no bread"] = "bread", ["there's no bread left"] = "bread",
+      ["last roll of toilet paper"] = "toilet paper", ["Theo's juice"] = "Theo's juice" }) do
+    local read = parse(text)
+    eq(read.kind .. " " .. table.concat(read.items or {}, ", "), "shopping " .. want, text)
+  end
+  for text, want in pairs({ ["we need to buy a present for Emma"] = "todo", ["we need to get the car fixed"] = "todo", ["must get up early"] = "todo", ["there is no school on Friday"] = "event",
+      ["we have no plans saturday"] = "todo", ["there is no hot water"] = "todo", ["we need to talk"] = "todo" }) do eq(parse(text).kind, want, text) end
+  eq(parse("there is no more bread", { kind = "shopping" }).items[1], "bread", "and so when she says that it is for the list")
+  eq(many(parse("9 Jan Theo judo 10:00, Lena drums 13:00")), "event Theo judo 2027-01-09 10:00 - | event Lena drums 2027-01-09 13:00 -", "one day in front of both")
+  eq(many(parse("Saturday Lena drums 9 and Theo judo 11")), "event Lena drums 2026-12-26 09:00 - | event Theo judo 2026-12-26 11:00 -", "times without minutes")
+  eq(many(parse("Theo football 9 and Lena climbing 11", { day = "2026-12-26" })), "event Theo football 2026-12-26 09:00 - | event Lena climbing 2026-12-26 11:00 -", "typed under a day of the Week")
+  eq(parse("Dentist 9:00 and bring the card Friday").more, nil, "one appointment")
+  eq(many(parse("Theo antibiotics 8am and 8pm until 30 Dec")), "todo Theo antibiotics 2026-12-22 08:00 daily | todo Theo antibiotics 2026-12-22 20:00 daily", "every day until then, once for each time")
+  eq(many(parse("Theo antibiotics morning and evening until Wednesday")), "todo Theo antibiotics morning and evening 2026-12-22 - daily", "and with words")
+  eq(parse("idea: scooter for Theo's birthday").kind, "gift_idea", "an idea for somebody")
+  eq(parse("phone number plumber 030 1234567").kind, "note", "a number to keep")
+  eq(parse("back to school 11 January").kind, "event", "it happens that day")
+  eq(parse("Kellers for lunch Sunday").kind, "event", "guests")
+  eq(tostring(parse("Kellers for dinner Saturday").may_be_guests) .. tostring(parse("Burgers for dinner Saturday").may_be_guests), "truenil", "guests, perhaps")
+end
+
 H.finish()

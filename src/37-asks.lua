@@ -1426,6 +1426,7 @@ function K.preview(read, args, env)
     if read.kind == "event" and read.title:lower() == "dinner" and read.date and read.date >= env.today and not (read.time or read.repeats or read.also or read.person_id or read.with) then
         return { text = "No dish is named.", choices = { { label = "What’s for dinner?", op = { op = "dinner_page", week = read.date, day = read.date }, clears = true } } }
     end
+    if read.may_be_guests and open("kind") then return { text = "Is that who comes?", choices = { { label = "Yes, they are guests", set = { kind = "event" } } } } end
     local recipe = open("kind") and FH.week.as_recipe(read, text)
     if recipe then return { text = "Is it a recipe?", choices = { recipe } } end
     if read.maybe_day and open("date") and open("sure") then return { text = "Is that " .. D.short(read.maybe_day, env.today) .. "?", choices = { { label = "Yes, " .. D.short(read.maybe_day, env.today), set = { sure = "1" } } } } end
@@ -1566,6 +1567,17 @@ A.op("instead", function(args, env)
     local out = A.OPS[run.op](run, env)
     local ops = out.undo and (out.undo.op == "undo_all" and out.undo.ops or { out.undo }) or {}
     ops[#ops + 1] = back
+    out.undo = { op = "undo_all", ops = ops }
+    return out
+end)
+
+-- "Kellers for dinner Saturday" was planned as a dish, and they are guests: `back` takes the dish off the plan.
+A.op("to_guests", function(args, env)
+    local back = type(args.back) == "table" and args.back.op == "dinners" and args.back or A.fail("That cannot be done here.")
+    local planned = A.OPS.dinners(back, env).undo
+    local out = A.OPS.capture({ text = args.text, kind = "event", touched = "kind" }, env)
+    local ops = out.undo and (out.undo.op == "undo_all" and out.undo.ops or { out.undo }) or {}
+    ops[#ops + 1] = planned
     out.undo = { op = "undo_all", ops = ops }
     return out
 end)

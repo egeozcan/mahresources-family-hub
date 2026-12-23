@@ -669,7 +669,7 @@
     if (added) {
       added.classList.add('fh-item--new');
       // Not on its link: the host opens the card of an entry that has the focus, over the days around it.
-      target = added.querySelector('.fh-pop--quiet > summary, .fh-item__main a') ?? target;
+      target = added.querySelector('.fh-pop--quiet > summary') ?? added.querySelector('.fh-item__main a') ?? target;
     }
     if (!target && at.section) {
       const section = document.getElementById(at.section);

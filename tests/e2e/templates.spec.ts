@@ -402,7 +402,7 @@ test.describe('hover cards, footers and sidebars', () => {
   test('a shareable note keeps its crumb, editors, owner and notice in the sidebar', async () => {
     await open(page, `/note?id=${ids.recipe}`);
     // The header's links are not on a share page (share.spec.ts); the sidebar has the hub link and the owner chip.
-    await expect(page.locator('.fh-share a')).toHaveText(['Plan it for dinner', 'Change this recipe']);
+    await expect(page.locator('.fh-share a')).toHaveText(['Plan it or shop for it', 'Change this recipe']);
     const sidebar = page.locator('.fh-card:not(.fh-share) .fh-crumb a[href="/plugins/family-hub"]');
     await expect(sidebar).toHaveCount(1);
     await expect(page.getByText('Sharing publishes the whole note')).toBeVisible();

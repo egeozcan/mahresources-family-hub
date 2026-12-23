@@ -594,6 +594,11 @@ function W.set_dinners(env, args, instead)
         local stop = text and text ~= args["was_" .. key] and W.stopping(text)
         if stop then return W.stop_rounds(env, stop, D.add(D.week_start(A.need_date(args.week)), i - 1)) end
     end
+    -- "Jonas cooks lentil soup" is lentil soup, and he cooks.
+    for _, key in ipairs(W.DAYS) do
+        local text = args[key] ~= nil and not args.expect and A.text(args[key]) or ""
+        if text ~= "" and text ~= args["was_" .. key] then args[key] = W.who_cooks(text, env.people) end
+    end
     -- "No dinner" and "we eat out", in such a field.
     for i, key in ipairs(not args.expect and not args.moved_to and not instead and W.DAYS or {}) do
         local text = args[key] ~= nil and A.text(args[key]) or ""
@@ -1066,6 +1071,12 @@ function W.dry_spice(q)
     local fresh, dry = false, false
     for word in q.name:lower():gmatch("%S+") do fresh, dry = fresh or W.FRESH[word] or false, dry or W.DRY[word] or false end
     return dry or not fresh
+end
+
+-- { [key] = true } for what is usually at home.
+function W.home_of(env)
+    local f = food_shown(env, D.week_start(env.today))
+    return f and f.home or {}
 end
 
 -- Why nobody has to buy an ingredient, in words, or nil: water, a pinch of salt, a spoon of
@@ -2213,6 +2224,7 @@ function W.dinner_pop(view, day)
             .. U.field(id .. "-text", "Dinner on " .. D.long(day.iso), dinner_input(id .. "-text", day.key, dish))
             .. '<button type="submit" class="fh-btn fh-btn--main">Save</button></form>'
             .. (dish and U.action("No dinner", { op = "dinners", week = view.monday, [day.key] = "", ["was_" .. day.key] = dish }) or "")
+            .. (dish and W.cook_html(view, day, dish) or "")
             .. (#days > 0 and ('<div class="fh-ideas" role="group" aria-label="Move to another day"><p class="fh-muted">Move to</p>' .. table.concat(days) .. "</div>") or "")
             .. (#ideas > 0 and ('<div class="fh-ideas" role="group" aria-label="Ideas for dinner"><p class="fh-muted">' .. (fresh and "Not had lately" or "Ideas") .. "</p>"
                 .. table.concat(ideas) .. (view.plans and "" or W.more_ideas(view, day, more, id .. "-more")) .. "</div>") or "")
@@ -2837,7 +2849,24 @@ function W.lacks_just(f, missing)
             end
         end
     end
-    return found and { found } or nil
+    return found and not W.others_add_up(f, missing, found) and { found } or nil
+end
+
+-- Whether some of the other dinners lack just as much together: 2 onions may be those of the pasta, or
+-- the one of the soup and the one of the curry. Then all are named.
+function W.others_add_up(f, missing, found)
+    local Q, sums = FH.amounts, {}
+    for _, day in ipairs(f.days) do
+        for _, item in ipairs((day.gone or day.name == found) and {} or day.items) do
+            local q = Q.read(item)
+            if q.key == missing.key and Q.alike(q, missing) then
+                for i = 1, math.min(#sums, 64) do sums[#sums + 1] = Q.sum(sums[i], q) end
+                sums[#sums + 1] = q
+            end
+        end
+    end
+    for _, sum in ipairs(sums) do if not Q.missing(sum, missing) and not Q.missing(missing, sum) then return true end end
+    return false
 end
 
 -- More than three of them have a tick each: "2 limes, juiced, ½ bunch coriander" is no sentence to decide by.
@@ -3127,8 +3156,10 @@ local function pick_html(view)
     for _, group in ipairs({ view.recipe_ideas or {}, view.other_ideas or {} }) do
         for _, idea in ipairs(group) do if idea.id == id and idea.allergy ~= "" then mark = idea.allergy or "" end end
     end
+    local shop = W.shop_action(row.id, "Put its ingredients on the list", row.name)
     return U.section("pick", "Which day for " .. row.name .. "?", (mark ~= "" and '<p class="fh-actions">' .. mark .. "</p>" or "")
-        .. '<div class="fh-actions" role="group" aria-label="Day">' .. table.concat(days) .. "</div>")
+        .. '<div class="fh-actions" role="group" aria-label="Day">' .. table.concat(days) .. "</div>"
+        .. '<p class="fh-muted">Or without a day:</p><p class="fh-actions">' .. shop .. "</p>")
 end
 
 -- ---------------------------------------------------------------------------
@@ -3177,7 +3208,8 @@ function W.recipes_html(env)
             for n, item in ipairs(items) do words[n] = FH.amounts.read(item).plain end
             out[i] = '<li><p class="fh-recipe__name">' .. U.link(FH.core.entity_url("note", U.int(note.id)), note.name) .. (serves and ' <span class="fh-muted">for ' .. U.int(serves) .. "</span>" or "")
                 .. W.allergy_html(env, W.texts(note.name, items, W.said_in(note))) .. '</p><p class="fh-muted">' .. (#words > 0 and esc(table.concat(words, ", ")) or "No ingredients yet") .. "</p>"
-                .. (env.can_write and '<div class="fh-recipe__do">' .. U.link(W.PATH .. "?recipe=" .. U.int(note.id) .. "#pick", "Plan it", "fh-btn")
+                .. (env.can_write and '<div class="fh-recipe__do">' .. (#items > 0 and W.is_sweet(note) and W.shop_action(note.id, "Onto the list", "the ingredients of " .. note.name) or "")
+                    .. U.link(W.PATH .. "?recipe=" .. U.int(note.id) .. "#pick", "Plan it", "fh-btn")
                     .. (#items == 0 and U.link(W.change_url(note.id), "Add ingredients", "fh-btn") or "") .. "</div>" or "") .. "</li>"
         end
     end
@@ -3285,7 +3317,7 @@ FH.css.add([[
 .fh-dinner a:not(.fh-btn){display:inline-block;padding:.55rem 0}
 .fh-dinner__label{font-size:.75rem;font-weight:600;color:var(--fh-warn-ink);background:var(--fh-warn-bg);border-radius:.375rem;padding:.1rem .45rem;margin-right:.25rem;flex:none;white-space:nowrap}
 .fh-week__dinner{display:flex;align-items:center;gap:.25rem;margin:0}
-.fh-week__dinner .fh-pop--quiet{margin-left:auto}
+.fh-week__dinner .fh-pop--quiet{margin-left:auto;flex:none}.fh-week__dinner .fh-dinner__dish{min-width:0;overflow-wrap:anywhere}.fh-week__dinner .fh-allergy{white-space:normal}
 .fh-dinner{overflow-wrap:anywhere}
 .fh-dinnerline{display:flex;align-items:center;gap:.25rem}
 .fh-dinnerline .fh-dinner{flex:1 1 auto;min-width:0}
@@ -3370,7 +3402,7 @@ FH.css.add([[
 #week-shop .fh-check{display:grid;grid-template-columns:auto minmax(0,1fr);padding:.35rem 0;box-sizing:border-box}
 #week-shop .fh-check .fh-muted,#week-shop .fh-check .fh-allergy{grid-column:2;justify-self:start}
 #pick small,.fh-ideas small{margin-left:.35rem;color:var(--fh-muted)}
-#pick [aria-pressed=true]{background:var(--fh-info-bg);color:var(--fh-info-ink);border-color:var(--fh-info-ink);font-weight:700}
+:is(#pick,.fh-cooks) [aria-pressed=true]{background:var(--fh-info-bg);color:var(--fh-info-ink);border-color:var(--fh-info-ink);font-weight:700}
 /* What sticks above the days must not cover what is jumped to. */
 /* On a phone "Dinner" and "Add" stand on the line of the day, so that an empty one is one line. */
 @media (max-width:63.99rem){.fh-week__col{position:relative;display:flex;flex-wrap:wrap;align-items:center;column-gap:.35rem;padding:.4rem 0}.fh-week__col>*{flex:1 0 100%;order:3;min-width:0}
