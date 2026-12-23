@@ -32,6 +32,7 @@ notice, so `compat_test.lua` looks for it.
 | 19-rounds | C | Wraps `FH.capture.parse` and `apart`: who takes a child in turns (`C.goes_in_turns`), blocks of days and weekends that come again, two weekdays with an hour each |
 | 19-two-things | C | Wraps `FH.capture.parse` once more: a line about two people, an event with a job behind its comma (`read.split`), everybody who is picked up, a week or a month without a day (`read.vague`), days written out in words |
 | 19-whereto | C | Wraps `FH.capture.parse` for short lines about somebody: where a child is ("Theo to Ben's"), who comes, wishes for Christmas, facts (allergy, phone number), two sentences joined by "and"; `C.in_cell` reads a cell of the week as the box reads the name in front |
+| 19-who-when | C | Wraps `FH.capture.parse`, `apart` and `goes_in_turns`: "every school day" (`read.school_days`), "every Saturday in January", "Lena Mon Wed Fri, Theo Tue Thu", "Jonas then Mira", "snow day" |
 | 35-ui | C | `FH.ui`: the page frame, sections, buttons, panels, form fields, the capture box |
 | 36-actions | C | `FH.actions`: the ops behind the buttons, each with its undo |
 | 37-asks | C | `FH.asks`: what the hub asks about a typed line, and the ops that answer |
@@ -43,6 +44,7 @@ notice, so `compat_test.lua` looks for it.
 | 49-recipes | C | `FH.week`: reading and writing the ingredients of a recipe, one shopping line per ingredient |
 | 50-week | C | `FH.week`: the Week page and dinners |
 | 51-away | C | `FH.away`: what repeats is skipped while a trip or the holidays last |
+| 51-no-school | C | `FH.away`: single days without school, what is for school, and what is off then by itself |
 | 51-amounts | C | `FH.amounts`: reading, comparing and adding amounts ("2 on the list, 6 more, 8 in total") |
 | 51-said | C | `FH.week`: sentences about dinners: none, eating out, "instead of", swaps, "for 8", `recipe ...`, `ingredients for ...`, "what is for dinner", and "Make it the dinner" for what became something else |
 | 51-bare | C | `FH.week`: dinners without a recipe or with an empty one, a line each, and recipes for more than are at home |
@@ -163,7 +165,7 @@ A chore ticked late leaves out a round that is close by: `A.next_due` returns th
 `date`: `pause_part` does it for each part of a series and for its stand-ins (`round_of`), `also` are its
 other weekdays. `K.pauses` in `src/37-asks.lua` reads it from a line, the menu has it as "Pause until …".
 Nothing of its own is stored for a pause: `K.pause_at` finds it again in `called_off`, as several rounds in a row with none
-between them that takes place (a round that was put on another day does, there), and `end_pause` puts back what is left of it. `stop_series` is what "stop football" does (`stops`): the
+between them that takes place (a round that was put on another day does, there), and `end_pause` puts back what is left of it, from today or from `from` on. `H.paused` says it of the round an entry goes on with. With `stop` a button of the menu sends the day and the other weekdays, and the rule `bin_day <date>` makes the bins a chore first. `stop_series` is what "stop football" does (`stops`): the
 `repeats_until` of the menu, for all of its weekdays. `remove_days` removes the entries of several weekdays as one line of "Removed".
 
 A line may leave days out ("but not on 28 December"): `without_days` in `src/19-rounds.lua` puts them into `read.left_out`, and
@@ -178,6 +180,12 @@ What is on several weekdays is an entry for each: `each_day` in `src/38-from-now
 
 `turn_into` writes an event again as a to-do, or the other way round, and deletes the first.
 
+`src/51-no-school.lua` keeps what is `school_days` (in the meta of a to-do or event that `repeats` on weekdays) off on the days
+without school. `Y.leave_out` does it when it is added (`Y.free_days` are the holidays and single days of the next 400 days), and
+`Y.no_school` when such a day is added or moved; both write the rounds into `skipped` of the holidays, so `Y.settle` brings them
+back. `Y.no_school_on` knows the words, `Y.frees` whose days they are, and `Y.for_school` what is ticked in the list.
+A row is written once in an action, so `Y.no_school` works on from `env.settled` and `Y.with_undos` joins the undos of one row.
+
 `away` (`src/51-away.lua`) skips the rounds of several entries for the days of a trip, or of an event
 of several days (`carrier = "event"`; `Y.sort_of` tells from its name whether it is "school", "away", "ill" or the break of "one" thing, and
 `Y.absence` whether that goes for an event of a single day as well; for "one" only the series it names is ticked (`Y.is_of`), and `?skip=<id>` on the Week page shows the list of any). Each row is
@@ -190,7 +198,7 @@ and an end for more than one round), while the series skips these days without c
 When only some of them are away, `Y.list` has only their rounds (`who_has` counts the turns), and
 `concerned` ticks nothing but their own events. `Y.travels` leaves out who does not come along. A row that somebody can take has `ask` ("job" or
 "child"), `takers` and `preset`. Bin days that are no chore are rows of the kind "bins", which `away`
-makes a chore first. `Y.takers` gives who is not away on a day, for "whose job?" and the panels.
+makes a chore first, to be skipped or given away. `Y.takers` gives who is not away on a day, for "whose job?" and the panels.
 A trip is deleted on the host's page, which tells the hub nothing: `Y.remember` keeps a copy of its
 days and its `skipped` in kv with every change (`A.set_meta`), and when the trip is gone the Week page
 offers `away_gone`. `Y.settle` puts back what

@@ -625,7 +625,7 @@ local function clock_at(w, i, dotted) return time_at(w, i, dotted) or starts_at(
 -- Returns the frequency, the words used and, for a weekday, its first date and those
 -- of the other weekdays named with it.
 local ADVERBS = { annually = "yearly", daily = "daily", weekly = "weekly", fortnightly = "biweekly", biweekly = "biweekly", ["bi-weekly"] = "biweekly", monthly = "monthly", quarterly = "quarterly", yearly = "yearly" }
-local EVERY_DAYS = { ["10"] = "ten_day", ten = "ten_day", ["14"] = "biweekly", ["21"] = "three_weekly", ["28"] = "four_weekly" }
+local EVERY_DAYS = { ["4"] = "four_day", four = "four_day", ["5"] = "five_day", five = "five_day", ["6"] = "six_day", six = "six_day", ["7"] = "weekly", seven = "weekly", ["10"] = "ten_day", ten = "ten_day", ["14"] = "biweekly", ["21"] = "three_weekly", ["28"] = "four_weekly" }
 local EVERY_WEEKS = { ["3"] = "three_weekly", three = "three_weekly", third = "three_weekly", ["3rd"] = "three_weekly", ["4th"] = "four_weekly", ["4"] = "four_weekly", four = "four_weekly", fourth = "four_weekly",
     ["5"] = "five_weekly", five = "five_weekly", ["6"] = "six_weekly", six = "six_weekly", ["8"] = "eight_weekly", eight = "eight_weekly" }
 local WORKDAYS = { weekday = true, weekdays = true, workday = true, workdays = true, ["school-day"] = true }

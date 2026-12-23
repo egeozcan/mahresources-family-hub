@@ -116,6 +116,8 @@ function Y.absence(name, people, owner, at)
     if at.ends_on or at.last then return sort end
     if not how or how == "place" and at.time then return nil end
     if sort == "ill" then return sort end
+    -- A day without school (src/51-no-school.lua) is a whole one.
+    if sort == "school" then return not at.time and sort or nil end
     local text = " " .. tostring(name):lower():gsub("[%-%p]", " ") .. " "
     for word in ("meeting evening talk info deadline payment money pay pack packing party planning plan form game match fixture kit take"):gmatch("%a+") do
         if text:find(" " .. word .. " ", 1, true) then return nil end
@@ -337,7 +339,7 @@ local function concerned(env, trip)
     local sort = day(trip.meta.starts_on) and "away" or sort_of(env, trip)
     local school = sort == "school"
     local some = not school and sort ~= "one" and not everybody(env, trip)
-    for _, p in ipairs(school and env.people or {}) do young[p.id] = p.birthday and D.age_on(p.birthday, env.today, false) < H.IS_GROWN or nil end
+    for _, p in ipairs(school and env.people or {}) do young[p.id] = p.birthday and D.age_on(p.birthday, env.today, false) < H.IS_GROWN and Y.frees(env, trip, p.id) or nil end
     return function(kind, row)
         local owner, with = H.person_in(env, row.ownerId), FH.rules.company(row.meta.with, env.people)
         if sort ~= "away" and sort ~= "ill" and not school then return Y.is_of(trip.name, row.name, env.people) end
@@ -349,6 +351,7 @@ local function concerned(env, trip)
         -- With travellers named, only what is theirs or nobody's.
         local ours = not owner and #with == 0 or Y.travels(env, going, row.ownerId, with)
         if school then
+            if kind == "note" then return Y.for_school(env, row) and Y.frees(env, trip, row.ownerId, row.name) end
             ours = kind == "group" and owner ~= nil and young[owner.id] or false
             for _, id in ipairs(kind == "group" and with or {}) do ours = ours or young[id] or false end
         end
@@ -366,7 +369,9 @@ local function who_has(kind, row, iso, env, more)
     end
     -- Whoever has the one that is due this once has only that one; and a late one is today's turn.
     local due = day(meta.due) or iso
-    local holder = iso ~= due and H.usual_owner(meta.usually, env.people) or row.ownerId
+    local usual = H.usual_owner(meta.usually, env.people)
+    if iso == due and usual and not more then return { row.ownerId } end
+    local holder = usual or row.ownerId
     if due < env.today then due = env.today end
     local turns = iso > due and FH.rules.turns_between(meta, FH.rules.todo_series(meta), due, iso) or 0
     local id, with = FH.rules.turn(meta.with, holder, env.people, turns + (more or 0))
@@ -481,7 +486,7 @@ function Y.list(env, trip, plans, homes, data)
                 end
                 one.who = who
                 -- The bins are there, whoever is not.
-                one.on = ours(kind, row) and Y.routine(freq) and not (kind == "note" and Y.daily(freq)) and not meta.bins_of and not (ill and kind == "note") and not stays[(row.name or ""):lower()] or false
+                one.on = ours(kind, row) and Y.routine(freq) and not (kind == "note" and Y.daily(freq) and not school) and not meta.bins_of and not (ill and kind == "note") and not stays[(row.name or ""):lower()] or false
                 if #rounds > 0 then out.rows[#out.rows + 1] = one end
             end
         end
@@ -508,9 +513,9 @@ function Y.list(env, trip, plans, homes, data)
         end
     end
     -- Bin day that is nobody's chore does not wait for them.
-    if #out.others > 0 and not some and not school then
+    if (#out.others > 0 or sort == "away" and not out.one and not ill) and not some and not school then
         for _, one in ipairs(Y.bin_days(env, from, to, data.todos.items, homes)) do
-            one.takers, one.ask, out.rows[#out.rows + 1] = out.others, "job", one
+            one.takers, one.ask, out.rows[#out.rows + 1] = out.others, #out.others > 0 and "job" or nil, one
         end
     end
     -- Nobody is there to eat them. In the holidays of the school, somebody is.
@@ -631,10 +636,13 @@ local function note_down(list, key, dates)
     for _, iso in ipairs(dates) do if not FH.util.contains(at.dates, iso) then at.dates[#at.dates + 1] = iso end end
 end
 
+Y.left_out, Y.written, Y.note_down = left_out, written, note_down
+
 local function on_its_days(meta, iso)
     local first = first_day(meta)
     return first ~= nil and iso >= first and iso <= (day(meta.ends_on) or first)
 end
+Y.on_its_days = on_its_days
 -- `skipped` with the rounds of its own days only.
 function Y.of_its_days(text, meta)
     local list = left_out({ skipped = text })
@@ -751,6 +759,7 @@ function Y.settle(env, trip, rest)
             end
         end
     end
+    env.settled = rows
     for _, one in ipairs(days) do ops[#ops + 1] = A.bring_back(one.kind, one.row, one.row.back, env) end
     for _, other in ipairs(others) do
         if #other.more > 0 then
@@ -992,6 +1001,21 @@ local function in_full(names)
     return #names > 1 and table.concat(names, ", ", 1, #names - 1) .. " and " .. names[#names] or names[1] or ""
 end
 
+-- Bin day becomes a chore first, one for each of its weekdays, which goes with it when this is undone (`ops`). Returns them with
+-- the rounds of `one`, in the shape of Y.list.
+local function bin_chores(one, ops, env)
+    local chores, rows = A.OPS.bins({ id = one.row.id }, env)
+    local parts = {}
+    for _, row in ipairs(rows) do
+        local part = { kind = "note", row = row, rounds = {}, freq = "weekly" }
+        for _, iso in ipairs(one.rounds) do if D.weekday(iso) == D.weekday(row.meta.due) then part.rounds[#part.rounds + 1] = iso end end
+        part.now = part.rounds[1] == row.meta.due
+        if #part.rounds > 0 then parts[#parts + 1] = part end
+    end
+    for _, op in ipairs(chores.undo.ops) do ops[#ops + 1] = op end
+    return parts
+end
+
 A.op("away", function(args, env)
     local event = args.carrier == "event"
     local trip = A.entry("group", args.id, event and "event" or "trip", env.tax)
@@ -1018,20 +1042,7 @@ A.op("away", function(args, env)
         local name, other = one.row.name or "", one.ask and gives[Y.key(one)] or nil
         if #ops >= 90 then A.fail("These are too many at once. Untick some of them.") end
         if other then
-            local parts = { one }
-            if one.kind == "bins" then
-                -- Bin day becomes a chore first, one for each of its weekdays, and goes with it when this is undone.
-                local chores, rows = A.OPS.bins({ id = one.row.id }, env)
-                parts = {}
-                for _, row in ipairs(rows) do
-                    local part = { kind = "note", row = row, rounds = {}, freq = "weekly" }
-                    for _, iso in ipairs(one.rounds) do if D.weekday(iso) == D.weekday(row.meta.due) then part.rounds[#part.rounds + 1] = iso end end
-                    part.now = part.rounds[1] == row.meta.due
-                    if #part.rounds > 0 then parts[#parts + 1] = part end
-                end
-                for _, op in ipairs(chores.undo.ops) do ops[#ops + 1] = op end
-            end
-            for _, part in ipairs(parts) do
+            for _, part in ipairs(one.kind == "bins" and bin_chores(one, ops, env) or { one }) do
                 local copy, skip = Y.give(part, list.to, other, env)
                 table.insert(ops, 1, copy)
                 if one.kind ~= "bins" then ops[#ops + 1] = skip end
@@ -1041,9 +1052,14 @@ A.op("away", function(args, env)
             given[#given + 1] = " " .. A.brief(name) .. ": " .. (one.ask == "child" and "with " or "") .. other.short .. ", "
                 .. (whole and D.short(one.rounds[1], env.today) .. (one.rounds[2] and " to " .. D.short(list.to, env.today) or "") or Y.when(one.rounds)) .. "."
             for i = #stay, 1, -1 do if stay[i] == plain(name) then table.remove(stay, i) end end
-        elseif wanted[Y.key(one)] and one.kind ~= "bins" then
+        elseif wanted[Y.key(one)] then
             if one.kind == "dinner" then
                 for _, iso in ipairs(one.rounds) do dinner[iso] = "" end
+            elseif one.kind == "bins" then
+                for _, part in ipairs(bin_chores(one, ops, env)) do
+                    Y.skip(part, list.from, list.to, env)
+                    note_down(out_now, Y.key(part), part.rounds)
+                end
             else
                 ops[#ops + 1] = Y.skip(one, list.from, list.to, env)
                 note_down(out_now, Y.key(one), one.rounds)
@@ -1082,9 +1098,9 @@ end)
 
 -- What is offered once such an event was added, if anything repeats on its days. `was` is what it
 -- was before it moved: then only for days it did not have.
-function Y.offer(env, row, was)
+function Y.offer(env, row, was, data)
     if not absence(env, row) then return nil end
-    local list, new = Y.list(env, row), false
+    local list, new = Y.list(env, row, nil, nil, data), false
     for _, one in ipairs(list and list.rows or {}) do
         for _, iso in ipairs(one.rounds) do new = new or not was or not on_its_days(was, iso) end
     end
@@ -1108,7 +1124,11 @@ end
 -- ---------------------------------------------------------------------------
 
 Y.LABEL = "Skip what repeats while we are away"
-Y.LABEL_THEN = "Skip what repeats on these days"
+-- Of an event of several days, or of one.
+local function label_then(meta)
+    local first, last = first_day(meta), day(meta.ends_on or meta.last)
+    return "Skip what repeats on " .. (last and first and last > first and "these days" or "this day")
+end
 -- When only some of them are away it is about theirs: "Skip or give away what Jonas has then". `short` is
 -- what it is called otherwise.
 function Y.label(env, owner_id, meta, short)
@@ -1120,8 +1140,8 @@ end
 -- Of an event: not for the break of one thing, or of the school.
 function Y.event_label(env, name, owner_id, meta)
     local sort = Y.sort_of(name, env.people, owner_id, meta.company_text or meta.with)
-    if sort == "one" or sort == "school" then return Y.LABEL_THEN end
-    return Y.label(env, owner_id, { with = meta.company_text or meta.with }, Y.LABEL_THEN)
+    if sort == "one" or sort == "school" then return label_then(meta) end
+    return Y.label(env, owner_id, { with = meta.company_text or meta.with }, label_then(meta))
 end
 
 -- What the box behind the link has in it, by what the page has read (H.leave_away): "rows" to skip, how many are
@@ -1210,7 +1230,7 @@ function Y.form_html(trip, list)
         asks, daily = asks or one.ask ~= nil and not line.on or false, daily or one.daily or false
         ticked = ticked or line.on or false
         for n, iso in ipairs(line.days) do names[n] = D.short(iso):match("^%a+") end
-        said[#said + 1] = one.kind == "dinner" and "dinner" or #names > 1 and "every " .. FH.shopping.names(names) or H.repeats_label(one.freq, line.days[1])
+        said[#said + 1] = one.kind == "dinner" and "dinner" or #names > 1 and "every " .. FH.shopping.names(names) or H.repeats_label(one.freq, line.days[1], one.row.meta.school_days)
         said[#said + 1] = Y.when(line.rounds)
         local name, keys, meanwhile = one.row.name ~= "" and one.row.name or "(unnamed)", table.concat(line.keys, "+"), ""
         if one.ask then
@@ -1223,12 +1243,11 @@ function Y.form_html(trip, list)
             meanwhile = '<div class="fh-away__who"><label for="' .. at .. '">' .. (owner and "Who takes " .. esc(owner) .. "?" or "Meanwhile") .. '<span class="fh-sr-only">, ' .. esc(name) .. "</span></label>" .. U.select(at, "meanwhile[]", table.concat(who)) .. "</div>"
         end
         local about = "<span>" .. esc(name) .. '</span> <span class="fh-muted">' .. esc(table.concat(said, " · ")) .. "</span>"
-        rows[i] = "<li>" .. (one.kind == "bins" and '<div class="fh-check fh-away__bins">' .. about .. "</div>"
-            or '<label class="fh-check"><input type="checkbox" name="items[]" value="' .. esc(keys) .. '"' .. (line.on and " checked" or "") .. "> " .. about .. "</label>") .. meanwhile .. "</li>"
+        rows[i] = '<li><label class="fh-check"><input type="checkbox" name="items[]" value="' .. esc(keys) .. '"' .. (line.on and " checked" or "") .. "> " .. about .. "</label>" .. meanwhile .. "</li>"
     end
     local first = first_day(trip.meta)
     return U.form(id .. "-form", "away", { id = trip.id, carrier = not day(trip.meta.starts_on) and "event" or nil, starts = first, ends = day(trip.meta.ends_on) or first })
-        .. '<p id="' .. id .. '-says">' .. (list.school and "Ticked is what the children do every week. Untick what goes on."
+        .. '<p id="' .. id .. '-says">' .. (list.school and "Ticked is what the children go to, and what is for school. Untick what goes on."
             or asks and (ticked and "Ticked is what is skipped. For the rest, say" or "Say") .. " who does it meanwhile, or tick what nobody has to do."
             or daily and "Ticked is what is skipped. Who feeds the cat meanwhile? Tick only what nobody has to do." or "Untick what goes on.") .. "</p>"
         .. '<ul role="list" class="fh-away__list" aria-describedby="' .. id .. '-says">' .. table.concat(rows) .. "</ul>"
@@ -1267,8 +1286,7 @@ function Y.week_html(view)
             local off = #list.off > 0 and ('<p class="fh-muted">Skipped already: ' .. esc(FH.shopping.names(list.off)) .. ". The week shows it crossed out, with a way back.</p>") or ""
             if #list.given > 0 then off = off .. '<p class="fh-muted">Somebody does it meanwhile: ' .. esc(FH.shopping.names(list.given)) .. ".</p>" end
             if #list.apart > 0 then off = off .. '<p class="fh-muted">Changed for one time, and still on: ' .. esc(FH.shopping.names(list.apart)) .. ". Skip it on its day if it is off.</p>" end
-            local open = '<details class="fh-reveal" id="' .. id .. '"><summary class="fh-btn">' .. (list.some and Y.label(env, trip.ownerId, trip.meta) or event and Y.LABEL_THEN or Y.LABEL) .. "</summary>"
-            if (not event or list.away) and not list.some and #list.others == 0 then off = off .. Y.bins(view, from, to) end
+            local open = '<details class="fh-reveal" id="' .. id .. '"><summary class="fh-btn">' .. (list.some and Y.label(env, trip.ownerId, trip.meta) or event and label_then(trip.meta) or Y.LABEL) .. "</summary>"
             out[#out + 1] = '<div class="fh-away"><p><strong>' .. U.link(FH.core.entity_url("group", U.int(trip.id)), trip.name or "") .. "</strong> "
                 .. esc(D.short(first, env.today) .. (to ~= first and (" to " .. D.short(to, env.today)) or "")) .. "</p>"
                 .. (#gone > 0 and ('<p class="fh-away__moved">Its days have changed. ' .. U.action("Put back " .. some(gone, env), { op = "away_back", id = trip.id, carrier = event and "event" or nil }) .. "</p>") or "")
@@ -1280,23 +1298,13 @@ function Y.week_html(view)
     return table.concat(out)
 end
 
--- Without anybody who stays at home it is only said that bin day does not wait for them.
-function Y.bins(view, from, to)
-    local todos, days = {}, {}
-    for _, key in ipairs({ "todos", "bin_chores" }) do for _, todo in ipairs(view.data[key] and view.data[key].items or {}) do todos[#todos + 1] = todo end end
-    for _, one in ipairs(Y.bin_days(view.env, from, to, todos, view.data.residences and view.data.residences.items or {})) do
-        for _, iso in ipairs(one.rounds) do days[#days + 1] = D.short(iso) end
-    end
-    return #days > 0 and ('<p class="fh-muted">The bins go out all the same: ' .. esc(table.concat(days, ", ")) .. ". Somebody at home has to do it.</p>") or ""
-end
-
 FH.css.add([[
 .fh-away{margin:0 0 .75rem;background:var(--fh-soft);border-radius:.5rem;padding:.25rem .75rem}
 .fh-away>p{margin:0;padding:.25rem 0}.fh-away>p a{display:inline-block;padding:.35rem 0}
 .fh-away .fh-reveal form{background:var(--fh-surface);max-width:40rem}
 .fh-away__list{list-style:none;margin:0;padding:0}
 .fh-away__list .fh-check{border-top:1px solid var(--fh-line);padding:.35rem 0;box-sizing:border-box}
-.fh-away__list li:has(.fh-check input:checked) .fh-away__who{display:none}.fh-away__bins{padding-left:2rem!important}
+.fh-away__list li:has(.fh-check input:checked) .fh-away__who{display:none}
 .fh-away__who{display:flex;align-items:center;gap:.5rem;padding:0 0 .5rem 2rem}.fh-away__who .fh-input{width:auto;min-width:0}
 .fh-away .fh-reveal,.fh-away>div{scroll-margin-top:3rem}
 .fh-away__list .fh-check>span:first-of-type{min-width:0;overflow-wrap:anywhere}

@@ -383,7 +383,7 @@ do
   truthy(r.message:find("Sat 9 Jan stays as it is.", 1, true), "another time is not: it says so")
   post(r.undo)
   r = post({ op = "move", rule = "event_date", id = judo, repeats_until = "2027-01-01" })
-  eq(r.message, "Judo: until Fri 1 Jan. Sat 9 Jan goes with it.", "to stop takes it along")
+  eq(r.message, "Judo: until Fri 1 Jan. Sat 9 Jan is off, too.", "to stop takes it along")
   eq(moved_one(), nil, "gone")
   post(r.undo)
   truthy(moved_one(), "and back")
@@ -625,7 +625,7 @@ do
   -- Its menu is the one of every chore: another rhythm, a time and a name from now on, an end.
   local item = { rule = "bin_day", carrier = "residence", id = home, title = "Bins out: Main Home", key = "bin:1:2026-12-25", date = "2026-12-25", days = 3, url = "/group?id=" .. home }
   local menu = FH.hub.item_actions(item, { today = TODAY, people = {}, can_write = true }, "today")
-  for _, said in ipairs({ "Skip it this time", "Repeats", "Save from now on", "Stop after this one", "Remove every one of them" }) do truthy(menu:find(said, 1, true), "the menu has: " .. said) end
+  for _, said in ipairs({ "Skip it this time", "Repeats", "Save from now on", "Stop after this one", "Remove every Friday", "Pause until" }) do truthy(menu:find(said, 1, true), "the menu has: " .. said) end
   r = post({ op = "move", rule = "bin_day 2026-12-25", id = home, only = "2026-12-25", repeats = "biweekly", span = "every" })
   truthy(r.message:find("every 2 weeks", 1, true), "every other week")
   local rhythms = {}
@@ -1828,7 +1828,7 @@ do
   lib.homes = home
   local trip = add("group", "trip", "Lake Holiday", { starts_on = "2027-01-06", ends_on = "2027-01-15" })
   html = FH.away.form_html(lib.group[trip], FH.away.list(env, lib.group[trip]))
-  truthy(html:find('<span>Bins out: Our Flat</span> <span class="fh-muted">every Thu · Thu 7 Jan, Thu 14 Jan</span></div>', 1, true), "they stand in the list, with nothing to tick")
+  truthy(html:find('<span>Bins out: Our Flat</span> <span class="fh-muted">every Thu · Thu 7 Jan, Thu 14 Jan</span></label>', 1, true), "they stand in the list, with a box like the others")
   before = state()
   r = post({ op = "away", id = trip, starts = "2027-01-06", ends = "2027-01-15", meanwhile = { "bins:" .. home .. " " .. helga } })
   eq(r.message, "Bins out: Our Flat: Helga, Thu 7 Jan, Thu 14 Jan.", "Helga has both")
@@ -1837,6 +1837,13 @@ do
   eq(tostring(chore.ownerId) .. chore.meta.due .. chore.meta.skips, "nil2026-12-242027-01-07, 2027-01-14", "the others are nobody's as before")
   eq(named("Bins out: Our Flat", chore.id).ownerId, helga, "hers")
   eq(tostring(post(r.undo).message) .. state(), "Undone." .. before, "undone, and no chore any more")
+  -- Nobody has to: a box like everything else.
+  r = post({ op = "away", id = trip, starts = "2027-01-06", ends = "2027-01-15", items = { "bins:" .. home } })
+  eq(r.message, "Skipped while you are away: Bins out: Our Flat.", "nobody puts them out")
+  chore = named("Bins out: Our Flat")
+  eq(chore.meta.due .. " " .. chore.meta.skips .. " " .. chore.meta.called_off, "2026-12-24 2027-01-07, 2027-01-14 2027-01-07, 2027-01-14", "both days")
+  truthy(lib.group[trip].meta.skipped:find("note:" .. chore.id, 1, true), "and the trip knows it")
+  eq(post(r.undo).error or state(), before, "undone")
 
   -- Who can have a job on a day on which they are away.
   env.away_rows = { lib.group[trip], lib.group[away] }
@@ -3233,7 +3240,7 @@ do
   r = post(r.offer.op)
   eq(r.message, "Pack the climbing kit: moved to Fri 1 Jan, from Fri 1 Jan on.", "with the kit that was moved along")
 
-  -- The menu pauses one series, also from a round that was moved. Not the bins, which come anyway.
+  -- The menu pauses one series, also from a round that was moved.
   local function menu(row, carrier)
     local data = { persons = { items = { lib.group[lena] } }, events = { items = carrier == "event" and { row } or {} }, todos = { items = carrier == "todo" and { row } or {} } }
     return FH.hub.item_html(FH.hub.agenda(TODAY, data, TODAY, "2027-01-20")[1], env, "week")
@@ -3516,10 +3523,10 @@ do
   setup()
   post({ op = "skip_until", rule = "todo_due", id = cat, date = "2027-01-20" })
   local paused = state()
-  eq(said("todo_due", cat, { "2026-12-22", "2026-12-23", "2026-12-24" }), "paused until Wed 20 Jan: Do it on these days, End the pause", "until when, and both ways back")
+  eq(said("todo_due", cat, { "2026-12-22", "2026-12-23", "2026-12-24" }), "paused until Wed 20 Jan: Do it on these days, Go on now", "until when, and both ways back")
   -- The way it was: these days are back, and the pause goes on after them.
   local r = post({ op = "put_back", rule = "todo_due", id = cat, dates = { "2026-12-22", "2026-12-23" } })
-  eq(lib.note[cat].meta.due .. " " .. said("todo_due", cat, { "2026-12-24" }), "2026-12-22 paused until Wed 20 Jan: Do it on Thu 24 Dec, End the pause", "the rest is still off")
+  eq(lib.note[cat].meta.due .. " " .. said("todo_due", cat, { "2026-12-24" }), "2026-12-22 paused until Wed 20 Jan: Do it on Thu 24 Dec, Go on now", "the rest is still off")
   post(r.undo)
   r = post({ op = "end_pause", rule = "todo_due", id = cat, date = "2026-12-24" })
   eq(r.message, "Brush the cat: the pause is over. Next time Tue 22 Dec.", "ended, from today on")
@@ -3531,13 +3538,13 @@ do
   setup()
   post({ op = "skip_until", rule = "event_date", id = football, date = "2027-03-01", also = { friday } })
   post({ op = "skip_until", rule = "todo_due", id = kit, date = "2027-03-01" })
-  eq(said("event_date", football, { "2026-12-30" }), "paused until Wed 3 Mar: It takes place on Wed 30 Dec, End the pause", "of a round in the middle")
+  eq(said("event_date", football, { "2026-12-30" }), "paused until Wed 3 Mar: It takes place on Wed 30 Dec, Go on from Wed 30 Dec", "of a round in the middle")
   r = post({ op = "end_pause", rule = "event_date", id = football, date = "2026-12-30" })
   eq(r.message .. tostring(lib.group[football].meta.skips), "Football: the pause is over. Next time Wed 23 Dec.nil", "with the one before it")
   local labels = {}
   for i, one in ipairs(r.offer.choices) do labels[i] = one.label end
   table.sort(labels)
-  eq(table.concat(labels, ", "), "End it for Friday too, End it for Pack the football kit too", "what was paused with it")
+  eq(table.concat(labels, ", "), "Also Friday, Also Pack the football kit", "what was paused with it")
   for _, one in ipairs(r.offer.choices) do post(one.op) end
   eq(tostring(lib.group[friday].meta.skips) .. tostring(lib.note[kit].meta.skips) .. lib.note[kit].meta.due, "nilnil2026-12-23", "each in one tap")
 
@@ -3548,13 +3555,13 @@ do
   post({ op = "skip", rule = "event_date", id = football, date = "2027-01-06" })
   eq(said("event_date", football, { "2026-12-23" }), "nil: Put back", "nor two with one between them")
   post({ op = "skip", rule = "event_date", id = football, date = "2026-12-30" })
-  eq(said("event_date", football, { "2027-01-06" }), "paused until Wed 13 Jan: It takes place on Wed 6 Jan, End the pause", "three in a row are one")
+  eq(said("event_date", football, { "2027-01-06" }), "paused until Wed 13 Jan: It takes place on Wed 6 Jan, Go on from Wed 6 Jan", "three in a row are one")
 
   -- One that was put on another day takes place there, and the pause is over by then.
   setup()
   post({ op = "skip_until", rule = "event_date", id = football, date = "2027-01-13" })
   post({ op = "move", rule = "event_date", id = football, only = "2027-01-13", date = "2027-01-14", span = "once" })
-  eq(said("event_date", football, { "2026-12-30" }), "paused until Thu 14 Jan: It takes place on Wed 30 Dec, End the pause", "until the one that was moved")
+  eq(said("event_date", football, { "2026-12-30" }), "paused until Thu 14 Jan: It takes place on Wed 30 Dec, Go on from Wed 30 Dec", "until the one that was moved")
 
   -- Changed "from now on" in the middle, it is in two parts and one pause.
   setup()
@@ -4225,6 +4232,198 @@ do
   add("group", "event", "Football", { date = "2026-12-29", time = "17:00", round_of = tue, round = "2026-12-29", usual = "Tue 17:00", with = "Jonas" }, theo)
   local env = { tax = tax, today = TODAY, people = FH.ui.people(tax), can_write = true, ctx = {} }
   truthy(FH.away.week_html({ env = env, monday = "2026-12-28", data = { events = { items = { lib.group[free] } } } }):find("Changed for one time, and still on: Football on Tue 29 Dec (with Jonas).", 1, true), "listed")
+end
+
+-- Every school day, and a single day without school ---------------------------------------------------------
+do
+  reset()
+  lib.breaks, lib.ask_all = true, true
+  local mira = add("group", "person", "Mira Example", { role = "parent", birthday = "1985-03-14" })
+  local lena = add("group", "person", "Lena Example", { role = "child", birthday = "2015-05-02" })
+  local theo = add("group", "person", "Theo Example", { role = "child", birthday = "2021-05-02" })
+  local ME = { userId = 1, username = "mira", role = "editor" }
+  local function calendar() lib.calendar = {} for id, row in pairs(lib.group) do lib.calendar[id] = row end end
+  local function parse(text)
+    local body = nil
+    calendar()
+    A.parse({ query = { text = text }, principal = ME, status = function() end, json = function(b) body = b end })
+    return body
+  end
+  local function send(op) calendar() return post(op, ME) end
+  local function line(text) return send({ op = "capture", text = text }) end
+  local function named(kind, name) for _, row in pairs(lib[kind]) do if row.name == name then return row end end return nil end
+  local function env() return { tax = tax, today = TODAY, people = FH.ui.people(tax), can_write = true, ctx = {} } end
+  local function rows(id)
+    local out = {}
+    for i, one in ipairs(FH.away.list(env(), lib.group[id]).rows) do out[i] = (one.on and "+" or "-") .. one.row.name end
+    return table.concat(out, ", ")
+  end
+
+  -- It is remembered, and said, as what it is.
+  eq(parse("homework every school day Lena").says, "To-do: homework · starting Tue 22 Dec, every school day · Lena", "read")
+  truthy(line("homework every school day Lena").message:find("Tue 22 Dec, every school day.", 1, true), "said")
+  local homework = named("note", "homework")
+  eq(tostring(homework.meta.school_days) .. " " .. homework.meta.repeats, "true weekdays", "kept")
+  add("note", "todo", "PE bag", { status = "open", due = "2026-12-23", repeats = "weekly" }, theo)
+  add("note", "todo", "Water the plants", { status = "open", due = "2026-12-24", repeats = "weekly" }, lena)
+  add("note", "todo", "Pack the gym bag", { status = "open", due = "2026-12-24", repeats = "weekly" }, mira)
+  add("group", "event", "Climbing", { date = "2026-12-03", time = "17:00", repeats = "weekly" }, lena)
+
+  -- The holidays: it is off without a question, and what else is for school is ticked.
+  local r = line("school holidays 24 December to 10 January")
+  truthy(r.message:find("homework is off then: no school.", 1, true), "said: " .. r.message)
+  eq(r.offer.label, "Skip what repeats then", "and the rest is asked about")
+  local free = named("group", "school holidays")
+  eq(homework.meta.skips, "2026-12-24, 2026-12-25, 2026-12-28, 2026-12-29, 2026-12-30, 2026-12-31, 2027-01-01, 2027-01-04, 2027-01-05, 2027-01-06, 2027-01-07, 2027-01-08", "each of the days")
+  eq(homework.meta.called_off, homework.meta.skips, "crossed out in the week")
+  eq(rows(free.id), "+Climbing, +PE bag, -Pack the gym bag, -Water the plants", "no chore of the house, and not Mira's own gym")
+  truthy(FH.away.form_html(free, FH.away.list(env(), free)):find("Ticked is what the children go to, and what is for school.", 1, true), "which is true")
+  -- They end sooner, and later again.
+  local last = send({ op = "move", rule = "event_date", id = free.id, date = "2026-12-24", ends_on = "2027-01-06", span = "every" })
+  truthy(last.message:find("homework on Thu 7 Jan and 1 more are back.", 1, true), "the days they do not have any more: " .. last.message)
+  last = send({ op = "move", rule = "event_date", id = free.id, date = "2026-12-28", ends_on = "2027-01-12", span = "every" })
+  eq(homework.meta.skips:sub(1, 10) .. " " .. homework.meta.skips:sub(-10), "2026-12-28 2027-01-12", "both at once: " .. last.message)
+  send(last.undo)
+  eq(homework.meta.skips:sub(1, 10) .. " " .. homework.meta.skips:sub(-10), "2026-12-24 2027-01-06", "with one Undo")
+  send({ op = "delete", carrier = "event", id = free.id })
+  eq(homework.meta.skips, nil, "and with them it is back")
+  -- Undo of the holidays takes all of it back.
+  r = line("school holidays 24 December to 10 January")
+  truthy(homework.meta.skips, "off again")
+  send(r.undo)
+  eq(tostring(homework.meta.skips) .. tostring(named("group", "school holidays")), "nilnil", "one Undo")
+
+  -- The other way round: the holidays are there first.
+  free = lib.group[add("group", "event", "School holidays", { date = "2026-12-21", ends_on = "2027-01-06" })]
+  local easter = lib.group[add("group", "event", "Easter holidays", { date = "2027-03-29", ends_on = "2027-04-09" })]
+  local read = parse("reading log every school day Lena")
+  eq(read.says, "To-do: reading log · Thu 7 Jan, every school day · Lena", "begins after them")
+  eq(read.ask.text .. " " .. read.ask.choices[1].label, "Off while there is no school: until Wed 6 Jan and Mon 29 Mar to Fri 9 Apr. Also in the holidays", "says so")
+  r = line("reading log every school day Lena")
+  truthy(r.message:find("Off while there is no school: until Wed 6 Jan and Mon 29 Mar to Fri 9 Apr.", 1, true), "said again")
+  local log = named("note", "reading log")
+  eq(log.meta.due .. " " .. log.meta.skips:sub(1, 10) .. " " .. log.meta.skips:sub(-10), "2027-01-07 2027-03-29 2027-04-09", "left out")
+  truthy(easter.meta.skipped:find("note:" .. log.id .. " 2027-03-29", 1, true), "and the holidays know it")
+  local again = send(r.offer.op)
+  truthy(again.message:find("Tue 22 Dec, every weekday.", 1, true), "with the other button it is every weekday: " .. again.message)
+  eq(tostring(named("note", "reading log").meta.school_days) .. tostring(named("note", "reading log").meta.skips), "nilnil", "and nothing is left out")
+  send(again.undo)
+  r = line("pack lunch every school day")
+  truthy(r.message:find("9 Apr. Whose job is it?", 1, true), "nobody's: that is asked first")
+  send({ op = "delete", carrier = "event", id = easter.id })
+  eq(named("note", "pack lunch").meta.skips, nil, "the holidays are cancelled")
+  eq(parse("PE bag every Wednesday Theo").ask.choices[1].label, "Start Wed 13 Jan", "what is for school and is no school day is asked about")
+  lib.group[free.id] = nil
+
+  -- Every five days, for two people on their days, one after the other, and a month.
+  for text, want in pairs({
+    ["water the ferns every 5 days"] = "To-do: water the ferns · starting Tue 22 Dec, every 5 days · nobody yet",
+    ["set the table every day Lena Mon Wed Fri, Theo Tue Thu"] = "3 to-dos: set the table · Wed 23 Dec, Fri 25 Dec and Mon 28 Dec, every week · Lena. And 2 to-dos: set the table · starting Tue 22 Dec and Thu 24 Dec, every week · Theo",
+    ["Set the table: Lena Mon Wed Fri, Theo Tue Thu"] = "3 to-dos: Set the table · Wed 23 Dec, Fri 25 Dec and Mon 28 Dec, every week · Lena. And 2 to-dos: Set the table · starting Tue 22 Dec and Thu 24 Dec, every week · Theo",
+    ["Clean bathroom every Saturday, Theo then Mira then Lena"] = "To-do: Clean bathroom · Sat 26 Dec, every week · Theo, in turns with Mira and Lena",
+    ["swimming every Saturday in January"] = "Event: swimming · Sat 2 Jan, every week until Sun 31 Jan · nobody yet",
+    ["Lena swimming every Saturday in January and February 10:00"] = "Event: swimming · Sat 2 Jan 10:00, every week until Sun 28 Feb · Lena",
+    ["pay the rent every month"] = "To-do: pay the rent · starting Tue 22 Dec, every month · nobody yet",
+  }) do eq(parse(text).says, want, text) end
+
+  -- One day.
+  for text, on in pairs({ ["school closed Friday 15 January"] = "2027-01-15", ["no school Friday 5 March"] = "2027-03-05", ["teacher training day 12 March"] = "2027-03-12", ["public holiday 26 February"] = "2027-02-26",
+    ["snow day"] = TODAY, ["snow day tomorrow"] = "2026-12-23", ["inset day 12 March"] = "2027-03-12", ["no school tomorrow"] = "2026-12-23", ["bank holiday 3 May"] = "2027-05-03" }) do
+    r = line(text)
+    local made = nil
+    for _, row in pairs(lib.group) do if row.categoryId == tax.groups.event and row.meta.date == on and not row.meta.repeats then made = row end end
+    truthy(made and r.message:find("homework", 1, true) and r.message:find("off then: no school.", 1, true), text .. ": " .. tostring(r.message))
+    truthy(tostring(homework.meta.skips):find(on, 1, true), text .. ": that day")
+    send(r.undo)
+    eq(homework.meta.skips, nil, text .. ": and back")
+  end
+  r = line("school closed Thursday 14 January")
+  eq(r.offer.label, "Skip what repeats then", "of one day as well")
+  eq(rows(named("group", "school closed").id), "+Climbing, -Pack the gym bag, -Water the plants", "what is on that day")
+  send(r.undo)
+  -- "Kindergarten closed" is about the small one, and Theo's day is not Lena's.
+  r = line("kindergarten closed 25 February")
+  eq(tostring(r.message:find("homework", 1, true)), "nil", "she goes to school")
+  send(r.undo)
+  r = line("Theo no school Thursday 25 February")
+  eq(tostring(r.message:find("homework", 1, true)), "nil", "nor is it hers when it is his")
+  send(r.undo)
+  for _, text in ipairs({ "Mira teacher training day 12 March", "no school run on Friday", "ask when the school closes", "off to school early on Friday", "school drop off" }) do
+    eq(FH.away.absence(text, FH.ui.people(tax), text:find("^Mira") and mira or nil, { date = "2027-03-12" }) == "school" and text or nil, nil, "no day without school")
+  end
+  eq(FH.away.absence("School closed", FH.ui.people(tax), nil, { date = "2027-01-15", time = "12:00" }), nil, "closed from noon on is a day with school")
+
+  -- Paused: said on its row, and one tap to go on in its menu.
+  local cat = lib.note[add("note", "todo", "Brush the cat", { status = "open", due = TODAY, repeats = "daily" }, lena)]
+  local function shown(row, scope)
+    local data = { persons = { items = { lib.group[lena] } }, events = { items = row.meta.date and { row } or {} }, todos = { items = row.meta.due and { row } or {} } }
+    return FH.hub.item_html(FH.hub.agenda(TODAY, data, TODAY, "2027-02-20")[1], env(), scope or "up")
+  end
+  send({ op = "skip_until", rule = "todo_due", id = cat.id, date = "2027-01-11" })
+  local html = shown(cat)
+  truthy(html:find("every day, paused until Mon 11 Jan", 1, true), "in the list of what comes")
+  truthy(html:find("Paused until Mon 11 Jan.", 1, true) and html:find(">Go on now</button>", 1, true), "and in its menu")
+  truthy(shown(cat, "week"):find(">Go on now</button>", 1, true), "of the week as well")
+  truthy(FH.hub.skipped_html({ today = TODAY, owners = {} }, { events = { items = {} }, todos = { items = { cat } } }, env()):find("<span>paused until Mon 11 Jan</span>.*>Do it today</button>.*>Go on now</button>"), "and under what is skipped today")
+  -- From the week she looks at, and not from tomorrow on.
+  r = send({ op = "end_pause", rule = "todo_due", id = cat.id, date = "2027-01-04", from = "2027-01-04" })
+  eq(r.message, "Brush the cat: goes on from Mon 4 Jan.", "from that day")
+  eq(cat.meta.due .. " " .. cat.meta.called_off:sub(-10), "2027-01-04 2027-01-03", "the days before it stay off")
+  send(r.undo)
+  r = send({ op = "end_pause", rule = "todo_due", id = cat.id, date = TODAY })
+  eq(r.message .. " " .. cat.meta.due .. tostring(cat.meta.skips), "Brush the cat: the pause is over. Next time Tue 22 Dec. 2026-12-22nil", "or all of it")
+  eq(shown(cat):find("aused until", 1, true), nil, "no word of it")
+  send({ op = "skip", rule = "todo_due", id = cat.id, date = TODAY })
+  eq(shown(cat):find("aused until", 1, true), nil, "nor of one that was skipped once")
+  -- Two weekdays are paused together, and go on together.
+  local tue = lib.group[add("group", "event", "Judo", { date = "2026-12-22", time = "16:00", repeats = "weekly" }, theo)]
+  local thu = lib.group[add("group", "event", "Judo", { date = "2026-12-24", time = "16:00", repeats = "weekly" }, theo)]
+  r = send({ op = "skip_until", rule = "event_date", id = tue.id, from = TODAY, stop = "2027-01-11 " .. thu.id })
+  eq(r.message, "Judo: off from Tue 22 Dec to Thu 7 Jan. It goes on Tue 12 Jan.", "one press of the menu")
+  r = send({ op = "end_pause", rule = "event_date", id = tue.id, date = TODAY, days = tostring(thu.id) })
+  eq(tostring(tue.meta.skips) .. tostring(thu.meta.skips) .. " " .. r.message, "nilnil Judo: the pause is over. Next time Tue 22 Dec.", "both")
+
+  -- Theo has Lena's turn this once, and is ill then: it is his, and not in turns with himself.
+  local table_id = add("note", "todo", "Set the table", { status = "open", due = "2027-02-03", repeats = "weekly", with = "in turns with Theo", usually = "Lena Example" }, theo)
+  r = line("Theo sick 3 to 5 February")
+  local ill = nil
+  for id, row in pairs(lib.group) do if row.meta.date == "2027-02-03" then ill = id end end
+  for _, one in ipairs(FH.away.list(env(), lib.group[ill]).rows) do
+    if one.row.id == table_id then eq(one.who .. " " .. tostring(one.preset and one.preset == lena), "Theo true", "and Lena is the one to ask") end
+  end
+  truthy(FH.away.form_html(lib.group[ill], FH.away.list(env(), lib.group[ill])):find("Theo · every Wed · Wed 3 Feb", 1, true), "said so")
+  send(r.undo)
+  lib.note[table_id] = nil
+
+  -- For how long: a press for what is usual.
+  local function buttons(item, away)
+    local e, out = env(), {}
+    e.away_rows = away
+    for value, label in FH.hub.pauses_html(item, item.date, nil, e):gmatch('value="([^"]+)">([^<]+)<') do out[#out + 1] = label .. " (" .. value .. ")" end
+    return table.concat(out, "; ")
+  end
+  free = lib.group[add("group", "event", "School holidays", { date = "2026-12-24", ends_on = "2027-01-10" })]
+  eq(buttons({ date = TODAY, repeats = "daily" }, { free }), "1 week, until Tue 29 Dec (2026-12-29); 2 weeks, until Tue 5 Jan (2027-01-05); After the holidays, on Mon 11 Jan (2027-01-11)", "every day")
+  eq(buttons({ date = TODAY, repeats = "weekly" }), "2 weeks, until Tue 5 Jan (2027-01-05); 4 weeks, until Tue 19 Jan (2027-01-19)", "every week")
+  eq(buttons({ date = TODAY, repeats = "weekly", until_day = "2026-12-29" }), "", "not after its end")
+
+  -- The bins can be paused before they are anybody's chore.
+  local home = add("group", "residence", "Our Flat", { trash_days = { "thursday" } })
+  r = send({ op = "skip_until", rule = "bin_day 2026-12-24", id = home, from = "2026-12-24", date = "2027-01-11" })
+  eq(r.message, "Bins out: Our Flat: not on Thu 24 Dec, Thu 31 Dec and Thu 7 Jan. It goes on Thu 14 Jan.", "said")
+  local bins = named("note", "Bins out: Our Flat")
+  eq(bins.meta.due .. " " .. bins.meta.called_off, "2027-01-14 2026-12-24, 2026-12-31, 2027-01-07", "a chore of nobody that is paused")
+  send(r.undo)
+  eq(named("note", "Bins out: Our Flat"), nil, "one Undo")
+
+  -- Helga had it for a week, and it is removed.
+  local litter = add("note", "todo", "Clean the litter box", { status = "open", due = TODAY, repeats = "daily" }, lena)
+  add("note", "todo", "Clean the litter box", { status = "open", due = "2027-01-22", repeats = "daily", repeats_until = "2027-01-29", round_of = litter, round = "2027-01-22" }, mira)
+  r = send({ op = "delete", carrier = "todo", id = litter })
+  eq(r.message, "Removed Clean the litter box, also the days Mira was doing it (22 to 29 Jan).", "said in full")
+  send(r.undo)
+  for id, row in pairs(lib.note) do if row.name == "Clean the litter box" and not row.meta.round_of then litter = id end end
+  eq(send({ op = "move", rule = "todo_due", id = litter, repeats_until = "2026-12-23" }).message, "Clean the litter box: until Wed 23 Dec. The days Mira was doing it (22 to 29 Jan) are off, too.", "and when it is stopped")
 end
 
 -- Metadata survives a round trip through Lua -------------------------------------------------

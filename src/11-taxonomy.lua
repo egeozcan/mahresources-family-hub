@@ -122,7 +122,7 @@ FH.WEEKDAY_OPTIONS = WEEKDAY_OPTIONS
 -- How often a dated entry comes back. The values are the frequencies of
 -- FH.dates.next_repeat.
 local REPEAT_OPTIONS = {
-    opt("daily", "Every day"), opt("other_day", "Every other day"), opt("third_day", "Every 3 days"),
+    opt("daily", "Every day"), opt("other_day", "Every other day"), opt("third_day", "Every 3 days"), opt("four_day", "Every 4 days"), opt("five_day", "Every 5 days"), opt("six_day", "Every 6 days"),
     opt("weekdays", "Every weekday"), opt("weekly", "Every week"), opt("ten_day", "Every 10 days"), opt("biweekly", "Every 2 weeks"),
     opt("three_weekly", "Every 3 weeks"), opt("four_weekly", "Every 4 weeks"), opt("five_weekly", "Every 5 weeks"),
     opt("six_weekly", "Every 6 weeks"), opt("eight_weekly", "Every 8 weeks"), opt("monthly", "Every month"),

@@ -263,20 +263,32 @@ local function pause_part(rule, kind, row, from, stop, out, env)
     if nxt and not (out.next and out.next <= nxt) then out.next = nxt end
 end
 
+-- "12 15", as the menu sends the other weekdays.
+local function ids_in(text)
+    local out = {}
+    for id in tostring(text):gmatch("%d+") do out[#out + 1] = id end
+    return out
+end
+
 -- "No piano until 11 January", "Pause until ...": all of its times before that day, from args.from
 -- on, or from now on. args.also are its other weekdays, for one that comes twice a week.
+-- (args.stop is a button of the menu: that day, and its other weekdays behind it. Bins that are no chore yet become one.)
 A.op("skip_until", function(args, env)
-    local rule, stop, from = FH.rules.get(args.rule or "event_date"), A.need_date(args.date), A.date(args.from)
+    if (args.stop or "") ~= "" then args.date, args.days = tostring(args.stop):match("^(%S+)%s*(.*)$") end
+    local bins = A.bin_round(args)
+    local rule, stop, from = FH.rules.get(bins and "todo_due" or args.rule or "event_date"), A.need_date(args.date), A.date(args.from)
     if not rule or rule.id ~= "event_date" and rule.id ~= "todo_due" then A.fail("That cannot be done from here.") end
     if stop <= env.today or from and stop <= from then A.fail("Choose a later day on which it goes on.") end
     local kind, out = rule.id == "todo_due" and "note" or "group", { days = {}, rounds = {}, ops = {}, stay = {} }
     local row, seen = nil, {}
-    -- The menu sends its other weekdays as "12 15".
-    if type(args.days) == "string" then
-        args.also = {}
-        for id in args.days:gmatch("%d+") do args.also[#args.also + 1] = id end
+    if type(args.days) == "string" and args.days ~= "" then args.also = ids_in(args.days) end
+    local chores, bin_days = nil, {}
+    if bins then chores, bin_days = A.OPS.bins({ id = args.id }, env) end
+    for _, one in ipairs(bin_days) do
+        row = row or one
+        pause_part(rule, kind, one, from, stop, out, env)
     end
-    for _, id in ipairs({ args.id, unpack(type(args.also) == "table" and args.also or {}) }) do
+    for _, id in ipairs(bins and {} or { args.id, unpack(type(args.also) == "table" and args.also or {}) }) do
         local one = A.entry(kind, id, rule.carrier, env.tax)
         row = row or one
         -- What was changed "from now on" on the way is in several parts.
@@ -301,12 +313,12 @@ A.op("skip_until", function(args, env)
         if too and not choices[1] then choices[1] = { label = "Skip " .. A.brief(too.name) .. " too", op = { op = "skip_until", rule = "todo_due", id = too.id, from = iso } } end
         if too and too.id == choices[1].op.id then choices[1].op.date = D.add(iso, 1) end
     end
-    if not args.also then
+    if not args.also and not bins then
         local other, said = A.same_elsewhere(rule, row, { name = row.name or "", owner = row.ownerId, repeats = row.meta.repeats, date = row.meta[rule.field] }, { paused = { from = from, date = stop } }, env)
         for _, one in ipairs(other and other.choices or {}) do choices[#choices + 1] = one end
         stays = other and said or ""
     end
-    return { message = message .. stays, undo = #out.ops == 1 and out.ops[1] or { op = "undo_all", ops = out.ops },
+    return { message = message .. stays, undo = bins and chores.undo or #out.ops == 1 and out.ops[1] or { op = "undo_all", ops = out.ops },
         offer = #choices > 1 and { choices = choices } or choices[1] }
 end)
 
@@ -356,18 +368,20 @@ function K.pause_at(kind, parts, date, env)
     return #out.rounds > 1 and out or nil
 end
 
--- "End the pause": what is left of it takes place, in every part of the series. `args.date` is one of its rounds.
+-- "Go on now": what is left of a pause takes place, in every part of the series, or what is left from the day args.from
+-- on. `args.date` is one of its rounds, and args.days are its other weekdays.
 A.op("end_pause", function(args, env)
     local rule, date = FH.rules.get(args.rule or "event_date"), A.need_date(args.date)
     if not rule or rule.id ~= "event_date" and rule.id ~= "todo_due" then A.fail("That cannot be done from here.") end
-    local kind = rule.id == "todo_due" and "note" or "group"
+    local kind, from = rule.id == "todo_due" and "note" or "group", A.date(args.from) or env.today
+    if from < env.today then from = env.today end
     local row = A.entry(kind, args.id, rule.carrier, env.tax)
     local function left_of(one, at)
         local parts = A.later_parts(rule.carrier, kind, one, env.today, env, true)
         table.insert(parts, 1, one)
         local pause, days, by = K.pause_at(kind, parts, at, env), {}, {}
         for _, round in ipairs(pause and pause.rounds or {}) do
-            if round.iso >= env.today then
+            if round.iso >= from then
                 days[#days + 1] = round.iso
                 local key = "id" .. U.int(round.row.id)
                 if not by[key] then
@@ -381,6 +395,14 @@ A.op("end_pause", function(args, env)
     end
     local days, by = left_of(row, date)
     if #days == 0 then A.fail("That pause is over already. Reload the page.") end
+    for _, id in ipairs(ids_in(args.days or "")) do
+        local other = A.entry(kind, id, rule.carrier, env.tax)
+        local at = K.first_off(other.meta, from, "9999-12-31", env, 1)
+        local more, rows = left_of(other, at or date)
+        for _, iso in ipairs(more) do days[#days + 1] = iso end
+        for _, one in ipairs(rows) do by[#by + 1] = one end
+    end
+    table.sort(days)
     local ops = {}
     for i, one in ipairs(by) do ops[i] = A.bring_back(kind, one.row, one.days, env) end
     -- Its other weekday, and what is packed for it, were paused with it.
@@ -395,22 +417,22 @@ A.op("end_pause", function(args, env)
         local same = other.name == row.name
         local at = type(other.meta) == "table" and not (row.meta.series and other.meta.series == row.meta.series) and not seen["id" .. U.int(other.id)] and other.ownerId == row.ownerId and K.first_off(other.meta, D.add(days[1], same and -6 or -3), days[#days], env)
         if at and #choices < 3 then
-            choices[#choices + 1] = { label = "End it for " .. (same and D.long(at):match("^%S+") or A.brief(other.name)) .. " too",
-                op = { op = "end_pause", rule = same and rule.id or "todo_due", id = other.id, date = at } }
+            choices[#choices + 1] = { label = "Also " .. (same and D.long(at):match("^%S+") or A.brief(other.name)),
+                op = { op = "end_pause", rule = same and rule.id or "todo_due", id = other.id, date = at, from = args.from and D.add(from, same and -6 or -3) or nil } }
         end
     end
-    return { message = A.brief(row.name) .. ": the pause is over. Next time " .. D.short(days[1], env.today) .. ".",
+    return { message = A.brief(row.name) .. (args.from and ": goes on from " or ": the pause is over. Next time ") .. D.short(days[1], env.today) .. ".",
         undo = #ops == 1 and ops[1] or { op = "undo_all", ops = ops }, offer = #choices > 1 and { choices = choices } or choices[1] }
 end)
--- The first round from day to day that is off, when more than one is.
-function K.first_off(meta, from, to, env)
+-- The first round from day to day that is off, when more than one is (or `least`).
+function K.first_off(meta, from, to, env, least)
     local out, n = nil, 0
     for iso in tostring(meta.called_off or ""):gmatch("%d%d%d%d%-%d%d%-%d%d") do
         if iso >= from and iso >= env.today and iso <= to and tostring(meta.skips):find(iso, 1, true) then
             n, out = n + 1, out and out < iso and out or iso
         end
     end
-    return n > 1 and out or nil
+    return n >= (least or 2) and out or nil
 end
 
 -- "Thu 24 Dec, Thu 31 Dec and Thu 7 Jan"
@@ -1503,7 +1525,7 @@ function K.preview(read, args, env)
     -- Typed by both of them, before it is there twice.
     local _, same = nil, nil
     if (read.kind == "todo" or read.kind == "event") and not (read.also or read.more) then _, same = A.entered_already(read, env) end
-    if same then return { text = "“" .. A.brief(same.name) .. "” is there already" .. (read.repeats and ", " .. (FH.hub.repeats_label(same.meta.repeats, same.meta.due or same.meta.date) or "again and again") or read.date and ", " .. D.short(read.date, env.today) or "") .. ".", choices = { { label = "Don't add it again", op = { op = "keep_old", name = same.name }, clears = true } } } end
+    if same then return { text = "“" .. A.brief(same.name) .. "” is there already" .. (read.repeats and ", " .. (FH.hub.repeats_label(same.meta.repeats, same.meta.due or same.meta.date, same.meta.school_days) or "again and again") or read.date and ", " .. D.short(read.date, env.today) or "") .. ".", choices = { { label = "Don't add it again", op = { op = "keep_old", name = same.name }, clears = true } } } end
     local other = K.other_day(read, env)
     if other then return other end
     local at = open("time") and K.untimed(read, env)
@@ -1557,7 +1579,7 @@ function K.other_day(read, env, twice)
     for _, row in ipairs(found and found.items or {}) do
         local due = D.parse(row.meta.due) and row.meta.due or nil
         if row.meta.repeats and K.comes_back(row, read, due) then
-            return { text = "“" .. A.brief(row.name) .. "” is there already, " .. (FH.hub.repeats_label(row.meta.repeats, due) or "again and again") .. ".", choices = { { label = "Don't add it again", op = { op = "keep_old", name = row.name }, clears = true } } }
+            return { text = "“" .. A.brief(row.name) .. "” is there already, " .. (FH.hub.repeats_label(row.meta.repeats, due, row.meta.school_days) or "again and again") .. ".", choices = { { label = "Don't add it again", op = { op = "keep_old", name = row.name }, clears = true } } }
         end
         if A.bare_words(row.name) == A.bare_words(read.title) and (twice or due ~= read.date or row.name:lower() ~= read.title:lower()) and not row.meta.repeats and not (row.ownerId and read.person_id and row.ownerId ~= read.person_id) then
             local text = "“" .. A.brief(row.name) .. "” is there already, " .. (due and "for " .. D.short(due, env.today) or "without a day") .. "."

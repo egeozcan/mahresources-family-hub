@@ -327,7 +327,7 @@ end
 -- July. Yearly keeps the birthday rule (Feb 29 is March 1 in a common year).
 -- ---------------------------------------------------------------------------
 
-D.REPEAT_DAYS = { daily = 1, other_day = 2, third_day = 3, weekly = 7, ten_day = 10, biweekly = 14, three_weekly = 21, four_weekly = 28, five_weekly = 35, six_weekly = 42, eight_weekly = 56 }
+D.REPEAT_DAYS = { daily = 1, other_day = 2, third_day = 3, four_day = 4, five_day = 5, six_day = 6, weekly = 7, ten_day = 10, biweekly = 14, three_weekly = 21, four_weekly = 28, five_weekly = 35, six_weekly = 42, eight_weekly = 56 }
 D.REPEAT_MONTHS = { monthly = 1, two_monthly = 2, quarterly = 3, half_yearly = 6, two_yearly = 24 }
 
 -- The nth of a weekday (0 = Sunday) in a month; the last one for nth 0, and where the

@@ -413,7 +413,7 @@ local function gives(text, env, date)
     if not row then return nil end
     local meta, name = row.meta, "“" .. A.brief((row.name:gsub(":.*$", ""))) .. "”"
     local in_turns = tostring(meta.with):find(FH.rules.TURNS, 1, true) == 1
-    local often = FH.hub.repeats_label(meta.repeats, meta.due) or "again and again"
+    local often = FH.hub.repeats_label(meta.repeats, meta.due, meta.school_days) or "again and again"
     if date then
         if not D.parse(meta.due) or date < meta.due or D.next_round(FH.rules.todo_series(meta), meta.repeats, date, meta.skips, meta.repeats_until) ~= date then return nil end
         return { p = p, label = "Give " .. name .. " on " .. D.short(date, env.today) .. " to " .. p.short, op = { op = "move", rule = "todo_due", id = row.id, person_id = tostring(p.id), only = date, span = "once" } }
@@ -546,13 +546,12 @@ end
 -- It would begin in the holidays
 -- ---------------------------------------------------------------------------
 
--- The school holidays on the calendar between two days, { { from, to } }: everybody's, and those of `person_id`.
+-- The days without school on the calendar between two days, { { from, to } }: everybody's, and those of `person_id`.
 local function school_holidays(env, from, to, person_id)
-    local query, out = FH.hub.events_query(env.tax, from, { ahead = D.diff(from, to), grid_from = from, grid_to = to }), {}
-    for _, row in ipairs(query and FH.hub.fetch({ { key = "events", query = query, complete = true } }).events.items or {}) do
-        local meta = type(row.meta) == "table" and row.meta or {}
-        if D.parse(meta.ends_on) and D.parse(meta.date) and meta.date < to and meta.ends_on >= from and FH.away.sort_of(row.name, env.people, row.ownerId, meta.with) == "school"
-            and (not row.ownerId or not person_id or row.ownerId == person_id) then out[#out + 1] = { from = meta.date:sub(1, 10), to = meta.ends_on:sub(1, 10) } end
+    local out = {}
+    for _, one in ipairs(FH.away.free_days(env, from)) do
+        local owner = one.row.ownerId
+        if one.from < to and (not owner or not person_id or owner == person_id) then out[#out + 1] = { from = one.from, to = one.to } end
     end
     return out
 end
@@ -569,23 +568,29 @@ end
 local function for_school(read, env)
     local lower, child = " " .. read.title:lower() .. " ", FH.hub.is_young(env, read.person_id)
     for _, p in ipairs(child and {} or C.all_mentioned(read.title, env.people)) do child = child or FH.hub.is_young(env, p.id) end
-    for _, word in ipairs({ "school", "lunch", "homework", "satchel", "kita", "kindergarten", "nursery", "gym bag", "sports bag", "pe kit" }) do if child and lower:find(word, 1, true) then return true end end
-    return false
+    return child and (lower:find("lunch", 1, true) ~= nil or FH.away.about_school(read.title) ~= nil) or false
 end
+
+K.again = again
 
 -- "Theo swimming every Friday 15:00", and there is no school until 6 January: the first round after that, as
 -- { label, date, text }, with `starts` where it is on several weekdays. Only of what a child does or takes to school.
 local function after_holidays(read, env)
-    if read.kind ~= "event" and read.kind ~= "todo" or not read.repeats or not read.date or read.more or read.ends_on or read.skips or read.but_school or FH.away.sort_of(read.title, env.people, read.person_id) then return nil end
+    if read.kind ~= "event" and read.kind ~= "todo" or not read.repeats or not read.date or read.more or read.ends_on or read.skips or read.but_school or read.school_days or FH.away.sort_of(read.title, env.people, read.person_id) then return nil end
     if not (read.kind == "event" and FH.hub.is_young(env, read.person_id)) and not for_school(read, env) then return nil end
-    local stop = nil
-    for _, one in ipairs(school_holidays(env, read.date, D.add(read.date, 1), read.person_id)) do if not stop or one.to > stop then stop = one.to end end
+    local stop, one_day = nil, false
+    for _, one in ipairs(school_holidays(env, read.date, D.add(read.date, 1), read.person_id)) do
+        if not stop or one.to > stop then
+            stop = one.to
+            one_day = one.from == one.to
+        end
+    end
     local on = nil
     for _, iso in ipairs(stop and { read.date, unpack(read.also or {}) } or {}) do
         local nxt = D.next_round(iso, read.repeats, D.add(stop, 1), nil, read.until_day)
         if nxt and (not on or nxt < on) then on = nxt end
     end
-    return on and { label = "Start " .. D.short(on, env.today), date = on, starts = read.also and D.add(stop, 1) or nil, text = "School holidays until " .. D.short(stop, env.today) .. "." } or nil
+    return on and { label = "Start " .. D.short(on, env.today), date = on, starts = read.also and D.add(stop, 1) or nil, text = (one_day and "No school on " or "School holidays until ") .. D.short(stop, env.today) .. "." } or nil
 end
 
 -- "Every Tuesday except school holidays", and they are on the calendar: the button for that.
