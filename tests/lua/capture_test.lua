@@ -1862,6 +1862,23 @@ do -- What somebody says: "we need to buy milk", two people on one day, medicine
   local swap = parse("Jonas swapped shift with Karin, works Sunday")
   eq(many(swap) .. " / " .. tostring(swap.note), "event Jonas works 2026-12-27 - - / Jonas swapped shift with Karin, works Sunday", "with whom stands with it")
   eq(many(parse("eye clinic is at 11:00 not 10:00")), "event eye clinic 2026-12-22 11:00 -", "not is instead of")
+  -- Once a month, wherever the name and the hour stand.
+  for line, want in pairs({ ["pay rent first of the month Mira"] = "todo pay rent 2027-01-01 monthly Mira", ["pay rent 1st of the month Mira"] = "todo pay rent 2027-01-01 monthly Mira", ["pay rent 15th of the month Mira"] = "todo pay rent 2027-01-15 monthly Mira",
+    ["pay rent monthly on the first Mira"] = "todo pay rent 2027-01-01 monthly Mira", ["pay childminder last day of the month"] = "todo pay childminder 2026-12-31 monthly nil", ["pay childminder last day of the month Mira"] = "todo pay childminder 2026-12-31 monthly Mira",
+    ["book club last Thursday of the month 19:00 Mira"] = "event book club 2026-12-31 month_last Mira", ["pay childminder 1st and 15th of the month"] = "todo pay childminder 2027-01-01 monthly nil", ["pay rent end of the month Mira"] = "todo pay rent 2026-12-31 nil Mira",
+    ["pay the bill by the last day of the month Mira"] = "todo nil" }) do
+    local read = parse(line)
+    if want == "todo nil" then eq(read.repeats, nil, "a deadline is no rhythm: " .. line)
+    else eq(table.concat({ read.kind, read.title, tostring(read.date), tostring(read.repeats), tostring(read.person_name):match("^%S+") }, " "), want, line) end
+  end
+  eq(#(parse("pay childminder 1st and 15th of the month").more or {}), 1, "two days are two entries")
+  eq(parse("sweep every Thursday Lena").kind, "todo", "a bare chore")
+  -- Written in a short month, the last day is that of this month, and counted from a 31st.
+  local short = parse("pay childminder every last day of the month", { today = "2027-02-02" })
+  eq(tostring(short.date) .. " " .. tostring(short.counts_from), "2027-02-28 2027-01-31", "not a month later")
+  eq(FH.dates.next_round(short.counts_from, "monthly", "2027-03-01"), "2027-03-31", "and the 31st after that")
+  eq(parse("pay rent on the 30th every month", { today = "2027-02-20" }).date, "2027-02-28", "the 30th as well")
+  eq(parse("pay rent on the 31st of every month from March", { today = "2027-02-02" }).date, "2027-03-31", "from March is from March")
   -- For a while only.
   for line, want in pairs({ ["feed the rabbits every day for a week"] = "feed the rabbits 2026-12-22 2026-12-28", ["feed the rabbits every day for two weeks"] = "feed the rabbits 2026-12-22 2027-01-04", ["water the plants every day this week"] = "water the plants 2026-12-22 2026-12-27",
     ["every day this week water the plants"] = "water the plants 2026-12-22 2026-12-27", ["feed the rabbits every day next week"] = "feed the rabbits 2026-12-28 2027-01-03", ["feed the rabbits every day over the weekend"] = "feed the rabbits 2026-12-26 2026-12-27",

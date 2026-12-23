@@ -2411,6 +2411,8 @@ function W.daily_html(lines, tally)
     if all > 0 then
         said = tally.open == 0 and (all == 1 and "done for today" or "all " .. all .. " done for today") or tally.open .. " of " .. all .. " open"
     end
+    -- What pauses all week would be nowhere to be seen while the line is closed.
+    if #(tally.paused or {}) > 0 then said = said .. (said ~= "" and ", " or "") .. "paused: " .. table.concat(tally.paused, ", ") end
     return '<details class="fh-everyday" id="week-every" data-fh-wide="64rem"><summary><strong>Every day:</strong> <span>' .. esc(said) .. "</span>"
         .. "</summary>"
         .. '<div class="fh-week__daily"><strong>Every day:</strong> <ul role="list"><li>' .. table.concat(lines, "</li><li>") .. "</li></ul></div></details>"
@@ -2667,7 +2669,11 @@ local function grid_html(view)
     for _, all in ipairs(daily_done) do
         if not all.shown then always[#always + 1] = U.link(FH.core.entity_url("note", U.int(all.row.id)), all.row.name or "") .. " (" .. esc(days_done(all)) .. ")" end
     end
-    for _, off in ipairs(daily_off) do always[#always + 1] = W.daily_off(off, env, view.data) end
+    tally.paused = {}
+    for _, off in ipairs(daily_off) do
+        always[#always + 1] = W.daily_off(off, env, view.data)
+        if off.row.name and not FH.util.contains(tally.names, off.row.name) then tally.paused[#tally.paused + 1] = off.row.name end
+    end
     local above = W.daily_html(always, tally)
     return W.jump_html(view, any) .. W.people_html(view) .. banner .. above .. earlier .. '<div class="fh-week"><div class="fh-week__labels" aria-hidden="true"><span class="fh-week__corner" style="grid-row:1/span ' .. line .. '"></span>' .. table.concat(labels) .. "</div>"
         .. table.concat(out) .. "</div>"

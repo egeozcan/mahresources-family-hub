@@ -9641,6 +9641,7 @@ local function said(text)
     for _, one in ipairs(OFTEN) do line = line:gsub("(%s)" .. one[1] .. "%s+[ap]e?r?%s+year([%s,;%.])", "%1" .. one[2] .. "%2") end
     if rhythm_at(words_of(line)) then
         for _, lead in ipairs({ "only%s+in", "only%s+during", "in", "during" }) do line = line:gsub("%s" .. lead .. "%s+term%s*%-?time([%s,;%.])", " except school holidays%1") end
+        if not line:lower():find("%sterm%s+[bh][ro][el]") then line = line:gsub("%s[dD]uring%s+[tT]erm([%s,;%.])", " except school holidays%1") end
         line = line:gsub("[%s,]+term%s*%-?time%s+only([%s,;%.])", " except school holidays%1")
     end
     return FH.util.trim(line)
@@ -9769,6 +9770,7 @@ local DOES = set_of("packs practises practices tidies empties feeds cleans brush
 local PACKED = { "packed lunch", "lunch box", "lunchbox", "lunch bag", "school bag", "schoolbag", "gym bag", "snack box" }
 local function is_job(text, opts)
     local w = words_of(text)
+    if w[1] and w[1].key == "sweep" then return true end
     if w[3] and DOES[w[2].key] and C.person_named(opts.people, w[1].key) then return true end
     local line = text:lower()
     for _, words in ipairs(PACKED) do if line:find(words, 1, true) then return true end end
@@ -14076,7 +14078,8 @@ function CREATE.todo(read, _, env)
     if not repeats then read.until_day = nil end
     local name, text = A.name_of(read.title)
     read.ends_on = nil
-    local skips, due, from = A.left_out(read, repeats), read.date, nil
+    -- "The last day of every month", written in February: the count begins with a 31st.
+    local skips, due, from = A.left_out(read, repeats), read.date, repeats == "monthly" and read.short == read.date and read.counts_from or nil
     -- What is left out is never the one that waits.
     if skips and skips:find(due, 1, true) then
         from = due
@@ -14983,8 +14986,10 @@ function A.next_due(meta, today)
     if not nxt then return nil end
     -- Changed two weeks late, the bedding is not changed again tomorrow: the round that is
     -- close by then is left out. It keeps its weekday, or its day of the month.
+    -- How close is said by its own rhythm: a skipped week does not make a weekly chore one of every two weeks.
     local near, step = nil, D.next_round(anchor, meta.repeats, D.add(nxt, 1), meta.skips, meta.repeats_until)
-    local gap = step and D.diff(nxt, step) or 0
+    local usual = step and D.next_round(anchor, meta.repeats, D.add(nxt, 1))
+    local gap = usual and D.diff(nxt, usual) or 0
     if gap > 13 and gap < 200 and D.diff(round, today) > 0 and D.diff(today, nxt) * 2 < gap then
         near, nxt = nxt, step
     end
@@ -20208,6 +20213,9 @@ function H.agenda(today, data, from, to, opts)
                     local item = H.make_item(rule, row, due, 0, owners)
                     if D.diff(today, due) < 0 and not as_dated then
                         item.late = -D.diff(today, due)
+                        -- Its day has come round again since: that it was never ticked is no debt that grows.
+                        local again = D.REPEAT_DAYS[meta.repeats or ""] and not H.DAILY[meta.repeats] and D.next_round(anchor, meta.repeats, D.add(due, 1), meta.skips, meta.repeats_until)
+                        item.unticked = again and again <= today or nil
                         put(item, today)
                     else
                         put(item, due)
@@ -21437,7 +21445,9 @@ function H.item_html(item, env, scope)
     local label = item.reason or (not QUIET_LABEL[item.rule] and item.label) or nil
     if by_day then
         if label then meta[#meta + 1] = "<span>" .. esc(label) .. "</span>" end
-        if item.late then
+        if item.late and item.unticked then
+            meta[#meta + 1] = '<span class="fh-due">not ticked since ' .. esc(D.short(item.due or item.date, today)) .. "</span>"
+        elseif item.late then
             meta[#meta + 1] = '<span class="fh-due fh-due--overdue">' .. esc(item.late == 1 and "1 day late" or (item.late .. " days late")) .. "</span>"
         end
     else
@@ -26541,6 +26551,8 @@ function W.daily_html(lines, tally)
     if all > 0 then
         said = tally.open == 0 and (all == 1 and "done for today" or "all " .. all .. " done for today") or tally.open .. " of " .. all .. " open"
     end
+    -- What pauses all week would be nowhere to be seen while the line is closed.
+    if #(tally.paused or {}) > 0 then said = said .. (said ~= "" and ", " or "") .. "paused: " .. table.concat(tally.paused, ", ") end
     return '<details class="fh-everyday" id="week-every" data-fh-wide="64rem"><summary><strong>Every day:</strong> <span>' .. esc(said) .. "</span>"
         .. "</summary>"
         .. '<div class="fh-week__daily"><strong>Every day:</strong> <ul role="list"><li>' .. table.concat(lines, "</li><li>") .. "</li></ul></div></details>"
@@ -26797,7 +26809,11 @@ local function grid_html(view)
     for _, all in ipairs(daily_done) do
         if not all.shown then always[#always + 1] = U.link(FH.core.entity_url("note", U.int(all.row.id)), all.row.name or "") .. " (" .. esc(days_done(all)) .. ")" end
     end
-    for _, off in ipairs(daily_off) do always[#always + 1] = W.daily_off(off, env, view.data) end
+    tally.paused = {}
+    for _, off in ipairs(daily_off) do
+        always[#always + 1] = W.daily_off(off, env, view.data)
+        if off.row.name and not FH.util.contains(tally.names, off.row.name) then tally.paused[#tally.paused + 1] = off.row.name end
+    end
     local above = W.daily_html(always, tally)
     return W.jump_html(view, any) .. W.people_html(view) .. banner .. above .. earlier .. '<div class="fh-week"><div class="fh-week__labels" aria-hidden="true"><span class="fh-week__corner" style="grid-row:1/span ' .. line .. '"></span>' .. table.concat(labels) .. "</div>"
         .. table.concat(out) .. "</div>"
@@ -28135,6 +28151,9 @@ function Y.sort_of(name, people, owner, with)
     -- "We are in Italy"
     local where = with == FH.rules.ALL_OF_US and (tostring(name):match("^[iI]n%s+(.+)$") or tostring(name):match("^[wW]e%s+are%s+in%s+(.+)$") or tostring(name):match("^[wW]e're%s+in%s+(.+)$"))
     if where and is_place(where) then return "away", "place" end
+    -- "Weekend in Berlin", "all of us at Grandma": of several days, or it may be an afternoon.
+    local stay = tostring(name):match("^[wW]eekend%s+in%s+(.+)$") or tostring(name):match("[%s]weekend%s+in%s+(.+)$")
+    if stay and is_place(stay) or tostring(name):lower():find("weekend%s+at%s+%a") or with == FH.rules.ALL_OF_US and tostring(name):lower():find("^everyone%s+at%s+%a") then return "away" end
     -- Several days of a course or a conference, of somebody grown: not there in the evening either, as far as anybody knows.
     local at_work = " " .. tostring(name):lower() .. " "
     if owner and not H.is_child(people, owner) and (any("conference,seminar,trade fair,on training,training in,on a course,on course") or at_work:find("%son%s+an?%s+[%a%s]-course%s") or at_work:find("%son%s+an?%s+[%a%s]-training%s")) then return "away" end
@@ -30295,8 +30314,51 @@ function C.reworded(text, me)
     return nil
 end
 
+-- "Pay rent first of the month Mira", "book club last Thursday of the month 19:00 Mira", "the 1st and 15th of the month":
+-- the line with these words at its end and an "every", or nil; the second value is a line for the other day.
+local MONTHLY = { "last%s+day", "first%s+day", "first", "last%s+%a+", "first%s+%a+", "second%s+%a+", "third%s+%a+", "fourth%s+%a+", "%d+[snrt][tdh]%s+%a+", "%d+[snrt][tdh]", "%d+%." }
+local NO_RHYTHM = { by = true, ["until"] = true, till = true, before = true, since = true, from = true, after = true, starting = true, went = true, was = true, were = true, had = true, at = true }
+local function monthly(text)
+    text = text:gsub("[%.!]%s*$", "")
+    local low = " " .. text:lower() .. " "
+    for word in low:gmatch("%a+") do if word == "went" or word == "was" or word == "were" or word == "had" then return nil end end
+    for _, words in ipairs({ "(%d+[snrt][tdh])%s+and%s+t?h?e?%s*(%d+[snrt][tdh])", unpack(MONTHLY) }) do
+        local from, to, one, two = low:find("%s" .. words .. "%s+of%s+%a+%s+month%s")
+        local which = from and low:sub(from, to):match("(%a+)%s+month%s$")
+        if which == "the" or which == "every" or which == "each" then
+            -- (`low` has a blank in front.)
+            local before, behind = text:sub(1, from - 1), text:sub(to)
+            before = (" " .. before):gsub("%s[tT]he%s*$", ""):gsub("%s[oO]n%s*$", ""):gsub("%s[eE]very%s*$", "")
+            if NO_RHYTHM[before:lower():match("(%a+)%s*$") or ""] then return nil end
+            local rest = FH.util.trim(FH.util.trim(before) .. " " .. FH.util.trim((behind:gsub("^[%s,;:]+", ""))))
+            if rest == "" then return nil end
+            if two then return rest .. " every month on the " .. one, rest .. " every month on the " .. two end
+            local said = FH.util.trim(low:sub(from, to)):gsub("%s+of%s+%a+%s+month$", "")
+            if said == "first" or said == "first day" then said = "1st" end
+            if said:find("^%d+%S*$") then return not rest:find("%d:%d") and rest .. " every month on the " .. said or nil end
+            if said == "last day" then return rest .. " every last day of the month" end
+            local day = said:match("%s(%a+)$")
+            return day and DAY[day] and rest .. " every " .. said .. " of the month" or nil
+        end
+    end
+    return nil
+end
+
+-- What is due on the 31st is due on the last day of a short month, and so is the first one.
+local function in_short_months(read, text, today)
+    if read.kind ~= "todo" or read.repeats ~= "monthly" or not D.parse(read.date) or read.also or (" " .. text:lower()):find("%sfrom%s") or text:lower():find("start") or text:lower():find("since") then return read end
+    local y, m = D.parse(today)
+    local _, _, day = D.parse(read.date)
+    local last = D.fmt(y, m, D.days_in_month(y, m))
+    if day > D.days_in_month(y, m) and read.date > last then
+        local counts = m == 1 and D.fmt(y - 1, 12, day) or D.days_in_month(y, m - 1) >= day and D.fmt(y, m - 1, day) or nil
+        if counts then read.date, read.short, read.counts_from = last, last, counts end
+    end
+    return read
+end
+
 local parse = C.parse
-function C.parse(text, opts)
+local function rhythms(text, opts)
     local free = type(text) == "string" and (not opts.kind or opts.kind == "todo" or opts.kind == "event") and not opts.photos
     local line, turns = nil, false
     if free then line, turns = C.reworded(text, opts.me) end
@@ -30304,6 +30366,21 @@ function C.parse(text, opts)
     -- Only when it is a rhythm then: anything else stays in her own words.
     local fits = read and (read.kind == "todo" or read.kind == "event") and read.repeats and (not turns or not opts.me or tostring(read.with):find(FH.rules.TURNS, 1, true) == 1)
     return fits and read or parse(text, opts)
+end
+function C.parse(text, opts)
+    if type(text) == "string" then text = text:gsub("(%s)[mM]onthly%s+on%s+the%s+[fF]irst([%s,%.])", "%1every month on the 1st%2"):gsub("(%s)[mM]onthly%s+on%s+the%s+[fF]irst$", "%1every month on the 1st") end
+    local read = rhythms(text, opts)
+    if type(text) ~= "string" or opts.photos or opts.kind and opts.kind ~= "todo" and opts.kind ~= "event" or #text > 200 then return read end
+    -- Of "the 1st and 15th" one day may have been read.
+    if not read.more and (not read.repeats or text:lower():find("%d[snrt][tdh]%s+and%s+t?h?e?%s*%d+[snrt][tdh]%s+of%s+%a+%s+month")) then
+        local line, other = monthly(text)
+        local again = line and rhythms(line, opts)
+        if again and again.repeats and (again.kind == "todo" or again.kind == "event") then
+            read = again
+            if other and not opts.single and not read.more then read.more = { other } end
+        end
+    end
+    return in_short_months(read, text, opts.today)
 end
 
 -- "Football Mon and Wed 17:00": two single days, that may as well be every week. { label, ids } or

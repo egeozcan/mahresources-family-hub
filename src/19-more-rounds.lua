@@ -29,6 +29,7 @@ local function said(text)
     for _, one in ipairs(OFTEN) do line = line:gsub("(%s)" .. one[1] .. "%s+[ap]e?r?%s+year([%s,;%.])", "%1" .. one[2] .. "%2") end
     if rhythm_at(words_of(line)) then
         for _, lead in ipairs({ "only%s+in", "only%s+during", "in", "during" }) do line = line:gsub("%s" .. lead .. "%s+term%s*%-?time([%s,;%.])", " except school holidays%1") end
+        if not line:lower():find("%sterm%s+[bh][ro][el]") then line = line:gsub("%s[dD]uring%s+[tT]erm([%s,;%.])", " except school holidays%1") end
         line = line:gsub("[%s,]+term%s*%-?time%s+only([%s,;%.])", " except school holidays%1")
     end
     return FH.util.trim(line)
@@ -157,6 +158,7 @@ local DOES = set_of("packs practises practices tidies empties feeds cleans brush
 local PACKED = { "packed lunch", "lunch box", "lunchbox", "lunch bag", "school bag", "schoolbag", "gym bag", "snack box" }
 local function is_job(text, opts)
     local w = words_of(text)
+    if w[1] and w[1].key == "sweep" then return true end
     if w[3] and DOES[w[2].key] and C.person_named(opts.people, w[1].key) then return true end
     local line = text:lower()
     for _, words in ipairs(PACKED) do if line:find(words, 1, true) then return true end end

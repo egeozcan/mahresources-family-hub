@@ -109,6 +109,9 @@ function Y.sort_of(name, people, owner, with)
     -- "We are in Italy"
     local where = with == FH.rules.ALL_OF_US and (tostring(name):match("^[iI]n%s+(.+)$") or tostring(name):match("^[wW]e%s+are%s+in%s+(.+)$") or tostring(name):match("^[wW]e're%s+in%s+(.+)$"))
     if where and is_place(where) then return "away", "place" end
+    -- "Weekend in Berlin", "all of us at Grandma": of several days, or it may be an afternoon.
+    local stay = tostring(name):match("^[wW]eekend%s+in%s+(.+)$") or tostring(name):match("[%s]weekend%s+in%s+(.+)$")
+    if stay and is_place(stay) or tostring(name):lower():find("weekend%s+at%s+%a") or with == FH.rules.ALL_OF_US and tostring(name):lower():find("^everyone%s+at%s+%a") then return "away" end
     -- Several days of a course or a conference, of somebody grown: not there in the evening either, as far as anybody knows.
     local at_work = " " .. tostring(name):lower() .. " "
     if owner and not H.is_child(people, owner) and (any("conference,seminar,trade fair,on training,training in,on a course,on course") or at_work:find("%son%s+an?%s+[%a%s]-course%s") or at_work:find("%son%s+an?%s+[%a%s]-training%s")) then return "away" end

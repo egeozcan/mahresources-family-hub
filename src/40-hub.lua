@@ -695,6 +695,9 @@ function H.agenda(today, data, from, to, opts)
                     local item = H.make_item(rule, row, due, 0, owners)
                     if D.diff(today, due) < 0 and not as_dated then
                         item.late = -D.diff(today, due)
+                        -- Its day has come round again since: that it was never ticked is no debt that grows.
+                        local again = D.REPEAT_DAYS[meta.repeats or ""] and not H.DAILY[meta.repeats] and D.next_round(anchor, meta.repeats, D.add(due, 1), meta.skips, meta.repeats_until)
+                        item.unticked = again and again <= today or nil
                         put(item, today)
                     else
                         put(item, due)
@@ -1924,7 +1927,9 @@ function H.item_html(item, env, scope)
     local label = item.reason or (not QUIET_LABEL[item.rule] and item.label) or nil
     if by_day then
         if label then meta[#meta + 1] = "<span>" .. esc(label) .. "</span>" end
-        if item.late then
+        if item.late and item.unticked then
+            meta[#meta + 1] = '<span class="fh-due">not ticked since ' .. esc(D.short(item.due or item.date, today)) .. "</span>"
+        elseif item.late then
             meta[#meta + 1] = '<span class="fh-due fh-due--overdue">' .. esc(item.late == 1 and "1 day late" or (item.late .. " days late")) .. "</span>"
         end
     else

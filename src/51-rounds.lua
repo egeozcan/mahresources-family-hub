@@ -352,8 +352,51 @@ function C.reworded(text, me)
     return nil
 end
 
+-- "Pay rent first of the month Mira", "book club last Thursday of the month 19:00 Mira", "the 1st and 15th of the month":
+-- the line with these words at its end and an "every", or nil; the second value is a line for the other day.
+local MONTHLY = { "last%s+day", "first%s+day", "first", "last%s+%a+", "first%s+%a+", "second%s+%a+", "third%s+%a+", "fourth%s+%a+", "%d+[snrt][tdh]%s+%a+", "%d+[snrt][tdh]", "%d+%." }
+local NO_RHYTHM = { by = true, ["until"] = true, till = true, before = true, since = true, from = true, after = true, starting = true, went = true, was = true, were = true, had = true, at = true }
+local function monthly(text)
+    text = text:gsub("[%.!]%s*$", "")
+    local low = " " .. text:lower() .. " "
+    for word in low:gmatch("%a+") do if word == "went" or word == "was" or word == "were" or word == "had" then return nil end end
+    for _, words in ipairs({ "(%d+[snrt][tdh])%s+and%s+t?h?e?%s*(%d+[snrt][tdh])", unpack(MONTHLY) }) do
+        local from, to, one, two = low:find("%s" .. words .. "%s+of%s+%a+%s+month%s")
+        local which = from and low:sub(from, to):match("(%a+)%s+month%s$")
+        if which == "the" or which == "every" or which == "each" then
+            -- (`low` has a blank in front.)
+            local before, behind = text:sub(1, from - 1), text:sub(to)
+            before = (" " .. before):gsub("%s[tT]he%s*$", ""):gsub("%s[oO]n%s*$", ""):gsub("%s[eE]very%s*$", "")
+            if NO_RHYTHM[before:lower():match("(%a+)%s*$") or ""] then return nil end
+            local rest = FH.util.trim(FH.util.trim(before) .. " " .. FH.util.trim((behind:gsub("^[%s,;:]+", ""))))
+            if rest == "" then return nil end
+            if two then return rest .. " every month on the " .. one, rest .. " every month on the " .. two end
+            local said = FH.util.trim(low:sub(from, to)):gsub("%s+of%s+%a+%s+month$", "")
+            if said == "first" or said == "first day" then said = "1st" end
+            if said:find("^%d+%S*$") then return not rest:find("%d:%d") and rest .. " every month on the " .. said or nil end
+            if said == "last day" then return rest .. " every last day of the month" end
+            local day = said:match("%s(%a+)$")
+            return day and DAY[day] and rest .. " every " .. said .. " of the month" or nil
+        end
+    end
+    return nil
+end
+
+-- What is due on the 31st is due on the last day of a short month, and so is the first one.
+local function in_short_months(read, text, today)
+    if read.kind ~= "todo" or read.repeats ~= "monthly" or not D.parse(read.date) or read.also or (" " .. text:lower()):find("%sfrom%s") or text:lower():find("start") or text:lower():find("since") then return read end
+    local y, m = D.parse(today)
+    local _, _, day = D.parse(read.date)
+    local last = D.fmt(y, m, D.days_in_month(y, m))
+    if day > D.days_in_month(y, m) and read.date > last then
+        local counts = m == 1 and D.fmt(y - 1, 12, day) or D.days_in_month(y, m - 1) >= day and D.fmt(y, m - 1, day) or nil
+        if counts then read.date, read.short, read.counts_from = last, last, counts end
+    end
+    return read
+end
+
 local parse = C.parse
-function C.parse(text, opts)
+local function rhythms(text, opts)
     local free = type(text) == "string" and (not opts.kind or opts.kind == "todo" or opts.kind == "event") and not opts.photos
     local line, turns = nil, false
     if free then line, turns = C.reworded(text, opts.me) end
@@ -361,6 +404,21 @@ function C.parse(text, opts)
     -- Only when it is a rhythm then: anything else stays in her own words.
     local fits = read and (read.kind == "todo" or read.kind == "event") and read.repeats and (not turns or not opts.me or tostring(read.with):find(FH.rules.TURNS, 1, true) == 1)
     return fits and read or parse(text, opts)
+end
+function C.parse(text, opts)
+    if type(text) == "string" then text = text:gsub("(%s)[mM]onthly%s+on%s+the%s+[fF]irst([%s,%.])", "%1every month on the 1st%2"):gsub("(%s)[mM]onthly%s+on%s+the%s+[fF]irst$", "%1every month on the 1st") end
+    local read = rhythms(text, opts)
+    if type(text) ~= "string" or opts.photos or opts.kind and opts.kind ~= "todo" and opts.kind ~= "event" or #text > 200 then return read end
+    -- Of "the 1st and 15th" one day may have been read.
+    if not read.more and (not read.repeats or text:lower():find("%d[snrt][tdh]%s+and%s+t?h?e?%s*%d+[snrt][tdh]%s+of%s+%a+%s+month")) then
+        local line, other = monthly(text)
+        local again = line and rhythms(line, opts)
+        if again and again.repeats and (again.kind == "todo" or again.kind == "event") then
+            read = again
+            if other and not opts.single and not read.more then read.more = { other } end
+        end
+    end
+    return in_short_months(read, text, opts.today)
 end
 
 -- "Football Mon and Wed 17:00": two single days, that may as well be every week. { label, ids } or

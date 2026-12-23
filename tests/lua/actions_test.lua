@@ -1291,6 +1291,8 @@ do
   end
 
   setup()
+  for _, name in ipairs({ "weekend in Berlin", "everyone at Grandma" }) do eq(FH.away.sort_of(name, {}, nil, FH.rules.ALL_OF_US), "away", name) end
+  eq(FH.away.sort_of("weekend in March", {}, nil, nil), nil, "and no month")
   for name, on in pairs({ ["water the plants"] = false, ["Recycling bin"] = false, ["Vacuum"] = true }) do
     local id = add("note", "todo", name, { status = "open", due = "2026-12-29", repeats = "weekly" }, mira)
     for _, one in ipairs(FH.away.list(env, lib.group[trip]).rows) do if one.row.id == id then eq(one.on, on, "skipped by itself on a trip: " .. name) end end
@@ -2216,6 +2218,20 @@ do
   local kettle = add("note", "todo", "Descale the kettle", { status = "open", due = "2026-12-09", repeats = "biweekly" })
   local r = post({ op = "done", rule = "todo_due", id = kettle, due = "2026-12-09" })
   eq(r.message, "Done: Descale the kettle. Next time Wed 6 Jan. Wed 23 Dec is left out, being so close.", "not again tomorrow")
+  -- Written in February, the last day of the month is the 28th, and then the 31st.
+  local real = mah.util.today
+  mah.util.today = function() return "2027-02-02" end
+  local minder = post({ op = "capture", text = "pay childminder every last day of the month" }).undo.id
+  eq(lib.note[minder].meta.due .. " " .. tostring(lib.note[minder].meta.repeat_from), "2027-02-28 2027-01-31", "saved with its count")
+  mah.util.today = function() return "2027-02-28" end
+  post({ op = "done", rule = "todo_due", id = minder, due = "2027-02-28" })
+  eq(lib.note[minder].meta.due, "2027-03-31", "the next one is the 31st")
+  mah.util.today = real
+  lib.note[minder] = nil
+  -- By its own rhythm: a week that is skipped later does not make a weekly chore one of every two weeks.
+  local polish = add("note", "todo", "Polish the table", { status = "open", due = "2026-12-18", repeats = "weekly", skips = "2027-01-01" })
+  eq(post({ op = "done", rule = "todo_due", id = polish, due = "2026-12-18" }).message, "Done: Polish the table. Next time Fri 25 Dec.", "the next one stays")
+  lib.note[polish] = nil
   eq(lib.note[kettle].meta.due, "2027-01-06", "but two weeks after")
   eq(r.offer.choices[1].label .. " / " .. r.offer.choices[2].label, "Keep Wed 23 Dec / Count from today (Tue 5 Jan)", "two weeks from now is the other answer")
   r = post(r.offer.choices[1].op)

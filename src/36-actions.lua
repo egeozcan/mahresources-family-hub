@@ -538,7 +538,8 @@ function CREATE.todo(read, _, env)
     if not repeats then read.until_day = nil end
     local name, text = A.name_of(read.title)
     read.ends_on = nil
-    local skips, due, from = A.left_out(read, repeats), read.date, nil
+    -- "The last day of every month", written in February: the count begins with a 31st.
+    local skips, due, from = A.left_out(read, repeats), read.date, repeats == "monthly" and read.short == read.date and read.counts_from or nil
     -- What is left out is never the one that waits.
     if skips and skips:find(due, 1, true) then
         from = due
@@ -1445,8 +1446,10 @@ function A.next_due(meta, today)
     if not nxt then return nil end
     -- Changed two weeks late, the bedding is not changed again tomorrow: the round that is
     -- close by then is left out. It keeps its weekday, or its day of the month.
+    -- How close is said by its own rhythm: a skipped week does not make a weekly chore one of every two weeks.
     local near, step = nil, D.next_round(anchor, meta.repeats, D.add(nxt, 1), meta.skips, meta.repeats_until)
-    local gap = step and D.diff(nxt, step) or 0
+    local usual = step and D.next_round(anchor, meta.repeats, D.add(nxt, 1))
+    local gap = usual and D.diff(nxt, usual) or 0
     if gap > 13 and gap < 200 and D.diff(round, today) > 0 and D.diff(today, nxt) * 2 < gap then
         near, nxt = nxt, step
     end

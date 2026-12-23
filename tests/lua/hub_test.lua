@@ -417,6 +417,10 @@ do
   eq(on(week, "2026-12-24"), "Alex Example turns 36; Feed the cat", "a birthday")
   eq(on(week, "2026-12-26"), "Anniversary; Feed the cat", "a yearly event saved with the old checkbox")
   eq(week[1].late, 3, "three days late")
+  -- Every week, and nobody ticked it for three: no number that grows.
+  local kit = Hub.agenda(TODAY, { todos = { items = { { id = 77, name = "Pack the kit", meta = { status = "open", due = FH.dates.add(TODAY, -23), repeats = "weekly" } } } } }, TODAY, FH.dates.add(TODAY, 1))[1]
+  local said = Hub.item_html(kit, { today = TODAY, people = {} }, "today")
+  truthy(said:find("not ticked since " .. FH.dates.short(FH.dates.add(TODAY, -23), TODAY), 1, true) and not said:find("days late", 1, true), said)
   data.events.items[2].meta.kind = "shift"
   eq(on(Hub.agenda(TODAY, data, TODAY, "2026-12-22"), "2026-12-21"),
     "Bins out: Main Home; Feed the cat; Lake (day 4 of 4); 21:00 Night shifts (day 3 of 3)", "a shift has its hour every day")
