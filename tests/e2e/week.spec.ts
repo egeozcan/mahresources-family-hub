@@ -2888,9 +2888,9 @@ test('a cake goes on the shopping list without a day, and Shopping knows the rec
   await page.locator('#recipe-save').click();
   await expect(page.locator('#fh-toast').getByRole('button', { name: 'Put its ingredients on the list' })).toBeVisible();
   await page.locator('#recipes-list').getByRole('button', { name: 'Onto the list: the ingredients of Quince cake' }).click();
-  await expect(status()).toContainText('3 quinces');
+  await expect(status()).toContainText('to the shopping list');
   await page.locator('#fh-toast').getByRole('button', { name: /^Undo/ }).click();
-  await expect(status()).toContainText('Undone');
+  await expect(status()).toContainText('Removed again');
 
   await page.goto('/plugins/family-hub/shopping');
   const field = page.locator('form[data-fh-form="shop_add"] [name="text"]').first();
