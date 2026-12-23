@@ -11,6 +11,12 @@ FH.core = FH.core or {}
 -- Utilities
 -- ---------------------------------------------------------------------------
 
+-- The number of characters in a UTF-8 text.
+function FH.util.ulen(text)
+    local _, n = tostring(text):gsub("[^\128-\191]", "")
+    return n
+end
+
 function FH.util.trim(s)
     if s == nil then return "" end
     return (tostring(s):gsub("^%s+", ""):gsub("%s+$", ""))
@@ -321,7 +327,19 @@ end
 -- July. Yearly keeps the birthday rule (Feb 29 is March 1 in a common year).
 -- ---------------------------------------------------------------------------
 
-D.REPEAT_DAYS = { daily = 1, weekly = 7, biweekly = 14 }
+D.REPEAT_DAYS = { daily = 1, other_day = 2, third_day = 3, weekly = 7, ten_day = 10, biweekly = 14, three_weekly = 21, four_weekly = 28, five_weekly = 35, six_weekly = 42, eight_weekly = 56 }
+D.REPEAT_MONTHS = { monthly = 1, two_monthly = 2, quarterly = 3, half_yearly = 6 }
+
+-- The nth of a weekday (0 = Sunday) in a month; the last one for nth 0, and where the
+-- month has no fifth.
+function D.month_weekday(y, m, weekday, nth)
+    local days = D.days_in_month(y, m)
+    local day = 1 + (weekday - D.weekday(D.fmt(y, m, 1))) % 7
+    if nth > 0 then day = day + (nth - 1) * 7 end
+    while nth == 0 and day + 7 <= days do day = day + 7 end
+    if day > days then day = day - 7 end
+    return D.fmt(y, m, day)
+end
 
 -- The first occurrence of a repeating date on or after `from_iso`. A frequency
 -- that is nil, "" or unknown does not repeat: the date itself, or nil once it has
@@ -334,28 +352,55 @@ function D.next_repeat(start_iso, freq, from_iso)
     if step then
         return D.iso(start + math.ceil((from - start) / step) * step)
     end
-    if freq == "monthly" then
+    if freq == "weekdays" then
+        local day = D.weekday(from_iso)
+        return D.iso(from + (day == 6 and 2 or day == 0 and 1 or 0))
+    end
+    -- "The first Monday of the month": which one it is, is read from the first date.
+    if freq == "month_weekday" or freq == "month_last" then
         local _, _, day = D.parse(start_iso)
         local y, m = D.parse(from_iso)
-        for _ = 1, 2 do
-            local candidate = D.fmt(y, m, math.min(day, D.days_in_month(y, m)))
+        local nth = freq == "month_last" and 0 or math.ceil(day / 7)
+        local candidate = D.month_weekday(y, m, D.weekday(start_iso), nth)
+        if D.days(candidate) >= from then return candidate end
+        return D.month_weekday(m == 12 and y + 1 or y, m % 12 + 1, D.weekday(start_iso), nth)
+    end
+    local months = D.REPEAT_MONTHS[freq]
+    if months then
+        local y, m, day = D.parse(start_iso)
+        local fy, fm = D.parse(from_iso)
+        local first = y * 12 + m - 1
+        local gone = math.floor((fy * 12 + fm - 1 - first) / months)
+        for i = gone, gone + 1 do
+            local index = first + i * months
+            local cy, cm = math.floor(index / 12), index % 12 + 1
+            local candidate = D.fmt(cy, cm, math.min(day, D.days_in_month(cy, cm)))
             if D.days(candidate) >= from then return candidate end
-            m = m + 1
-            if m > 12 then y, m = y + 1, 1 end
         end
     end
     if freq == "yearly" then return (D.next_occurrence(start_iso, from_iso, false)) end
     return nil
 end
 
+-- The same, leaving out the rounds that do not take place and those after `last`.
+-- `skips` is their dates in one string, "2026-12-23, 2026-12-30", or nil.
+function D.next_round(start_iso, freq, from_iso, skips, last)
+    local at = D.next_repeat(start_iso, freq, from_iso)
+    while at and type(skips) == "string" and skips:find(at, 1, true) do
+        at = D.next_repeat(start_iso, freq, D.add(at, 1))
+    end
+    if at and freq and D.parse(last) and D.diff(last, at) > 0 then return nil end
+    return at
+end
+
 -- Every occurrence of a date in [from, to_exclusive), oldest first.
-function D.occurrences(start_iso, freq, from_iso, to_exclusive)
+function D.occurrences(start_iso, freq, from_iso, to_exclusive, skips, last)
     local out = {}
     local to = D.days(to_exclusive)
-    local at = D.next_repeat(start_iso, freq, from_iso)
+    local at = D.next_round(start_iso, freq, from_iso, skips, last)
     while at and to and D.days(at) < to and #out < 400 do
         out[#out + 1] = at
-        at = D.next_repeat(start_iso, freq, D.add(at, 1))
+        at = D.next_round(start_iso, freq, D.add(at, 1), skips, last)
     end
     return out
 end
@@ -380,6 +425,34 @@ function D.relative_text(days)
     if days > 1 then return string.format("in %d days", days) end
     if days == -1 then return "1 day overdue" end
     return string.format("%d days overdue", -days)
+end
+
+local SHORT_DAY = { [0] = "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" }
+local LONG_DAY = { [0] = "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" }
+local MONTH_NAMES = { "January", "February", "March", "April", "May", "June", "July", "August",
+    "September", "October", "November", "December" }
+D.MONTH_NAMES = MONTH_NAMES
+
+-- "Fri 25 Dec", with the year once the date is far enough away to need it.
+function D.short(iso, today_iso)
+    local y, m, d = D.parse(iso)
+    if not y then return tostring(iso or "") end
+    local text = SHORT_DAY[D.weekday(iso)] .. " " .. d .. " " .. MONTH_NAMES[m]:sub(1, 3)
+    if today_iso and math.abs(D.diff(today_iso, iso) or 0) > 180 then text = text .. " " .. y end
+    return text
+end
+
+-- "25 December".
+function D.day_month(iso)
+    local _, m, d = D.parse(iso)
+    return d .. " " .. MONTH_NAMES[m]
+end
+
+-- "Friday 25 December".
+function D.long(iso)
+    local y, m, d = D.parse(iso)
+    if not y then return tostring(iso or "") end
+    return LONG_DAY[D.weekday(iso)] .. " " .. d .. " " .. MONTH_NAMES[m]
 end
 
 -- Coarse grouping for a countdown: overdue, this_week (today through day 6),
@@ -434,7 +507,7 @@ function D.parse_ym(ym)
     if not y then return nil end
     m = tonumber(m)
     if m < 1 or m > 12 then return nil end
-    -- A year far outside any household's dates would run the 24 queries over a
+    -- A year far outside any household's dates would run the queries over a
     -- window the date helpers cannot format (9999-12 plus a day is year 10000).
     y = tonumber(y)
     if y < D.MIN_YEAR or y > D.MAX_YEAR then return nil end

@@ -1,0 +1,2693 @@
+-- What the hub's buttons do: one op per action, posted to api/do.
+--
+--   FH.actions.op(name, function(args, env) ... return { message, undo, goto_url } end)
+--
+-- An op runs as the person who pressed the button and writes the same fields the
+-- ordinary forms write, so an entry stays an ordinary note or group. It refuses
+-- by calling FH.actions.fail("a sentence the reader sees"). `undo` is the op that
+-- puts back what this one changed. The host runs one request of a plugin at a
+-- time, so an op may read an entry and write it back without losing another op's
+-- change.
+
+FH.actions = FH.actions or {}
+local A = FH.actions
+local D = FH.dates
+local U = FH.ui
+
+A.OPS = {}
+A.TITLE_MAX = 200
+A.LINE_MAX = 1000
+A.ANSWERS = "answers"
+A.ANSWERS_KEPT = 30
+-- Of older ones only the ticket is kept: a phone may send a change again days later.
+A.TICKETS_KEPT = 300
+
+function A.op(name, fn) A.OPS[name] = fn end
+
+-- A number that is another one after every change made in the hub. A page asks for it, to
+-- know whether it has to be drawn again.
+A.CHANGES = "changes"
+function A.version()
+    return U.int(tonumber(mah.kv.get(A.CHANGES)) or 0)
+end
+
+function A.fail(message)
+    error({ user = message }, 0)
+end
+
+-- Passes a host result through, and turns `nil, error` into a refusal.
+function A.must(result, err)
+    if result == nil then A.fail("That did not work: " .. tostring(err or "unknown error")) end
+    return result
+end
+
+-- ---------------------------------------------------------------------------
+-- Reading and writing entries
+-- ---------------------------------------------------------------------------
+
+local WRITERS = { note = "patch_note", group = "patch_group", resource = "patch_resource" }
+
+-- The entry with this id when it is one of `carrier`'s, or a refusal. `carrier`
+-- may be nil for ops that take any note, group or file.
+function A.entry(kind, id, carrier, tax)
+    id = U.positive_int(id)
+    if not id or not WRITERS[kind] then A.fail("That entry is missing. Reload the page.") end
+    local result = mah.db.mrql_query("type = " .. kind .. " AND id = " .. U.int(id), { limit = 1, scope = "global" })
+    local row = result and result.items and result.items[1]
+    if not row then A.fail("That entry is gone. Reload the page.") end
+    if carrier then
+        local have = kind == "group" and row.categoryId or kind == "note" and row.noteTypeId or row.resourceCategoryId
+        if have ~= FH.core.carrier_id(tax, carrier) then
+            A.fail("That entry is not a " .. FH.carrier[carrier].name .. " any more. Reload the page.")
+        end
+    end
+    if type(row.meta) ~= "table" then row.meta = {} end
+    return row
+end
+
+-- A copy of a meta table without empty tables: Lua cannot tell an empty list
+-- from an empty object, and in a form both mean "nothing entered".
+local function prune(v)
+    if type(v) ~= "table" then return v end
+    local out = {}
+    -- An empty entry inside a list stays: a list with a hole would not be a list.
+    for k, x in pairs(v) do
+        out[k] = prune(x)
+        if out[k] == nil and #v > 0 then out[k] = x end
+    end
+    return next(out) ~= nil and out or nil
+end
+
+function A.encode_meta(meta)
+    local clean = prune(meta)
+    return clean and mah.json.encode(clean) or "{}"
+end
+
+-- Changes meta keys of an entry. `changes` maps a key to its new value, or to
+-- A.NONE to clear it. Returns the op that undoes it.
+A.NONE = {}
+local function same(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+    for k, v in pairs(a) do if not same(v, b[k]) then return false end end
+    for k in pairs(b) do if a[k] == nil then return false end end
+    return true
+end
+
+function A.set_meta(kind, row, changes)
+    local meta, set, unset, now = {}, {}, {}, {}
+    for k, v in pairs(row.meta) do meta[k] = v end
+    for k, v in pairs(changes) do
+        if meta[k] == nil then unset[#unset + 1] = k else set[k] = meta[k] end
+        if v == A.NONE then meta[k] = nil else meta[k], now[k] = v, v end
+    end
+    A.must(mah.db[WRITERS[kind]](row.id, { meta = A.encode_meta(meta) }))
+    row.meta = meta
+    if kind == "group" and changes.skipped ~= nil then FH.away.remember(row.id, row.name, meta) end
+    return { op = "restore", kind = kind, id = row.id, set = set, unset = unset, now = now }
+end
+
+-- Who owns an entry that is nobody's: no one, or, for an account that is limited to
+-- one group, that group, since it may not write outside of it.
+function A.nobody()
+    return A.limited_to
+end
+
+-- A name short enough for a list, and the whole text when it had to be cut.
+function A.name_of(text)
+    if FH.util.ulen(text) <= A.TITLE_MAX then return text, nil end
+    return FH.memories.cut(text, 120), text
+end
+
+-- `carrier` is nil for an ordinary note, which has no type.
+function A.create_note(tax, carrier, fields)
+    local id = carrier and FH.core.carrier_id(tax, carrier)
+    if carrier and not id then A.fail("Setup has to run again before this works. Ask an administrator.") end
+    return A.must(mah.db.create_note({
+        name = fields.name, description = fields.description, owner_id = fields.owner_id or A.nobody(), note_type_id = id,
+        meta = A.encode_meta(fields.meta or {}), resources = fields.resources, groups = fields.groups,
+    }))
+end
+
+function A.create_group(tax, carrier, fields)
+    local id = FH.core.carrier_id(tax, carrier)
+    if not id then A.fail("Setup has to run again before this works. Ask an administrator.") end
+    local row = A.must(mah.db.create_group({
+        name = fields.name, description = fields.description, owner_id = fields.owner_id or A.nobody(), category_id = id,
+        meta = A.encode_meta(fields.meta or {}),
+    }))
+    if fields.meta and fields.meta.skipped then FH.away.remember(row.id, fields.name, fields.meta) end
+    return row
+end
+
+-- ---------------------------------------------------------------------------
+-- Reading what a form sent
+-- ---------------------------------------------------------------------------
+
+function A.text(v, max)
+    if v == nil then return "" end
+    if type(v) ~= "string" then A.fail("That text could not be read.") end
+    v = FH.util.trim((v:gsub("%s+", " ")))
+    if FH.util.ulen(v) > (max or A.TITLE_MAX) then
+        A.fail("That is too long. Use at most " .. (max or A.TITLE_MAX) .. " characters.")
+    end
+    return v
+end
+
+-- An ISO date, nil when empty, a refusal when it is neither.
+function A.date(v)
+    if v == nil or v == "" then return nil end
+    if type(v) ~= "string" or #v ~= 10 or not D.parse(v) then A.fail("That date could not be read.") end
+    local year = D.parse(v)
+    if year < D.MIN_YEAR or year > D.MAX_YEAR then A.fail("That date is too far away.") end
+    return v
+end
+
+-- A name for a message, which has a line or two.
+function A.brief(name)
+    name = tostring(name or "")
+    if #name <= 60 then return name end
+    return (name:sub(1, 56):gsub("[\128-\255]+$", ""):gsub("%s+%S*$", "")) .. "…"
+end
+
+function A.need_date(v)
+    return A.date(v) or A.fail("Choose a date first.")
+end
+
+local function one_of(v, options)
+    if v == nil or v == "" then return nil end
+    for _, o in ipairs(options) do
+        if o.value == v or o.key == v then return v end
+    end
+    A.fail("That choice could not be read.")
+end
+
+-- The person a form names, checked against the people of the hub, or nil.
+function A.person(v, env)
+    local id = U.positive_int(v)
+    if not id then return nil end
+    for _, p in ipairs(env.people) do
+        if p.id == id then return p end
+    end
+    A.fail("That person is not in the hub any more. Reload the page.")
+end
+
+-- The name that `usually` keeps for an owner: a person's, or "Everyone". nil for an
+-- owner that is no person.
+function A.person_named(id, env)
+    if not id or id == A.nobody() then return "Everyone" end
+    for _, p in ipairs(env.people) do
+        if p.id == id then return p.name end
+    end
+    return nil
+end
+
+-- The ids of photos the browser uploaded for this form.
+function A.resource_ids(v)
+    local out = {}
+    for _, id in ipairs(type(v) == "table" and v or {}) do
+        out[#out + 1] = U.positive_int(id) or A.fail("The photos could not be read.")
+    end
+    return out
+end
+
+-- ---------------------------------------------------------------------------
+-- Capture
+-- ---------------------------------------------------------------------------
+
+-- A time from a form, nil for an empty field.
+local function clock(v)
+    if v == nil or v == "" then return nil end
+    if not FH.hub.event_time({ time = v }) then A.fail("That time could not be read.") end
+    return v
+end
+
+-- "Theo dentist 9" under Thursday's "Add" is what "Theo dentist Thursday 9" is in the box: the
+-- day is chosen already, and the hour is one all the same. nil without such a number.
+local function on_the_day(text, read, opts)
+    if not opts.day or read.time or read.unread == "time" or read.repeats or read.also or read.date ~= opts.day or read.kind ~= "todo" and read.kind ~= "event" then return nil end
+    for before, hour, behind in text:gmatch("()(%d%d?)()") do
+        local alone = (before == 1 or text:sub(before - 1, before - 1) == " ") and (behind > #text or text:sub(behind, behind) == " ") and tonumber(hour) < 24
+        if alone then
+            local there = { day = false, today = D.add(opts.day, -1) }
+            for k, v in pairs(opts) do if there[k] == nil then there[k] = v end end
+            there.day = nil
+            local again = FH.capture.parse(text:sub(1, before - 1) .. D.weekday_name(opts.day) .. " " .. text:sub(before), there)
+            if again.time and again.date == opts.day and (again.kind == "todo" or again.kind == "event") and not again.repeats and not again.also then return again end
+        end
+    end
+    return nil
+end
+
+-- What a line means: the parser's reading, and over it the fields somebody set by
+-- hand (args.touched names them, "date person_id"). A form for one day (args.day)
+-- keeps that day. What belongs on a list goes there all the same, and what somebody said is a
+-- memory, unless that day is still to come.
+local function reading(args, env)
+    local touched = {}
+    for name in tostring(args.touched or ""):gmatch("[%a_]+") do touched[name] = true end
+    local kind = one_of(touched.kind and args.kind or nil, FH.capture.KINDS)
+    -- Typed into a row of the week it is that person's, unless the line names another one.
+    local cell = (args.cell or "") ~= "" and not touched.person_id and A.person(args.cell, env) or nil
+    local opts = { today = env.today, people = env.people, me = cell or env.me, kind = kind, day = A.date(args.day), both = touched.both }
+    local text = A.text(args.text, A.LINE_MAX)
+    if FH.memories.photo_count(args) > 0 then
+        opts.photos, opts.photo_days = true, FH.memories.days_arg(env, args.photo_days)
+        -- Photos can go without a word.
+        if text == "" and not kind then opts.kind = "memory" end
+    end
+    local recipe = not (kind or opts.day) and FH.week.recipe_line(text, env)
+    if recipe then return recipe end
+    -- "No more pizza fridays", where pizza is the dinner on Fridays.
+    local stop = not opts.photos and (not kind or kind == "dinner") and FH.week.stop_line(env, text)
+    if stop then return stop end
+    -- "No dinner on Friday", "swap dinner Friday and Saturday", "pizza instead of lasagne".
+    local said = not opts.photos and (not kind or kind == "dinner") and FH.week.said(env, text, opts.day)
+    if said then return said end
+    opts.sure = touched.sure
+    -- "Hi all, Ben's party is on Saturday, please rsvp by 3 Jan": what it says, without what it is
+    -- written around. What she made a memory or a note stays the message it was.
+    local letter = not opts.photos and (not kind or kind == "event" or kind == "todo") and FH.capture.message(text, env.people, env.today) or nil
+    local typed = text
+    if letter then text = letter.line end
+    -- "Dentist moved to Monday": the one that is there moves, and no second one is made.
+    local moves = not opts.photos and (not kind or kind == "event" or kind == "todo") and (FH.asks.move(typed, env, opts.day) or letter and FH.asks.move(text, env, opts.day)) or nil
+    if moves and moves.kind and not kind then return moves end
+    -- What was moved is an appointment, also when the hub did not have it.
+    if moves and moves.hint then opts.kind = opts.kind or "event" end
+    local read = FH.capture.parse(moves and moves.text or text, opts)
+    read = FH.week.for_many(on_the_day(moves and moves.text or text, read, opts) or read, text, opts, env)
+    -- "Theo fell off his bike", under today: what happened is a memory there, too.
+    if opts.day and opts.day <= env.today and not kind and read.kind == "todo" and not (opts.photos or read.also or read.more or read.time) then
+        local told = FH.capture.parse(text, { today = opts.day, people = env.people, me = opts.me })
+        if told.kind == "memory" and told.date == opts.day then read = told end
+    end
+    read.moves = moves
+    -- "Swimming every Tuesday 16:00", written on a Tuesday at 18:00: that begins next week. The
+    -- time of day is hers, and the page sends it; the server may be somewhere else.
+    local clock_day, now = tostring(args.clock):match("^(%d%d%d%d%-%d%d%-%d%d) (%d%d:%d%d)$")
+    if clock_day == env.today and (read.repeats == "weekly" or read.repeats == "biweekly") and read.date == env.today and read.time and (read.time_to or read.time) <= now
+        and (read.time_to or read.time) >= read.time and not (opts.day or touched.date) and not (" " .. text:lower() .. " "):find("%Wtoday%W") then
+        opts.today = D.add(env.today, 1)
+        local later = FH.capture.parse(text, opts)
+        opts.today = env.today
+        -- Not where the line names the date itself.
+        if later.repeats == read.repeats and later.date and D.diff(env.today, later.date) <= 7 then
+            -- "For 8 weeks" ends a week later as well.
+            read.date, read.also, read.until_day = later.date, later.also, later.until_day
+        end
+    end
+    -- "Theo dentist cancelled", and there is only one: it goes, and nothing is written.
+    local off = not (moves or kind or opts.photos) and FH.asks.cancelled(read, env, text)
+    if off then return off end
+    local done = not (moves or kind or opts.photos or opts.day) and FH.asks.done(read, env, text)
+    if done then return done end
+    if moves and not read.hint then read.hint = moves.hint end
+    if opts.day and read.kind == "memory" and opts.day > env.today then
+        opts.kind = "todo"
+        read = FH.capture.parse(text, opts)
+    end
+    if not (kind or opts.day or opts.photos or read.explicit) and read.kind == "todo" and not (read.date or read.person_id or read.repeats or read.more) then
+        read = FH.asks.dinner(text, env) or read
+    end
+    if not (kind or opts.day or opts.photos) and (read.kind == "todo" or read.kind == "dinner" or read.kind == "shopping") then read = FH.asks.ingredients(text, env) or read end
+    -- "Buy new school shoes" in her row of a day is a job of hers on that day.
+    if cell and not kind and read.kind == "shopping" and not text:lower():find("%Wlist") then
+        opts.kind = "todo"
+        read = FH.capture.parse(text, opts)
+        read.may_buy = true
+    end
+    -- "drugstore: shampoo", "buy shampoo at the drugstore": the list of that store.
+    if not opts.day and (not kind or kind == "shopping") and (text:find(":", 1, true) or text:find(" at ", 1, true) or text:find(" from ", 1, true)) then
+        local list, rest = FH.shopping.find_list(text, FH.shopping.active(FH.shopping.lists(env.tax)))
+        if list then
+            local first = text:sub(-#rest) == rest or kind
+            local items = FH.capture.parse(rest, { today = env.today, people = env.people, kind = first and "shopping" or nil })
+            if items.kind == "shopping" then
+                items.list, items.list_name = list.id, FH.shopping.title(list)
+                read = items
+            end
+        end
+    end
+    -- "cat food", when that is what stands on the list or was bought before.
+    if not opts.day and not kind and read.kind == "todo" and not (read.date or read.person_id or read.repeats or read.explicit) and #text < 40 then
+        -- "Get cat food" is as much of one.
+        local thing = text:gsub("^[gG]et%s+", "")
+        if FH.shopping.knows(FH.shopping.lists(env.tax), thing) then
+            opts.kind = "shopping"
+            read = FH.capture.parse(thing, opts)
+        end
+    end
+    if touched.date then
+        local date = A.date(args.date)
+        -- She has said which day "wdnsday" is: the line is read once more with it.
+        local from, to = text:find(read.strange or "\1", 1, true)
+        if date and from then
+            local before = text:sub(1, from - 1):gsub("%d+%.?%s+$", "")
+            read = FH.capture.parse(before .. date .. text:sub(to + 1), opts)
+        end
+        read.evenings, read.no_day = nil, nil
+        local length = D.diff(read.date, read.ends_on)
+        read.date, read.also, read.ends_on = date, nil, date and length and D.add(date, length) or nil
+    end
+    if touched.ends_on then
+        local last = A.date(args.ends_on)
+        read.ends_on = last and read.date and last > read.date and last or nil
+        if last and read.date and last < read.date then read.hint = "It would end before it begins. Check the days." end
+    end
+    if touched.time then read.time = args.time ~= "" and args.time or nil end
+    if touched.time_to then read.time_to = args.time_to ~= "" and args.time_to or nil end
+    if touched.repeats then
+        read.repeats = args.repeats ~= "" and args.repeats or nil
+        if not read.repeats then read.also, read.until_day = nil, nil end
+        -- "School run Mon-Fri", on every weekday: each of them is one day.
+        if read.week and read.repeats then read.ends_on = nil end
+        -- A job begins today, like one that is typed that way.
+        if read.kind == "todo" and read.repeats and not touched.date then read.date = read.date or env.today end
+    end
+    -- What could not be read was filled in by hand.
+    if read.unread and touched[read.unread] then read.hint = nil end
+    if touched.until_day and read.repeats then read.until_day = A.date(args.until_day) end
+    if touched.person_id then
+        local all = args.person_id == "all"
+        local person = not all and A.person(args.person_id, env) or nil
+        read.person_id, read.person_name = person and person.id, person and person.name
+        if all then read.with = FH.rules.ALL_OF_US elseif read.with == FH.rules.ALL_OF_US then read.with = nil end
+    end
+    -- "Museum with Oma" in her row is hers, with Oma.
+    local along = cell and read.kind == "event" and FH.capture.companions(text, env.people) or {}
+    if #along > 0 then
+        local names = {}
+        for _, p in ipairs(along) do if p.id ~= cell.id then names[#names + 1] = p.short end end
+        read.person_id, read.person_name, read.with = cell.id, cell.name, #names > 0 and table.concat(names, ", ") or nil
+    end
+    if cell and not read.person_id and not read.with then
+        read.person_id, read.person_name = cell.id, cell.name
+    elseif cell and read.kind == "event" and read.person_id ~= cell.id and not read.with then
+        -- "Theo dentist" in her row: she takes him.
+        local child = FH.hub.person_in(env, read.person_id)
+        if child and child.birthday and D.age_on(child.birthday, env.today, false) < FH.hub.IS_GROWN then read.with = cell.short end
+    end
+    if read.kind == "memory" then FH.memories.read_line(read, touched, args, env) end
+    if read.kind == "event" or read.kind == "todo" then
+        letter = letter or {}
+        read.note, read.location = letter.note, read.location or letter.location
+        read.bring = args.bring or letter.bring and { "Please bring:", letter.bring } or nil
+        if read.kind == "todo" and letter.location then read.title, read.location = read.title .. ", " .. letter.location, nil end
+        if letter.job then
+            local job = FH.capture.parse(letter.job, { today = env.today, people = env.people, me = env.me, kind = "todo", single = true })
+            if job.title:lower() == "rsvp" then job.title = "rsvp: " .. read.title end
+            read.more = { job }
+        end
+        if read.note and not read.hint and not args.one_of then read.hint = "The whole message is in its description." end
+    end
+    read.gone = env.gone
+    -- Under the "Add" of a day the job is one of that day.
+    if read.job then read.day = opts.day end
+    return read
+end
+
+-- "Fri 25 Dec 15:30", "Mon 20 Jul 2027 to Mon 27 Jul 2027", "Tue 22 Dec and Thu 24 Dec,
+-- every week until Mon 1 Mar 2027".
+local function when_text(read, env)
+    if not read.date then return "" end
+    local days = { D.short(read.date, env.today) }
+    for _, iso in ipairs(read.also or {}) do days[#days + 1] = D.short(iso, env.today) end
+    local out = #days > 2 and table.concat(days, ", ", 1, #days - 1) .. " and " .. days[#days] or table.concat(days, " and ")
+    if read.no_day then out = "today, " .. out end
+    if read.ends_on then out = out .. " to " .. D.short(read.ends_on, env.today) end
+    if read.time then out = out .. " " .. read.time .. (read.time_to and ("–" .. read.time_to .. (read.time_to <= read.time and " the next day" or "")) or "") end
+    local again = read.repeats and FH.hub.repeats_label(read.repeats, read.repeats:find("^month_") and read.date)
+    if again then out = out .. ", " .. again .. (read.until_day and (" until " .. D.short(read.until_day, env.today)) or "") end
+    return out
+end
+
+-- Who the line is for: a memory can be about several people.
+local function who_text(read, env)
+    if read.about then return FH.memories.names(read.about) end
+    local person = A.person(read.person_id, env)
+    return person and person.short or ""
+end
+
+-- The description of an entry: what of a long line did not fit into its name, the message it was
+-- taken from, and what is to be brought along.
+local function in_full(read, text)
+    local out = {}
+    if read.note or text then out[1] = read.note or text end
+    if read.bring and not (read.note and read.note:find(read.bring[2] or "", 1, true)) then
+        out[#out + 1] = #read.bring == 2 and read.bring[1] .. " " .. read.bring[2] or read.bring[1] .. "\n- " .. table.concat(read.bring, "\n- ", 2)
+    end
+    return #out > 0 and table.concat(out, "\n\n") or nil
+end
+
+local CREATE = {}
+
+function CREATE.note(read, _, env)
+    read.date, read.also, read.with = nil, nil, nil
+    local name, text = A.name_of(read.title)
+    return "note", A.create_note(env.tax, nil, { name = name, description = text, owner_id = read.person_id }), "Note saved"
+end
+
+function CREATE.todo(read, _, env)
+    local repeats = one_of(read.repeats, FH.REPEAT_OPTIONS)
+    if repeats and not read.date then read.date = env.today end
+    read.time = clock(read.time)
+    if read.time and not read.date then read.date = env.today end
+    if not repeats then read.until_day = nil end
+    local name, text = A.name_of(read.title)
+    read.ends_on = nil
+    return "note", A.create_note(env.tax, "todo", {
+        name = name, description = in_full(read, text), owner_id = read.person_id,
+        meta = { status = "open", due = read.date, time = read.time, with = read.with, repeats = repeats, repeats_until = read.until_day },
+    }), "To-do added"
+end
+
+function CREATE.event(read, _, env)
+    if not read.date then A.fail("When is it? Choose a date.") end
+    read.time = clock(read.time)
+    read.time_to = read.time and clock(read.time_to)
+    local name, text = A.name_of(read.title)
+    local group = A.create_group(env.tax, "event", {
+        name = name, description = in_full(read, text), owner_id = read.person_id,
+        meta = { date = read.date, time = read.time, time_to = read.time_to, ends_on = read.ends_on, with = read.with, location = read.location, repeats_until = read.until_day, repeats = one_of(read.repeats, FH.REPEAT_OPTIONS),
+            kind = read.title:lower():find("shift", 1, true) and "shift" or nil },
+    })
+    return "group", group, "Event added"
+end
+
+function CREATE.memory(read, args, env)
+    read.time, read.ends_on, read.also, read.repeats, read.until_day = nil, nil, nil, nil, nil
+    local made = FH.memories.create(env, {
+        text = read.full or read.title, date = read.by_hand and read.date or nil, people = read.about, event = read.event, photo_days = args.photo_days,
+        resource_ids = args.resource_ids, taken = args.taken, fresh = args.fresh, left_out = args.left_out, videos = args.videos,
+    })
+    read.date, read.message, read.undo, read.drop, read.offer = made.date, made.message, made.undo, made.drop, made.offer
+    return "note", made
+end
+
+function CREATE.gift_idea(read, _, env)
+    read.date, read.also = nil, nil
+    local name, text = A.name_of(read.title)
+    local note = A.create_note(env.tax, "gift_idea", {
+        name = name, description = text, owner_id = read.person_id, meta = { status = "idea" },
+    })
+    return "note", note, "Gift idea saved"
+end
+
+-- A name without its small words, to know it again: "the library books" are "my library books".
+function A.bare_words(name)
+    local out = {}
+    for word in tostring(name):lower():gmatch("[%w\128-\255']+") do
+        if not (" the a an my our "):find(" " .. word .. " ", 1, true) then out[#out + 1] = word end
+    end
+    return table.concat(out, " ")
+end
+
+-- Whether the same is down for the same day: typed twice, or by both of them.
+local function entered_already(read, env)
+    local todo = read.kind == "todo"
+    local head = (todo or read.kind == "event") and FH.rules.entity_clause(read.kind, env.tax)
+    local day = read.date and D.lit(read.date)
+    if not head or not todo and not day then return false end
+    -- "Dentist" of Theo and "Dentist" of Lena are two.
+    local function alike(row) return tostring(row.name):lower() == read.title:lower() and not (row.ownerId and read.person_id and row.ownerId ~= read.person_id) end
+    local clause = day and ((todo and "meta.due = " or "meta.date = ") .. day) or '(meta.due IS NULL OR meta.due = "")'
+    local found = mah.db.mrql_query(head .. " AND " .. clause .. (todo and " AND " .. FH.rules.TODO_OPEN or ""), { limit = 100, scope = "global" })
+    for _, row in ipairs(found and found.items or {}) do
+        if alike(row) then return " The same was there already, so now it is there twice.", row end
+    end
+    -- What repeats may be due on another day by now, or come at another rhythm. Mondays and
+    -- Thursdays are two entries on purpose.
+    found = read.repeats and day and mah.db.mrql_query(head .. ' AND meta.repeats != ""' .. (todo and " AND " .. FH.rules.TODO_OPEN or "") .. " ORDER BY name ASC", { limit = 100, scope = "global" }) or nil
+    for _, row in ipairs(found and found.items or {}) do
+        local meta = row.meta
+        local at = (todo and meta.due or meta.date)
+        if alike(row) and D.parse(at) and not (D.parse(meta.repeats_until) and D.diff(read.date, meta.repeats_until) < 0)
+            and (meta.repeats ~= "weekly" or read.repeats ~= "weekly" or D.weekday(at) == D.weekday(read.date)) then
+            return " It was there already, " .. (FH.hub.repeats_label(meta.repeats, at) or "again and again") .. ", so now it is there twice.", row
+        end
+    end
+    return false
+end
+A.entered_already = entered_already
+
+-- The job in "buy milk, call the dentist tomorrow", read like a line of its own.
+local function job_of(read, env)
+    local opts = { today = env.today, people = env.people, me = env.me, day = read.day }
+    local job = FH.capture.parse(read.job, opts)
+    if job.kind == "event" then return job end
+    opts.kind = "todo"
+    return FH.capture.parse(read.job, opts)
+end
+
+-- What else the line says, "tacos Friday and pizza Saturday", each part read like a line of its
+-- own. Dinners come first and together, since those of one week stand in one note.
+local function parts_of(read, env)
+    local dinners, others = {}, {}
+    for i = 0, #read.more do
+        local part = i == 0 and read or type(read.more[i]) == "table" and read.more[i] or FH.capture.parse(read.more[i], { today = env.today, people = env.people, me = env.me, single = true })
+        table.insert(part.kind == "dinner" and dinners or others, part)
+    end
+    return dinners, others
+end
+
+-- Saves one line. `alone` is false for one of several, which ask nothing.
+-- The name that stands behind it is not said twice: "Event: dentist · Fri 25 Dec 15:00 · Theo",
+-- in front or at the end of the line. The entry is called what the box said.
+local function bare_title(read, env)
+    local who = (read.kind == "event" or read.kind == "todo") and who_text(read, env) or ""
+    local words = {}
+    for word in read.title:gmatch("%S+") do words[#words + 1] = word end
+    if who == "" or #words < 2 then return read.title end
+    local name, before = who:lower(), words[#words - 1]:lower()
+    -- "Jonas off", "Theo has a fever", "Helga comes", "Lena would love a headlamp" need theirs.
+    if words[1]:lower() == name and not words[2]:lower():find("s$") and not (" and & + or in at on to from with away here home off out late early sick ill alone "
+        .. "would can can't could will won't should must may might have had need want said told got lost left broke forgot fell grew went came turned back playing going coming allowed "):find(" " .. words[2]:lower() .. " ", 1, true) and not words[2]:find("^%d") then
+        table.remove(words, 1)
+    elseif words[#words]:lower() == name and not (" for with to from of at by and & or about on in visit meet see call the drive fetch collect get take bring pick up "):find(" " .. before .. " ", 1, true) and not before:find("s$") then
+        table.remove(words)
+    end
+    return table.concat(words, " ")
+end
+
+local function save(read, args, env, alone)
+    if read.title == "" and read.kind == "memory" and #A.resource_ids(args.resource_ids) > 0 then return FH.memories.photos_only(env, read, args) end
+    if read.title == "" then A.fail(read.kind == "recipe" and "What is the dish called? Write its name behind “recipe”." or "Type a few words first.") end
+    if read.kind == "move" then return read.op and A.OPS[read.op.op](read.op, env) or error({ user = read.says, offer = read.choices and { choices = read.choices } }, 0) end
+    if read.stop then return FH.week.stop_rounds(env, read.stop) end
+    if read.kind == "recipe" then
+        return A.OPS.recipe_add({ name = read.title, ingredients = table.concat(read.items, "\n"), link = read.link, how = read.from, week = env.today,
+            resource_ids = args.resource_ids, taken = args.taken, fresh = args.fresh, photo_days = args.photo_days, left_out = args.left_out }, env)
+    end
+    if read.kind == "shopping" or read.kind == "dinner" then
+        if read.kind == "shopping" and read.job and #read.items == 0 then A.fail("Give “" .. read.job .. "” a line of its own.") end
+        if read.kind == "dinner" and FH.week.link_of(read.title) then return FH.week.ask_name(env, read.date or env.today, read.title) end
+        local out = read.kind == "shopping" and FH.shopping.add(env, read.items, { list = read.list, sum = read.recipe ~= nil }) or read.repeats and FH.week.plan_rounds(env, { read }) or FH.week.plan_dinner(env, read.date or env.today, read.title)
+        -- Under the "Add" of a day: the list has no days, and she may have meant that one.
+        local on = read.kind == "shopping" and not (read.job or out.offer) and A.date(args.day) or nil
+        if on and on >= env.today then out.offer = { label = "Also as a to-do on " .. D.short(on, env.today), op = { op = "capture", text = args.text, kind = "todo", touched = "kind", day = on } } end
+        local evening = read.kind == "dinner" and read.evenings and FH.asks.saved(read, args, env)
+        if evening then
+            out.message, out.offer = out.message .. evening.text, out.offer or {}
+            out.offer.choices = evening.offer.choices
+        end
+        if read.recipe and read.hint then out.message = out.message .. " " .. read.hint end
+        local photos = FH.memories.photo_count(args)
+        if photos > 0 then out.message = out.message .. (photos == 1 and " The photo was not kept." or " The photos were not kept.") end
+        -- "We are out of milk, call the plumber"
+        if read.job then
+            local job = job_of(read, env)
+            local entity, row = CREATE[job.kind](job, args, env)
+            local gone = { op = "remove", kind = entity, id = row.id, carrier = job.kind }
+            out.message = out.message .. " And " .. (job.kind == "event" and "an event: " or "a to-do: ") .. job.title .. (job.date and (", " .. when_text(job, env)) or "") .. "."
+            out.undo = { op = "undo_all", ops = { gone, out.undo } }
+        end
+        return out
+    end
+    -- "every Tuesday and Thursday" is one entry for each.
+    local title, first, also, undo = bare_title(read, env), read.date, read.also, {}
+    local days = { first or false }
+    for _, iso in ipairs((read.kind == "todo" or read.kind == "event") and also or {}) do days[#days + 1] = iso end
+    local entity, row, message, with, other
+    local made = {}
+    read.title = title
+    local twice = #days == 1 and entered_already(read, env)
+    for _, iso in ipairs(days) do
+        read.title, read.date = title, iso or nil
+        entity, row, message = CREATE[read.kind](read, args, env)
+        undo[#undo + 1] = read.undo or { op = "remove", kind = entity, id = row.id, carrier = read.kind }
+        made[#made + 1] = row.id
+    end
+    if read.kind ~= "memory" then
+        with = FH.memories.keep_with(env, args, read.kind, made)
+        undo, read.drop = with and with.undo and { with.undo } or undo, with and with.drop
+    end
+    -- What was only guessed is one tap from the other: a moment, or a job.
+    local typed = A.text(args.text, A.LINE_MAX)
+    if (args.touched or "") ~= "" then
+        other = nil
+    elseif read.kind == "todo" and (read.unsure or #days == 1 and read.may_be_past) then
+        other = { label = "Make it a memory", op = { op = "to_memory", id = row.id, text = typed } }
+    elseif read.kind == "event" and #days == 1 and FH.hub.DAILY[read.repeats] and alone then
+        other = { label = "Make it a to-do", op = { op = "turn_into", carrier = "event", id = row.id } }
+    elseif read.guess then
+        other = { label = "Make it a to-do", op = { op = "to_todo", id = row.id, text = typed, fresh = undo[1].fresh } }
+    end
+    if read.kind == "note" and read.guess and (args.touched or "") == "" and not with then
+        other = { label = "Make it a to-do", op = FH.asks.instead("note", row.id, { op = "capture", text = typed, kind = "todo", touched = "kind" }) }
+    elseif read.kind == "todo" and read.states and (args.touched or "") == "" and not with then
+        other = { label = "Make it a note", op = FH.asks.instead("todo", row.id, { op = "capture", text = typed, kind = "note", touched = "kind" }) }
+    end
+    if read.may_buy and not with then other = { label = "Put it on the shopping list", op = FH.asks.instead("todo", row.id, { op = "capture", text = typed, kind = "shopping", touched = "kind" }) } end
+    -- "Chalk for Lena" may be a job or a present. What came with a photo stays what it is.
+    if not alone then
+        other = nil
+    elseif read.kind == "gift_idea" and read.wished and (args.touched or "") == "" and not with then
+        other = { label = "Make it a to-do", op = FH.asks.instead("gift_idea", row.id, { op = "capture", text = typed, kind = "todo", touched = "kind" }) }
+    end
+    if #days > 1 then
+        read.date = first
+        message = #days .. (read.kind == "event" and " events added" or " to-dos added")
+    end
+    if #days == 1 and (message == "To-do added" or message == "Event added") then message = message:sub(1, 6):gsub("%s.*", "") .. " “" .. A.brief(title) .. "” added" end
+    local when, who = when_text(read, env), who_text(read, env)
+    local whose = nil
+    if alone and read.kind == "todo" and #days == 1 and not read.person_id and not read.with and not other and not tostring(args.touched or ""):find("person_id", 1, true) then
+        whose = {}
+        local gets = FH.capture.receivers(read, env.people)
+        for _, p in ipairs(FH.hub.takers(env)) do
+            if not gets[p.id] then whose[#whose + 1] = { label = p.short, op = { op = "move", rule = "todo_due", id = row.id, person_id = p.id, span = "every" } } end
+        end
+        if #whose == 0 then whose = nil elseif not next(gets) then
+            whose[#whose + 1] = { label = "All of us", op = { op = "move", rule = "todo_due", id = row.id, with = FH.rules.ALL_OF_US, span = "every" } }
+        end
+        if whose and read.no_verb and not (read.thing or read.may_be_gift or with) and (args.touched or "") == "" then
+            whose[#whose + 1] = { label = "Make it an event", op = { op = "turn_into", carrier = "todo", id = row.id } }
+        end
+        -- "fennel", "bike pump": a thing and no job, so it may as well be bought.
+        if read.thing and (args.touched or "") == "" and not with then
+            other = { label = "Put it on the shopping list", op = { op = "to_shopping", id = row.id }, choices = whose }
+        elseif read.may_be_gift and (args.touched or "") == "" and not with then
+            other = { label = "Make it a gift idea", op = FH.asks.instead("todo", row.id, { op = "capture", text = typed, kind = "gift_idea", touched = "kind" }), choices = whose }
+        end
+    end
+    -- An appointment of a small child, or of nobody.
+    local asks = whose and " Whose job is it?" or ""
+    local ask = alone and #days == 1 and not with and FH.asks.saved(read, args, env, row.id) or nil
+    if ask then
+        other, asks = ask.offer, ask.text
+        if ask.double then twice = nil end
+    elseif alone and read.kind == "event" and #days == 1 and not other and not twice then
+        local item = { carrier = "event", rule = "event_date", id = row.id, title = read.title, date = read.date, time = read.time, time_to = read.time_to, days = D.diff(env.today, read.date),
+            owner_id = read.person_id, with = read.with, company = FH.rules.company(read.with, env.people), repeats = read.repeats }
+        local names, child = FH.hub.who_goes(item, env)
+        if names and not tostring(args.touched or ""):find("person_id", 1, true) or child and names then
+            whose, asks = names, child and " Who goes along?" or " Who goes?"
+        end
+    end
+    local weekly = alone and #days > 1 and not other and not with and A.each_week({ kind = read.kind, date = first, also = also, repeats = read.repeats }, args) or nil
+    if weekly then other = { label = weekly, op = { op = "each_week", carrier = read.kind, ids = made } } end
+    local pause = alone and read.kind == "event" and #days == 1 and read.ends_on and not ask and not other
+        and FH.away.offer(env, { id = row.id, name = read.title, ownerId = read.person_id, meta = { date = read.date, ends_on = read.ends_on, with = read.with } })
+    if pause then other, asks = pause, "" end
+    local offer = other or read.offer or whose and { choices = whose } or nil
+    -- What came with a photo may as well be what the photo shows.
+    if with and with.undo and alone and #days == 1 and (read.kind == "event" or read.kind == "todo") and not tostring(args.touched or ""):find("kind", 1, true)
+        and not (offer and offer.op and offer.op.op == "to_memory") then
+        local memory = { label = "Make it a memory", op = { op = "to_memory", carrier = read.kind, id = row.id, text = typed } }
+        if not offer then offer = memory elseif offer.choices then table.insert(offer.choices, memory) else offer = { choices = { offer, memory } } end
+    end
+    -- What sounded like a dinner or a recipe may as well be one.
+    if alone and not with and #days == 1 and not tostring(args.touched or ""):find("kind", 1, true) then offer = FH.week.or_eaten(env, read, typed, row.id, offer) end
+    return {
+        message = read.message or message .. (who ~= "" and (" for " .. who) or "") .. (read.with and read.kind == "todo" and ((read.with == FH.rules.ALL_OF_US and " for " or who ~= "" and #FH.rules.company(read.with, env.people) > 0 and " and " or ", ") .. read.with) or "")
+            .. (read.with and read.kind == "event" and (read.with == FH.rules.ALL_OF_US and " for all of us" or ", " .. FH.hub.with_text(read.with)) or "")
+            .. (when ~= "" and (", " .. when) or read.kind == "todo" and #days == 1 and " under “To do, no date yet”" or "") .. (with and with.text or "") .. "." .. (with and with.after or "")
+            .. (read.hint and read.hint ~= "" and (" " .. read.hint) or "")
+            .. ((read.kind == "event" or read.kind == "todo") and FH.hub.clash_text(env, read) or "")
+            .. (twice or "") .. asks, drop = read.drop,
+        undo = #undo == 1 and undo[1] or { op = "undo_all", ops = undo },
+        offer = offer,
+        memory = read.kind == "memory" and row.id or nil,
+        url = read.kind == "memory" and FH.memories.place("note", row.id, read.date) or FH.core.entity_url(entity, U.int(row.id)),
+    }
+end
+
+-- Saves several things that were typed in one go: the dinners first and together. Returns what
+-- the last of them would have answered, the undos and what to say.
+local function save_all(dinners, others, env)
+    local out, ops, said = nil, {}, {}
+    local function add(one)
+        out = out or one
+        said[#said + 1] = one.message
+        for _, op in ipairs(one.undo and (one.undo.op == "undo_all" and one.undo.ops or { one.undo }) or {}) do ops[#ops + 1] = op end
+    end
+    for _, part in ipairs(dinners) do if FH.week.link_of(part.title) then A.fail("Give the dinner that is a link to the box alone: the hub asks what it is called.") end end
+    if #dinners > 0 then add(FH.asks.plan_dinners(env, dinners)) end
+    for _, part in ipairs(others) do add(save(part, { text = part.typed, touched = "kind" }, env, false)) end
+    return out, #ops > 0 and { op = "undo_all", ops = ops } or nil, said
+end
+
+-- A pasted list: each line is read as if it was typed alone. What goes on one shopping list goes
+-- there at once, since a list that was just written cannot be read back. nil for a single line;
+-- else { dinners, others, head, hints, rows }, where the head counts the lines, and a row is one of
+-- them with the reading of it and `lines`, its places in the text.
+A.LINES_MAX = 40
+local COUNTS = { { "shopping", " for shopping", " for shopping" }, { "dinner", " dinner", " dinners" }, { "event", " event", " events" }, { "todo", " to-do", " to-dos" }, { "memory", " memory", " memories" },
+    { "gift_idea", " gift idea", " gift ideas" }, { "note", " note", " notes" }, { "recipe", " recipe", " recipes" }, { "move", " change", " changes" } }
+-- The lines of a pasted text that say something, { text, lines, bring }. What a letter begins and
+-- ends with is none of them, nor is what it asks to bring along: that goes with the entry before it.
+local function said_in(text)
+    local C, raw, letter = FH.capture, {}, false
+    for line in text:gmatch("[^\r\n]+") do
+        line = FH.util.trim(line)
+        if line ~= "" then
+            -- Without the signs a list has in front: "- milk", "1. milk", "[ ] milk".
+            local bare = line:gsub("^[%-%*]%s+", ""):gsub("^\226\128\162%s*", ""):gsub("^%[[ xX]?%]%s*", ""):gsub("^%d%d?[%.%)]%s+", "")
+            raw[#raw + 1] = { text = bare, sign = bare ~= line }
+            letter = letter or C.is_hello(bare) or C.is_bye(bare) or C.greets(bare)
+        end
+    end
+    local out, into, after_bye, signs = {}, nil, 0, false
+    for i, line in ipairs(raw) do
+        local bye, named = C.is_bye(line.text)
+        local last = out[#out]
+        local head, rest = C.to_bring(line.text, letter)
+        if line.text == "" or C.is_hello(line.text) then
+            into = nil
+        elseif bye then
+            into, after_bye = nil, named and 0 or 2
+        elseif after_bye > 0 and not line.sign and C.is_name(line.text) then
+            after_bye = after_bye - 1
+        elseif head and last and last.dated then
+            last.bring, into, signs = last.bring or { head }, rest == "" and last or nil, false
+            if rest ~= "" then last.bring[#last.bring + 1] = rest end
+            last.lines[#last.lines + 1] = i
+        elseif letter and last and last.dated and not line.sign and #line.text < 80 and not C.names_day(line.text, "2026-01-01") and C.says_when(line.text) and not C.says_time(last.text) then
+            -- "Meeting point 8:15 at the school gate": of the day in the line before.
+            last.text, last.lines[#last.lines + 1] = last.text:gsub("[%s%.!]+$", "") .. ", " .. line.text:gsub("[%s%.!]+$", ""), i
+            into = nil
+        elseif into and (line.sign or not signs and not C.says_when(line.text) and #line.text < 40) then
+            signs = signs or line.sign
+            into.bring[#into.bring + 1] = line.text
+            into.lines[#into.lines + 1] = i
+        else
+            into, after_bye = nil, 0
+            -- "Dear parents, on Friday 15 January the class goes to the zoo."
+            if C.greets(line.text) and C.names_day(line.text, "2026-01-01") then line.text = C.without_hello(line.text) end
+            out[#out + 1] = { text = line.text, lines = { i }, dated = C.says_when(line.text) }
+        end
+    end
+    -- Nothing but politeness is what it is.
+    if #out == 0 then for i, line in ipairs(raw) do out[i] = { text = line.text, lines = { i } } end end
+    return out
+end
+
+local says
+local KIND_LABEL = { move = "Change", recipe = "Recipe" }
+for _, k in ipairs(FH.capture.KINDS) do KIND_LABEL[k.key] = k.label end
+
+local function lines_of(args, env)
+    -- A story has lines, and is one memory.
+    if type(args.text) ~= "string" or args.kind == "memory" then return nil end
+    -- "Get milk, call dentist and sign form" are three, as long as she chose nothing for the one.
+    local apart = nil
+    if not args.text:find("\n") and (args.kind or "") == "" and (args.touched or "") == "" and (args.day or "") == "" then
+        apart = FH.capture.apart(args.text, { today = env.today, people = env.people, me = env.me })
+    end
+    if not apart and not args.text:find("%S%s*\n%s*%S") then return nil end
+    local all = { dinners = {}, others = {}, hints = {}, rows = {} }
+    local lines, lists, count = said_in(apart and table.concat(apart, "\n") or args.text), {}, {}
+    -- A letter about one thing is that one thing, with its fields and its question.
+    if #lines == 1 then
+        args.text, args.bring, args.one_of = lines[1].text, lines[1].bring, true
+        return nil
+    end
+    if #lines > A.LINES_MAX then A.fail("Those are too many lines. Paste at most " .. A.LINES_MAX .. " at once.") end
+    local function add(read)
+        if read.job then add(job_of(read, env)) end
+        if read.kind == "event" and not read.date then read.kind = "todo" end
+        if read.hint and read.hint ~= "" then all.hints[#all.hints + 1] = read.hint end
+        local list = read.kind == "shopping" and lists[read.list or 0]
+        if list then
+            for _, item in ipairs(read.items) do list.items[#list.items + 1] = item end
+            list.title, list.job = table.concat(list.items, ", "), nil
+            return
+        end
+        if read.kind == "shopping" then lists[read.list or 0], read.job = read, nil end
+        all.stop = all.stop or read.stop and read.typed or nil
+        table.insert(read.kind == "dinner" and not read.stop and all.dinners or all.others, read)
+    end
+    for _, line in ipairs(lines) do
+        local read = reading({ text = line.text, bring = line.bring, one_of = true, week = args.week, clock = args.clock }, env)
+        read.typed = line.text
+        count[read.kind] = (count[read.kind] or 0) + 1
+        local dinners, others = {}, { read }
+        if read.more then dinners, others = parts_of(read, env) end
+        if read.dinners then dinners, others = read.dinners, {} end
+        -- `says` takes the parts apart, and so it comes last.
+        local more = read.more
+        if args.rows then
+            local said = says(read, env):gsub("^[^:]+: ", "", 1)
+            all.rows[#all.rows + 1] = { kind = KIND_LABEL[read.kind] or "", says = said, line = line.text, lines = line.lines }
+        end
+        read.more = more
+        for _, part in ipairs(dinners) do add(part) end
+        for _, part in ipairs(others) do
+            part.typed = line.text
+            add(part)
+        end
+    end
+    -- Both would write into the plan of one week.
+    if all.stop and #all.dinners > 0 then A.fail("Give “" .. all.stop .. "” to the box alone, and the dinners after it.") end
+    local said = {}
+    for _, c in ipairs(COUNTS) do if count[c[1]] then said[#said + 1] = count[c[1]] .. (count[c[1]] == 1 and c[2] or c[3]) end end
+    all.apart = apart and table.concat(apart, "\n") or nil
+    all.head = #lines .. (apart and " entries: " or " lines: ") .. table.concat(said, ", ")
+    return all
+end
+
+A.op("capture", function(args, env)
+    -- Written on a phone that had no line until days later: "tomorrow" is the day after that.
+    local ago = tonumber(args.days_ago)
+    if ago and ago >= 1 and ago <= 31 and ago % 1 == 0 then env.today = D.add(env.today, -ago) end
+    args.bring, args.rows, args.one_of = nil, nil, nil
+    local lines = FH.memories.photo_count(args) == 0 and lines_of(args, env)
+    if lines then
+        local _, undo = save_all(lines.dinners, lines.others, env)
+        return { message = lines.head .. ". All saved." .. (#lines.hints > 0 and (" " .. table.concat(lines.hints, " ")) or ""), undo = undo }
+    end
+    local read = reading(args, env)
+    if not read.more then return save(read, args, env, true) end
+    local dinners, others = parts_of(read, env)
+    for _, part in ipairs(others) do part.typed = args.text end
+    local out, undo, said = save_all(dinners, others, env)
+    return { message = table.concat(said, " "), undo = undo, offer = #others == 0 and out.offer or nil }
+end)
+
+-- A to-do that was something to buy.
+A.op("to_shopping", function(args, env)
+    local row = A.entry("note", args.id, "todo", env.tax)
+    local gone = A.OPS.delete({ carrier = "todo", id = row.id }, env).undo
+    local out = FH.shopping.add(env, FH.capture.items(row.name or ""), {})
+    local ops = out.undo and (out.undo.op == "undo_all" and out.undo.ops or { out.undo }) or {}
+    ops[#ops + 1] = gone
+    out.undo = { op = "undo_all", ops = ops }
+    return out
+end)
+
+-- What an entry of the capture box is for the host, and the type it has to have: a note that
+-- keeps a fact is an ordinary one, without a type.
+function A.stored_as(carrier)
+    if carrier == "note" then return "note", nil end
+    return FH.carrier[carrier].kind, carrier
+end
+-- The entry behind args.id as one of these, and its kind for the host.
+local function own_entry(args, tax)
+    local kind, carrier = A.stored_as(args.carrier)
+    local row = A.entry(kind, args.id, carrier, tax)
+    for _, spec in ipairs(carrier and {} or FH.carriers) do
+        if spec.kind == "note" and row.noteTypeId and FH.core.carrier_id(tax, spec.key) == row.noteTypeId then A.fail("That entry is not a note any more. Reload the page.") end
+    end
+    return row, kind, carrier
+end
+
+-- Takes back an entry the capture box just made.
+A.op("remove", function(args, env)
+    if not CREATE[args.carrier] then A.fail("That cannot be undone here.") end
+    local row, kind = own_entry(args, env.tax)
+    A.must(mah.db["delete_" .. kind](row.id))
+    return { message = "Removed again." }
+end)
+
+-- When the chore of a bin day ends, the residence's bin day does too: else it would come back as
+-- nobody's. The undo, or nil.
+function A.end_bin_day(row, env)
+    local id = U.positive_int(row.meta.bins_of)
+    if not id then return nil end
+    local fine, home = pcall(A.entry, "group", id, "residence", env.tax)
+    local _, round = FH.rules.todo_series(row.meta)
+    if not fine or not round then return nil end
+    local gone, left, set = D.weekday_name(round), {}, home.meta.trash_days
+    for _, day in ipairs(type(set) == "table" and set or {}) do if day ~= gone then left[#left + 1] = day end end
+    if type(set) ~= "table" or #left == #set then return nil end
+    return A.set_meta("group", home, { trash_days = #left > 0 and left or A.NONE })
+end
+
+-- One round of `row` that was put on another day is an entry of its own (`round_of`). Those that
+-- are still to come, and the ids of the others.
+function A.stand_ins(carrier, kind, row, env)
+    local freq = kind == "group" and FH.rules.event_repeats(row.meta) or kind == "note" and row.meta.repeats or ""
+    local ahead, past, field = {}, {}, kind == "group" and "date" or "due"
+    local found = (freq or "") ~= "" and mah.db.mrql_query(FH.rules.entity_clause(carrier, env.tax) .. " AND meta.round_of = " .. U.int(row.id), { limit = 100, scope = "global" })
+    for _, one in ipairs(found and found.items or {}) do
+        local meta = type(one.meta) == "table" and one.meta or {}
+        if tonumber(meta.round_of) == row.id and one.id ~= row.id then
+            if D.parse(meta[field]) and meta[field] >= env.today and meta.status ~= "done" then ahead[#ahead + 1] = one else past[#past + 1] = one.id end
+        end
+    end
+    table.sort(ahead, function(x, y) return x.meta[field] < y.meta[field] end)
+    return ahead, past
+end
+
+-- "Sat 9 Jan and Sat 16 Jan"
+function A.days_of(rows, env)
+    local out = {}
+    for i, one in ipairs(rows) do out[i] = A.span_of(one, env) or D.short(one.meta.date or one.meta.due, env.today) end
+    return FH.shopping.names(out)
+end
+
+-- "22 to 29 Jan", of one that stands in for a week of them; nil for a single round.
+function A.span_of(one, env)
+    local first, last = one.meta.date or one.meta.due, one.meta.repeats and D.parse(one.meta.repeats_until) and one.meta.repeats_until or nil
+    if not last or not D.parse(first) or first >= last then return nil end
+    local from, to = D.short(first, env.today):match("^%a+ (.+)$"), D.short(last, env.today):match("^%a+ (.+)$")
+    if not from or not to then return nil end
+    return (first:sub(1, 7) == last:sub(1, 7) and from:match("^%d+") or from) .. " to " .. to
+end
+
+-- The lesson is off on `round`: what is packed for it need not be. nil when there is nothing.
+function A.skip_too(event, round, env)
+    local too, iso = FH.away.left_over(event, round, env)
+    return too and { label = "Skip " .. A.brief(too.name) .. " too", op = { op = "skip", rule = "todo_due", id = too.id, date = iso } } or nil
+end
+
+-- Deletes a to-do or an event from its panel. The undo writes it again, so only an
+-- entry that holds nothing more than that can be deleted here.
+local PLAIN = { todo = true, event = true, gift_idea = true, note = true }
+A.op("delete", function(args, env)
+    if not PLAIN[args.carrier] then A.fail("That cannot be removed here.") end
+    local row, kind, carrier = own_entry(args, env.tax)
+    local full = A.must(mah.db["get_" .. kind](row.id))
+    -- The memories of an event stay, and are its own again when it comes back.
+    local memories = args.carrier == "event" and FH.memories.memories_of(env, row.id) or {}
+    for _, key in ipairs({ "resources", "groups", "notes", "own_notes", "own_resources", "own_groups", "blocks" }) do
+        if type(full[key]) == "table" and next(full[key]) ~= nil then
+            A.fail("Something is attached to it. Open it to delete it.")
+        end
+    end
+    local tags = {}
+    for _, tag in ipairs(type(full.tags) == "table" and full.tags or {}) do tags[#tags + 1] = tag.id end
+    local files = FH.memories.held(kind, row.id)
+    local photos, stay, offer = FH.memories.lib.ids_of(files), FH.memories.left_behind(env, kind, row.id, files)
+    A.must(mah.db["delete_" .. kind](row.id))
+    -- "For good" is all of it, also the parts before and after some round it was changed from.
+    local parts = {}
+    for _, other in ipairs((args.once or args.part or not carrier) and {} or A.later_parts(args.carrier, kind, row, row.meta.date or row.meta.due, env, true)) do
+        parts[#parts + 1] = A.OPS.delete({ carrier = args.carrier, id = other.id, part = true }, env).undo
+    end
+    -- The same thing on its other weekday.
+    local also = ""
+    if not offer and not args.once and not args.part and carrier then
+        local rule = FH.rules.get(kind == "group" and "event_date" or "todo_due")
+        offer, also = A.same_elsewhere(rule, row, { name = row.name or "", owner = row.ownerId, repeats = row.meta.repeats, time = row.meta.time, date = row.meta[rule.field] }, { gone_for_good = true }, env)
+    end
+    local back = { op = "recreate", resource_ids = #photos > 0 and photos or nil, carrier = args.carrier, name = row.name, description = full.description,
+        owner_id = row.ownerId, meta = row.meta, tags = #tags > 0 and tags or nil, memories = #memories > 0 and FH.memories.lib.ids_of(memories) or nil }
+    table.insert(parts, 1, back)
+    -- A round that was changed first and skipped then is one that was called off, like any
+    -- other: crossed out on the Week page, with the way back. (`along`: it goes with its series.)
+    if args.once and not args.along and D.parse(row.meta.round) then
+        local fine, series = pcall(A.entry, kind, row.meta.round_of, carrier, env.tax)
+        local round, off = row.meta.round, fine and type(series.meta.called_off) == "string" and series.meta.called_off or ""
+        if fine and tostring(series.meta.skips):find(round, 1, true) and not off:find(round, 1, true) then
+            parts[#parts + 1] = A.set_meta(kind, series, { called_off = (off ~= "" and off .. ", " or "") .. round })
+            if not offer and kind == "group" then offer = A.skip_too(series, round, env) end
+        end
+    end
+    -- The holidays are cancelled: what they had skipped takes place.
+    local back_on = kind == "group" and row.meta.skipped and FH.away.settle(env, row, {}) or nil
+    for _, op in ipairs(back_on and back_on.ops or {}) do parts[#parts + 1] = op end
+    if back_on then FH.away.remember(row.id) end
+    local bins = carrier and not args.once and A.end_bin_day(row, env)
+    if bins then parts[#parts + 1] = bins end
+    -- The club is cancelled: the one time that was moved to Saturday is, too. Their undo needs
+    -- the new id of the series.
+    local with = ""
+    if carrier and not args.once then
+        local ahead, past = A.stand_ins(args.carrier, kind, row, env)
+        for _, one in ipairs(ahead) do
+            back.stand_ins = back.stand_ins or {}
+            table.insert(back.stand_ins, A.OPS.delete({ carrier = args.carrier, id = one.id, once = true, along = true }, env).undo)
+        end
+        back.relink = #past > 0 and past or nil
+        with = #ahead > 0 and ", also " .. A.days_of(ahead, env) or ""
+    end
+    if #memories > 0 then stay = (#memories == 1 and " Its memory stays" or " Its memories stay") .. " in the album." .. stay end
+    return {
+        message = (args.once and (A.brief(row.name) .. ": not on " .. D.short(row.meta.date or row.meta.due, env.today)) or ("Removed " .. (row.name or "") .. (args.dated and ", " .. D.short(row.meta.date, env.today) .. (row.meta.time and " " .. row.meta.time or "") or "") .. ((also or "") ~= "" and " on " .. D.long(row.meta.date or row.meta.due):match("^%a+") or "") .. with)) .. "." .. (also or "") .. (back_on and back_on.said or "") .. stay, offer = offer,
+        undo = #parts > 1 and { op = "undo_all", ops = parts } or back,
+    }
+end)
+
+-- "Give Oskar his tablet every day at 7:00" went on the calendar and wants a tick; or the other
+-- way round. The entry goes on as the other kind, with its day, time, rhythm and people.
+A.op("turn_into", function(args, env)
+    local event = args.carrier == "event"
+    local row = A.entry(event and "group" or "note", args.id, event and "event" or "todo", env.tax)
+    local old, to = row.meta, event and "todo" or "event"
+    local date = event and old.date or old.due
+    if not D.parse(date) or event and D.parse(old.ends_on) or old.round_of or old.bins_of or event and FH.rules.goes_along(old, date) then A.fail("That cannot be changed from here.") end
+    date = date:sub(1, 10)
+    local freq = event and FH.rules.event_repeats(old) or not event and old.repeats or nil
+    if event and freq and date < env.today then date = D.next_round(date, freq, env.today, old.skips, old.repeats_until) or date end
+    if not event and freq then
+        local _, round = FH.rules.todo_series(old)
+        date = round or date
+    end
+    local meta = { time = old.time, with = old.with, repeats = freq, repeats_until = freq and old.repeats_until, skips = freq and old.skips, called_off = freq and old.called_off }
+    meta[event and "due" or "date"] = date
+    if event then meta.status = "open" end
+    local kind = event and "note" or "group"
+    local full, tags = A.must(mah.db["get_" .. (event and "group" or "note")](row.id)), {}
+    local text = type(full.description) == "string" and full.description or ""
+    if event and old.location then text = "Where: " .. old.location .. (text ~= "" and "\n\n" .. text or "") end
+    local made = A["create_" .. kind](env.tax, to, { name = row.name, description = text ~= "" and text or nil, owner_id = row.ownerId, meta = meta })
+    for _, tag in ipairs(type(full.tags) == "table" and full.tags or {}) do tags[#tags + 1] = tag.id end
+    if #tags > 0 then A.must(mah.db.add_tags(kind, made.id, tags)) end
+    local photos = FH.memories.lib.ids_of(FH.memories.held(event and "group" or "note", row.id))
+    if #photos > 0 then FH.memories.hold_again(env, kind, made.id, photos) end
+    local back = A.OPS.delete({ carrier = event and "event" or "todo", id = row.id, once = true, along = true }, env).undo
+    local rule = FH.rules.get(event and "event_date" or "todo_due")
+    local offer, stays = A.same_elsewhere(rule, row, { name = row.name or "", owner = row.ownerId, repeats = old.repeats, time = old.time, date = old[rule.field] }, { turned = true }, env)
+    return { message = A.brief(row.name) .. (event and ": a to-do now, to be ticked off." or ": on the calendar now, with nothing to tick.") .. (stays or ""), offer = offer,
+        undo = { op = "undo_all", ops = { { op = "remove", carrier = to, id = made.id }, back } }, url = FH.core.entity_url(kind, U.int(made.id)) }
+end)
+
+A.op("recreate", function(args, env)
+    if not PLAIN[args.carrier] or type(args.name) ~= "string" then A.fail("That cannot be undone here.") end
+    local kind, carrier = A.stored_as(args.carrier)
+    local row = A["create_" .. kind](env.tax, carrier, {
+        name = args.name, description = type(args.description) == "string" and args.description or nil,
+        owner_id = U.positive_int(args.owner_id), meta = type(args.meta) == "table" and args.meta or {},
+    })
+    if type(args.tags) == "table" then A.must(mah.db.add_tags(kind, row.id, args.tags)) end
+    if type(args.resource_ids) == "table" and #args.resource_ids > 0 then FH.memories.hold_again(env, kind, row.id, args.resource_ids) end
+    for _, one in ipairs(type(args.stand_ins) == "table" and args.stand_ins or {}) do
+        if one.carrier ~= args.carrier or type(one.meta) ~= "table" then A.fail("That cannot be undone here.") end
+        one.meta.round_of = row.id
+        A.OPS.recreate(one, env)
+    end
+    for _, id in ipairs(type(args.relink) == "table" and args.relink or {}) do
+        local ok, one = pcall(A.entry, kind, id, carrier, env.tax)
+        if ok then A.set_meta(kind, one, { round_of = row.id }) end
+    end
+    if kind == "group" and type(args.memories) == "table" then FH.memories.stand_with(env, row.id, args.memories) end
+    return { message = "Back again." }
+end)
+
+local function put_back(row, args)
+    local changes = {}
+    -- What was changed again since then is not undone over somebody's head.
+    local now = type(args.now) == "table" and args.now or {}
+    local function still(k)
+        if not same(row.meta[k], now[k]) then A.fail("That was changed again in the meantime, so it was not undone.") end
+    end
+    for _, k in ipairs(type(args.unset) == "table" and args.unset or {}) do still(k) end
+    for k in pairs(type(args.set) == "table" and args.set or {}) do still(k) end
+    if type(args.owner_now) == "number" and args.owner_now ~= (row.ownerId or 0) then
+        A.fail("That was changed again in the meantime, so it was not undone.")
+    end
+    if type(args.name) == "string" and args.name_now ~= row.name then
+        A.fail("That was changed again in the meantime, so it was not undone.")
+    end
+    for _, k in ipairs(type(args.unset) == "table" and args.unset or {}) do changes[tostring(k)] = A.NONE end
+    for k, v in pairs(type(args.set) == "table" and args.set or {}) do changes[k] = v end
+    A.set_meta(args.kind, row, changes)
+    if type(args.name) == "string" then A.must(mah.db[WRITERS[args.kind]](row.id, { name = args.name })) end
+    if type(args.owner_id) == "number" then
+        A.must(mah.db[WRITERS[args.kind]](row.id, { owner_id = args.owner_id }))
+    end
+    if type(args.tags) == "table" then
+        A.must(mah.db.add_tags(args.kind, row.id, args.tags))
+    end
+end
+
+A.op("restore", function(args, env)
+    put_back(A.entry(args.kind, args.id, nil, env.tax), args)
+    return { message = "Undone." }
+end)
+
+-- Takes back a tick, at once or days later from the list of what was done. What the
+-- to-do was before stands in the note (`done_undo`); args.at says which tick is meant.
+A.op("undone", function(args, env)
+    local row = A.entry("note", args.id, "todo", env.tax)
+    local ok, before = pcall(mah.json.decode, row.meta.done_undo or "")
+    if ok and type(before) == "table" and type(before.undo) == "table" then
+        if args.at ~= before.at then A.fail("That was changed again in the meantime, so it was not undone.") end
+        before.undo.kind = "note"
+        A.keep_cover(row, before.undo, env)
+        put_back(row, before.undo)
+        -- The round it stood for was not done after all.
+        local rest = (row.meta.rounds or ""):match("^[^,]*, (.+)$")
+        if row.meta.done_undo then A.set_meta("note", row, { done_undo = A.NONE, rounds = row.meta.rounds and (rest or A.NONE) }) end
+    elseif row.meta.status == "done" then
+        A.set_meta("note", row, { status = "open", done_on = A.NONE, done_by = A.NONE })
+    else
+        A.fail("That was changed again in the meantime, so it was not undone.")
+    end
+    return { message = (row.name or "") .. " is open again." }
+end)
+
+-- Several undos that belong together.
+A.op("undo_all", function(args, env)
+    for i, one in ipairs(type(args.ops) == "table" and args.ops or {}) do
+        local run = i <= 100 and type(one) == "table" and one.op ~= "undo_all" and A.OPS[one.op]
+        if not run then A.fail("That cannot be undone.") end
+        run(one, env)
+    end
+    return { message = "Undone." }
+end)
+
+-- ---------------------------------------------------------------------------
+-- Clearing a date where it is shown
+-- ---------------------------------------------------------------------------
+
+local function plus_years(iso, n)
+    local y, m, d = D.parse(iso)
+    return D.fmt(y + n, m, math.min(d, D.days_in_month(y + n, m)))
+end
+
+-- What "done" and "renewed" mean for each date rule. A rule missing here has
+-- nothing to clear: a trip or a birthday passes on its own.
+--   done(row, today)     the changes that settle it, and what to say
+--   renew                { label, years, also }: a new date in place of the old
+--                        one, `years` later by default; `also` moves with it
+--   move                 true offers another date for the same thing
+--   book                 what the appointment for it is called; a booked one stops
+--                        asking until that day
+A.RULES = {
+    todo_due = { move = true, done = function(row, today)
+        local nxt, changes = A.next_due(row.meta, today)
+        if nxt then changes.done_on = today return changes, "Done. Next time " .. D.short(nxt, today) .. "." end
+        return { status = "done", done_on = today }, "Done."
+    end },
+    project_due = { move = true, done = function() return { status = "done" }, "Project done." end },
+    visit_follow_up = { move = true, done = function(_, today)
+        return { follow_up = A.NONE, followed_up_on = today }, "Follow-up done."
+    end, book = "%s" },
+    id_expiry = { renew = { label = "Renewed", years = 10 }, book = "Renew %s" },
+    vehicle_inspection = { renew = { label = "Done", years = 2 }, book = "Inspection: %s" },
+    vehicle_service = { renew = { label = "Done", years = 1 } },
+    contract_cancel_by = { renew = { label = "Keep it", years = 1, also = "renews_on" } },
+    event_date = { move = true },
+}
+
+-- The round of a repeating to-do after the one that is due, and the changes that
+-- make it the due one. nil when it does not repeat.
+A.EVERY_N = { other_day = true, third_day = true }
+function A.next_due(meta, today)
+    if not meta.repeats or meta.repeats == "" then return nil end
+    local anchor, round = FH.rules.todo_series(meta)
+    if not anchor then return nil end
+    local after = today
+    for _, iso in ipairs({ meta.due:sub(1, 10), round }) do
+        if D.diff(after, iso) > 0 then after = iso end
+    end
+    -- "Every 3 days" is counted from the day it was done; "every Tuesday" stays a Tuesday.
+    if A.EVERY_N[meta.repeats] and D.diff(anchor, after) > 0 then anchor = after end
+    local nxt = D.next_round(anchor, meta.repeats, D.add(after, 1), meta.skips, meta.repeats_until)
+    if not nxt then return nil end
+    -- Changed two weeks late, the bedding is not changed again tomorrow: the round that is
+    -- close by then is left out. It keeps its weekday, or its day of the month.
+    local near, step = nil, D.next_round(anchor, meta.repeats, D.add(nxt, 1), meta.skips, meta.repeats_until)
+    local gap = step and D.diff(nxt, step) or 0
+    if gap > 13 and gap < 200 and D.diff(round, today) > 0 and D.diff(today, nxt) * 2 < gap then
+        near, nxt = nxt, step
+    end
+    -- The first day of the count is kept only where the due date alone would lose it.
+    local _, _, first = D.parse(anchor)
+    local _, _, day = D.parse(nxt)
+    local keep = (D.REPEAT_MONTHS[meta.repeats] or meta.repeats == "yearly") and first ~= day
+    return nxt, { due = nxt, moved = A.NONE, repeat_from = keep and anchor or A.NONE }, near
+end
+
+-- Writes the changes that lead to the next round of a repeating to-do, and gives it
+-- back to whoever usually does it.
+local function next_round(kind, row, changes, env)
+    local usually, owner = row.meta.usually, nil
+    if type(usually) == "string" and usually ~= "" then
+        changes.usually = A.NONE
+        owner = usually == "Everyone" and (A.nobody() or 0) or nil
+        for _, p in ipairs(env.people) do if p.name == usually then owner = p.id end end
+    end
+    -- Who takes turns: the next round is the other one's.
+    if kind == "note" and changes.due then
+        local meta, from, k = row.meta, row.meta.due, 1
+        if D.diff(from, env.today) > 0 then from = env.today end
+        -- Every skipped round on the way was a turn, too.
+        local anchor = A.EVERY_N[meta.repeats] and from or FH.rules.todo_series(meta)
+        local skips = changes.skips ~= A.NONE and changes.skips or meta.skips
+        if D.diff(from, changes.due) > 1 and type(skips) == "string" then
+            local kept = #D.occurrences(anchor, meta.repeats, D.add(from, 1), changes.due, skips, meta.repeats_until)
+            k = k + FH.rules.turns_between(meta, anchor, from, D.add(changes.due, -1)) - kept
+        end
+        local turn, with = FH.rules.turn(meta.with, owner or row.ownerId, env.people, k)
+        if turn then
+            owner = turn
+            changes.with = with
+        end
+    end
+    local undo = A.set_meta(kind, row, changes)
+    if owner and owner ~= (row.ownerId or 0) then
+        undo.owner_id, undo.owner_now = row.ownerId or 0, owner
+        A.must(mah.db[WRITERS[kind]](row.id, { owner_id = owner }))
+    end
+    return undo, changes.with and owner or nil
+end
+A.next_round = next_round
+
+-- The changes that put a to-do on another day. Of a repeating one only this round
+-- moves: the next keeps its usual day.
+function A.reschedule(meta, date)
+    if not meta.repeats or meta.repeats == "" or not D.parse(meta.due) then return { due = date } end
+    local _, round = FH.rules.todo_series(meta)
+    return { due = date, moved = round ~= date and (round .. " > " .. date) or A.NONE }
+end
+
+local function rule_of(args, what)
+    local rule, spec = FH.rules.get(args.rule), A.RULES[args.rule]
+    if not rule or not spec or not spec[what] then A.fail("That cannot be done from here.") end
+    return rule, spec, FH.carrier[rule.carrier].kind
+end
+
+-- "Hoover every Monday and Thursday" is two entries: after Monday's comes Thursday's. The day
+-- of the other one if it is due before `nxt`.
+local function sooner(row, nxt, env)
+    if row.meta.repeats ~= "weekly" or not nxt or (row.name or ""):find('["\\]') then return nil end
+    local found = mah.db.mrql_query(FH.rules.entity_clause("todo", env.tax) .. " AND " .. FH.rules.TODO_OPEN .. ' AND name = "' .. row.name .. '"', { limit = 20, scope = "global" })
+    for _, other in ipairs(found and found.items or {}) do
+        local due = type(other.meta) == "table" and other.meta.due
+        if other.id ~= row.id and other.meta.repeats == "weekly" and (other.ownerId or 0) == (row.ownerId or 0) and D.parse(due) and due < nxt and due >= env.today then nxt = due:sub(1, 10) end
+    end
+    return nxt
+end
+
+-- Ticks a row off, and returns what to say and the undo.
+local function tick(row, rule_id, env)
+    local kind = FH.carrier[FH.rules.get(rule_id).carrier].kind
+    local changes, message = A.RULES[rule_id].done(row, env.today)
+    message = message:gsub("^Done%.", function() return "Done: " .. A.brief(row.name) .. "." end)
+    if rule_id ~= "todo_due" then return message, next_round(kind, row, changes, env) end
+    if row.meta.repeats and row.meta.repeats_until and changes.status == "done" then message = message .. " That was the last time." end
+    local login = type(env.ctx.principal) == "table" and env.ctx.principal.username or nil
+    changes.done_by = env.me and env.me.name or login or row.meta.done_by and A.NONE or nil
+    local at = tostring(mah.util.now())
+    local rounds = nil
+    if changes.due and D.parse(row.meta.due) then
+        -- Whose it was, and of what is nobody's in particular, who did it.
+        local who = A.person_named(row.ownerId, env) or changes.done_by ~= A.NONE and changes.done_by or nil
+        rounds = { FH.rules.round_text(row.meta.due:sub(1, 10), env.today, who) }
+        for one in tostring(row.meta.rounds or ""):gmatch("[^,]+") do
+            if #rounds < FH.rules.ROUNDS then rounds[#rounds + 1] = FH.util.trim(one) end
+        end
+        rounds = table.concat(rounds, ", ")
+    end
+    local undo, whose = next_round(kind, row, changes, env)
+    A.set_meta(kind, row, { rounds = rounds, done_undo = FH.json.encode({ at = at, undo = undo }) })
+    whose = whose and FH.hub.person_in(env, whose) or nil
+    if whose then message = message:gsub("Next time ", function() return "Next: " .. (env.me and env.me.id == whose.id and "you" or whose.short) .. ", " end, 1) end
+    return message, { op = "undone", id = row.id, at = at }
+end
+
+A.op("done", function(args, env)
+    local rule, _, kind = rule_of(args, "done")
+    local row = A.entry(kind, args.id, rule.carrier, env.tax)
+    -- A second tap, or a second person, on the same job or the same occurrence of one: it is
+    -- done, which is good news.
+    if row.meta.status == "done" or args.due and row.meta.due ~= args.due then
+        local by, who = row.meta.done_by, ""
+        for _, p in ipairs(env.people) do if p.name == by then who = " by " .. (env.me and env.me.id == p.id and "you" or p.short) end end
+        return { message = A.brief(row.name) .. " was ticked off already" .. who .. "." }
+    end
+    local nxt, _, near = A.next_due(args.rule == "todo_due" and row.meta or {}, env.today)
+    local first = sooner(row, nxt, env)
+    local message, undo = tick(row, args.rule, env)
+    if first and first ~= nxt then message = message:gsub("Next time .-%.$", function() return "Next time " .. D.short(first, env.today) .. "." end) end
+    -- It was late, and the usual day is close. The bins go out then all the same.
+    if near then message = message .. " " .. D.short(near, env.today) .. " is left out, being so close." end
+    local offer = near and { label = "Keep " .. D.short(near, env.today), op = { op = "keep_near", id = row.id, date = near } } or nil
+    -- The freezer is defrosted three months from now, whatever the plan was; the rent is not.
+    local due, repeats = row.meta.due, row.meta.repeats
+    -- So is the bedding, when it was a week late; the bins that went out a day later are not.
+    local off = D.parse(due) and args.rule == "todo_due" and math.abs(D.diff(due, env.today)) or 0
+    local again = off > ((D.REPEAT_MONTHS[repeats] or 0) > 1 and 13 or (D.REPEAT_DAYS[repeats] or 0) > 13 and 4 or 1e6)
+        and D.next_round(env.today, repeats, D.add(env.today, 1), row.meta.skips, row.meta.repeats_until)
+    if again and again ~= nxt then
+        local count = { label = "Count from today (" .. D.short(again, env.today) .. ")", op = { op = "count_from", id = row.id, date = again } }
+        offer = offer and { choices = { offer, count } } or count
+    end
+    return { message = message, undo = undo, offer = offer }
+end)
+
+-- The next round is counted from the day it was done.
+A.op("count_from", function(args, env)
+    local row, date = A.entry("note", args.id, "todo", env.tax), A.need_date(args.date)
+    if row.meta.done_on ~= env.today or D.next_round(env.today, row.meta.repeats, D.add(env.today, 1)) ~= date then A.fail("That was changed meanwhile. Reload the page.") end
+    return { message = A.brief(row.name) .. ": next time " .. D.short(date, env.today) .. ".", undo = A.set_meta("note", row, { due = date, moved = A.NONE, repeat_from = A.NONE }) }
+end)
+
+-- The round that a late tick left out takes place after all.
+A.op("keep_near", function(args, env)
+    local row, date = A.entry("note", args.id, "todo", env.tax), A.need_date(args.date)
+    if D.diff(date, row.meta.due) == nil or D.diff(date, row.meta.due) <= 0 or D.next_repeat(date, row.meta.repeats, D.add(date, 1)) == nil then A.fail("That was changed meanwhile. Reload the page.") end
+    return { message = A.brief(row.name) .. ": next time " .. D.short(date, env.today) .. ".", undo = A.set_meta("note", row, { due = date, moved = A.NONE }) }
+end)
+
+-- The date proposed for a renewal: the old one plus the usual years, and never
+-- one that has passed as well.
+function A.renewal_date(rule_id, old, today)
+    local years = A.RULES[rule_id].renew.years
+    local iso = old
+    repeat iso = plus_years(iso, years) until D.diff(today, iso) > 0
+    return iso
+end
+
+A.op("renew", function(args, env)
+    local rule, spec, kind = rule_of(args, "renew")
+    local row = A.entry(kind, args.id, rule.carrier, env.tax)
+    local date = A.need_date(args.date)
+    if D.diff(env.today, date) < 0 then A.fail("That date has already passed.") end
+    local changes = { [rule.field] = date, booked_for = row.meta.booked_for and A.NONE or nil }
+    local also = spec.renew.also
+    local old, linked = row.meta[rule.field], also and row.meta[also]
+    if D.parse(old) and D.parse(linked) then changes[also] = D.add(date, D.diff(old:sub(1, 10), linked:sub(1, 10))) end
+    return { message = "Noted. " .. rule.label .. " " .. D.short(date, env.today) .. ".", undo = A.set_meta(kind, row, changes) }
+end)
+
+-- The garage has a date for it: an ordinary event on that day, and until then the row
+-- in Needs attention is quiet.
+A.op("book", function(args, env)
+    local rule, spec, kind = rule_of(args, "book")
+    local row = A.entry(kind, args.id, rule.carrier, env.tax)
+    local owner = A.person_named(row.ownerId, env) and row.ownerId or nil
+    local goes = A.person(args.person_id, env)
+    local read = { title = string.format(spec.book, row.name or ""), person_id = goes and goes.id or owner, date = A.need_date(args.date), time = args.time }
+    if D.diff(env.today, read.date) < 0 then A.fail("That date has already passed.") end
+    local _, event = CREATE.event(read, args, env)
+    return {
+        message = "Noted. " .. read.title .. ", " .. when_text(read, env) .. ".",
+        undo = { op = "undo_all", ops = { { op = "remove", carrier = "event", id = event.id }, A.set_meta(kind, row, { booked_for = read.date }) } },
+        url = FH.core.entity_url("group", U.int(event.id)),
+    }
+end)
+
+-- Bin day becomes a chore: a weekly to-do for each day the bins go out, for one person or
+-- everybody, and from then on it stands where bin day stood. args.date with args.done
+-- ticks that round off at once, with args.skip leaves it out, and args.change is what the
+-- menu of the chore says ("move"), as another day after a public holiday. args.stop takes the
+-- weekday out of the bin days.
+A.op("bins", function(args, env)
+    local home = A.entry("group", args.id, "residence", env.tax)
+    local set, person, ops = home.meta.trash_days, A.person(args.person_id, env), {}
+    if args.stop then
+        local gone, left = D.weekday_name(A.need_date(args.date)), {}
+        for _, day in ipairs(type(set) == "table" and set or {}) do if day ~= gone then left[#left + 1] = day end end
+        if type(set) ~= "table" or #left == #set then A.fail("That is gone already. Reload the page.") end
+        return { message = "Bins out: " .. (home.name or "") .. " is no longer on " .. D.long(args.date):match("^%S+") .. ".", undo = A.set_meta("group", home, { trash_days = #left > 0 and left or A.NONE }) }
+    end
+    local turns = tostring(args.with):find(FH.rules.TURNS, 1, true) == 1
+    if turns and (args.third or "") ~= "" then args.with = args.with .. ", " .. A.text(args.third, 100) end
+    local head = FH.rules.entity_clause("todo", env.tax)
+    local taken = head and mah.db.mrql_query(head .. " AND meta.bins_of = " .. U.int(home.id) .. " AND " .. FH.rules.TODO_OPEN, { limit = 1, scope = "global" })
+    if taken and #(taken.items or {}) > 0 then
+        if not args.done then A.fail("That is a chore already. Reload the page.") end
+        -- The page still shows bin day, and somebody was faster.
+        local chore = taken.items[1]
+        for _, row in ipairs(taken.items) do
+            local due = type(row.meta) == "table" and D.parse(row.meta.due) and row.meta.due
+            if due and D.weekday(due) == D.weekday(args.date or due) then chore = row end
+        end
+        return A.OPS.done({ rule = "todo_due", id = chore.id, due = args.date }, env)
+    end
+    local done, begins, rows = nil, nil, {}
+    for i = 0, type(set) == "table" and 6 or -1 do
+        local due = D.add(env.today, i)
+        if FH.util.contains(set, D.weekday_name(due)) then
+            local name, meta = "Bins out: " .. (home.name or ""), { status = "open", due = due, repeats = "weekly", bins_of = home.id, with = (turns or args.with == FH.rules.ALL_OF_US) and args.with or nil }
+            local holder = person
+            if turns and person and FH.util.contains(FH.rules.company(args.with:sub(#FH.rules.TURNS + 1), env.people), person.id) then A.fail(person.short .. " is chosen twice. Choose somebody else.") end
+            if turns and person then
+                local id, with, said = A.first_on(meta, person, { with = args.with, first_on = args.first_on or due, person_id = args.person_id }, env)
+                -- One by one: the VM loses the first value of `local, t.field = call(), local`.
+                holder = A.person(id, env)
+                meta.with = with
+                if not begins and D.weekday(args.first_on or due) == D.weekday(due) then begins = said end
+            end
+            local note = A.create_note(env.tax, "todo", { name = name, owner_id = holder and holder.id, meta = meta })
+            local row = { id = note.id, name = name, meta = meta, ownerId = holder and holder.id }
+            rows[#rows + 1] = row
+            if args.done and args.date == due then
+                done = tick(row, "todo_due", env)
+            elseif (args.skip or args.change) and D.weekday(A.need_date(args.date)) == D.weekday(due) then
+                local rule = FH.rules.get("todo_due")
+                local out = args.skip and A.skip_item(rule, "note", row, args.date, env) or A.moved(rule, "note", row, args.change, env)
+                if not out then A.fail("Nothing to change yet: choose another date.") end
+                done = out.message
+                -- What stands in for that round goes with the chore when this is undone.
+                for _, one in ipairs(out.undo.op == "undo_all" and out.undo.ops or {}) do if one.op == "remove" then ops[#ops + 1] = one end end
+            end
+            ops[#ops + 1] = { op = "remove", carrier = "todo", id = note.id }
+        end
+    end
+    if #ops == 0 then A.fail("That residence has no bin days.") end
+    return {
+        message = done or begins and "Bins out: " .. begins or
+            ("Bins out" .. (person and (" is " .. person.short .. "'s job") or " is a chore") .. " now, every week."),
+        undo = { op = "undo_all", ops = ops },
+    }, rows
+end)
+
+-- Where the answer to "who are you?" is kept, one per account. nil without a login.
+function A.me_key(ctx)
+    local p = type(ctx) == "table" and ctx.principal
+    local id = type(p) == "table" and U.positive_int(p.userId)
+    return id and ("me:" .. U.int(id)) or nil
+end
+
+-- The person behind this account: whom they said they are, or else the one whose first
+-- name is the user name. The second value is false when it was never said nor found.
+function A.me(ctx, people)
+    local key = A.me_key(ctx)
+    if not key then return nil, true end
+    local said = mah.kv.get(key)
+    if said == "none" then return nil, true end
+    local login, hits = tostring(ctx.principal.username or ""):lower(), {}
+    for _, p in ipairs(people) do
+        if said and U.int(p.id) == tostring(said) then return p, true end
+        if U.first_name(p.name):lower() == login then hits[#hits + 1] = p end
+    end
+    return #hits == 1 and hits[1] or nil, #hits == 1
+end
+
+-- Which person this account belongs to, so that the hub starts with what is theirs.
+A.op("me", function(args, env)
+    local person = A.person(args.person_id, env)
+    local key = A.me_key(env.ctx)
+    if not key then A.fail("You are not signed in.") end
+    mah.kv.set(key, person and U.int(person.id) or "none")
+    return { message = person and ("Hello " .. person.short .. ". Your day comes first now.") or "All right, everybody's day in the usual order." }
+end)
+
+-- Leaves out one round of a repeating event, or a later one of a to-do. Returns the
+-- op that puts it back.
+local function skip_round(kind, row, round, off)
+    local meta = row.meta
+    local freq, first = FH.rules.event_repeats(meta), meta.date
+    if kind == "note" then freq, first = meta.repeats, FH.rules.todo_series(meta) end
+    if not freq or not first or D.next_round(first, freq, round, meta.skips, meta.repeats_until) ~= round then
+        A.fail("That one was moved or skipped already. Reload the page.")
+    end
+    local skips = type(meta.skips) == "string" and meta.skips ~= "" and (meta.skips .. ", ") or ""
+    -- `off`: it does not take place at all, which the Week page says.
+    local called = off and (type(meta.called_off) == "string" and meta.called_off ~= "" and (meta.called_off .. ", ") or "") .. round or nil
+    return A.set_meta(kind, row, { skips = skips .. round, called_off = called })
+end
+
+-- A second entry like `row`, with its description and tags. `said` goes above the text.
+local function copy_of(kind, row, meta, owner, env, said)
+    local event, full = kind == "group", mah.db["get_" .. kind](row.id) or {}
+    local text = type(full.description) == "string" and full.description or ""
+    if said then text = said .. (text ~= "" and ("\n\n" .. text) or "") end
+    local copy = A["create_" .. kind](env.tax, event and "event" or "todo", { name = row.name, description = text ~= "" and text or nil, owner_id = owner, meta = meta })
+    local tags = {}
+    for _, tag in ipairs(type(full.tags) == "table" and full.tags or {}) do tags[#tags + 1] = tag.id end
+    if #tags > 0 then A.must(mah.db.add_tags(kind, copy.id, tags)) end
+    return copy
+end
+A.copy_of = copy_of
+
+-- Takes one day out of an event of several days, whose rest stays where it is, in two
+-- parts when the day was in the middle. Returns the undo ops, that of the row itself last, and what
+-- comes back on that day (FH.away.settle).
+local function cut_day(row, day, env)
+    local meta = row.meta
+    local first, last = meta.date, meta.ends_on
+    if not D.parse(first) or not D.parse(last) or D.diff(first, day) < 0 or D.diff(day, last) < 0 or D.diff(first, last) < 1 then
+        A.fail("That day was changed already. Reload the page.")
+    end
+    local undo, changes = {}
+    if day == first then
+        changes = { date = D.add(first, 1) }
+        if changes.date == last then changes.ends_on = A.NONE end
+    else
+        local stop = D.add(day, -1)
+        changes = { ends_on = stop == first and A.NONE or stop }
+        if day ~= last then
+            local rest = {}
+            for k, v in pairs(meta) do rest[k] = v end
+            rest.date = D.add(day, 1)
+            rest.ends_on = rest.date ~= last and last or nil
+            -- A shift begins every day anew, a journey only once.
+            if meta.kind ~= "shift" then rest.time, rest.time_to = nil, nil end
+            rest.skipped = FH.away.of_its_days(meta.skipped, rest)
+            undo[1] = { op = "remove", carrier = "event", id = copy_of("group", row, rest, row.ownerId, env).id }
+        end
+    end
+    if not meta.skipped then
+        undo[#undo + 1] = A.set_meta("group", row, changes)
+        return undo, ""
+    end
+    local now = { date = changes.date or first, ends_on = changes.ends_on ~= A.NONE and (changes.ends_on or last) or nil }
+    local parts = { { id = row.id, meta = now } }
+    if day ~= first and day ~= last then parts[2] = { id = row.id, meta = { date = D.add(day, 1), ends_on = last } } end
+    local back = FH.away.settle(env, row, parts)
+    for _, op in ipairs(back.ops) do undo[#undo + 1] = op end
+    changes.skipped = FH.away.of_its_days(back.skipped, now) or A.NONE
+    undo[#undo + 1] = A.set_meta("group", row, changes)
+    return undo, back.said
+end
+
+-- "Not this time", for a repeating event or to-do. `today_too`: it is late, and the round of today
+-- goes with what was missed.
+function A.skip_item(rule, kind, row, round, env, today_too)
+    if rule.id == "event_date" and not FH.rules.event_repeats(row.meta) and D.parse(row.meta.ends_on) then
+        local ops, back = cut_day(row, round, env)
+        return { message = A.brief(row.name) .. ": not on " .. D.short(round, env.today) .. ". The other days stay." .. back, undo = { op = "undo_all", ops = ops } }
+    end
+    if rule.id == "event_date" or (rule.id == "todo_due" and D.parse(row.meta.due) and D.diff(row.meta.due, round) > 0) then
+        local out = { message = A.brief(row.name) .. ": not on " .. D.short(round, env.today) .. ".", undo = skip_round(kind, row, round, true) }
+        if rule.id == "event_date" then out.offer = A.skip_too(row, round, env) end
+        return out
+    end
+    local nxt, changes
+    if rule.id == "todo_due" and row.meta.due == round then
+        -- What was missed is left out, and today's is still to do.
+        local late = D.diff(round, env.today) > 0 and not A.EVERY_N[row.meta.repeats] and not today_too
+        nxt, changes = A.next_due(row.meta, late and D.add(env.today, -1) or env.today)
+        if nxt then
+            local function with(list) return (type(list) == "string" and list ~= "" and (list .. ", ") or "") .. round .. (today_too and ", " .. env.today or "") end
+            changes.skips, changes.called_off = with(row.meta.skips), with(row.meta.called_off)
+        end
+        if not nxt and row.meta.repeats_until then
+            return { message = A.brief(row.name) .. ": skipped. That was the last one.", undo = A.set_meta(kind, row, { status = "done" }) }
+        end
+    end
+    if not nxt then A.fail("That one was moved or skipped already. Reload the page.") end
+    local mine, with = FH.hub.person_in(env, row.ownerId), row.meta.with
+    local undo = next_round(kind, row, changes, env)
+    -- They take turns: whose the next one is, and that it may as well be who was spared this one.
+    local turns = tostring(with):find(FH.rules.TURNS, 1, true) == 1 and mine and not row.meta.usually
+    local whose = turns and (undo.owner_now and FH.hub.person_in(env, undo.owner_now) or mine) or nil
+    local pass = whose and whose.id ~= mine.id and { label = mine.short .. " does that one", op = { op = "move", rule = rule.id, id = row.id, span = "every", first_on = nxt, person_id = tostring(mine.id), with = with } } or nil
+    return { message = nxt == env.today and A.brief(row.name) .. ": what was missed is skipped. Today's is still to do." or A.brief(row.name) .. ": skipped. Next time " .. D.short(nxt, env.today) .. (pass and (", " .. whose.short .. "'s turn") or whose and (", " .. whose.short .. "'s turn again") or "") .. ".", undo = undo,
+        offer = pass }
+end
+-- The rule "bin_day 2026-12-23" is that day of bins which are no chore yet.
+function A.bin_round(args) return tostring(args.rule):match("^bin_day (%d%d%d%d%-%d%d%-%d%d)$") end
+
+A.op("skip", function(args, env)
+    if A.bin_round(args) then return A.OPS.bins({ id = args.id, date = A.bin_round(args), skip = true }, env) end
+    local rule, _, kind = rule_of(args, "move")
+    return A.skip_item(rule, kind, A.entry(kind, args.id, rule.carrier, env.tax), A.need_date(args.date), env)
+end)
+
+-- One day of what comes every day: skipped, or given to somebody (args.to). Of a late one, today
+-- is the round that waits.
+A.op("one_day", function(args, env)
+    local date, rule, _, kind = A.need_date(args.date), rule_of(args, "move")
+    local row = A.entry(kind, args.id, rule.carrier, env.tax)
+    local late = rule.id == "todo_due" and D.parse(row.meta.due) and date == env.today and row.meta.due < date
+    if late then date = row.meta.due end
+    if args.to == "skip" then return A.skip_item(rule, kind, row, date, env, late) end
+    return A.OPS.move({ rule = rule.id, id = row.id, only = date, span = "once", person_id = args.to }, env)
+end)
+
+-- The time and the company a form sends, or what the entry has already.
+local function time_and_company(args, meta)
+    local time, with, stop = meta.time, meta.with, meta.time_to
+    -- An event that moves to another hour keeps its length.
+    if args.time ~= nil and args.time ~= "" and args.time ~= time and stop and (args.time_to == nil or args.time_to == stop) then
+        stop = FH.hub.shifted(stop, time, clock(args.time))
+    elseif args.time_to ~= nil then
+        stop = clock(args.time_to)
+    end
+    if args.time ~= nil then
+        time = clock(args.time)
+    end
+    if args.with ~= nil then
+        with = A.text(args.with, 100)
+        if with == "" then with = nil end
+    end
+    return time, with, time and stop or nil
+end
+
+-- Whose a later round of a to-do is, and who has the others then: whoever has one of them this
+-- once has only that one, and with turns it goes round.
+local function whose_round(row, round, env)
+    local meta, holder = row.meta, row.ownerId
+    if (meta.usually or "") ~= "" then holder = A.person_id_of(meta.usually, env) end
+    local first = FH.rules.todo_series(meta)
+    local turn, with = FH.rules.turn(meta.with, holder, env.people, first and FH.rules.turns_between(meta, first, meta.due, round) or 0)
+    return turn or holder, with
+end
+
+-- One round on another day, at another time or for somebody else: that round is left
+-- out, and an entry of its own takes its place. The same for one day (args.day) of an
+-- event that takes several.
+local function move_round(kind, row, args, env)
+    local event, field = kind == "group", kind == "group" and "date" or "due"
+    local night = args.day and A.need_date(args.day)
+    local round = night or A.need_date(args.only)
+    local date = A.date(args.date) or round
+    local mine, person = row.ownerId, nil
+    if not event then mine = whose_round(row, round, env) end
+    local owner = mine
+    if args.person_id ~= nil then
+        person = A.person(args.person_id, env)
+        owner = person and person.id or nil
+    end
+    local meta = {}
+    for k, v in pairs(row.meta) do meta[k] = v end
+    local last = meta.ends_on
+    meta[field] = date
+    for _, k in ipairs({ "repeats", "yearly", "called_off", "skips", "repeats_until", "repeat_from", "moved", "usually", "done_on", "rounds", "bins_of", "series", "skipped" }) do meta[k] = nil end
+    meta.time, meta.with, meta.time_to = time_and_company(args, meta)
+    -- Whoever takes this one round takes no turns in it.
+    local turns = tostring(meta.with):find(FH.rules.TURNS, 1, true) == 1
+    if turns then meta.with = event and FH.rules.goes_along(row.meta, round) or nil end
+    local usual_with = event and FH.rules.goes_along(row.meta, round) or row.meta.with
+    if night then
+        meta.ends_on = nil
+    elseif event then
+        if D.parse(last) and D.parse(row.meta.date) then meta.ends_on = D.add(date, D.diff(row.meta.date, last)) end
+    end
+    if date == round and owner == mine and meta.time == row.meta.time and (turns or meta.with == usual_with) and meta.time_to == row.meta.time_to then
+        return nil
+    end
+    local often = FH.hub.repeats_label(event and FH.rules.event_repeats(row.meta) or row.meta.repeats)
+    if often then
+        meta.round_of, meta.round = row.id, round
+        meta.usual = D.short(round):match("^%a+") .. (row.meta.time and (" " .. row.meta.time) or "")
+    end
+    local undo, back
+    if night then undo, back = cut_day(row, night, env) else undo = { skip_round(kind, row, round) } end
+    -- On its own page nothing else would say that there are more of these.
+    local copy = copy_of(kind, row, meta, owner, env, often and ("Only this time, in place of " .. D.short(round, env.today) .. ". It comes " .. often .. ".") or nil)
+    table.insert(undo, 1, { op = "remove", carrier = event and "event" or "todo", id = copy.id })
+    return {
+        message = A.brief(row.name) .. (night and ": this day on " or ": this time on ") .. D.short(date, env.today) .. (meta.time and (" " .. meta.time) or "")
+            .. (meta.time and meta.time_to and meta.time_to <= meta.time and meta.time_to ~= row.meta.time_to and (", " .. FH.hub.until_text(meta.time, meta.time_to)) or "")
+            .. (person and owner ~= mine and (", " .. person.short) or "") .. (args.with ~= nil and (meta.with or "") ~= (row.meta.with or "") and (", " .. (meta.with and FH.hub.with_text(meta.with) or "with nobody else")) or "") .. "." .. (back or ""),
+        undo = { op = "undo_all", ops = undo },
+        url = FH.core.entity_url(kind, U.int(copy.id)),
+    }
+end
+
+-- The tick of today's round is taken back after somebody took over the next one: that stays
+-- hers, as an entry of its own, and today's is whose it was.
+function A.keep_cover(row, undo, env)
+    local usually, due = row.meta.usually, row.meta.due
+    if not usually or not D.parse(due) or (undo.set or {}).usually ~= nil or undo.owner_id then return end
+    for _, k in ipairs(undo.unset or {}) do if k == "usually" then return end end
+    local owner = nil
+    for _, p in ipairs(env.people) do if p.name == usually then owner = p.id end end
+    if not owner and usually ~= "Everyone" then return end
+    local meta = {}
+    for k, v in pairs(row.meta) do meta[k] = v end
+    for _, k in ipairs({ "repeats", "called_off", "skips", "repeats_until", "repeat_from", "moved", "usually", "done_on", "done_by", "done_undo", "rounds", "bins_of", "series" }) do meta[k] = nil end
+    copy_of("note", row, meta, row.ownerId, env)
+    A.set_meta("note", row, { usually = A.NONE, skips = (row.meta.skips and (row.meta.skips .. ", ") or "") .. due })
+    A.must(mah.db[WRITERS.note](row.id, { owner_id = owner or A.nobody() or 0 }))
+end
+
+-- The days of `skips` after `from`.
+local function skips_after(skips, from)
+    local out = {}
+    for iso in (type(skips) == "string" and skips or ""):gmatch("%d%d%d%d%-%d%d%-%d%d") do
+        if D.parse(iso) and D.diff(from, iso) > 0 then out[#out + 1] = iso end
+    end
+    return #out > 0 and table.concat(out, ", ") or nil
+end
+
+-- An event or a to-do that changes from one round on: what took place before is history, and
+-- what comes sooner stays. The entry itself goes on from that round, with all that hangs on
+-- it; a copy keeps the earlier rounds. nil when there are none, or nothing would change.
+-- What takes place on Tuesdays takes place on Thursdays as well: an entry of its own.
+local function also_on(rule, kind, row, weekday, seen, env)
+    local day, meta, first = tonumber(weekday), {}, row.meta[rule.field]
+    if row.meta.repeats ~= "weekly" or not D.parse(first) or not day or day < 0 or day > 6 or day % 1 ~= 0 then A.fail("Only what comes every week can come on another day as well.") end
+    for k, v in pairs(row.meta) do meta[k] = v end
+    for _, k in ipairs({ "skips", "called_off", "repeat_from", "moved", "usually", "done_on", "done_by", "done_undo", "rounds", "ends_on", "bins_of", "series" }) do meta[k] = nil end
+    -- Not before the week she looks at.
+    local from = D.diff(first, env.today) > 0 and env.today or first
+    seen = A.date(seen)
+    if seen and D.diff(from, D.week_start(seen)) > 0 then from = D.week_start(seen) end
+    local date = D.add(from, (day - D.weekday(from)) % 7)
+    meta[rule.field] = date
+    local head = FH.rules.entity_clause(rule.carrier, env.tax)
+    local weekly = mah.db.mrql_query(head .. ' AND meta.repeats = "weekly" ORDER BY name ASC', { limit = 100, scope = "global" })
+    -- The entry itself may have left that weekday in the same form, which a query does not know yet.
+    if D.weekday(row.now) == day then A.fail("It is on " .. D.long(date):match("^%S+") .. " already.") end
+    for _, other in ipairs(weekly and weekly.items or {}) do
+        local at = other.meta and other.meta[rule.field]
+        if other.id ~= row.id and other.name == row.name and D.parse(at) and D.weekday(at) == day and other.ownerId == row.ownerId and (other.meta.status or "") ~= "done"
+            and not (D.parse(other.meta.repeats_until) and D.diff(date, other.meta.repeats_until) < 0) then
+            A.fail("It is on " .. D.long(date):match("^%S+") .. " already.")
+        end
+    end
+    return copy_of(kind, row, meta, row.ownerId, env), date
+end
+
+
+function A.person_id_of(name, env)
+    for _, p in ipairs(env.people) do if p.name == name then return p.id end end
+    return nil
+end
+
+local function split_series(kind, row, args, env)
+    local event = kind == "group"
+    local field = event and "date" or "due"
+    local meta, round = row.meta, A.need_date(args.only)
+    local freq, first = FH.rules.event_repeats(meta), meta.date
+    if not event then freq, first = meta.repeats, FH.rules.todo_series(meta) end
+    if not freq or freq == "" or not D.parse(first) or D.diff(first, round) < 1 or not event and D.diff(meta.due, round) < 1 then return nil end
+    if D.next_round(first, freq, round, meta.skips, meta.repeats_until) ~= round then A.fail("That one was moved or skipped already. Reload the page.") end
+    local target = A.date(args.date) or round
+    local time, with, stop = time_and_company(args, meta)
+    local person = args.person_id ~= nil and A.person(args.person_id, env)
+    -- Who goes along by then, and the others after that.
+    local on = event and select(2, FH.rules.goes_along(meta, round)) or nil
+    if target == round and time == meta.time and with == (args.with ~= nil and on or meta.with) and stop == meta.time_to
+        and (args.person_id == nil or (person and person.id) == row.ownerId) and (args.repeats == nil or args.repeats == freq) then
+        return nil
+    end
+    local last = D.add(D.diff(target, round) > 0 and target or round, -1)
+    local changes, owner = { [field] = round, skips = skips_after(meta.skips, round) or A.NONE }, nil
+    if on then changes.with = on end
+    if not event then
+        changes.moved, changes.repeat_from, changes.usually = A.NONE, A.NONE, A.NONE
+        -- Whose it is by then: whoever is covered this once, or has the turn.
+        local holder = A.person_id_of(meta.usually, env) or row.ownerId
+        local turn, turned = FH.rules.turn(meta.with, holder, env.people, event and 0 or FH.rules.turns_between(meta, first, meta.due, round))
+        owner = A.person_id_of(meta.usually, env)
+        if meta.usually == "Everyone" then owner = A.nobody() or 0 end
+        if turn then changes.with, owner = turned, turn end
+    end
+    if D.parse(meta.ends_on) then changes.ends_on = D.add(round, D.diff(first, meta.ends_on)) end
+    local before = D.next_round(first, freq, event and first or meta.due, meta.skips, last)
+    -- Of those before it only skipped ones may be left: these stay crossed out, with the way back.
+    for iso in tostring(event and not before and meta.called_off or ""):gmatch("%d%d%d%d%-%d%d%-%d%d") do
+        if iso >= first and iso <= last then before = iso end
+    end
+    if event and not before then return { undo = A.set_meta(kind, row, changes) } end
+    -- What is changed from an earlier part on goes for this one as well (A.later_parts).
+    local old = {}
+    for k, v in pairs(meta) do old[k] = v end
+    old.repeats_until, old.series = last, meta.series or kind .. " " .. U.int(row.id)
+    changes.series = old.series
+    -- The rounds that were done stay with the entry that goes on.
+    for _, k in ipairs(event and {} or { "rounds", "done_on", "done_by", "done_undo" }) do old[k] = nil end
+    local copy = copy_of(kind, row, old, row.ownerId, env, "Until " .. D.short(last, env.today) .. ". From then on: ["
+        .. (row.name or ""):gsub("[%[%]\\]", "") .. "](" .. FH.core.entity_url(kind, U.int(row.id)) .. ").")
+    local undo = A.set_meta(kind, row, changes)
+    if owner and owner ~= (row.ownerId or 0) then
+        undo.owner_id, undo.owner_now = row.ownerId or 0, owner
+        A.must(mah.db[WRITERS[kind]](row.id, { owner_id = owner }))
+        row.ownerId = owner ~= 0 and owner or nil
+    end
+    return { undo = undo, copy = { op = "remove", carrier = event and "event" or "todo", id = copy.id }, from = target }
+end
+
+-- Another date, time, person or company. Of something that repeats only the round
+-- `only` names changes, unless args.span is "every".
+local function move(rule, kind, row, args, env)
+    local event, every = rule.carrier == "event", args.span == "every"
+    if args.date == "" and (event or rule.carrier == "todo" and row.meta.repeats and row.meta.repeats ~= "") then
+        A.fail(event and "An event needs a day." or "A to-do that repeats needs a day.")
+    end
+    -- The due round of a to-do is the entry itself; a later one becomes one of its own.
+    local later = args.only and (event or (D.parse(row.meta.due) and D.diff(row.meta.due, A.need_date(args.only)) > 0))
+    -- So does one day of several.
+    local night = event and args.day and not args.only and D.parse(row.meta.ends_on) and A.need_date(args.day) or nil
+    local ends_on = event and args.ends_on ~= nil and args.ends_on ~= (row.meta.ends_on or "") and (A.date(args.ends_on) or "") or nil
+    if night and ends_on and not every then A.fail("The last day is about all of them. Save it with the button for all days.") end
+    if (later or night) and not every then return move_round(kind, row, args, env) end
+    local parts, changes = {}, {}
+    local meta, date = row.meta, A.date(args.date)
+    local series = every and (event and FH.rules.event_repeats(meta) or not event and (meta.repeats or "") ~= "")
+    local from = later and args.only or night or meta[rule.field]
+    if date and date ~= from then
+        -- One that comes every day and goes to Saturday is not due on Thursday and Friday either.
+        local none = not event and not every and FH.hub.DAILY[meta.repeats] and D.diff(from, date) > 1
+        parts[#parts + 1] = "moved to " .. D.short(date, env.today) .. (none and ", and not on the days before it" or "")
+        if later or night then
+            -- The whole series shifts by as many days as this round.
+            date = D.add(meta[rule.field], D.diff(from, date))
+        end
+        if rule.id == "todo_due" and not every then changes = A.reschedule(meta, date) else changes[rule.field] = date end
+        if rule.id == "todo_due" and every then changes.moved, changes.repeat_from = A.NONE, A.NONE end
+        -- An event of several days keeps its length.
+        local last = event and meta.ends_on
+        if D.parse(last) and D.parse(meta.date) then changes.ends_on = D.add(date, D.diff(meta.date, last)) end
+    end
+    if ends_on then
+        local first = changes.date or meta.date
+        if ends_on ~= "" and D.diff(first, ends_on) < 0 then A.fail("The last day is before the first.") end
+        changes.ends_on = ends_on ~= "" and ends_on ~= first and ends_on or A.NONE
+        parts[#parts + 1] = changes.ends_on == A.NONE and "one day only" or "until " .. D.short(ends_on, env.today)
+    end
+    if args.date == "" and rule.id == "todo_due" and D.parse(meta.due) then
+        changes.due, parts[1] = A.NONE, "no date any more"
+        if meta.time then changes.time = A.NONE end
+        args.time = nil
+    end
+    if event or rule.carrier == "todo" then
+        local time, with, stop = time_and_company(args, meta)
+        if time ~= meta.time then
+            changes.time, parts[#parts + 1] = time or A.NONE, time and ("now at " .. time) or event and "all day" or "at any time"
+        end
+        if stop ~= meta.time_to then
+            changes.time_to, parts[#parts + 1] = stop or A.NONE, stop and FH.hub.until_text(time, stop) or nil
+            if time == meta.time and not stop then parts[#parts + 1] = "without an end" end
+        end
+        if with ~= meta.with then
+            changes.with = with or A.NONE
+            if with or meta.with ~= FH.rules.ALL_OF_US then
+                parts[#parts + 1] = with and ((with == FH.rules.ALL_OF_US and "for " or "") .. FH.hub.with_text(with)) or "with nobody else"
+            end
+        end
+    end
+    local owner = nil
+    if args.person_id ~= nil then
+        local person = A.person(args.person_id, env)
+        if (person and person.id) ~= row.ownerId then
+            owner = person and person.id or A.nobody() or 0
+            parts[#parts + 1] = person and ("given to " .. person.short) or "nobody's yet"
+            -- Covering one round: the next one goes back.
+            if rule.id == "todo_due" and meta.repeats and meta.repeats ~= "" then
+                local before, usual = A.person_named(row.ownerId, env), meta.usually
+                if every or usual == (person and person.name or "Everyone") then
+                    changes.usually = usual and A.NONE or nil
+                elseif not usual and before then
+                    changes.usually = before
+                end
+                if changes.usually and changes.usually ~= A.NONE then parts[#parts] = parts[#parts] .. " this time" end
+            end
+        end
+    end
+    if #parts == 0 then return nil end
+    if changes.time and changes.time ~= A.NONE and rule.carrier == "todo" and not D.parse(meta.due) and not changes.due then changes.due = env.today end
+    -- Holidays that take place on other days, or end sooner.
+    local back = nil
+    if event and meta.skipped and (changes.date or changes.ends_on) then
+        local last = changes.ends_on or meta.ends_on
+        back = FH.away.settle(env, row, { { id = row.id, meta = { date = changes.date or meta.date, ends_on = last ~= A.NONE and last or nil } } })
+        changes.skipped = back.skipped
+    end
+    local undo = next(changes) and A.set_meta(kind, row, changes) or { op = "restore", kind = kind, id = row.id, set = {}, unset = {}, now = {} }
+    if owner then
+        undo.owner_id, undo.owner_now = row.ownerId or 0, owner
+        A.must(mah.db[WRITERS[kind]](row.id, { owner_id = owner }))
+        row.ownerId = owner ~= 0 and owner or nil
+    end
+    if back and #back.ops > 0 then
+        back.ops[#back.ops + 1] = undo
+        undo = { op = "undo_all", ops = back.ops }
+    end
+    return { message = A.brief(row.name) .. ": " .. table.concat(parts, ", ") .. (night and ", all days" or series and (args.starts and ", from " .. D.short(args.starts, env.today) .. " on" or ", from now on") or "") .. "." .. (back and back.said or ""), undo = undo }
+end
+
+A.move_item = move
+
+-- The name of an event or a to-do, how often it comes and until when. These belong to the
+-- whole entry, whichever round (args.only) the form was opened on. nil without a change.
+local function about(rule, kind, row, args, env)
+    local meta, parts, changes = row.meta, {}, {}
+    local name = args.name ~= nil and A.text(args.name) or row.name
+    if name == "" then A.fail("It needs a name.") end
+    local freq = FH.rules.event_repeats(meta)
+    if args.repeats ~= nil and args.repeats ~= (freq or "") then
+        if meta.round_of and args.repeats ~= "" then A.fail("This stands in for one time of something that repeats. Change how often it comes on another of its days.") end
+        freq = one_of(args.repeats, FH.REPEAT_OPTIONS)
+        if args.repeats ~= "" and not freq then A.fail("The hub cannot repeat that often.") end
+        for _, k in ipairs({ "yearly", "skips", "moved", "repeat_from", "usually" }) do
+            if meta[k] ~= nil then changes[k] = A.NONE end
+        end
+        changes.repeats = freq or A.NONE
+        local first = D.parse(meta[rule.field]) and meta[rule.field]:sub(1, 10) or env.today
+        -- The round she looked at is one of the new ones as well.
+        local seen = A.date(args.only)
+        if freq and seen and D.next_repeat(first, freq, seen) ~= seen then
+            if D.parse(meta.ends_on) then changes.ends_on = D.add(seen, D.diff(first, meta.ends_on)) end
+            first = seen
+        end
+        if first ~= meta[rule.field] then changes[rule.field] = first end
+        -- Once is no turn: whoever has that one goes.
+        local once = not freq and rule.carrier == "event" and FH.rules.goes_along(meta, seen or first) or nil
+        if once then changes.with = once end
+        parts[1] = freq and FH.hub.repeats_label(freq, freq:find("^month_") and first) .. (not D.parse(meta[rule.field]) and (", first " .. D.short(first, env.today)) or "") or "only once"
+    end
+    local last = args.repeats_until ~= nil and A.date(args.repeats_until) or nil
+    if args.repeats_until == nil then last = meta.repeats_until end
+    if not freq then
+        if last and last ~= meta.repeats_until then A.fail("Choose how often it repeats as well.") end
+        last = nil
+    end
+    local first = changes[rule.field] or meta[rule.field]
+    if last and D.parse(first) and D.diff(first, last) < 0 then A.fail("The last day is before the first.") end
+    if args.location ~= nil and rule.carrier == "event" then
+        local place = A.text(args.location, 200)
+        if place ~= (meta.location or "") then
+            changes.location = place ~= "" and place or A.NONE
+            parts[#parts + 1] = place ~= "" and ("at " .. place) or "no place any more"
+        end
+    end
+    if last ~= meta.repeats_until then
+        changes.repeats_until = last or A.NONE
+        if freq then parts[#parts + 1] = last and ("until " .. D.short(last, env.today)) or "without an end" end
+    end
+    if #parts == 0 and name == row.name then return nil end
+    -- Of "every 2 weeks" nobody knows which week.
+    local nxt = freq and changes.repeats and freq ~= "daily" and freq ~= "weekdays" and D.parse(meta[rule.field]) and D.parse(first)
+        and D.next_round(first:sub(1, 10), freq, D.add(env.today, 1), nil, last)
+    -- The one of today, or a late one, is still there.
+    local open = nxt and rule.id == "todo_due" and D.diff(first, env.today) >= 0 and D.short(first, env.today)
+    local undo = next(changes) and A.set_meta(kind, row, changes) or { op = "restore", kind = kind, id = row.id }
+    if name ~= row.name then
+        undo.name, undo.name_now = row.name, name
+        A.must(mah.db[WRITERS[kind]](row.id, { name = name }))
+        row.name = name
+    end
+    return { message = A.brief(name) .. ": " .. (#parts > 0 and table.concat(parts, ", ") or "renamed") .. "." .. (open and (" " .. (first:sub(1, 10) == env.today and "Still due today" or open .. " is still open") .. ", then " .. D.short(nxt, env.today) .. ".")
+        or nxt and (" Next: " .. (first:sub(1, 10) == env.today and "today, then " or "") .. D.short(nxt, env.today) .. ".") or ""), undo = undo }
+end
+
+-- Two changes of one row, one after the other, are one undo: within a transaction the
+-- second would not see what the first has put back.
+local function one_undo(first, second)
+    local later = {}
+    for _, k in ipairs(second.unset) do later[k] = A.NONE end
+    for k, v in pairs(second.set) do later[k] = v end
+    local known = {}
+    for _, k in ipairs(first.unset or {}) do known[k] = true end
+    for k in pairs(first.set or {}) do known[k] = true end
+    if second.name then first.name, first.name_now = second.name, second.name_now end
+    first.set, first.unset, first.now = first.set or {}, first.unset or {}, first.now or {}
+    for k, v in pairs(later) do
+        first.now[k] = second.now[k]
+        if not known[k] and v == A.NONE then first.unset[#first.unset + 1] = k elseif not known[k] then first.set[k] = v end
+    end
+    first.owner_id, first.owner_now = first.owner_id or second.owner_id, second.owner_now or first.owner_now
+    return first
+end
+A.one_undo = one_undo
+
+-- They take turns, and `who` has the round of args.first_on: whose the one is that is due now,
+-- the others behind it, and that in words.
+function A.first_on(meta, who, args, env)
+    local on, first = A.need_date(args.first_on), FH.rules.todo_series(meta)
+    local due = D.parse(meta.due) and meta.due or on
+    local rounds = D.diff(due, on) > 0 and D.parse(first) and FH.rules.turns_between(meta, first, due, on) or 0
+    local id, with = FH.rules.turn(args.with, who.id, env.people, -rounds)
+    if not id then return args.person_id, args.with, nil end
+    local now = FH.hub.person_in(env, id)
+    return tostring(id), with, "from now on " .. now.short .. " " .. FH.hub.with_text(with) .. ". " .. now.short .. " has " .. D.short(due, env.today)
+        .. (now.id ~= who.id and ", and " .. who.short .. " " .. D.short(on, env.today) or "") .. "."
+end
+
+-- One form changes both: the entry as a whole, and this round of it.
+local function moved(rule, kind, row, args, env)
+    -- "All of us" stands under With, because it is nobody's in particular.
+    if args.person_id == "all" then
+        args.with = FH.rules.ALL_OF_US
+        args.person_id = ""
+    elseif args.person_id ~= nil and args.with == nil and row.meta.with == FH.rules.ALL_OF_US then
+        args.with = ""
+    end
+    -- Of an event all who take turns stand under With, whoever has this round first.
+    local takes = rule.carrier == "event" and args.with and args.takes and A.text(args.takes, 100) or nil
+    if takes then args.with = FH.rules.TURNS .. takes .. ", " .. (args.with:gsub("^" .. FH.rules.TURNS, "")) end
+    args.takes = nil
+    -- Three can take turns as well.
+    if (args.third or "") ~= "" then args.with = (args.with or "") .. ", " .. A.text(args.third, 100) end
+    args.third = nil
+    -- Nobody goes along with himself: better a question than one of the two gone.
+    local turns, begins = tostring(args.with):find(FH.rules.TURNS, 1, true) == 1, nil
+    if (rule.carrier == "event" or turns) and args.with ~= nil then
+        local goes = args.person_id ~= nil and U.positive_int(args.person_id) or args.person_id == nil and row.ownerId
+        local who = goes and FH.hub.person_in(env, goes)
+        if who and FH.util.contains(FH.rules.company(turns and args.with:sub(#FH.rules.TURNS + 1) or args.with, env.people), who.id) then
+            A.fail(who.short .. " is chosen twice. Choose somebody else" .. (turns and "." or " under Who or With."))
+        end
+        local seen = {}
+        for name in (turns and args.with:sub(#FH.rules.TURNS + 1) or ""):gmatch("[^,]+") do
+            name = FH.util.trim(name)
+            if seen[name] then A.fail(name .. " is chosen twice. Choose somebody else.") end
+            seen[name] = true
+        end
+        if turns and args.first_on and who then args.person_id, args.with, begins = A.first_on(row.meta, who, args, env) end
+    end
+    -- From this round on, or, for how often it comes, wherever that is said.
+    local was = row.meta
+    local split = (rule.carrier == "event" or rule.id == "todo_due") and args.only and args.span == "every" and split_series(kind, row, args, env) or nil
+    args.starts = split and split.from
+    if takes then
+        local _, all = FH.rules.turned(args.with, 0)
+        begins = "from now on " .. takes .. " " .. FH.hub.with_text(FH.rules.TURNS .. all:sub(#FH.rules.TURNS + #takes + 3)) .. ". " .. takes .. " has " .. D.short(args.only, env.today) .. "."
+        -- They are counted from its first date.
+        if not split then
+            _, all = FH.rules.turned(args.with, -(FH.rules.rounds_since(row.meta, args.only) or 0))
+            args.with = all
+        end
+    end
+    local whole = (rule.carrier == "event" or rule.carrier == "todo") and about(rule, kind, row, args, env) or nil
+    local out = move(rule, kind, row, args, env)
+    if not out and not whole then
+        A.fail("Nothing to change yet: choose another date" .. ((rule.carrier == "event" or rule.carrier == "todo") and ", time or person." or "."))
+    end
+    if out and whole then
+        local undo = out.undo
+        if undo.op == "undo_all" then undo.ops[#undo.ops] = one_undo(whole.undo, undo.ops[#undo.ops]) else undo = one_undo(whole.undo, undo) end
+        whole = { message = whole.message .. " " .. out.message, undo = undo, url = out.url }
+    end
+    out = whole or out
+    if begins then out.message = A.brief(row.name) .. ": " .. begins end
+    -- It is a part of a series that moves as a whole: the next part begins sooner or later as well.
+    if type(args.shifts) == "number" and D.parse(row.meta.repeats_until) then
+        local ops = out.undo.op == "undo_all" and out.undo.ops or { out.undo }
+        one_undo(ops[#ops], A.set_meta(kind, row, { repeats_until = D.add(row.meta.repeats_until, args.shifts) }))
+    end
+    -- It comes on other days from now on: what was left out goes along.
+    local from, to = args.span == "every" and A.date(args.only) or was[rule.field], args.span == "every" and A.date(args.date) or nil
+    local trips = nil
+    if D.parse(from) and (to and to ~= from or (FH.rules.event_repeats(was) or "") ~= (FH.rules.event_repeats(row.meta) or "")) then
+        local left = FH.away.carry(kind, row, was, from, split and split.copy, env)
+        if left then
+            local ops = out.undo.op == "undo_all" and out.undo.ops or { out.undo }
+            one_undo(ops[#ops], left.undo)
+            trips, out.kept, out.message = left.ops, left.said, out.message .. left.said
+        end
+    end
+    if split then
+        out.undo = one_undo(split.undo, out.undo)
+        if split.copy then out.undo = { op = "undo_all", ops = { split.copy, out.undo } } end
+    end
+    -- That of the entry itself is the last one: more may be put into it.
+    if trips and #trips > 0 then
+        for _, op in ipairs(out.undo.op == "undo_all" and out.undo.ops or { out.undo }) do trips[#trips + 1] = op end
+        out.undo = { op = "undo_all", ops = trips }
+    end
+    if rule.id == "event_date" or rule.id == "todo_due" and (args.time or row.meta.time) then
+        local at = { id = row.id, kind = rule.carrier, shift = row.meta.kind == "shift", date = A.date(args.date) or args.only or args.day or row.meta[rule.field], time = row.meta.time, time_to = row.meta.time_to, owner_id = row.ownerId, with = row.meta.with }
+        at.gone = args.gone
+        if args.time ~= nil then at.time, at.with, at.time_to = time_and_company(args, row.meta) end
+        if args.with ~= nil then at.with = args.with end
+        at.with = FH.rules.turned(at.with, rule.carrier == "event" and FH.rules.rounds_since(row.meta, args.only or at.date)) or at.with
+        if args.person_id ~= nil then at.owner_id = U.positive_int(args.person_id) end
+        -- A new end or name moves nothing.
+        if (args.date ~= nil or args.time ~= nil or args.time_to ~= nil or args.person_id ~= nil or args.with ~= nil) then out.message = out.message .. FH.hub.clash_text(env, at) end
+    end
+    return out
+end
+
+A.moved = moved
+
+-- Rounds that were called off take place after all: args.date, or several of them as
+-- args.dates.
+A.op("put_back", function(args, env)
+    local rule, _, kind = rule_of(args, "move")
+    local row, days = A.entry(kind, args.id, rule.carrier, env.tax), {}
+    local meta = row.meta
+    for _, date in ipairs(type(args.dates) == "table" and args.dates or { args.date or "" }) do
+        date = A.need_date(date)
+        if tostring(meta.called_off):find(date, 1, true) then
+            days[#days + 1] = date
+        end
+    end
+    if #days == 0 then A.fail("That one is back already. Reload the page.") end
+    local undo = A.bring_back(kind, row, days, env)
+    return { message = A.brief(row.name) .. ": back on " .. (#days == 1 and D.short(days[1], env.today) or (#days .. " days")) .. ".",
+        undo = undo }
+end)
+
+-- Puts the rounds `days` of an entry back, in one write. Returns its undo.
+function A.bring_back(kind, row, days, env)
+    local meta, back = row.meta, {}
+    for _, date in ipairs(days) do back[date] = true end
+    table.sort(days)
+    local function without(list, stretch)
+        local out = {}
+        for iso in (type(list) == "string" and list or ""):gmatch("%d%d%d%d%-%d%d%-%d%d") do
+            if not back[iso] and not (stretch and iso > days[1] and iso < days[#days] and not tostring(meta.called_off):find(iso, 1, true)) then out[#out + 1] = iso end
+        end
+        return #out > 0 and table.concat(out, ", ") or A.NONE
+    end
+    -- Of "every 3 days" the days between its rounds were left out as well (src/51-away.lua).
+    local owner = nil
+    local changes = { skips = without(meta.skips, kind == "note" and A.EVERY_N[meta.repeats]), called_off = without(meta.called_off) }
+    -- Its last rounds were skipped, and that was the end of it.
+    if kind == "note" and meta.status == "done" and D.parse(meta.due) and back[meta.due:sub(1, 10)] then changes.status = "open" end
+    -- A to-do that went on to a later round comes back to this one, and is counted on from
+    -- the same day as before: a moved Tuesday stays a Tuesday.
+    if kind == "note" and D.parse(meta.due) and days[1] < meta.due and days[1] >= env.today then
+        local _, round = FH.rules.todo_series(meta)
+        local at = nil
+        for i = 0, 30 do
+            for _, date in ipairs({ D.add(days[1], -i), D.add(days[1], i) }) do
+                if not at and (A.EVERY_N[meta.repeats] or D.next_repeat(date, meta.repeats, round) == round) then at = date end
+            end
+        end
+        changes.due, changes.repeat_from = days[1], A.NONE
+        changes.moved = at and at ~= days[1] and (at .. " > " .. days[1]) or A.NONE
+        -- And it is whose it was.
+        local turn, with = FH.rules.turn(meta.with, A.person_id_of(meta.usually, env) or row.ownerId, env.people, -FH.rules.turns_between(meta, at or days[1], days[1], meta.due))
+        if turn then owner, changes.with = turn, with end
+        if turn and meta.usually then changes.usually = A.NONE end
+    end
+    local undo = A.set_meta(kind, row, changes)
+    if owner and owner ~= row.ownerId then
+        undo.owner_id, undo.owner_now = row.ownerId or 0, owner
+        A.must(mah.db[WRITERS[kind]](row.id, { owner_id = owner }))
+    end
+    return undo
+end
+
+-- The dashed circle of a round that cannot be ticked yet says why, and offers the one that can.
+A.op("not_yet", function(args, env)
+    if args.rule == "bin_day" then return { message = "Bins are ticked off in the week before they go out, not yet." } end
+    local rule, _, kind = rule_of(args, "move")
+    local row = A.entry(kind, args.id, rule.carrier, env.tax)
+    local due, on = row.meta.due, A.need_date(args.date)
+    if not D.parse(due) then A.fail("That cannot be done from here.") end
+    if row.meta.done_on and row.meta.done_on:sub(1, 10) == env.today then
+        return { message = A.brief(row.name) .. " is done for today. " .. D.short(on, env.today) .. " can be ticked when it comes." }
+    end
+    return { message = A.brief(row.name) .. ": " .. D.short(on, env.today) .. " can be ticked when " .. D.short(due, env.today) .. " is done.",
+        offer = { label = "Tick " .. D.short(due, env.today), op = { op = "done", rule = rule.id, id = row.id, due = due } } }
+end)
+
+-- One time that stands on another day goes back to its usual one.
+A.op("usual", function(args, env)
+    local rule, _, kind = rule_of(args, "move")
+    local copy = A.entry(kind, args.id, rule.carrier, env.tax)
+    local round, id = copy.meta.round, U.positive_int(copy.meta.round_of)
+    if not id or not D.parse(round) then A.fail("That one has no usual day. Reload the page.") end
+    -- The series may be in parts by now: the one that has this round.
+    local first, row, left = A.entry(kind, id, rule.carrier, env.tax), nil, nil
+    local parts = A.later_parts(rule.carrier, kind, first, env.today, env, true)
+    table.insert(parts, 1, first)
+    for _, one in ipairs(parts) do
+        local rest, meta = {}, one.meta
+        for iso in tostring(meta.skips or ""):gmatch("%d%d%d%d%-%d%d%-%d%d") do if iso ~= round then rest[#rest + 1] = iso end end
+        local freq, begins = FH.rules.event_repeats(meta), meta.date
+        if kind == "note" then freq, begins = meta.repeats, FH.rules.todo_series(meta) end
+        if not row and (freq or "") ~= "" and D.parse(begins) and D.next_round(begins:sub(1, 10), freq, round, table.concat(rest, ", "), meta.repeats_until) == round then row, left = one, rest end
+    end
+    if not row then A.fail("It does not come on " .. D.short(round, env.today) .. " any more. Leave this one, move it, or skip it.") end
+    local changes = { skips = #left > 0 and table.concat(left, ", ") or A.NONE }
+    -- The chore may have gone on to a later round meanwhile.
+    if kind == "note" and D.parse(row.meta.due) and round < row.meta.due then A.fail("The one after it is up already. Move this one, or skip it.") end
+    local undo = A.set_meta(kind, row, changes)
+    local gone = A.OPS.delete({ carrier = rule.carrier, id = copy.id }, env)
+    return { message = A.brief(row.name) .. ": back to " .. D.short(round, env.today) .. (row.meta.time and (" " .. row.meta.time) or "") .. ".",
+        undo = { op = "undo_all", ops = { gone.undo, undo } } }
+end)
+
+-- "Piano every Monday and Thursday" is two entries. What changed for one of them from now on
+-- is offered for the other: one button for each.
+local function same_elsewhere(rule, row, before, args, env)
+    local timed = args.span == "every" and args.time ~= nil and args.time ~= (before.time or "")
+    local named = args.name ~= nil and A.text(args.name) ~= before.name
+    local given = args.span == "every" and ((row.ownerId or 0) ~= (before.owner or 0) or (row.meta.with or "") ~= (before.with or ""))
+    -- To stop, or to remove, is offered for the other day also when that has another time by now.
+    local stops = D.parse(args.repeats_until) and not timed and not named and not given and args.repeats_until or nil
+    local ends = args.gone_for_good or stops or args.turned
+    if before.repeats ~= "weekly" or not timed and not named and not given and not ends or before.name:find('["\\]') then return nil end
+    local day = D.parse(before.date) and D.weekday(before.date)
+    local found = mah.db.mrql_query(FH.rules.entity_clause(rule.carrier, env.tax) .. ' AND name = "' .. before.name .. '"', { limit = 20, scope = "global" })
+    local offers, stays = {}, {}
+    -- A Thursday that has another time from March on is two entries of one series: the later one
+    -- stands for both (to remove it takes both, see "delete").
+    local others, parts = {}, {}
+    for _, other in ipairs(found and found.items or {}) do
+        local meta = type(other.meta) == "table" and other.meta or {}
+        local key = (meta.series or "") ~= "" and meta.series .. "/" .. tostring(D.parse(meta[rule.field]) and D.weekday(meta[rule.field])) or nil
+        local at = key and parts[key]
+        if not at then
+            others[#others + 1] = other
+            if key then parts[key] = #others end
+        elseif tostring(others[at].meta[rule.field]) < tostring(meta[rule.field]) then
+            others[at] = other
+        end
+    end
+    for _, other in ipairs(others) do
+        local meta = type(other.meta) == "table" and other.meta or {}
+        local at = D.parse(meta[rule.field]) and D.weekday(meta[rule.field])
+        if other.id ~= row.id and other.name == before.name and meta.repeats == "weekly" and (not meta.series or meta.series ~= row.meta.series) and at and at ~= day and (other.ownerId or 0) == (before.owner or 0) then
+            local round = D.next_round(meta[rule.field]:sub(1, 10), "weekly", env.today, meta.skips, meta.repeats_until)
+            if round and not (stops and D.parse(meta.repeats_until) and D.diff(meta.repeats_until, stops) >= 0) then
+                offers[#offers + 1] = { label = (args.gone_for_good and "Remove " or stops and "Stop " or "") .. D.long(round):match("^%S+") .. " as well",
+                    op = args.turned and { op = "turn_into", carrier = rule.carrier, id = other.id } or args.gone_for_good and { op = "delete", carrier = rule.carrier, id = other.id } or
+                        stops and { op = "move", rule = rule.id, id = other.id, repeats_until = D.diff(round, stops) >= 0 and stops or round }
+                        or { op = "move", rule = rule.id, id = other.id, only = (timed or given) and round or nil, span = (timed or given) and "every" or nil, person_id = given and args.person_id or nil, with = given and args.with or nil, third = given and args.third or nil, time = timed and args.time or nil, time_to = timed and args.time_to or nil, name = named and A.text(args.name) or nil } }
+                stays[#stays + 1] = D.long(round):match("^%S+")
+            end
+        end
+    end
+    -- Second, so that nobody believes both have changed.
+    return #offers > 0 and { choices = offers } or nil, #stays > 0 and (" " .. FH.shopping.names(stays) .. (#stays == 1 and " stays" or " stay") .. " as before.") or ""
+end
+
+A.same_elsewhere = same_elsewhere
+
+-- A series that was changed from some round on is several entries, one after the other.
+-- Those that come after this one, by the day they begin, and with `ahead` also those before it
+-- that have a time still to come.
+function A.later_parts(carrier, kind, row, from, env, ahead)
+    local field, series = kind == "group" and "date" or "due", row.meta.series
+    if type(series) ~= "string" or series:find('["\\]') or not D.parse(from) then return {} end
+    local out, found = {}, mah.db.mrql_query(FH.rules.entity_clause(carrier, env.tax) .. ' AND meta.series = "' .. series .. '"', { limit = 50, scope = "global" })
+    for _, other in ipairs(found and found.items or {}) do
+        local at = type(other.meta) == "table" and other.meta[field]
+        if other.id ~= row.id and other.meta.series == series and D.parse(at) and (D.diff(from, at) > 0
+            or ahead and other.meta.status ~= "done" and not (D.parse(other.meta.repeats_until) and D.diff(env.today, other.meta.repeats_until) < 0)) then out[#out + 1] = other end
+    end
+    table.sort(out, function(a, b) return a.meta[field] < b.meta[field] end)
+    return out
+end
+
+-- "From now on" said of an earlier part goes for the later ones, too, and to stop there is
+-- to stop. `now` are the args as they came.
+local function onwards(out, rule, kind, parts, shift, now, env)
+    local undo = out.undo.op == "undo_all" and out.undo.ops or { out.undo }
+    local mine = #undo
+    for i, other in ipairs(parts) do
+        local done, more
+        if D.parse(now.repeats_until) then
+            done, more = pcall(A.OPS.delete, { carrier = rule.carrier, id = other.id, part = true }, env)
+        else
+            local args = { op = "move", rule = rule.id, id = other.id, span = "every", date = shift ~= 0 and D.add(other.meta[rule.field], shift) or nil, shifts = shift ~= 0 and i < #parts and shift or nil }
+            for _, k in ipairs(now.span == "every" and { "time", "time_to", "person_id", "takes", "with", "third", "name", "location", "repeats" } or { "name", "location", "repeats" }) do args[k] = now[k] end
+            done, more = pcall(moved, rule, kind, A.entry(kind, other.id, rule.carrier, env.tax), args, env)
+        end
+        if done then
+            for _, op in ipairs(more.undo.op == "undo_all" and more.undo.ops or { more.undo }) do undo[#undo + 1] = op end
+            out.message = out.message .. (more.kept or "")
+        elseif type(more) ~= "table" or not tostring(more.user):find("^Nothing to change yet") then
+            error(more, 0)
+        end
+    end
+    if #undo > mine then out.undo = { op = "undo_all", ops = undo } end
+end
+
+-- Whose a round of something that repeats is, and with whom: with turns, whoever has that one.
+local function whose(kind, row, round, env)
+    local with = (row.meta.with or "") ~= "" and row.meta.with or nil
+    if kind == "group" then return row.ownerId, FH.rules.goes_along(row.meta, round) or with end
+    local owner = whose_round(row, round, env)
+    if with and with:find(FH.rules.TURNS, 1, true) == 1 then return owner, nil end
+    return owner, with
+end
+
+-- The rounds that were put on another day, when the series they stand in for changes: what ends
+-- before them takes them along, a new name is theirs as well, and of the rest it is said that
+-- they stay as they are.
+local function follow(out, rule, kind, row, before, now, env)
+    -- The usual day of a round goes along when the series moves to another weekday.
+    local shift = now.span == "every" and D.parse(now.date) and D.diff(now.only or before.date, now.date) or 0
+    local renamed = now.name ~= nil and A.text(now.name) ~= before.name
+    if (before.repeats or "") == "" or not (renamed or D.parse(now.repeats_until) or now.span == "every") then return end
+    local undo, gone, stay, along = out.undo.op == "undo_all" and out.undo.ops or { out.undo }, {}, {}, {}
+    local mine = #undo
+    for _, one in ipairs(A.stand_ins(rule.carrier, kind, { id = row.id, meta = { repeats = before.repeats } }, env)) do
+        if D.parse(now.repeats_until) and tostring(one.meta.round) > now.repeats_until then
+            undo[#undo + 1] = A.OPS.delete({ carrier = rule.carrier, id = one.id, once = true, along = true }, env).undo
+            gone[#gone + 1] = one
+        else
+            if renamed and one.name == before.name then
+                A.must(mah.db[WRITERS[kind]](one.id, { name = A.text(now.name) }))
+                undo[#undo + 1] = { op = "restore", kind = kind, id = one.id, set = {}, unset = {}, now = {}, name = before.name, name_now = A.text(now.name) }
+            end
+            -- Where its round is by now (FH.away.carry), or false when there is none any more.
+            local at = row.carried and row.carried[one.meta.round]
+            if now.span == "every" and (now.time ~= nil or now.date ~= nil or now.person_id ~= nil or now.with ~= nil) and (at ~= nil or tostring(one.meta.round) >= (now.only or env.today)) then
+                local round, changes, owner = at or at == nil and D.add(one.meta.round, shift) or one.meta.round, {}, nil
+                -- Only its day was changed: whoever has the others from now on has this one, too.
+                -- Not where it was given to somebody by hand.
+                if now.person_id ~= nil or now.with ~= nil then
+                    local was, was_with = whose(kind, { ownerId = before.owner, meta = before.meta }, one.meta.round, env)
+                    local is, is_with = whose(kind, row, round, env)
+                    if was == one.ownerId and was_with == one.meta.with and (is ~= was or is_with ~= was_with) then
+                        along[#along + 1] = one
+                        if is_with ~= was_with then changes.with = is_with or A.NONE end
+                        if is ~= was then owner = is or A.nobody() or 0 end
+                    end
+                end
+                if not FH.util.contains(along, one) then stay[#stay + 1] = one end
+                local usual = D.short(round):match("^%a+") .. (row.meta.time and (" " .. row.meta.time) or "")
+                if usual ~= one.meta.usual or shift ~= 0 then
+                    changes.round = round
+                    changes.usual = usual
+                end
+                if next(changes) or owner then
+                    local back = A.set_meta(kind, one, changes)
+                    if owner then
+                        back.owner_id, back.owner_now = one.ownerId or 0, owner
+                        A.must(mah.db[WRITERS[kind]](one.id, { owner_id = owner }))
+                    end
+                    undo[#undo + 1] = back
+                end
+            end
+        end
+    end
+    if #undo > mine then out.undo = { op = "undo_all", ops = undo } end
+    if #gone > 0 then out.message = out.message .. " " .. A.days_of(gone, env) .. (#gone == 1 and " goes" or " go") .. " with it." end
+    if #along > 0 then
+        local days, one = A.days_of(along, env), #along == 1
+        out.message = out.message .. ((now.time ~= nil or now.date ~= nil) and " " .. days .. (one and " keeps its" or " keep their") .. " day and time." or " Also on " .. days .. (one and ", which was moved." or ", which were moved."))
+    end
+    -- Grandma has the cat for a week: that is not one day that stays as it is.
+    for i = #stay, 1, -1 do
+        local span, who = A.span_of(stay[i], env), FH.hub.person_in(env, stay[i].ownerId)
+        if span and who and kind == "note" then
+            out.message = out.message .. " " .. who.short .. " keeps " .. span .. "."
+            table.remove(stay, i)
+        end
+    end
+    if #stay > 0 then out.message = out.message .. " " .. A.days_of(stay, env) .. (#stay == 1 and not A.span_of(stay[1], env) and " stays as it is." or " stay as they are.") end
+end
+
+-- What is ticked off among the further weekdays of something weekly ends before this week.
+local function not_on(rule, kind, row, weekday, seen, env)
+    local from = D.week_start(D.parse(seen) and seen > env.today and seen or env.today)
+    if from < env.today then from = env.today end
+    local head = FH.rules.entity_clause(rule.carrier, env.tax)
+    local weekly = mah.db.mrql_query(head .. ' AND meta.repeats = "weekly" ORDER BY name ASC', { limit = 100, scope = "global" })
+    for _, other in ipairs(weekly and weekly.items or {}) do
+        local at = other.meta and other.meta[rule.field]
+        if other.id ~= row.id and other.name == row.name and D.parse(at) and D.weekday(at) == weekday and other.ownerId == row.ownerId and (other.meta.status or "") ~= "done"
+            and not (D.parse(other.meta.repeats_until) and other.meta.repeats_until < from) then
+            if at >= from then return A.OPS.delete({ carrier = rule.carrier, id = other.id, part = true }, env).undo, from end
+            local out = { undo = A.set_meta(kind, other, { repeats_until = D.add(from, -1) }), message = "" }
+            follow(out, rule, kind, other, { name = other.name, repeats = "weekly" }, { repeats_until = D.add(from, -1) }, env)
+            return out.undo, from
+        end
+    end
+    return nil
+end
+
+-- "Jonas takes this one" of a job that goes in turns: then Lena can have the next one of his.
+-- nil when the round was hers to begin with, or he has none.
+function A.swap(rule, row, args, env)
+    local round, taker = D.parse(args.only) and args.only or nil, U.positive_int(args.person_id)
+    if rule.id ~= "todo_due" or not round or not taker or args.span == "every" or args.swapped or not row.meta.repeats or A.EVERY_N[row.meta.repeats] or tostring(row.meta.with):find(FH.rules.TURNS, 1, true) ~= 1 then return nil end
+    local had, next_one = FH.hub.person_in(env, (whose_round(row, round, env))), round
+    for _ = 1, had and had.id ~= taker and 9 or 0 do
+        next_one = D.next_round(FH.rules.todo_series(row.meta), row.meta.repeats, D.add(next_one, 1), row.meta.skips, row.meta.repeats_until)
+        if not next_one then return nil end
+        if whose_round(row, next_one, env) == taker then
+            return { label = had.short .. " takes " .. D.short(next_one, env.today) .. " instead", op = { op = "move", rule = rule.id, id = row.id, person_id = tostring(had.id), only = next_one, swapped = true } }
+        end
+    end
+    return nil
+end
+
+A.op("move", function(args, env)
+    if A.bin_round(args) then return A.OPS.bins({ id = args.id, date = A.bin_round(args), change = args }, env) end
+    local rule, _, kind = rule_of(args, "move")
+    local row = A.entry(kind, args.id, rule.carrier, env.tax)
+    local now, from, old = {}, row.meta[rule.field], row.meta
+    for k, v in pairs(args) do now[k] = v end
+    local before = { name = row.name, owner = row.ownerId, repeats = row.meta.repeats, time = row.meta.time, with = row.meta.with, date = row.meta[rule.field], meta = row.meta }
+    -- "And on Friday": an entry of its own for each, with what was changed at the same time.
+    -- args.also_was are the days that were ticked when the form was drawn.
+    local ticked, was, also, off = type(args.also) == "table" and args.also or nil, type(args.also_was) == "table" and args.also_was or {}, {}, {}
+    for _, day in ipairs(ticked or {}) do if not FH.util.contains(was, tonumber(day)) then also[#also + 1] = day end end
+    for _, day in ipairs(ticked and was or {}) do if not FH.util.contains(ticked, tostring(day)) then off[#off + 1] = math.floor(tonumber(day) or 0) end end
+    args.also, args.also_was = nil, nil
+    -- "From now on" goes for the parts that come after this one, too (onwards).
+    local shift = now.span == "every" and D.parse(now.date) and D.diff(now.only or from, now.date) or 0
+    local parts = row.meta.series and not now.day and (now.span == "every" or now.name ~= nil or now.repeats ~= nil or now.repeats_until ~= nil) and A.later_parts(rule.carrier, kind, row, from, env) or {}
+    args.shifts = shift ~= 0 and #parts > 0 and shift or nil
+    local swap = A.swap(rule, row, args, env)
+    local fine, out = true
+    if #also == 0 and #off == 0 then
+        out = moved(rule, kind, row, args, env)
+    else
+        args.span = "every"
+        fine, out = pcall(moved, rule, kind, row, args, env)
+        if not fine and (type(out) ~= "table" or not tostring(out.user):find("^Nothing to change yet")) then error(out, 0) end
+        local like = { id = row.id, name = args.name ~= nil and A.text(args.name) or row.name, ownerId = row.ownerId, meta = {}, now = row.meta[rule.field] }
+        for k, v in pairs(row.meta) do like.meta[k] = v end
+        -- One without a date begins with the one it has just been given.
+        like.meta[rule.field] = from or row.meta[rule.field]
+        like.meta.time, like.meta.with, like.meta.time_to = time_and_company(args, like.meta)
+        if args.person_id ~= nil then
+            local person = A.person(args.person_id, env)
+            like.ownerId = person and person.id
+        end
+        if args.location ~= nil then like.meta.location = A.text(args.location) ~= "" and A.text(args.location) or nil end
+        if args.repeats ~= nil then like.meta.repeats = args.repeats end
+        if args.repeats_until ~= nil then like.meta.repeats_until = A.date(args.repeats_until) end
+        local ops, days, since, url = {}, {}, nil, nil
+        for _, weekday in ipairs(also) do
+            local copy, date = also_on(rule, kind, like, weekday, args.only, env)
+            ops[#ops + 1] = { op = "remove", carrier = rule.carrier, id = copy.id }
+            days[#days + 1] = D.short(date, env.today):match("^%a+")
+            if not since or date < since then since = date end
+            url = FH.core.entity_url(kind, U.int(copy.id))
+        end
+        local ends, less = {}, nil
+        for _, weekday in ipairs(off) do
+            local undo, since_day = not_on(rule, kind, { id = row.id, name = like.name, ownerId = before.owner }, weekday, args.only, env)
+            if undo then
+                ops[#ops + 1] = undo
+                ends[#ends + 1], less = D.long(D.add("2024-01-07", weekday)):match("^%a+"), since_day
+            end
+        end
+        if #ops == 0 then A.fail("Nothing to change yet. Reload the page.") end
+        local said = (since and "every " .. FH.shopping.names(days) .. " as well, from " .. D.short(since, env.today) .. "." or "")
+            .. (less and (since and " And no" or "no") .. " longer on " .. FH.shopping.names(ends) .. ", from " .. D.short(less, env.today) .. " on." or "")
+        if fine then
+            for _, op in ipairs(out.undo.op == "undo_all" and out.undo.ops or { out.undo }) do ops[#ops + 1] = op end
+            out.message, out.undo = out.message .. " And " .. said, { op = "undo_all", ops = ops }
+        else
+            out = { message = A.brief(like.name) .. ": " .. said, undo = #ops == 1 and ops[1] or { op = "undo_all", ops = ops }, url = url }
+        end
+    end
+    if fine and #parts > 0 then onwards(out, rule, kind, parts, shift, now, env) end
+    if fine then follow(out, rule, kind, row, before, now, env) end
+    if fine and D.parse(now.repeats_until) and rule.id == "todo_due" then
+        local bins = A.end_bin_day(row, env)
+        if bins then
+            local ops = out.undo.op == "undo_all" and out.undo.ops or { out.undo }
+            ops[#ops + 1] = bins
+            out.undo = { op = "undo_all", ops = ops }
+        end
+    end
+    if rule.carrier == "event" or rule.carrier == "todo" then
+        local offer, stays = same_elsewhere(rule, row, before, args, env)
+        if offer and not out.offer then out.offer, out.message = offer, out.message .. stays end
+    end
+    out.offer = out.offer or fine and swap or nil
+    -- The holidays were moved: what repeats on the days they have now is offered like at first.
+    if fine and rule.id == "event_date" and not args.day and (row.meta.date ~= old.date or row.meta.ends_on ~= old.ends_on) then out.offer = out.offer or FH.away.offer(env, row, old) end
+    return out
+end)
+
+-- What was changed for one time stays like that: the series goes on so from that round, and
+-- the entry that stood in for it is not needed any more. What is written here cannot be read
+-- back before the end, so the series is one row all along and has one undo.
+A.op("from_now_on", function(args, env)
+    local rule, _, kind = rule_of(args, "move")
+    local row = A.entry(kind, args.id, rule.carrier, env.tax)
+    local round, id, event = row.meta.round, U.positive_int(row.meta.round_of), kind == "group"
+    if not id or not D.parse(round) then A.fail("That cannot be done from here.") end
+    local series, skips = A.entry(kind, id, rule.carrier, env.tax), {}
+    for iso in (series.meta.skips or ""):gmatch("%d%d%d%d%-%d%d%-%d%d") do if iso ~= round then skips[#skips + 1] = iso end end
+    local back = A.set_meta(kind, series, { skips = #skips > 0 and table.concat(skips, ", ") or A.NONE })
+    local out = moved(rule, kind, series, { rule = rule.id, id = series.id, gone = row.id, only = round, span = "every", date = row.meta[rule.field], time = row.meta.time or "",
+        time_to = event and (row.meta.time_to or "") or nil, with = event and FH.rules.goes_along(series.meta, round) ~= (row.meta.with or "") and (row.meta.with or "") or nil,
+        person_id = A.person_named(row.ownerId, env) and (row.ownerId or "") or nil }, env)
+    local undo = out.undo.op == "undo_all" and out.undo.ops or { out.undo }
+    undo[#undo] = one_undo(back, undo[#undo])
+    undo[#undo + 1] = A.OPS.delete({ carrier = rule.carrier, id = row.id }, env).undo
+    return { message = out.message, undo = { op = "undo_all", ops = undo }, url = FH.core.entity_url(kind, U.int(series.id)) }
+end)
+
+A.op("contract_cancelled", function(args, env)
+    local row = A.entry("group", args.id, "contract", env.tax)
+    return { message = "Marked as cancelled.", undo = A.set_meta("group", row, { status = "cancelled" }) }
+end)
+
+A.op("filed", function(args, env)
+    if args.kind ~= "note" and args.kind ~= "resource" then A.fail("That cannot be done from here.") end
+    local row = A.entry(args.kind, args.id, nil, env.tax)
+    local tag = env.tax.tags and env.tax.tags.to_file
+    if not tag then A.fail("The to-file tag is missing. Ask an administrator to run setup again.") end
+    A.must(mah.db.remove_tags(args.kind, row.id, { tag }))
+    return { message = "Filed.", undo = { op = "restore", kind = args.kind, id = row.id, tags = { tag } } }
+end)
+
+-- ---------------------------------------------------------------------------
+-- Endpoints
+-- ---------------------------------------------------------------------------
+
+local function answer(ctx, status, body)
+    if status ~= 200 then ctx.status(status) end
+    ctx.json(body)
+end
+
+-- An op happens as a whole or not at all: what it wrote before it was refused, or
+-- before the host refused it, is taken back.
+local function atomic(fn, args, env)
+    -- A table, not two locals: the host's VM forgets what a callback assigned to the
+    -- locals around it once that callback raises.
+    local out = {}
+    local ok, err = mah.db.transaction(function()
+        local good, value = pcall(fn, args, env)
+        out.good = good
+        out.value = value
+        if not good then error("rolled back", 0) end
+    end)
+    if out.good == nil or (out.good and not ok) then return false, tostring(err) end
+    return out.good, out.value
+end
+
+-- Deletes the files an op wants gone (`drop`), once everything else is written: the host
+-- cannot bring a file back, so it deletes none inside of a transaction.
+local function drop_files(result)
+    local left = 0
+    for _, id in ipairs(type(result) == "table" and result.drop or {}) do
+        if not mah.db.delete_resource(id) then left = left + 1 end
+    end
+    if left > 0 and result.message then
+        result.message = result.message .. (left == 1 and " One photo" or (" " .. U.int(left) .. " photos")) .. " could not be deleted."
+    end
+    if type(result) == "table" then result.drop = nil end
+end
+
+-- Runs one op for the viewer and answers { ok, message, undo, url }.
+function A.run(ctx)
+    if not U.can_write(ctx) then
+        return answer(ctx, 403, { ok = false, error = "Your account can only read the hub." })
+    end
+    local ok, args = pcall(mah.json.decode, ctx.body or "")
+    if not ok or type(args) ~= "table" then
+        return answer(ctx, 400, { ok = false, error = "The request could not be read." })
+    end
+    local fn = A.OPS[args.op]
+    if not fn then return answer(ctx, 400, { ok = false, error = "That cannot be done from here." }) end
+    local tax = FH.core.taxonomy()
+    if not tax then return answer(ctx, 409, { ok = false, error = "Family hub has not been set up yet." }) end
+    local env = { ctx = ctx, tax = tax, today = mah.util.today(), people = U.people(tax) }
+    env.me = A.me(ctx, env.people)
+    FH.asks.own_names(env)
+    -- A phone that lost its line sends the same change again: it gets the first answer.
+    local once = type(args.once) == "string" and args.once:match("^[%w%-]+$") and #args.once <= 64 and args.once or nil
+    local answers = once and mah.kv.get(A.ANSWERS) or nil
+    if type(answers) ~= "table" then answers = {} end
+    for _, a in ipairs(answers) do
+        if once and a.once == once then
+            return answer(ctx, 200, type(a.result) == "table" and a.result or { ok = true, message = "That was saved already." })
+        end
+    end
+    local p = ctx.principal
+    A.limited_to = type(p) == "table" and U.positive_int(p.scopeGroupId) or nil
+    local good, result = atomic(fn, args, env)
+    drop_files(result)
+    if good then
+        mah.kv.set(A.CHANGES, (tonumber(mah.kv.get(A.CHANGES)) or 0) + 1)
+        result.ok = true
+        if once then
+            table.insert(answers, 1, { once = once, result = result })
+            if answers[A.ANSWERS_KEPT + 1] then answers[A.ANSWERS_KEPT + 1].result = nil end
+            while #answers > A.TICKETS_KEPT do table.remove(answers) end
+            mah.kv.set(A.ANSWERS, answers)
+        end
+        return answer(ctx, 200, result)
+    end
+    if type(result) == "table" and result.user then
+        return answer(ctx, 400, { ok = false, error = result.user, url = result.url, offer = result.offer, none = result.none })
+    end
+    mah.log("error", "family-hub action failed", { op = tostring(args.op), error = tostring(result) })
+    return answer(ctx, 500, { ok = false, error = "Something went wrong. The change was not saved." })
+end
+
+-- What will be saved, in one line: "To-do: water the plants. Thu 24 Dec, every week.
+-- Jonas."
+function says(read, env)
+    if read.kind == "shopping" then return (read.list and ("On the list " .. read.list_name) or "On the shopping list") .. ": " .. table.concat(read.items or {}, ", ") .. (read.job and (" · And " .. (job_of(read, env).kind == "event" and "an event: " or "a to-do: ") .. read.job) or "") end
+    if read.kind == "move" then return read.says end
+    if read.stop then return read.title end
+    if read.kind == "recipe" then return "Recipe: " .. (read.title ~= "" and read.title or "what is the dish called?") .. " · " .. (read.link and "from " .. select(2, FH.week.link_of(read.link)) .. " · " or "") .. (read.from and read.from:gsub("^F", "f") .. " · " or "") .. (#read.items > 0 and table.concat(read.items, ", ") or "no ingredients yet") end
+    if read.more then
+        local dinners, others = parts_of(read, env)
+        for _, part in ipairs(others) do dinners[#dinners + 1] = part end
+        for i, part in ipairs(dinners) do
+            part.more = nil
+            local one = says(part, env)
+            dinners[i] = i == 1 and one or "And " .. one:gsub("^%u", string.lower)
+        end
+        return table.concat(dinners, ". ")
+    end
+    local several = (read.kind == "event" or read.kind == "todo") and #(read.also or {}) or 0
+    local out = { (several > 0 and several + 1 .. (read.kind == "event" and " events" or " to-dos") or KIND_LABEL[read.kind]) .. ": " .. bare_title(read, env) }
+    local shown = read
+    if read.kind == "todo" then
+        shown = { date = read.date, time = read.time, also = read.also, repeats = read.repeats, until_day = read.until_day, no_day = read.no_day }
+    elseif read.kind ~= "event" then
+        shown = { date = (read.kind == "memory" or read.kind == "dinner") and read.date or nil }
+        if read.kind == "dinner" and read.repeats then
+            local rounds = FH.week.rounds(read, env)
+            shown = { date = rounds[1], also = read.also, repeats = read.repeats, until_day = rounds[#rounds] }
+        end
+    end
+    local day = shown.date and when_text(shown, env) or read.kind == "event" and "No date yet" or nil
+    if read.kind == "memory" then
+        day = FH.memories.day_text(read, day)
+        if read.title == "" and read.photos > 0 then
+            local who = who_text(read, env)
+            return FH.memories.photos_text(read, day, env.today) .. (who ~= "" and " · " .. who or "")
+        end
+    end
+    out[#out + 1] = day
+    if read.repeats and shown.date == env.today then out[#out] = "starting " .. out[#out] end
+    if read.kind == "dinner" then return table.concat(out, " · ") end
+    local who = who_text(read, env)
+    local with = read.with and FH.hub.with_text(read.with)
+    if read.with == FH.rules.ALL_OF_US then out[#out + 1] = with else out[#out + 1] = (who ~= "" and who or read.kind == "memory" and #env.people > 0 and "about all of you" or "nobody yet") .. (with and (", " .. with) or "") end
+    if read.kind == "event" and read.location then out[#out + 1] = read.location end
+    if read.bring then out[#out + 1] = "to bring: " .. table.concat(read.bring, ", ", 2) end
+    if read.event then out[#out + 1] = FH.memories.event_text(read.event) end
+    return table.concat(out, " · ")
+end
+
+-- How the capture box reads a line, before it is saved.
+function A.parse(ctx)
+    local query, args = ctx.query or {}, {}
+    for _, key in ipairs({ "text", "touched", "kind", "day", "cell", "date", "time", "time_to", "repeats", "until_day", "ends_on", "person_id", "person_ids", "photo_days", "photos", "no_event", "both", "sure", "week", "clock" }) do args[key] = U.first_value(query[key]) end
+    local tax = FH.core.taxonomy()
+    local env = { tax = tax, today = mah.util.today(), people = U.people(tax) }
+    env.me = A.me(ctx, env.people)
+    FH.asks.own_names(env)
+    local good, read, line, ask = pcall(function()
+        args.rows = true
+        local lines = U.positive_int(args.photos) == nil and (args.day or "") == "" and lines_of(args, env)
+        if lines then return { kind = "lines", title = "", hint = table.concat(lines.hints, " "), rows = lines.rows, apart = lines.apart }, lines.head .. "." end
+        local r = reading(args, env)
+        local line = says(r, env)
+        local ask, weekly = FH.asks.preview(r, args, env), A.each_week(r, args)
+        if weekly and not ask then ask = { text = "These are " .. (#r.also + 1) .. " single days.", choices = { { label = weekly, set = { repeats = "weekly" } } } } end
+        -- Asked already, with a button.
+        if ask and r.week then r.hint = nil end
+        if r.kind == "event" or r.kind == "todo" then
+            local second = not r.note and FH.capture.second(A.text(args.text, A.LINE_MAX), env.today)
+            r.hint = FH.util.trim((r.hint or "")
+                .. (second and (" “" .. second .. "” only goes along in the name. Give it a line of its own.") or "")
+                .. (r.also and not r.repeats and r.date and not (weekly and ask) and (" These are " .. (#r.also + 1) .. " single days. For every week choose it under Repeats.") or "")
+                .. (r.no_day and " No day is named, so it is today." or "")
+                .. FH.hub.clash_text(env, r))
+        end
+        if r.kind == "dinner" and not r.stop then r.hint = FH.asks.taken(r, env) end
+        r.hint = FH.util.trim((r.hint or "") .. " " .. FH.memories.photo_hint(r.kind, FH.memories.photo_count(args)))
+        return r, line, ask
+    end)
+    if not good then
+        if type(read) ~= "table" then mah.log("error", "family-hub could not read a line", { error = tostring(read) }) end
+        return answer(ctx, 400, { ok = false, error = type(read) == "table" and read.user or "That could not be read." })
+    end
+    -- What is only guessed is asked before it is saved: the other thing it may be.
+    local other = (read.kind == "note" and read.guess) and "todo" or read.kind == "todo" and read.states and "note" or read.kind == "todo" and (read.unsure or read.may_be_past) and "memory" or read.kind == "memory" and read.guess and not read.sure and "todo" or read.kind == "gift_idea" and read.wished and "todo" or read.may_be_gift and "gift_idea" or read.thing and "shopping" or ""
+    if tostring(args.touched or ""):find("kind", 1, true) then other = "" end
+    -- "Friday" is a day and says nothing yet.
+    if read.kind == "todo" and read.thing and FH.when.WEEKDAYS[read.title:lower():gsub("%p+$", "")] then other = "event" end
+    -- A fact and a wish said in so many words are what they are, whatever else is offered.
+    local lower = tostring(args.text):lower()
+    local plain = read.kind == "note" or read.kind == "gift_idea" and (lower:find("%swould%s") or lower:find("%swants?%s") or lower:find("%swish") or lower:find("%sdream"))
+    if other ~= "" and not plain and not U.positive_int(args.photos) then line = "Not sure: " .. line end
+    local ticked = {}
+    for i, p in ipairs(read.about or {}) do ticked[i] = U.int(p.id) end
+    ctx.json({
+        ok = true, kind = read.kind, other = other, near = read.short and "shopping" or "", ask = ask, title = read.title, date = read.date or "", time = read.time or "", time_to = read.time_to or "",
+        unread = read.unread or "", repeats = read.repeats or "", until_day = read.until_day or "", ends_on = read.kind == "event" and read.ends_on or "", person_id = read.with == FH.rules.ALL_OF_US and "all" or read.person_id and U.int(read.person_id) or "",
+        says = line, hint = read.hint or "", rows = read.rows, apart = read.apart or "", person_ids = table.concat(ticked, ","), said_day = read.said_day or "", left_out = read.left_out or "", day = read.day or "", day_from = read.day_from or "", day_words = read.day_words or "", said = read.said or "",
+        event = (read.event or read.no_event or {}).title or "", event_id = (read.event or read.no_event) and U.int((read.event or read.no_event).id) or nil, event_off = read.no_event and true or nil,
+    })
+end
+
+function A.register()
+    mah.api("POST", "api/do", A.run)
+    mah.api("GET", "api/parse", A.parse)
+    mah.api("GET", "api/version", function(ctx) ctx.json({ version = A.version() }) end)
+end

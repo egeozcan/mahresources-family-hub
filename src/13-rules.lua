@@ -28,6 +28,109 @@ function FH.rules.event_repeats(meta)
     return nil
 end
 
+-- The series behind a repeating to-do: the date its rounds are counted from, and the
+-- date of the round that is due. They differ from `due` when that round was moved
+-- (`moved` = "2026-12-22 > 2026-12-24"), and when the count started on a day that a
+-- shorter month lacks (`repeat_from` = "2026-12-31" with `due` 2027-02-28). A due date
+-- somebody edited by hand fits neither, and starts the series anew.
+function FH.rules.todo_series(meta)
+    local D = FH.dates
+    local due = D.parse(meta.due) and meta.due:sub(1, 10) or nil
+    if not due then return nil, nil end
+    local from, to = tostring(meta.moved or ""):match("^(%S+) > (%S+)$")
+    local round = to == due and D.parse(from) and from or due
+    local anchor = D.parse(meta.repeat_from) and D.diff(meta.repeat_from, round) > 0
+        and D.next_repeat(meta.repeat_from, meta.repeats, round) == round and meta.repeat_from or round
+    return anchor, round
+end
+
+-- What a repeating to-do keeps of the rounds that were done, the latest first:
+-- "2026-12-22 > 2026-12-23 Lena Example, 2026-12-15 Jonas Example". The day after ">" is
+-- there when it was done on another day than it was due.
+FH.rules.ROUNDS = 100
+local D = FH.dates
+function FH.rules.round_text(due, done, who)
+    return due .. (done ~= due and (" > " .. done) or "") .. (who and (" " .. who:gsub(",", " ")) or "")
+end
+function FH.rules.rounds(meta)
+    local out = {}
+    for one in (type(meta.rounds) == "string" and meta.rounds or ""):gmatch("[^,]+") do
+        local due, rest = one:match("^%s*(%d%d%d%d%-%d%d%-%d%d)(.*)$")
+        if D.parse(due) then
+            local done, who = rest:match("^ > (%d%d%d%d%-%d%d%-%d%d)(.*)$")
+            who = FH.util.trim(done and who or rest)
+            out[#out + 1] = { due = due, done = D.parse(done) and done or due, who = who ~= "" and who or nil }
+        end
+    end
+    return out
+end
+
+-- The people named in an event's "With" field, as the ids of `people` ({ { id, name } }).
+FH.rules.TURNS = "in turns with "
+FH.rules.ALL_OF_US = "all of us"
+function FH.rules.company(with, people)
+    local out = {}
+    if type(with) ~= "string" or with == "" or with:sub(1, #FH.rules.TURNS) == FH.rules.TURNS then return out end
+    local text = " " .. with:lower():gsub("[,;&/]+", " ") .. " "
+    for _, p in ipairs(people) do
+        local first = tostring(p.name):lower():match("^%S+")
+        if first and text:find(" " .. first .. " ", 1, true) then out[#out + 1] = p.id end
+    end
+    return out
+end
+
+-- How many turns lie after `from` up to `to`. A round that was skipped or given away was
+-- somebody's all the same: whoever has the others keeps them.
+function FH.rules.turns_between(meta, first, from, to)
+    return #D.occurrences(first, meta.repeats, D.add(from, 1), D.add(to, 1), nil, meta.repeats_until)
+end
+
+-- Who has the round `k` rounds after one of `holder`'s when they take turns ("in turns with
+-- Lena"), and what stands under With then. nil for everything else.
+function FH.rules.turn(with, holder, people, k)
+    if type(with) ~= "string" or with:sub(1, #FH.rules.TURNS) ~= FH.rules.TURNS then return nil end
+    local order = {}
+    for _, p in ipairs(people) do if p.id == holder then order[1] = p end end
+    if not order[1] then return nil end
+    for name in with:sub(#FH.rules.TURNS + 1):gmatch("[^,]+") do
+        name = FH.util.trim(name):lower()
+        for _, p in ipairs(people) do
+            if name ~= "" and tostring(p.name):lower():match("^%S+") == name then order[#order + 1] = p end
+        end
+    end
+    if #order < 2 then return nil end
+    k = (k % #order + #order) % #order
+    local others = {}
+    for n = 1, #order - 1 do others[n] = tostring(order[(k + n) % #order + 1].name):match("^%S+") end
+    return order[k % #order + 1].id, FH.rules.TURNS .. table.concat(others, ", ")
+end
+
+-- What takes place stays whose it is, and whoever goes along may take turns: "in turns with Mira,
+-- Jonas" on an event that repeats names all of them, the first one for its first date. An event is
+-- not ticked, so whose turn a later round is follows from the count of rounds since then.
+function FH.rules.rounds_since(meta, date)
+    local freq, first = FH.rules.event_repeats(meta), D.parse(meta.date) and meta.date:sub(1, 10) or nil
+    if not freq or not first or not D.parse(date) then return nil end
+    local step, days = D.REPEAT_DAYS[freq], D.diff(first, date)
+    if step then return math.floor(days / step) end
+    -- Five in every week, and the rest one by one.
+    local weeks = freq == "weekdays" and math.max(0, math.floor(days / 7)) or 0
+    first = D.add(first, 7 * weeks)
+    return 5 * weeks + #D.occurrences(first, freq, D.add(first, 1), D.add(date, 1))
+end
+
+-- Who is next after `k` turns, and the list as it goes on from there. nil without two of them.
+function FH.rules.turned(with, k)
+    local names, out = {}, {}
+    if type(with) ~= "string" or with:sub(1, #FH.rules.TURNS) ~= FH.rules.TURNS or not k then return nil end
+    for name in with:sub(#FH.rules.TURNS + 1):gmatch("[^,]+") do names[#names + 1] = FH.util.trim(name) end
+    if #names < 2 then return nil end
+    for i = 1, #names do out[i] = names[(k + i - 1) % #names + 1] end
+    return out[1], FH.rules.TURNS .. table.concat(out, ", ")
+end
+
+function FH.rules.goes_along(meta, date) return FH.rules.turned(meta.with, FH.rules.rounds_since(meta, date)) end
+
 -- Rule fields:
 --   id, carrier        stable id; carrier key from FH.carrier
 --   source             "meta" (a meta key in `field`) or "start_date" (the
@@ -43,7 +146,7 @@ end
 --                      Lua from rows fetched whole, so no window query exists
 --   saved              key of the saved query generated from this rule, or nil
 --   overview_only      true for a rule only the list-header overview reads: the
---                      hub has no section for it (the hub stays at 24 queries)
+--                      hub has no section for it (the hub stays at 26 queries)
 --   fold_into          id of another rule of the same carrier and filter whose
 --                      overview query also fetches this rule's rows, so the two
 --                      cost one query together (see FH.rules.folded_query)

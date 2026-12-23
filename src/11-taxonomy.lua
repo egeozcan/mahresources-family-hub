@@ -122,8 +122,12 @@ FH.WEEKDAY_OPTIONS = WEEKDAY_OPTIONS
 -- How often a dated entry comes back. The values are the frequencies of
 -- FH.dates.next_repeat.
 local REPEAT_OPTIONS = {
-    opt("weekly", "Every week"), opt("biweekly", "Every 2 weeks"), opt("monthly", "Every month"),
-    opt("yearly", "Every year"),
+    opt("daily", "Every day"), opt("other_day", "Every other day"), opt("third_day", "Every 3 days"),
+    opt("weekdays", "Every weekday"), opt("weekly", "Every week"), opt("ten_day", "Every 10 days"), opt("biweekly", "Every 2 weeks"),
+    opt("three_weekly", "Every 3 weeks"), opt("four_weekly", "Every 4 weeks"), opt("five_weekly", "Every 5 weeks"),
+    opt("six_weekly", "Every 6 weeks"), opt("eight_weekly", "Every 8 weeks"), opt("monthly", "Every month"),
+    opt("month_weekday", "Every month, such as first Friday"), opt("month_last", "Every month, such as last Friday"),
+    opt("two_monthly", "Every 2 months"), opt("quarterly", "Every 3 months"), opt("half_yearly", "Every 6 months"), opt("yearly", "Every year"),
 }
 FH.REPEAT_OPTIONS = REPEAT_OPTIONS
 
@@ -145,6 +149,7 @@ carrier({
             opt("grandparent", "Grandparent"), opt("relative", "Relative"),
             opt("friend", "Friend"), opt("other", "Other"),
         }, { card = true, key_fact = true }),
+        F.string("called", "Also called", { max_length = 100, description = "Other names the whole family uses, for example Granny. The hub understands them in a typed line. Who Mum is, it asks each of you." }),
         F.string("emoji", "Emoji", { max_length = 16, card = true, description = "Shown as the avatar." }),
         F.string("phone", "Phone", { card = true }),
         F.email("email", "Email", { card = true }),
@@ -200,6 +205,7 @@ carrier({
         F.string("plate", "Plate", { card = true, key_fact = true }),
         F.string("vin", "VIN", { sensitive = true }),
         F.date("next_inspection", "Next inspection", { card = true, key_fact = true }),
+        F.date("booked_for", "Appointment on", { description = "Booked already: the hub stops asking until that day." }),
         F.date("next_service", "Next service", { key_fact = true }),
     },
 })
@@ -273,6 +279,9 @@ carrier({
         F.string("destination", "Destination", { card = true, key_fact = true }),
         F.date("starts_on", "Starts on", { card = true, key_fact = true }),
         F.date("ends_on", "Ends on", { key_fact = true }),
+        F.string("with", "Who travels", { max_length = 200, key_fact = true, description = "First names, for example Mira, Theo. Empty means everybody." }),
+        F.string("goes_on", "Goes on at home", { description = "What repeats and is not skipped while you are away, separated by semicolons. The hub fills it in." }),
+        -- `skipped`, which rounds the hub left out because of it, is no field: the page would show ids.
         F.money("budget", "Budget", { key_fact = true }),
         F.money("spent", "Spent", { key_fact = true }),
         F.array_object("bookings", "Bookings", {
@@ -296,9 +305,19 @@ carrier({
         }, { card = true, key_fact = true }),
         F.date("date", "Date", { card = true, key_fact = true }),
         F.string("time", "Time", { max_length = 5, card = true, key_fact = true, description = "24-hour clock, for example 15:30. Leave empty for an all-day event." }),
+        F.string("time_to", "Ends at", { max_length = 5, key_fact = true, description = "24-hour clock, for example 17:00. The hub counts an hour without it, and eight for a shift." }),
         F.date("ends_on", "Last day", { key_fact = true, description = "Only for an event of several days." }),
         F.enum("repeats", "Repeats", REPEAT_OPTIONS, { key_fact = true, description = "Counted from the date above." }),
+        F.date("repeats_until", "Repeats until", { description = "The last day it may take place. Leave empty when it has no end." }),
+        F.string("called_off", "Called off on", { description = "Days it was skipped, which the Week page shows. The hub fills it in." }),
+        F.string("goes_on", "Goes on meanwhile", { description = "Of holidays: what repeats and is not skipped on these days, separated by semicolons. The hub fills it in." }),
+        F.string("series", "Part of", { description = "The same for the parts of one series that changed on the way. The hub fills it in." }),
+        F.string("skips", "Not on", { description = "Days on which a repeating event does not take place, for example 2026-12-23, 2026-12-30." }),
+        F.string("with", "With", { max_length = 100, key_fact = true, description = "Who comes along or takes them, for example Jonas. The hub shows it to both." }),
         F.string("location", "Location", { card = true, key_fact = true }),
+        F.integer("round_of", "One time of", { description = "The repeating entry it stands in for once. The hub fills it in." }),
+        F.date("round", "In place of", { description = "The day it would have been. The hub fills it in." }),
+        F.string("usual", "Usually", { max_length = 40, description = "When it takes place as a rule. The hub fills it in." }),
     },
 })
 
@@ -333,11 +352,24 @@ carrier({
             opt("done", "Done", STATUS_COLORS.green),
         }, { card = true, key_fact = true, description = "A to-do with no status counts as open." }),
         F.date("due", "Due", { card = true, key_fact = true }),
-        F.enum("repeats", "Repeats", {
-            opt("daily", "Every day"), opt("weekly", "Every week"), opt("biweekly", "Every 2 weeks"),
-            opt("monthly", "Every month"), opt("yearly", "Every year"),
-        }, { card = true, key_fact = true, description = "Ticking it off on the hub moves the due date to the next one." }),
+        F.enum("repeats", "Repeats", REPEAT_OPTIONS, { card = true, key_fact = true, description = "Ticking it off on the hub moves the due date to the next one." }),
+        F.string("time", "Time", { max_length = 5, card = true, key_fact = true, description = "24-hour clock, for example 09:00. Leave empty when any time will do." }),
+        F.string("with", "With", { max_length = 100, key_fact = true, description = "Who does it as well, for example Jonas. The hub shows it to both." }),
+        F.date("repeats_until", "Repeats until", { description = "The last day it may fall on. Leave empty when it has no end." }),
+        F.date("repeat_from", "Repeats counted from", { description = "Only for a day some months lack: the 31st stays the 31st. The hub fills it in." }),
+        F.string("called_off", "Called off on", { description = "Rounds that were skipped, which the Week page shows. The hub fills it in." }),
+        F.string("series", "Part of", { description = "The same for the parts of one series that changed on the way. The hub fills it in." }),
+        F.string("skips", "Not on", { description = "Rounds that are left out, for example 2026-12-23, 2026-12-30." }),
+        F.string("moved", "This round was moved", { max_length = 40, description = "From and to, filled in by the hub. The next round keeps its usual day." }),
+        F.integer("bins_of", "Bin day of", { description = "The residence whose bins this is about, filled in by the hub." }),
+        F.string("usually", "Usually done by", { max_length = 200, description = "Filled in by the hub while somebody else covers one round." }),
+        F.integer("round_of", "One time of", { description = "The repeating entry it stands in for once. The hub fills it in." }),
+        F.date("round", "In place of", { description = "The day it would have been. The hub fills it in." }),
+        F.string("usual", "Usually", { max_length = 40, description = "When it takes place as a rule. The hub fills it in." }),
         F.date("done_on", "Last done", { key_fact = true }),
+        F.string("done_by", "Last done by", { max_length = 200, key_fact = true }),
+        F.string("rounds", "Done before", { max_length = 6000, description = "Each round of something that repeats: the day it was due, the day it was done if that is another one, and whose it was. The hub fills it in." }),
+        F.string("done_undo", "Before the last tick", { max_length = 4000, description = "What the hub puts back when that tick is taken back. Filled in by the hub." }),
     },
 })
 
@@ -353,7 +385,16 @@ carrier({
             F.string("thursday", "Thursday"), F.string("friday", "Friday"), F.string("saturday", "Saturday"),
             F.string("sunday", "Sunday"),
         }, { key_fact = true, description = "A dinner named like a recipe links to that recipe." }),
-        F.date("reviewed_on", "Reviewed on"),
+        F.object("dinners_by", "Planned by", {
+            F.string("monday", "Monday"), F.string("tuesday", "Tuesday"), F.string("wednesday", "Wednesday"),
+            F.string("thursday", "Thursday"), F.string("friday", "Friday"), F.string("saturday", "Saturday"),
+            F.string("sunday", "Sunday"),
+        }, { description = "Who put each dinner there. Filled in by the hub." }),
+        F.string("recipes", "Recipes", { max_length = 4000, description = "Which recipes these dinners name, so that a recipe with a new name stays planned. Filled in by the hub." }),
+        F.string("on_list", "Put on the shopping list", { max_length = 6000, description = "Ingredients of these dinners, separated by semicolons. The Week page does not offer them twice." }),
+        F.string("on_list_stays", "Stays on the shopping list", { max_length = 6000, description = "The part of it that was typed by hand. A changed dinner does not take it off again. Filled in by the hub." }),
+        F.string("on_list_bought", "Bought", { max_length = 6000, description = "The part of it that is bought. Filled in by the hub." }),
+        F.string("left_out", "Left out", { max_length = 6000, description = "Ingredients that were at home that week. Filled in by the hub." }),
     },
 })
 
@@ -397,6 +438,13 @@ carrier({
     section_config = { metaJson = false },
     fields = {
         F.string("store", "Store", { card = true, key_fact = true }),
+        F.string("often", "Often bought", { description = "With semicolons, the most usual first. The Shopping page offers these." }),
+        F.string("often_once", "Bought once so far", { description = "The part of it that was bought a single time, which comes last there. Filled in by the hub." }),
+        F.string("at_home", "Usually at home", { description = "With semicolons. The Week page leaves these unticked among the ingredients." }),
+        F.string("ready_made", "Dishes bought ready made", { description = "With semicolons. A planned dinner of this name is itself what has to be bought." }),
+        F.string("needs_nothing", "Dinners that need nothing", { description = "With semicolons. A planned dinner of this name asks for no recipe and nothing to buy." }),
+        F.string("shop_order", "Order in the shop", { description = "With semicolons, filled in by the hub: the order in which things were ticked. \"usual\" keeps the usual order of a shop." }),
+        F.boolean("archived", "Put away", { description = "Hides the list on the Shopping page." }),
     },
 })
 
@@ -437,6 +485,8 @@ carrier({
         }, { card = true, key_fact = true }),
         F.date("follow_up", "Follow-up", { card = true, key_fact = true,
             description = "The hub reminds you when this date comes up or has passed." }),
+        F.date("followed_up_on", "Followed up on", { key_fact = true }),
+        F.date("booked_for", "Appointment on", { description = "Booked already: the hub stops asking until that day." }),
     },
 })
 
@@ -447,6 +497,8 @@ carrier({
     section_config = { metaJson = false },
     fields = {
         F.date("date", "Date", { card = true, key_fact = true }),
+        -- "Summer 2023", when nobody knows the day: "date" is then one in the middle of it.
+        F.string("day_words", "About when"),
         F.string("place", "Place", { card = true, key_fact = true }),
     },
 })
@@ -486,6 +538,7 @@ carrier({
         }, { card = true, key_fact = true }),
         F.string("number", "Number", { sensitive = true }),
         F.date("expires_on", "Expires on", { card = true, key_fact = true }),
+        F.date("booked_for", "Appointment on", { description = "Booked already: the hub stops asking until that day." }),
         F.string("issued_by", "Issued by"),
     },
 })

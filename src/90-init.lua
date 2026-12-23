@@ -83,5 +83,9 @@ function init()
     end)
 
     FH.templates.register()
+    FH.actions.register()
     FH.hub.register()
+    FH.week.register()
+    FH.shopping.register()
+    FH.memories.register()
 end
