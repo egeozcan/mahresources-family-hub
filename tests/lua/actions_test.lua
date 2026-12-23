@@ -4993,6 +4993,38 @@ do
   eq(tostring(hall.ownerId == theo) .. " " .. hall.meta.due .. " " .. hall.meta.with, "true 2027-01-18 in turns with Lena", r.message)
   lib.group[italy2.id] = nil
   clear("Mop the hall")
+  -- No day of its own: done late, the next one is as far off as ever, and the plan is one tap away.
+  r = send({ op = "capture", text = "Descale the coffee machine every 6 weeks" })
+  local machine = named("note", "Descale the coffee machine")
+  eq(tostring(machine.meta.from_done), "true", r.message)
+  machine.meta.due = "2026-11-18"
+  r = send({ op = "done", rule = "todo_due", id = machine.id, due = "2026-11-18" })
+  eq(r.message .. " " .. (r.offer or {}).label .. " " .. machine.meta.due, "Done: Descale the coffee machine. Next time Tue 2 Feb, counted from today. Keep to Wed 30 Dec 2027-02-02", "counted from today")
+  eq(send(r.offer.op).message .. machine.meta.due, "Descale the coffee machine: next time Wed 30 Dec.2026-12-30", "or as it was planned")
+  machine.meta.due, machine.meta.done_on = "2026-12-21", nil
+  eq(send({ op = "done", rule = "todo_due", id = machine.id, due = "2026-12-21" }).message, "Done: Descale the coffee machine. Next time Mon 1 Feb.", "a day late is on time")
+  send({ op = "move", rule = "todo_due", id = machine.id, only = machine.meta.due, span = "every", date = "2027-01-30" })
+  eq(tostring(machine.meta.from_done), "nil", "put on a day, it keeps that")
+  clear("Descale the coffee machine")
+  for words, want in pairs({ ["pay the rent every 3 months"] = "nil", ["clean the oven every 3 weeks"] = "true", ["change the bedding every other Saturday"] = "nil", ["vacuum every week"] = "nil" }) do
+    eq(tostring(FH.capture.parse(words, { today = TODAY, people = env().people }).from_done), want, words)
+  end
+  -- Two names without "in turns".
+  local pair = parse("Vacuum Mira and Theo every Saturday")
+  truthy(pair.says:find("Vacuum · Sat 26 Dec, every week · Mira, with Theo", 1, true), pair.says)
+  eq(pair.ask.choices[1].label .. ": " .. pair.ask.choices[1].op.text, "In turns: Vacuum Mira and Theo every Saturday in turns", "asked")
+  eq(FH.capture.parse(pair.ask.choices[1].op.text, { today = TODAY, people = env().people }).with, "in turns with Theo", "and understood")
+  -- Other words for a rhythm.
+  for words, want in pairs({ ["Yoga alternate Mondays 19:30"] = "Yoga biweekly", ["Alternate Thursdays bins"] = "bins biweekly", ["Babysitter first and third Friday"] = "Babysitter month_weekday", ["Music school Theo Tue 16:00 weekly not in the holidays"] = "Music school Theo weekly",
+    ["Bath Lena and Theo every Saturday"] = "Bath Lena and Theo weekly", ["Football Theo Tue and Thu 16:00 for 8 weeks"] = "Football Theo weekly", ["Bathroom rota: Mira Theo Lena each week"] = "Bathroom rota weekly" }) do
+    local got = FH.capture.parse(words, { today = TODAY, people = env().people })
+    eq(got.title .. " " .. tostring(got.repeats), want, words)
+  end
+  eq(FH.capture.parse("piano Lena Tue 16:00 10 lessons from 12 January", { today = TODAY, people = env().people }).until_day, "2027-03-16", "ten lessons")
+  -- Ten lessons are ten when they begin after the holidays.
+  send({ op = "capture", text = "Karate Theo Mondays 16:00 10 times", touched = "date", date = "2027-01-11" })
+  eq(named("group", "Karate").meta.repeats_until, "2027-03-15", "all ten")
+  clear("Karate")
   -- What comes every ten days, and is nine days late.
   local filter = add("note", "todo", "Rinse the filter", { status = "open", due = "2026-12-13", repeats = "ten_day" }, mira)
   r = send({ op = "done", rule = "todo_due", id = filter, due = "2026-12-13" })

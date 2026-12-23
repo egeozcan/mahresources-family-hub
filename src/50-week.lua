@@ -2333,7 +2333,7 @@ function W.pause_html(off, date, dates, env, data)
             back[2] = button(from and "Go on from " .. D.short(from, env.today) or "Go on now", { op = "end_pause", rule = off.rule, id = off.row.id, date = dates[1], from = from })
         end
     end
-    return pause and pause.on and pause.on > env.today and "paused until " .. D.short(pause.on, env.today) or nil, table.concat(back, " ")
+    return pause and pause.on and #pause.rounds > 1 and pause.on > env.today and "paused until " .. D.short(pause.on, env.today) or nil, table.concat(back, " ")
 end
 
 -- The school holidays stand above the week with their days, so of the days only their first and their last say it again.

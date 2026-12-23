@@ -357,6 +357,7 @@ carrier({
         F.string("with", "With", { max_length = 100, key_fact = true, description = "Who does it as well, for example Jonas. The hub shows it to both." }),
         F.enum("turns_by", "Turns change", { opt("time", "Every time"), opt("week", "Every week") }, { description = "For a job of every day that two or more take in turns. They change every time when this is empty." }),
         F.boolean("let_go", "Let go when missed", { description = "A day after it was due it is no use any more, and the next one is up. For a bag that is packed for something." }),
+        F.boolean("from_done", "Counted from the day it was done", { description = "For what comes every so often and on no day of its own, such as the kettle every six weeks. Done late, the next one is as far off as ever." }),
         F.date("over_after", "Over after", { description = "For what somebody does while you are away. The hub fills it in." }),
         F.date("repeats_until", "Repeats until", { description = "The last day it may fall on. Leave empty when it has no end." }),
         F.date("repeat_from", "Repeats counted from", { description = "Only for a day some months lack: the 31st stays the 31st. The hub fills it in." }),

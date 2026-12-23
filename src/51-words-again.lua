@@ -386,6 +386,89 @@ local function days_plainly(line, opts)
     return line
 end
 
+-- Other words for a rhythm: "alternate Mondays", "first and third Friday", "weekly, not in the holidays", "10 lessons from".
+local function rhythm_plainly(line, opts)
+    line = " " .. line .. " "
+    local function on_weekday(before, word, day)
+        return (weekday_of(day) or weekday_of((day:gsub("s$", "")))) and before .. word .. day:gsub("s$", "") or nil
+    end
+    line = line:gsub("%s[oO]n%s+([aA]lternate%s)", " %1"):gsub("%s[eE]very%s+([aA]lternate%s)", " %1")
+    line = line:gsub("(%s)[aA]lternate%s+(%a+)", function(before, day)
+        local low = day:lower()
+        -- "Mira Jonas alternate weeks" take turns.
+        if (low == "weeks" or low == "week") and #C.all_mentioned(line, opts.people or {}) > 1 then return nil end
+        if low == "weeks" or low == "week" then return before .. "every other week" end
+        return on_weekday(before, "every other ", day)
+    end)
+    if not line:lower():find("%severy%s") then
+        line = line:gsub("(%s)([%a%d]+%s+and%s+[%a%d]+%s+)(%a+)", function(before, which, day)
+            local one, two = which:lower():match("^(%S+)%s+and%s+(%S+)")
+            local nth = { first = true, second = true, third = true, fourth = true, ["1st"] = true, ["2nd"] = true, ["3rd"] = true, ["4th"] = true }
+            return nth[one] and nth[two] and on_weekday(before, "every " .. which, day) or nil
+        end)
+    end
+    -- "Football Tue and Thu 16:00 for 8 weeks", "every Tue and Thu 16:00 10 times": all of its days, and none is an entry of its own.
+    local lower = line:lower()
+    if lower:find("%s%d%d?[:%.]%d%d%s") and (lower:find("%sfor%s+%w+%s+weeks%s") or lower:find("%sfor%s+%w+%s+months%s") or lower:find("%s%d+%s+times%s")) then
+        line = line:gsub("(%s%a+),?%s+and(%s+%a+)", function(one, two) return weekday_of(one:sub(2)) and weekday_of(two:match("%a+")) and one .. two or nil end)
+        local first = not lower:find("%severy%s") and not lower:find("%seach%s") and not lower:find("%saway%s") and not lower:find("%sdays%s")
+        if first then
+            line = line:gsub("%s(%a+)", function(word)
+                if not first or not weekday_of(word) then return nil end
+                first = false
+                return " every " .. word
+            end)
+        end
+    end
+    local before, behind = line:match("^(.-),?%s+[wW]eekly,?%s+not%s+[id][nu]r?i?n?g?%s+the%s+holidays(.*)$")
+    if not before then before, behind = line:match("^(.-),?%s+[wW]eekly,?%s+not%s+[id][nu]r?i?n?g?%s+the%s+school%s+holidays(.*)$") end
+    if before then line = before .. " every week except school holidays" .. behind end
+    -- "Piano Lena Tue 16:00 10 lessons from 12 January"
+    local low = line:lower()
+    if low:find("%s%d%d?%s+lessons%s") or low:find("%s%d%d?%s+sessions%s") or low:find("%s%d%d?%s+classes%s") then
+        local days, has = 0, low:find("%severy%s") or low:find("%sweekly%s")
+        for word in low:gmatch("%a+") do if weekday_of(word) then days = days + 1 end end
+        if has or days == 1 then
+            line = line:gsub("(%s%d%d?%s+)[lL]essons(%s)", "%1times%2"):gsub("(%s%d%d?%s+)[sS]essions(%s)", "%1times%2"):gsub("(%s%d%d?%s+)[cC]lasses(%s)", "%1times%2")
+            if not has then line = line:gsub("(%s)(%a+)(%s)", function(left, day, right) return weekday_of(day) and left .. "every " .. day .. right or nil end) end
+        end
+    end
+    -- "Bathroom rota: Mira Jonas Lena each week"
+    local job, names, rest = line:match("^%s*(.-%s[rR]ota):?%s+(.-)%s+([eE][av][ce][hr]y?%s.-)%s*$")
+    if job then
+        local all, words = C.all_mentioned(names, opts.people or {}), 0
+        for word in names:gsub("[,&]", " "):gmatch("%a+") do if word:lower() ~= "and" then words = words + 1 end end
+        if #all > 1 and #all == words then
+            local said = {}
+            for word in names:gsub("[,&]", " "):gmatch("%a+") do if word:lower() ~= "and" then said[#said + 1] = word end end
+            line = job .. " " .. rest .. " " .. table.concat(said, ", ", 1, #said - 1) .. " and " .. said[#said] .. " take turns"
+        end
+    end
+    return U.trim(line)
+end
+
+-- "Vacuum Mira and Jonas every Saturday": both do it, for nobody vacuums a person. As it is read with the names behind the
+-- day, { text, names }; nil where they may be what it is about ("Bath Lena and Theo").
+local HOUSEHOLD = {}
+for word in ("vacuum hoover tidy clean mop sweep dust wipe dishes dishwasher laundry washing ironing iron cook cooking bins bedding polish shopping groceries rake mow weed gardening lawn scrub empty litter rubbish recycling bathroom kitchen plants compost"):gmatch("%a+") do HOUSEHOLD[word] = true end
+local function both_do_it(line, people)
+    local low = line:lower()
+    if low:find("turns", 1, true) or low:find("%swith%s") or low:find("%sfor%s") then return nil end
+    local before, one, two, behind = line:match("^(.-)%s+(%a+)%s+and%s+(%a+)%s+(every%s.+)$")
+    if not before then before, one, two, behind = line:match("^(.-)%s+(%a+)%s+and%s+(%a+)%s+(each%s.+)$") end
+    local home = false
+    for word in (before or ""):lower():gmatch("%a+") do home = home or HOUSEHOLD[word] or false end
+    if not home or not C.person_named(people, one:lower()) or not C.person_named(people, two:lower()) then return nil end
+    return before .. " " .. behind .. " " .. one .. " and " .. two
+end
+-- Two names and a chore that comes back: whether they take turns is not said.
+function K.both_or_turns(read, args)
+    if read.kind ~= "todo" or not read.repeats or not read.person_id or not read.with or read.with == FH.rules.ALL_OF_US or read.more or (args.touched or "") ~= "" or tostring(args.day or "") ~= "" then return nil end
+    local line = U.trim(tostring(args.text or ""))
+    if line:lower():find("turn", 1, true) or tostring(read.with):find(FH.rules.TURNS, 1, true) == 1 or tostring(read.with):find(",", 1, true) or line:lower():find("%swith%s") or not line:lower():find("%a%s+and%s+%a") then return nil end
+    return { text = "Both of them, each time?", choices = { { label = "In turns", op = { op = "capture", text = (line:gsub("[%.!]+$", "")) .. " in turns" }, clears = true } } }
+end
+
 -- "Early shift Monday to Friday from 11 January": the line without its start, and the start.
 local function week_from(line, opts)
     local low = line:lower()
@@ -411,6 +494,8 @@ C.parse = function(text, opts)
     if D.parse(opts.today) then
         text = days_plainly(text, opts)
         if not opts.day and not opts.photos and (not opts.kind or opts.kind == "todo" or opts.kind == "event") then
+            text = rhythm_plainly(text, opts)
+            text = both_do_it(text, opts.people or {}) or text
             local all_week = routine(text) and C.every_day_of(text)
             if all_week then text = all_week end
             local on_weekdays, on_weekends = week_and_weekend(text, opts.people or {})
@@ -529,6 +614,8 @@ function K.preview(read, args, env)
     if asks then return asks end
     local next_one = read and not read.op and skip_by_name(args, env)
     if next_one then return next_one end
+    local both = read and not read.op and K.both_or_turns(read, args)
+    if both then return both end
     local half = read and not read.op and half_there(read, args, env)
     if not half then return preview(read, args, env) end
     local meta, on = half.at.row.meta, D.long(half.at.begins):match("^%a+")

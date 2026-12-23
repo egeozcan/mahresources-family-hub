@@ -703,7 +703,7 @@ local function after_holidays(read, env)
     end
     local on = nil
     for _, iso in ipairs(stop and { read.date, unpack(read.also or {}) } or {}) do
-        local nxt = D.next_round(iso, read.repeats, D.add(stop, 1), nil, read.until_day)
+        local nxt = D.next_round(iso, read.repeats, D.add(stop, 1), nil, not read.counted and read.until_day or nil)
         if nxt and (not on or nxt < on) then on = nxt end
     end
     return on and { label = "Start " .. D.short(on, env.today), date = on, starts = read.also and D.add(stop, 1) or nil, text = (one_day and "No school on " or "School holidays until ") .. D.short(stop, env.today) .. "." } or nil
@@ -715,8 +715,10 @@ function K.without_holidays(read, args, _)
     local starts = A.date(args.starts)
     if not starts then return end
     local days = {}
-    for i, iso in ipairs({ read.date, unpack(read.also or {}) }) do days[i] = iso < starts and D.next_round(iso, read.repeats, starts, nil, read.until_day) or iso end
+    for i, iso in ipairs({ read.date, unpack(read.also or {}) }) do days[i] = iso < starts and D.next_round(iso, read.repeats, starts, nil, not read.counted and read.until_day or nil) or iso end
     table.sort(days)
+    -- "10 times" are as many when they begin later.
+    if read.counted and read.until_day then read.until_day = D.add(read.until_day, D.diff(read.date, days[1])) end
     read.date = table.remove(days, 1)
     read.also = read.also and days
 end

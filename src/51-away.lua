@@ -472,9 +472,15 @@ function Y.list(env, trip, plans, homes, data)
     data = from and (data or Y.repeating(env)) or nil
     if not from or not data then return nil end
     local out = { from = from, to = to, rows = {}, off = {}, given = {}, apart = {}, all = {}, others = {}, err = data.events.err or data.todos.err }
-    local given_on = {}
+    local given_on, sort_ill = {}, false
     -- Of the trip, and no lesson that stops.
-    local function idle_lift(kind, row) return kind == "note" and out.away and Y.fetches_nobody(row.name, out.going, row.ownerId, env.people) end
+    -- Who is ill needs no lunch box for school.
+    local function idle_lunch(kind, row)
+        local named = sort_ill and kind == "note" and Y.for_school(env, row) and FH.capture.all_mentioned(row.name, env.people) or {}
+        for _, p in ipairs(named) do if not FH.util.contains(out.going or {}, p.id) then return false end end
+        return #named > 0
+    end
+    local function idle_lift(kind, row) return idle_lunch(kind, row) or kind == "note" and out.away and Y.fetches_nobody(row.name, out.going, row.ownerId, env.people) end
     local stays, seen, ours, school, some, going = goes_on(trip.meta), {}, concerned(env, trip)
     -- "Cello holiday", where there is a Cello every week, is no journey either.
     local sort = day(trip.meta.starts_on) and "away" or sort_of(env, trip)
@@ -486,6 +492,7 @@ function Y.list(env, trip, plans, homes, data)
     -- Who is ill does neither what is to do nor what is on, and that is all: dinner is cooked, and
     -- somebody may do the chores in between.
     local ill = sort == "ill"
+    sort_ill = ill
     if ill then sort = "away" end
     out.school, out.some, out.away, out.going = school, some, sort == "away" and not out.one, going
     local function away(id) return FH.util.contains(going or {}, id) end

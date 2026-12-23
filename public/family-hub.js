@@ -1799,9 +1799,9 @@
     const over = bottom + 16 - innerHeight;
     if (over > 0) scrollBy({ top: Math.min(over, top - 72), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   };
-  // On a phone the fields of a round take the place of its other buttons, and of the one just pressed.
+  // The fields of a round take the place of its other buttons, and of the one just pressed.
   root.addEventListener('toggle', ({ target }) => {
-    if (!target.open || !target.matches('.fh-pop .fh-pause') && (!target.matches('.fh-pop .fh-change') || matchMedia('(min-width: 40rem)').matches)) return;
+    if (!target.open || !target.matches('.fh-pop .fh-pause') && !target.matches('.fh-pop .fh-change')) return;
     const body = target.closest('.fh-pop__body').getBoundingClientRect();
     target.querySelector('input').focus({ preventScroll: true });
     bring(body.top, body.bottom);
@@ -1826,7 +1826,6 @@
     }
     const box = event.target.getBoundingClientRect();
     const panel = event.target.lastElementChild;
-    if (matchMedia('(min-width: 40rem)').matches) panel.querySelectorAll('.fh-change').forEach((rest) => { rest.open = true; });
     panel.style.translate = '';
     const body = panel.getBoundingClientRect();
     if (event.target.matches('.fh-pop')) {

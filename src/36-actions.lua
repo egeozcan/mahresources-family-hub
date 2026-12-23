@@ -383,6 +383,9 @@ local function reading(args, env)
             read = FH.capture.parse(thing, opts)
         end
     end
+    if touched.date or touched.repeats then read.from_done = nil end
+    -- "10 times" are as many when they begin later.
+    if touched.date and read.counted and read.until_day and read.date and A.date(args.date) then read.until_day = D.add(read.until_day, D.diff(read.date, A.date(args.date))) end
     if touched.date then
         local date = A.date(args.date)
         -- She has said which day "wdnsday" is: the line is read once more with it.
@@ -554,7 +557,7 @@ function CREATE.todo(read, _, env)
     return "note", A.create_note(env.tax, "todo", {
         name = name, description = in_full(read, text), owner_id = read.person_id,
         meta = { status = "open", due = due, time = read.time, with = read.with, turns_by = read.turns_by and tostring(read.with):find(FH.rules.TURNS, 1, true) == 1 and FH.rules.by_week({ turns_by = "week", repeats = repeats }) and "week" or nil, repeats = repeats, repeats_until = read.until_day, repeat_from = from, skips = skips, called_off = skips, school_days = read.school_days or nil,
-            let_go = read.let_go and repeats and not FH.hub.DAILY[repeats] or nil },
+            let_go = read.let_go and repeats and not FH.hub.DAILY[repeats] or nil, from_done = repeats and read.from_done or nil },
     }), "To-do added"
 end
 
@@ -1503,6 +1506,7 @@ A.RULES = {
 
 -- The round of a repeating to-do after the one that is due, and the changes that
 -- make it the due one. nil when it does not repeat.
+function A.well_off(repeats) return (D.REPEAT_MONTHS[repeats] or 0) > 1 and 13 or (D.REPEAT_DAYS[repeats] or 0) > 9 and 4 or 1e6 end
 A.EVERY_N = { other_day = true, third_day = true, four_day = true, five_day = true, six_day = true }
 function A.next_due(meta, today)
     if not meta.repeats or meta.repeats == "" then return nil end
@@ -1514,6 +1518,8 @@ function A.next_due(meta, today)
     end
     -- "Every 3 days" is counted from the day it was done; "every Tuesday" stays a Tuesday.
     if A.EVERY_N[meta.repeats] and D.diff(anchor, after) > 0 then anchor = after end
+    -- So is the kettle, which has no day of its own, when it was well off its plan.
+    if meta.from_done and D.diff(meta.due:sub(1, 10), today) > A.well_off(meta.repeats) then anchor = today end
     local nxt = D.next_round(anchor, meta.repeats, D.add(after, 1), meta.skips, meta.repeats_until)
     if not nxt then return nil end
     -- Done two weeks late, and the next one is close by then: it stays, for the rent does not wait. That it may be
@@ -1667,7 +1673,7 @@ A.op("done", function(args, env)
         return { message = A.brief(row.name) .. " was ticked off already" .. who .. "." }
     end
     -- (As it was: what is written changes the row.)
-    local due, repeats = row.meta.due, row.meta.repeats
+    local due, repeats, from_done = row.meta.due, row.meta.repeats, row.meta.from_done
     local nxt, _, near = A.next_due(args.rule == "todo_due" and row.meta or {}, env.today)
     local first = sooner(row, nxt, env)
     -- It was his turn, and she did it: then he can have her next one.
@@ -1679,11 +1685,15 @@ A.op("done", function(args, env)
     -- The freezer is defrosted three months from now, whatever the plan was; the rent is not.
     -- So is the bedding, when it was a week late; the bins that went out a day later are not.
     local off = D.parse(due) and args.rule == "todo_due" and math.abs(D.diff(due, env.today)) or 0
-    local again = off > ((D.REPEAT_MONTHS[repeats] or 0) > 1 and 13 or (D.REPEAT_DAYS[repeats] or 0) > 9 and 4 or 1e6)
-        and D.next_round(env.today, repeats, D.add(env.today, 1), row.meta.skips, row.meta.repeats_until)
+    local again = off > A.well_off(repeats) and D.next_round(env.today, repeats, D.add(env.today, 1), row.meta.skips, row.meta.repeats_until)
     if again and again ~= nxt then
         local count = { label = "Count from today (" .. D.short(again, env.today) .. ")", op = { op = "count_from", id = row.id, date = again } }
         offer = offer and { choices = { offer, count } } or count
+    elseif again and from_done and due < env.today then
+        -- Counted from today, as its rhythm is; the plan had another day.
+        message = message:gsub("%.$", "") .. ", counted from today."
+        local planned = D.next_round(due, repeats, D.add(env.today, 1), row.meta.skips, row.meta.repeats_until)
+        if planned and planned ~= again then offer = { label = "Keep to " .. D.short(planned, env.today), op = { op = "count_from", id = row.id, date = planned, was = due } } end
     end
     if swap and not offer then offer = swap elseif swap then
         if offer.choices then offer.choices[#offer.choices + 1] = swap else offer = { choices = { offer, swap } } end
@@ -1694,7 +1704,9 @@ end)
 -- The next round is counted from the day it was done.
 A.op("count_from", function(args, env)
     local row, date = A.entry("note", args.id, "todo", env.tax), A.need_date(args.date)
-    if row.meta.done_on ~= env.today or D.next_round(env.today, row.meta.repeats, D.add(env.today, 1)) ~= date then A.fail("That was changed meanwhile. Reload the page.") end
+    -- `was`: the day it was due, when the plan is to stay.
+    local from = A.date(args.was) or env.today
+    if row.meta.done_on ~= env.today or D.next_round(from, row.meta.repeats, D.add(env.today, 1)) ~= date then A.fail("That was changed meanwhile. Reload the page.") end
     return { message = A.brief(row.name) .. ": next time " .. D.short(date, env.today) .. ".", undo = A.set_meta("note", row, { due = date, moved = A.NONE, repeat_from = A.NONE }) }
 end)
 
@@ -2015,7 +2027,7 @@ local function move_round(kind, row, args, env)
     for k, v in pairs(row.meta) do meta[k] = v end
     local last = meta.ends_on
     meta[field] = date
-    for _, k in ipairs({ "repeats", "yearly", "called_off", "skips", "repeats_until", "repeat_from", "moved", "usually", "done_on", "rounds", "bins_of", "series", "skipped" }) do meta[k] = nil end
+    for _, k in ipairs({ "repeats", "yearly", "called_off", "skips", "repeats_until", "repeat_from", "from_done", "moved", "usually", "done_on", "rounds", "bins_of", "series", "skipped" }) do meta[k] = nil end
     meta.time, meta.with, meta.time_to = time_and_company(args, meta)
     -- Whoever takes this one round takes no turns in it.
     local turns = tostring(meta.with):find(FH.rules.TURNS, 1, true) == 1
@@ -2072,7 +2084,7 @@ function A.keep_cover(row, undo, env)
     if not owner and usually ~= "Everyone" then return end
     local meta = {}
     for k, v in pairs(row.meta) do meta[k] = v end
-    for _, k in ipairs({ "repeats", "called_off", "skips", "repeats_until", "repeat_from", "moved", "usually", "done_on", "done_by", "done_undo", "rounds", "bins_of", "series" }) do meta[k] = nil end
+    for _, k in ipairs({ "repeats", "called_off", "skips", "repeats_until", "repeat_from", "from_done", "moved", "usually", "done_on", "done_by", "done_undo", "rounds", "bins_of", "series" }) do meta[k] = nil end
     copy_of("note", row, meta, row.ownerId, env)
     A.set_meta("note", row, { usually = A.NONE, skips = (row.meta.skips and (row.meta.skips .. ", ") or "") .. due })
     A.must(mah.db[WRITERS.note](row.id, { owner_id = owner or A.nobody() or 0 }))
@@ -2095,7 +2107,7 @@ local function also_on(rule, kind, row, weekday, seen, env)
     local day, meta, first = tonumber(weekday), {}, row.meta[rule.field]
     if row.meta.repeats ~= "weekly" or not D.parse(first) or not day or day < 0 or day > 6 or day % 1 ~= 0 then A.fail("Only what comes every week can come on another day as well.") end
     for k, v in pairs(row.meta) do meta[k] = v end
-    for _, k in ipairs({ "skips", "called_off", "repeat_from", "moved", "usually", "done_on", "done_by", "done_undo", "rounds", "ends_on", "bins_of", "series" }) do meta[k] = nil end
+    for _, k in ipairs({ "skips", "called_off", "repeat_from", "from_done", "moved", "usually", "done_on", "done_by", "done_undo", "rounds", "ends_on", "bins_of", "series" }) do meta[k] = nil end
     -- Not before the week she looks at.
     local from = D.diff(first, env.today) > 0 and env.today or first
     seen = A.date(seen)
@@ -2222,7 +2234,7 @@ local function move(rule, kind, row, args, env)
             date = D.add(meta[rule.field], D.diff(from, date))
         end
         if rule.id == "todo_due" and not every then changes = A.reschedule(meta, date) else changes[rule.field] = date end
-        if rule.id == "todo_due" and every then changes.moved, changes.repeat_from = A.NONE, A.NONE end
+        if rule.id == "todo_due" and every then changes.moved, changes.repeat_from, changes.from_done = A.NONE, A.NONE, meta.from_done and date ~= meta.due and A.NONE or nil end
         -- An event of several days keeps its length.
         local last = event and meta.ends_on
         if D.parse(last) and D.parse(meta.date) then
@@ -2328,7 +2340,7 @@ local function about(rule, kind, row, args, env)
         if meta.round_of and args.repeats ~= "" then A.fail("This stands in for one time of something that repeats. Change how often it comes on another of its days.") end
         freq = one_of(args.repeats, FH.REPEAT_OPTIONS)
         if args.repeats ~= "" and not freq then A.fail("The hub cannot repeat that often.") end
-        for _, k in ipairs({ "yearly", "skips", "moved", "repeat_from", "usually" }) do
+        for _, k in ipairs({ "yearly", "skips", "moved", "repeat_from", "from_done", "usually" }) do
             if meta[k] ~= nil then changes[k] = A.NONE end
         end
         changes.repeats = freq or A.NONE

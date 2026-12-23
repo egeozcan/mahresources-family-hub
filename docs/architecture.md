@@ -173,6 +173,9 @@ Two more lapse in the same way. With `let_go` (`FH.rules.passes`) a round is ove
 for something; where nobody has said it, the name decides (`FH.capture.no_use_later`). `over_after` is the last day of the trip for
 which somebody has a job "Meanwhile": after it the entry reads as done.
 
+A chore typed without a day of its own ("every 6 weeks") has `from_done`: ticked well off its plan (`A.well_off`), the next round is
+counted from today instead of from the day it was due. A day given to it later takes that away.
+
 `turns_by` "week" lets a chore that comes several times a week change hands on Mondays: `FH.rules.turns_between` counts weeks
 then and not rounds, and everything that asks whose a round is goes through it.
 

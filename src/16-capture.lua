@@ -3531,8 +3531,9 @@ function C.parse(text, opts)
     end
     -- Nobody said that it is today: the box says so in words.
     if out.time and not out.date and not lost then out.date, out.no_day = today, true end
-    if out.repeats and not out.date then out.date = today end
+    if out.repeats and not out.date then out.date, out.no_own_day = today, true end
     if rounds and not out.until_day then
+        out.counted = true
         local last = out.date
         if rounds.rounds then
             for _ = 2, rounds.rounds do last = D.next_repeat(out.date, out.repeats, D.add(last, 1)) end

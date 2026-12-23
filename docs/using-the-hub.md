@@ -185,7 +185,7 @@ For something that repeats there are two buttons. The first changes this one tim
 - `Car wash every 3 months starting in March` and `every 3 months, next on 15 January` say where it begins.
 - What comes every day at a time and is something to do, such as `tablet for Oskar every day 7:00`, is a to-do. "Make it a to-do" and "Make it an event" in "⋯" change one into the other, with its day, time, rhythm and people.
 - "Every 3 days" (or 2, 4, 5, 6) is counted from the day it was done; "every Tuesday" stays a Tuesday.
-- What comes every two weeks or less often and was done late keeps its next day, for the rent does not wait. When that is close, as with the bedding, the message offers "Leave out Wed 23 Dec", and "Count from today". What is left out stands crossed out on its day, with a way back.
+- What comes every ten days or less often and was typed without a day of its own, such as `descale the kettle every 6 weeks`, is counted from the day it was done when it was late; "Keep to Wed 30 Dec" goes back to the plan. With a day, such as `bedding every other Saturday`, and for the rent and the bins, it keeps its next day. When that is close, as with the bedding, the message offers "Leave out Wed 23 Dec", and "Count from today". What is left out stands crossed out on its day, with a way back.
 - `Stop hoover` for a chore that has been open since last week takes the open one off as well.
 - `Resume swimming`, `climbing starts again tomorrow` and `swimming is back on from 11 January` end a pause, now or from that day. `The bedding is Lena's job this week` is `Lena does the bedding this week`.
 - `Helga picks up Theo every Wednesday 13:00` is "Pick up Theo", with Helga. `Helga can't pick up Theo next Wednesday` then asks who does it this once, and `Jonas picks up Theo on Wednesday` offers it instead of a second entry.
@@ -230,6 +230,7 @@ Seven days side by side, one row per person, with every appointment and to-do on
 
 - What comes every day, such as feeding the cat, is not ticked at first, and neither is what comes once a month or less, such as the rent. Bin day goes on.
 - `Lena and Theo take turns walking the dog every Monday and Thursday` goes one by one, and the preview says who begins: "Thu Lena, Mon Theo". "A week each instead", or `, a week each` behind it, gives both days of a week to one of them.
+- `Vacuum Mira and Jonas every Saturday` is a job of both; "In turns" is one tap. `Yoga alternate Mondays`, `babysitter first and third Friday` and `piano Lena Tue 16:00 10 lessons from 12 January` are read as they are meant, and ten lessons are still ten when you let them start after the holidays.
 - `homework Lena mon to thu` is every week, as are the school run, the dishes and practice. Of anything else the hub asks: `gym mon to wed` is once, with "Every Mon to Wed" beside it. `dishes weekdays Lena, weekends Theo` is one entry for each.
 - When a holiday takes somebody's turn, so that the other one has it twice in a row, "Theo does Mop the hall on Mon 18 Jan instead" is offered after "Save".
 - One day of a repeating week, such as `Jonas early shift Monday to Friday 6:00 every 3 weeks from 11 January`: "⋯" on that day has "Take out Wed 13 Jan" beside "Skip all 5 days", and the form saves "Only Wed 13 Jan", "All 5 days this time" or "From now on". `no early shift on 13 January` takes out that day.

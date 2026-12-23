@@ -911,6 +911,19 @@ local function mark_clashes(rows, by_id, people)
     end
     -- Whoever takes a child may be back by then or not yet gone: said, and no more.
     local perhaps = {}
+    -- His own jobs and appointments on these two days as well.
+    for _, at in ipairs(rows) do
+        local item, who = at.item, at.id and by_id[at.id]
+        local own = who and not item.done and (item.rule == "todo_due" or item.rule == "event_date" and item.time and at.id == item.owner_id)
+        for _, one in ipairs(own and rows or {}) do
+            local trip = one.item
+            local begins = not trip.first
+            if trip.date == item.date and trip.id ~= item.id and trip.last and (begins or trip.last == item.date) and FH.util.contains(H.travels(trip, people) or {}, at.id)
+                and (trip.rule == "trip_start" or trip.rule == "event_date" and FH.away.absence(trip.title, people, trip.owner_id, trip) == "away") then
+                perhaps[item.carrier .. int(item.id) .. " " .. item.date] = who.short .. (begins and " leaves that day" or " is back that day")
+            end
+        end
+    end
     for _, at in ipairs(rows) do
         local item, who = at.item, at.id and by_id[at.id]
         for _, one in ipairs(who and item.rule == "event_date" and item.time and at.id ~= item.owner_id and rows or {}) do
@@ -2106,7 +2119,8 @@ function H.item_html(item, env, scope)
     local clock = by_day and item.time and ('<span class="fh-clock">' .. esc(item.time) .. "</span> ") or ""
     local actions = H.item_actions(item, env, scope)
     local opens = actions ~= "" and scope ~= "due"
-    local wide = whose or item.usual or item.with or item.late or alone or item.time_to or label
+    -- "Every 2 weeks" beside a name of some length leaves no room for either on a phone.
+    local wide = again and #again + #tostring(item.title) > 26 or whose or item.usual or item.with or item.late or alone or item.time_to or label
     return '<li class="fh-item' .. (by_day and wide and " fh-item--wide" or "") .. (item.late and " fh-item--late" or "") .. (scope == "up" and " fh-item--stack" or "")
         .. '" data-key="' .. attr(item.key)
         .. '" data-days="' .. item.days .. (scope == "today" and item.rule == "event_date" and H.over_at(item) and ('" data-over="' .. H.over_at(item)) or "") .. '">'
