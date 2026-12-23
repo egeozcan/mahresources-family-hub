@@ -705,14 +705,15 @@ do
   eq(select(2, run("dinner_move", { from = "2026-12-22", to = "2026-12-23", dish = "Soup", there = "" })), "Choose a day of another week.", "within a week the other op does it")
   truthy(week_html(after):find("This week</summary>", 1, true), "and back from there")
 
-  -- A dinner that moves takes its own shopping along, past a week that has not shopped yet.
+  -- A dinner put off for weeks leaves its shopping behind: she would not buy for it today.
   start()
   run("dinners", { week = "2027-01-04", monday = "Soup" })
   run("dinners", { week = monday, tuesday = "Soup" })
   run("week_add", { from = "2026-12-22", to = "2026-12-27" })
   later = run("dinner_move", { from = "2026-12-22", to = "2027-01-11", dish = "Soup", there = "" })
-  eq(later.message, "Soup moved to Mon 11 Jan.", "nothing is missing for it")
-  eq(panel("carrots", "2027-01-04"), "[x] 2 carrots: for Soup, besides the 2 for Mon 11 Jan", "and the other one still asks")
+  eq(later.message, "Soup moved to Mon 11 Jan. Still on the shopping list: 2 carrots, 1 onion and 2 tbsp curry paste.", "and says so")
+  eq(later.offer.label, "Take them off", "with the way to take it off")
+  eq(panel("carrots", "2027-01-04"), "[ ] 2 carrots: already on the list, for Soup", "until then the one before counts on it")
 
   -- Meant for a recipe.
   start()
@@ -1028,9 +1029,10 @@ do
   local list_html = S.body_html(env("2026-12-22"))
   truthy(list_html:find(">1 cauliflower</span><span class=\"fh-sr-only\">, </span><span class=\"fh-buy__for\">no dinner needs this now<", 1, true), "said below the item")
   truthy(list_html:find("more than the dinners need now", 1, true), "or of a part")
-  eq(select(2, list_html:gsub("no dinner needs", "")), 3, "and of nothing else")
+  eq(select(2, list_html:gsub("no dinner needs this", "")), 3, "and of nothing else")
+  truthy(list_html:find('id="shop-leftover-1"', 1, true) and list_html:find("Take them off", 1, true), "and taken off together")
   run("week_take_off", W.unneeded(env("2026-12-22"))[S.lists(tax)[1].id .. "/" .. S.lists(tax)[1].open[1].id].keep)
-  eq(select(2, S.body_html(env("2026-12-22")):gsub("no dinner needs", "")), 2, "until she keeps it")
+  eq(select(2, S.body_html(env("2026-12-22")):gsub("no dinner needs this", "")), 2, "until she keeps it")
   -- A store's own list has nothing to do with the dinners.
   local store = run("shop_list_new", { name = "Drugstore" }).goto_url:match("list=(%d+)")
   run("dinners", { week = monday, saturday = "Stew" })

@@ -79,8 +79,9 @@ A letter or a message can be pasted as it is. The greeting and "Kind regards, Mr
 - `Passport Theo expires 3 March` offers to put the day on his passport among the ID documents.
 - What somebody of the household did is a memory (`Lena got her orange belt`), unless it is news to be seen to, such as `Theo lost his jacket`. See [Memories](#memories).
 - `need milk` is for the shopping list. `need a babysitter Friday`, `need 5 euros for Theo Thursday` and `need a dentist appointment` are to-dos, and so is what is needed by a day. Beside money, a number such as 12.50 is an amount and no time.
-- What is there already is asked about before it is added twice: an open to-do of the same name (`return library books` is "Return the library books"), an appointment at that time, and a "climbing cancelled" when that one is off.
-- Under the "Add" of a day, `pack bags for Monday` is a job for the day you tapped. What happened (`Theo fell off his bike`) is a memory there, too, unless the day is still to come.
+- What is there already is asked about before it is added twice: an open to-do of the same name (`return library books` is "Return the library books"), a chore that comes back anyway (`bins out Thursday`), an appointment at that time, and a "climbing cancelled" when that one is off.
+- `Pick up Theo Wed 15:00`, typed on a Wednesday, is for the next one, and one button makes it today.
+- Under the "Add" of a day, `pack bags for Monday` is a job for the day you tapped. `nights Wed to Fri`, `late shift Mon Tue Wed` and `nights 13-15 Jan` are the days they say, in that week. What happened (`Theo fell off his bike`) is a memory there, too, unless the day is still to come.
 - A fact with no field of its own, a phone number, a size, a password, becomes an ordinary note. With a day and a time, `party at Ben's Saturday 2-5pm, Ben's mum 0170 1234567`, it is the event with the number in its name. Allergies, sizes, the blood type and phone numbers go to the person's page with one tap. Everybody who can open the hub can read a note, and with a password the box says so.
 
 ## Undo
@@ -183,8 +184,9 @@ Each day on the Week page is saved as you type it, from your recipes or in any w
 **Ideas**
 
 - For an empty day there are up to four recipes, and up to two dishes without one, that were not had lately and are not planned. Where that is not enough, the others follow with the reason they come later, "had Thu" or "planned Fri". What somebody at home may not eat comes last.
-- The ideas are for the empty day you are at. While you type one dinner they go on to the next empty day, so typing and tapping can take turns.
-- On Saturday and Sunday, Today and Shopping lead to the dinners of the next week until its working days have some. "Dinners of next week" below the days always does, and "Read all recipes" opens the recipes themselves.
+- The ideas are for the empty day you are at. While you type one dinner they go on to the next empty day, so typing and tapping can take turns. An idea that you tap stays where it is or makes room for one new idea; the others do not move.
+- A cake or a breakfast is no idea for a dinner. The form of a recipe asks "What it is".
+- On Saturday and Sunday, Today and Shopping lead to the dinners of the next week until its working days have some. "Dinners of next week" below the days always does, and "Read all recipes" is the page of all of them: what each needs, for how many it is, whom it does not agree with, and "Plan it".
 - Dinners without a recipe can go on the shopping list with one button. One that may be a slip for a recipe ("lentil sup") is asked about by itself.
 - "N more recipes" has all the others, and "All recipes" in the panel of a day on the Week page leads there.
 
@@ -216,7 +218,7 @@ Each day on the Week page is saved as you type it, from your recipes or in any w
 - A dish with a side keeps its recipe: "lentil soup and bread" is Lentil soup, with bread as one more ingredient, and "lentil soup / pasta" is two recipes. "2x lentil soup" and "Lentil soup (double)" need twice the amounts.
 - A dish that is nearly the name of a recipe ("pasta", "vegetable cury") is asked about, never changed by itself. A recipe that gets a new name keeps the dinners it is planned for.
 - Leftovers, takeaway, eating out, "Pizza from Luigi" and "Lena cooks" ask for nothing. "Lentil soup from Sunday" does so when it was the dinner in the week before. "Needs nothing" says so of any other dish, and is remembered. Guests ("with Lena's parents", "with the neighbours") are not put on the list. "Put it on the list" buys a dish ready made, and remembers it for the next time.
-- A dinner without a recipe, or with a recipe that has no ingredients yet, has a line of its own on the Week and the Shopping page: one button puts it on the list, and the dots have "Write it down" or "Add the ingredients", and "Needs nothing". For two and more there is one button that puts all of them on the list.
+- A dinner without a recipe, or with a recipe that has no ingredients yet, has a line of its own on the Week and the Shopping page: one button puts it on the list, and the dots have "Write it down" or "Add the ingredients", and "Needs nothing". For two and more there is one button that puts all of them on the list. On the Shopping page those of the next week are one line to unfold.
 - "Fish curry (Jonas cooks)" is fish curry: what stands in brackets about its cook is only shown.
 
 **Writing a recipe**
@@ -253,7 +255,7 @@ One list for the household. Type `milk, bread, eggs` to add three items, tick th
 - When both have an amount, the message asks: `3 carrots` beside 5 carrots offers "Make it 8 carrots". `another 3 carrots` or `3 more carrots` adds them at once.
 - `tomatoes` and `2 tins of tomatoes` are two lines. `eggs 6` is six eggs, while `vitamin b 12` and `7 up` are names.
 - Cooking amounts such as spoons and cloves, and how a thing is cut ("onions, chopped"), are left out; the dots show them.
-- An item for a dinner names the dish and its day, and how much of it is for tonight when the rest is for later ("1 for tonight"). When there is not enough for all of them, the earliest dinners are named. It names this week and the next, then "and later". One whose dinner is gone says "no dinner needs this now".
+- An item for a dinner names the dish and its day, and how much of it is for tonight when the rest is for later ("1 for tonight"). When there is not enough for all of them, the earliest dinners are named. It names this week and the next, then "and later". One whose dinner is gone, or was put off for more than a week, says "no dinner needs this now", and one button above the list takes all of those off.
 - Something that is on two lists is said when you add it, and one tap leaves it on one. The dots change an item or move it to another store's list.
 
 **In the shop**

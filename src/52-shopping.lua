@@ -1231,7 +1231,8 @@ function S.body_html(env)
     else
         body = '<p class="fh-muted">' .. (dinner:find("fh-need", 1, true) and "Nothing is on the list yet." or "Nothing to buy.") .. (may_write and " Type what you need above: several things at once, with commas.</p>" or "</p>")
     end
-    local main = U.section("to-buy", "To buy" .. count_of(open), (dinner ~= "" and ('<div class="fh-shop__dinner">' .. dinner .. "</div>") or "") .. body
+    local main = U.section("to-buy", "To buy" .. count_of(open), (dinner ~= "" and ('<div class="fh-shop__dinner">' .. dinner .. "</div>") or "")
+        .. (may_write and more.unneeded and next(more.unneeded) and (not list or list == v.standing) and FH.week.leftovers_html(env) or "") .. body
         .. (bare ~= "" and ('<div class="fh-shop__bare">' .. bare .. "</div>") or ""))
     if #ticked > 0 then
         main = main .. U.section("in-basket", "In the basket" .. count_of(ticked), rows(list, ticked, may_write, "buy-", { others = more.others, env = env })

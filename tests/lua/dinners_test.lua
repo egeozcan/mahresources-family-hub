@@ -1034,7 +1034,9 @@ do
   run("dinner_move", { from = "2026-12-25", to = "2026-12-29", dish = "Potato pancakes for 8", there = "" })
   eq(on("friday") .. "/" .. plan(NEXT).meta.dinners.tuesday, "/Potato pancakes for 8", "and it moves along")
   kitchen()
-  truthy(box("lentil soup for 8 on Sunday").message:find("Lentil soup does not say for how many it is, so the amounts stay as written.", 1, true), "said when the recipe has no number")
+  local soup = box("lentil soup for 8 on Sunday")
+  truthy(soup.message:find("Lentil soup does not say for how many it is, so the amounts stay as written.", 1, true), "said when the recipe has no number")
+  truthy(soup.url_text == "Say for how many" and soup.url:find("change=%d+#change"), "with the way to its form")
   local Q = FH.amounts
   eq(W.servings({ description = "Makes 12", meta = "{}" }), nil, "pieces are no people")
   eq(W.servings({ description = "", meta = '{"servings":6}' }), 6, "the field of the recipe")
@@ -1104,6 +1106,33 @@ do
     eq(select(2, run("recipe_change", { id = id, servings = bad })), "For how many is it? Write a number, like 4.", bad)
   end
   truthy(select(2, run("recipe_change", { id = id, link = "javascript:alert(1)" })):find("no web address", 1, true), "no other link")
+  -- What is no dinner.
+  out = run("recipe_change", { id = id, meal = "other", was_meal = "dinner" })
+  eq(out.message .. meta().course, "Curry saved.baking", "no dinner")
+  eq(W.recipe_parts(host.stores.note[id]).meal, "other", "so the form says")
+  take(out.undo)
+  eq(meta().course, nil, "and back")
+  run("recipe_change", { id = id, course = "x", meal = "nonsense" })
+  eq(meta().course, nil, "nothing else")
+  start()
+  run("recipe_add", { name = "Porridge", meal = "other", ingredients = "100 g oats", week = NEXT })
+  eq(meta and P.decode(host.stores.note[next(host.stores.note)].meta).course, "baking", "a new one, too")
+  for name, sweet in pairs({ ["Grandma's apple pie"] = true, ["Apple pie"] = true, ["Fish pie"] = false, ["Shepherd's pie"] = false, ["Rhubarb tart"] = true, ["Onion tart"] = false }) do
+    eq(W.is_sweet({ name = name }), sweet, name)
+  end
+end
+
+-- All the recipes on one page ---------------------------------------------------------
+do
+  start({ Curry = "2 carrots\n400 g rice", ["<b>Pie</b>"] = "3 eggs" })
+  recipe("Toast", "# Toast")
+  mah.html_escape = nil -- the fake host leaves text as it is; without it the plugin escapes by itself
+  local html = W.body(env(TODAY, { recipes = "1" }))
+  truthy(html:find("Recipes (3)", 1, true), "how many")
+  truthy(html:find("carrots, rice", 1, true) or html:find("carrots", 1, true) and html:find("rice", 1, true), "what each needs")
+  truthy(html:find("&lt;b&gt;Pie", 1, true) and not html:find("<b>Pie", 1, true), "a name is text")
+  truthy(html:find("No ingredients yet", 1, true), "one without")
+  truthy(html:find("#week-recipe", 1, true) and html:find("#pick", 1, true), "and on to the form, or a day")
 end
 
 -- Recipes without ingredients, and dinners without a recipe ---------------------------
@@ -1160,18 +1189,19 @@ do
   run("dinners", { week = NEXT, monday = "a", tuesday = "b", wednesday = "c", thursday = "d", friday = "e" }, "2026-12-26")
   eq(way("2026-12-27"), nil, "not when it is planned")
 
-  -- Several at once: one button for all, over both weeks, with one Undo.
+  -- Several at once: one button for all, with one Undo.
   start({ tacos = "## How to make it\n\nFry it." })
   local three = run("dinners", { week = THIS, thursday = "tacos", friday = "ratatouille", saturday = "leftovers" })
   eq(three.message .. " " .. labels(three), "3 dinners saved. No recipe yet: ratatouille. No ingredients yet: tacos. Put both on the list", "named once")
   run("dinners", { week = NEXT, monday = "Ratatouille", tuesday = "moussaka" })
   local _, lines = S.body_html(env()):gsub("fh%-bare__dish", "")
   eq(lines, 3, "one line for each on Shopping")
-  local op = S.body_html(env()):match('data%-fh%-do="([^>]*)">Put all 3 on the list')
-  truthy(op, "and one button for all")
+  local op = S.body_html(env()):match('data%-fh%-do="([^>]*)">Put both on the list')
+  truthy(op, "and one button for those of this week")
+  truthy(S.body_html(env()):find("Next week: 1 dinner to shop for by name", 1, true), "the others are a line to unfold")
   local all = take(P.decode(op))
-  eq(shown():lower(), "tacos | ratatouille | moussaka", "all on the list: " .. all.message)
-  falsy(S.body_html(env()):find("fh-bare", 1, true), "nothing is left to ask")
+  eq(shown():lower(), "tacos | ratatouille", "both on the list: " .. all.message)
+  eq(select(2, S.body_html(env()):gsub("fh%-bare__dish", "")), 1, "only next week is left to ask")
   take(all.undo)
   eq(shown(), "", "one Undo")
   eq(select(2, S.body_html(env()):gsub("fh%-bare__dish", "")), 3, "and they ask again")

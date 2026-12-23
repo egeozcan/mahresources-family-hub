@@ -372,6 +372,15 @@ local function reading(args, env)
         local person = not all and A.person(args.person_id, env) or nil
         read.person_id, read.person_name = person and person.id, person and person.name
         if all then read.with = FH.rules.ALL_OF_US elseif read.with == FH.rules.ALL_OF_US then read.with = nil end
+        -- "Swimming with Jonas" is for Theo, she says: with Jonas, and not with her who writes it.
+        local along = person and read.kind == "event" and FH.capture.companions(text, env.people) or {}
+        if #along > 0 then
+            local names = {}
+            for _, p in ipairs(along) do if p.id ~= person.id then names[#names + 1] = p.short end end
+            read.with = #names > 0 and table.concat(names, ", ") or nil
+        elseif person and read.with == person.short then
+            read.with = nil
+        end
     end
     -- "Museum with Oma" in her row is hers, with Oma.
     local along = cell and read.kind == "event" and FH.capture.companions(text, env.people) or {}
@@ -664,10 +673,14 @@ local function save(read, args, env, alone)
             whose[#whose + 1] = { label = "Make it an event", op = { op = "turn_into", carrier = "todo", id = row.id } }
         end
         -- "fennel", "bike pump": a thing and no job, so it may as well be bought.
-        if read.thing and (args.touched or "") == "" and not with then
+        -- "Beer for Jonas" may be a present besides.
+        local gift = read.may_be_gift and { label = "Make it a gift idea", op = FH.asks.instead("todo", row.id, { op = "capture", text = typed, kind = "gift_idea", touched = "kind" }) } or nil
+        if (read.thing or read.short) and (args.touched or "") == "" and not with then
             other = { label = "Put it on the shopping list", op = { op = "to_shopping", id = row.id }, choices = whose }
-        elseif read.may_be_gift and (args.touched or "") == "" and not with then
-            other = { label = "Make it a gift idea", op = FH.asks.instead("todo", row.id, { op = "capture", text = typed, kind = "gift_idea", touched = "kind" }), choices = whose }
+            if gift and whose then table.insert(whose, gift) end
+        elseif gift and (args.touched or "") == "" and not with then
+            gift.choices = whose
+            other = gift
         end
     end
     -- An appointment of a small child, or of nobody.
@@ -2668,7 +2681,7 @@ function A.parse(ctx)
         return answer(ctx, 400, { ok = false, error = type(read) == "table" and read.user or "That could not be read." })
     end
     -- What is only guessed is asked before it is saved: the other thing it may be.
-    local other = (read.kind == "note" and read.guess) and "todo" or read.kind == "todo" and read.states and "note" or read.kind == "todo" and (read.unsure or read.may_be_past) and "memory" or read.kind == "memory" and read.guess and not read.sure and "todo" or read.kind == "gift_idea" and read.wished and "todo" or read.may_be_gift and "gift_idea" or read.thing and "shopping" or ""
+    local other = (read.kind == "note" and read.guess) and "todo" or read.kind == "todo" and read.states and "note" or read.kind == "todo" and (read.unsure or read.may_be_past) and "memory" or read.kind == "memory" and read.guess and not read.sure and "todo" or read.kind == "gift_idea" and read.wished and "todo" or read.may_be_gift and "gift_idea" or (read.thing or read.short) and "shopping" or ""
     if tostring(args.touched or ""):find("kind", 1, true) then other = "" end
     -- "Friday" is a day and says nothing yet.
     if read.kind == "todo" and read.thing and FH.when.WEEKDAYS[read.title:lower():gsub("%p+$", "")] then other = "event" end

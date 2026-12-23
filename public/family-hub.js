@@ -902,6 +902,23 @@
   const inSight = () => rowsOf(live()).map((row) => ({ key: row.dataset.key, top: row.getBoundingClientRect().top, row }))
     .find(({ top, row }) => top > 0 && top < innerHeight && !isTicked(row));
 
+  // An idea keeps its place while she taps one after the other: where the one was that she took
+  // stands the next, and the others do not move up under her finger.
+  function keepIdeas(next) {
+    const of = (page) => [...page.querySelectorAll('[data-fh-ideas] > .fh-btn')];
+    const dish = (button) => button.firstChild.textContent.trim();
+    const [old, now] = [of(live()), of(next)];
+    if (old.length !== now.length || !old.length) return;
+    const rest = now.filter((button) => !old.some((one) => dish(one) === dish(button)));
+    const slots = old.map((one) => now.find((button) => dish(button) === dish(one)) ?? rest.shift());
+    if (slots.includes(undefined) || new Set(slots).size !== now.length) return;
+    const ids = now.map(({ id }) => id);
+    slots.forEach((button, i) => {
+      button.id = ids[i];
+      (i ? slots[i - 1] : button.parentElement.querySelector('p')).after(button);
+    });
+  }
+
   // `from` is the panel the change came from: that one closes with the new render.
   async function refresh({ quiet = false, from = null } = {}) {
     const mine = ++turn;
@@ -951,6 +968,7 @@
     // Before it is drawn: opened after that, a long form would push away the days under it.
     for (const id of open) next.querySelector(`#${CSS.escape(id)}`)?.setAttribute('open', '');
     for (const id of shut) next.querySelector(`#${CSS.escape(id)}`)?.removeAttribute('open');
+    keepIdeas(next);
     drawing = true;
     live().replaceWith(document.importNode(next, true));
     drawing = false;
@@ -2515,6 +2533,19 @@
     const at = days.indexOf(target);
     const next = target.value ? [...days.slice(at + 1), ...days.slice(0, at)].find((day) => !day.value) : target;
     if (next) ideasAt(next);
+  });
+  // The day has its dinner once an idea is tapped: a second tap is for the next one.
+  root.addEventListener('click', ({ target }) => {
+    const button = target.closest('[data-fh-ideas] [data-fh-do]');
+    if (!button) return;
+    const { name } = { name: button.closest('[data-fh-ideas]').dataset.fhIdeas };
+    setTimeout(() => {
+      const days = [...document.querySelectorAll('#plan-form .fh-plan__day input')];
+      const at = days.findIndex((day) => day.name === name);
+      const next = [...days.slice(at + 1), ...days.slice(0, Math.max(at, 0))].find((day) => !day.value && !day.dataset.taken);
+      if (days[at]) days[at].dataset.taken = '1';
+      if (next) ideasAt(next);
+    });
   });
   root.addEventListener('click', (event) => {
     const link = event.target.closest('[data-fh-ideas-for]');

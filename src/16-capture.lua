@@ -1428,6 +1428,8 @@ local function errand(text, today)
     local need = text:lower():match("^need%s+(.+)$") or text:lower():match("^we%s+need%s+(.+)$")
     if need and C.no_goods(need) then return true end
     if not need and not text:lower():find("^buy%s") and not text:lower():find("^get%s") then return false end
+    -- Tickets are in no shop with a list.
+    if text:lower():find("^%a+%s.*tickets?$") or text:lower():find("^%a+%s.*tickets?%s+for%s") then return true end
     if text:lower():find("^buy%s+an?%s+present") or text:lower():find("^buy%s+an?%s+gift") then return true end
     local w = words_of(text)
     for i = 3, #w do
@@ -2108,7 +2110,7 @@ function C.for_all(w)
     local n = #w
     if n > 3 and w[n].key == "us" and w[n - 1].key == "of" and w[n - 2].key == "all" then
         for _ = 1, 3 do table.remove(w) end
-        if w[#w].key == "with" and #w > 1 then table.remove(w) end
+        if (w[#w].key == "with" or w[#w].key == "for") and #w > 1 then table.remove(w) end
         return true
     end
     return false
@@ -3069,8 +3071,8 @@ function C.parse(text, opts)
         if iso and AMBIGUOUS_DAY[w[i].key] and not LEAD_WORDS[lead] and not R.short_day(w, i) then iso = nil end
         local exact = iso and (w[i].key .. (w[i + 1] and MONTHS[w[i].key] and w[i + 1].key or "")):find("%d")
         local named = not exact and n == 1 and WEEKDAYS[w[i].key]
-        if named and i > 1 and (lead == "on" or not LEAD_WORDS[lead]) and lead ~= "next" and lead ~= "last" and lead ~= "the" and (not w[i + 1] or clock_at(w, i + 1, true)) then
-            exact, iso = true, D.add(D.week_start(opts.day), named - 1)
+        if named and i > 1 and (lead == "on" or not LEAD_WORDS[lead]) and lead ~= "next" and lead ~= "last" and lead ~= "the" and (not w[i + 1] or clock_at(w, i + 1, true) or PARTS[w[i + 1].key]) then
+            exact, iso = true, D.add(D.week_start(opts.day), (named + 6) % 7)
             if D.diff(today, iso) < 0 and D.diff(today, opts.day) >= 0 then iso = D.add(iso, 7) end
         end
         -- "Next Monday" is the same day wherever it is typed.
@@ -3480,7 +3482,7 @@ function C.parse(text, opts)
         -- "Fennel", "bike pump": a thing, which may as well be something to buy.
         out.thing = kind == "todo" and #w > 0 and #w < 3 and not (who or out.date or out.time or out.repeats or out.hint or opts.day or opts.photos or job or LIKE_A_JOB[w[1].key] or mentioned(w, people)) or nil
         -- A few words without a verb and a day, "birthday candles for the cake", may be to buy as well.
-        out.short = kind == "todo" and #w > 0 and #w < 6 and not (who or out.date or out.time or out.repeats or out.hint or opts.day or job or LIKE_A_JOB[w[1].key] or mentioned(w, people)) or nil
+        out.short = kind == "todo" and #w > 0 and #w < 6 and not (who or out.date or out.time or out.repeats or out.hint or opts.day or job or LIKE_A_JOB[w[1].key] or not receiver and mentioned(w, people)) or nil
         for i = 2, out.unsure and #w or 0 do
             if LIKE_A_JOB[w[i].key] == "anywhere" or i == 2 and (w[1].raw:match(":$") or person_named(people, w[1].key)) and (starts_job(w, 2) or LIKE_A_JOB[w[2].key] and not TOLD[w[2].key]) then out.unsure = nil end
         end

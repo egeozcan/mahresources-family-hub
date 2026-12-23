@@ -103,9 +103,9 @@ local PAGE = { [[
 .fh-pop summary{list-style:none}
 .fh-pop summary::-webkit-details-marker{display:none}
 .fh-pop summary::after{content:"";margin-left:.4rem;border:.3rem solid transparent;border-top-color:currentColor;border-bottom:0}
-.fh-pop__body{position:absolute;right:0;z-index:20;width:min(19rem,calc(100vw - 3rem));background:var(--fh-surface);border:1px solid var(--fh-line);border-radius:.5rem;box-shadow:0 .5rem 1.5rem rgba(0,0,0,.18);padding:.75rem;margin-top:.25rem;display:grid;gap:.6rem}
+.fh-pop__body{position:absolute;right:0;z-index:20;width:min(19rem,calc(100vw - 3rem));background:var(--fh-surface);border:1px solid var(--fh-line);border-radius:.5rem;box-shadow:0 .5rem 1.5rem rgba(0,0,0,.18);padding:.75rem;margin-top:.25rem;display:grid;grid-template-columns:minmax(0,1fr);gap:.6rem}
 .fh-pop__body .fh-actions{margin:0}
-.fh-pop__body form{display:grid;gap:.6rem;margin:0}
+.fh-pop__body form{display:grid;grid-template-columns:minmax(0,1fr);gap:.6rem;margin:0}
 .fh-fold>summary{display:flex;align-items:center;gap:.5rem;cursor:pointer;min-height:2.75rem;list-style:none}
 .fh-fold>summary::-webkit-details-marker{display:none}
 .fh-fold>summary::before{content:"";border:.35rem solid transparent;border-left-color:currentColor;border-right:0;transition:transform .15s}

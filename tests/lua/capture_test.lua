@@ -1530,4 +1530,29 @@ do
     "pasta, tomatoes and cheese for dinner", "Lena and Theo dentist Friday", "call Dr. Weber", "ask Helga about Sunday, and tell Jonas" }) do eq(lines(text), "one", "stays one: " .. text) end
 end
 
+-- The days of a line under the "Add" of a day -----------------------------------------
+do
+  local function under(text, day, kind)
+    local r = FH.capture.parse(text, { today = "2026-12-22", people = PEOPLE, me = PEOPLE[1], day = day, kind = kind })
+    return r.title .. " " .. tostring(r.date) .. (r.ends_on and ">" .. r.ends_on or "") .. (r.also and "+" .. table.concat(r.also, "+") or "")
+  end
+  for text, want in pairs({
+    ["nights wed to fri"] = "nights 2027-01-13>2027-01-15", ["nights 13-15 Jan"] = "nights 2027-01-13>2027-01-15",
+    ["late shift mon tue wed"] = "late shift 2027-01-11+2027-01-12+2027-01-13", ["away 14 to 16 january"] = "away 2027-01-14>2027-01-16",
+    ["early 14.1. - 16.1."] = "early 2027-01-14>2027-01-16", ["late shift 28 to 30 Dec"] = "late shift 2026-12-28>2026-12-30",
+    ["yoga thursday evening"] = "yoga (evening) 2027-01-14", ["lunch at the lake sunday"] = "lunch at the lake 2027-01-17",
+    ["call the school"] = "call the school 2027-01-13",
+  }) do eq(under(text, "2027-01-13"), want, "under a Wednesday: " .. text) end
+  local function read(text)
+    local r = FH.capture.parse(text, { today = "2026-12-22", people = PEOPLE, me = PEOPLE[1] })
+    return r.kind .. " " .. tostring(r.title) .. " " .. tostring(r.date)
+  end
+  for text, want in pairs({
+    ["bins out thursday evening"] = "todo bins out (evening) 2026-12-24", ["yoga thursday evening"] = "event yoga (evening) 2026-12-24",
+    ["theater tickets 20.2. 18:00 for all of us"] = "event theater tickets 2027-02-20", ["new years eve party 31.12. 19:00"] = "event new years eve party 2026-12-31",
+    ["buy train tickets"] = "todo buy train tickets nil", ["what about risotto next Monday for dinner"] = "dinner risotto 2026-12-28",
+    ["Oskar comes over tomorrow"] = "event Oskar comes over 2026-12-23",
+  }) do eq(read(text), want, "as it is meant: " .. text) end
+end
+
 H.finish()

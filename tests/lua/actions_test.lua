@@ -2850,6 +2850,21 @@ do
   eq(parse("fix the shelf tomorrow").ask.choices[1].label, "Move it to Wed 23 Dec", "or for another day")
   eq(parse("fix shelf").ask.text, "“Fix the shelf” is there already, for Mon 28 Dec.", "without the small words, too")
   lib.note[cellar], lib.note[shelf] = nil, nil
+  -- One that comes back is there already on each of its days.
+  local bins = add("note", "todo", "Bins out: Our Flat", { due = "2026-12-24", repeats = "weekly" })
+  local litter = add("note", "todo", "Clean the litter box", { due = "2026-12-22", repeats = "daily" })
+  eq(parse("bins out thursday").ask.text, "“Bins out: Our Flat” is there already, every Thu.", "by what stands before the colon")
+  eq(parse("bins out saturday").ask, nil, "not on another day")
+  eq(parse("clean the litter box").ask.choices[1].label, "Don't add it again", "nor one without a day")
+  lib.note[bins], lib.note[litter] = nil, nil
+  -- The name of today.
+  seen = parse("yoga class tuesday 18:00").ask
+  eq(seen.text .. " " .. seen.choices[1].label .. " " .. seen.choices[1].set.date, "Next Tuesday. Today instead 2026-12-22", "today is a Tuesday, too")
+  eq(parse("yoga class next tuesday 18:00").ask, nil, "said")
+  -- Another person by hand, and who comes along stays.
+  local function along(text, who) local p = parse(text, { touched = "person_id", person_id = who }) return p.says end
+  truthy(along("zoo saturday 10:00 with Jonas", lena):find("Lena, with Jonas", 1, true), along("zoo saturday 10:00 with Jonas", lena))
+  truthy(not along("zoo saturday 10:00 with Lena", lena):find("with Lena", 1, true), along("zoo saturday 10:00 with Lena", lena))
   eq(parse("eye test 10:15 moved to 11:00").says, "Move Eye test: Thu 24 Dec 10:15 \226\134\146 Thu 24 Dec 11:00", "with the time it had")
   eq(parse("eye test is at 11 not 10:15").says, "Move Eye test: Thu 24 Dec 10:15 \226\134\146 Thu 24 Dec 11:00", "and behind the new one")
 

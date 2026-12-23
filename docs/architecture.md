@@ -462,7 +462,7 @@ for a coming one when the basket is cleared late. An open line "onions" without 
 how many a dinner needs: the need counts as missing, and `S.add` puts the amount into that line.
 `on_list_stays` keeps the bare line, for the undo. After every
 change of a dinner `W.settle` hands what is over to the weeks that lack it
-(`W.hand_on`), the week the dinner moved to first, and the undo takes that back with the
+(`W.hand_on`), the week the dinner moved to first unless it is more than a week away, and the undo takes that back with the
 plan. The dinner itself is stored as her words only. `W.read_dish` finds the recipes in them (the
 longest name wins; several may stand side by side, between "and", "with", "+", "/", ",") and what is left
 over is an ingredient, so moves, undo, Today and Shopping need nothing more for a second

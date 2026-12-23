@@ -1182,12 +1182,11 @@ test('what is there already, done already, or cannot be done is asked', async ()
   await box().press('Enter');
   await expect(status()).toContainText('sultanas');
   await box().fill('bought sultanas');
-  await ask().getByRole('button', { name: 'Tick off sultanas' }).click();
+  await expect(says()).toContainText('Tick off sultanas');
+  await box().press('Enter');
   await expect(status()).toContainText('In the basket: sultanas.');
   await box().fill('school form signed');
   await box().press('Enter');
-  await expect(status()).toContainText('The to-do is still open.');
-  await page.locator('#fh-offer').click();
   await expect(status()).toContainText('Done: Sign the school form.');
   await undo();
   // News of the day, and who does it then.

@@ -413,7 +413,8 @@ A.op("recipe_add", function(args, env)
     if link then how = from_link(link) .. (how ~= "" and "\n\n" .. how or "") end
     -- A recipe that is a link says nothing else.
     if how ~= "" then text = (text ~= "" and text .. "\n\n" or "") .. (link and #items == 0 and A.text(args.how, 15000) == "" and "" or W.HOW .. "\n\n") .. how end
-    local note = A.create_note(env.tax, "recipe", { name = name, description = text, meta = servings and { servings = servings } or nil })
+    local meta = { servings = servings, course = args.meal == "other" and "baking" or nil }
+    local note = A.create_note(env.tax, "recipe", { name = name, description = text, meta = next(meta) and meta or nil })
     local with = FH.memories.keep_with(env, args, "recipe", { note.id })
     local undo, offer = { op = "recipe_undo", id = note.id, now = text, fresh = with and with.undo and with.undo.fresh or nil }, nil
     local planned = ""
@@ -496,7 +497,7 @@ end)
 function W.recipe_parts(note)
     local at, found, _, lines = own_text(note), W.ingredients(note)
     local from = at.id or "description"
-    local out = { name = note.name or "", servings = tostring(W.servings(note) or ""), at = at, raw = {}, read = {}, place = {} }
+    local out = { name = note.name or "", servings = tostring(W.servings(note) or ""), meal = W.is_sweet(note) and "other" or "dinner", at = at, raw = {}, read = {}, place = {} }
     local all, whole = at.text:gsub("\r\n?", "\n") .. "\n", true
     for line in all:gmatch("(.-)\n") do out.raw[#out.raw + 1] = line end
     for _, line in ipairs(lines) do
@@ -624,7 +625,7 @@ end
 -- the form was opened with. The browser keeps what she typed.
 local function not_over_newer(parts, args)
     local newer, any = { form = A.text(args.form) }, false
-    for _, key in ipairs({ "name", "link", "servings", "ingredients", "how" }) do
+    for _, key in ipairs({ "name", "link", "servings", "meal", "ingredients", "how" }) do
         local now, was, mine = FH.util.trim(parts[key] or ""), args["was_" .. key], args[key]
         if mine ~= nil and type(was) == "string" and long_text(was) ~= now and long_text(mine) ~= now then newer[key], any = now, true end
     end
@@ -666,13 +667,15 @@ A.op("recipe_change", function(args, env)
     end
     local servings = args.servings ~= nil and (need_servings(args.servings) or A.NONE) or nil
     if servings == (tonumber(parts.servings) or A.NONE) then servings = nil end
+    -- "No dinner" is any course that is none; which one it is stays as it was chosen on its page.
+    local course = (args.meal == "other" or args.meal == "dinner") and args.meal ~= parts.meal and (args.meal == "other" and "baking" or "main") or nil
     local photos, there = A.resource_ids(args.resource_ids), {}
     local known = name:lower() ~= parts.name:lower() and W.recipes_named(env.tax, { name })[name:lower()]
     if known and known.id ~= note.id then
         error({ user = "There is a recipe called " .. known.name .. " already. Choose another name.", url = FH.core.entity_url("note", U.int(known.id)) }, 0)
     end
     local text = (typed or how) and rewritten(parts, typed, how) or at.text
-    if name == parts.name and text == at.text and not servings and #photos == 0 then return { message = "Nothing to change." } end
+    if name == parts.name and text == at.text and not servings and not course and #photos == 0 then return { message = "Nothing to change." } end
     local undo = { op = "recipe_back", id = note.id }
     for _, row in ipairs(#photos > 0 and FH.memories.held("note", note.id) or {}) do there[row.id] = true end
     local with = FH.memories.keep_with(env, args, "recipe", { note.id })
@@ -680,7 +683,7 @@ A.op("recipe_change", function(args, env)
         undo.photos, undo.fresh = {}, with.undo.fresh
         for _, id in ipairs(photos) do if not there[id] then undo.photos[#undo.photos + 1] = id end end
     end
-    if servings then undo.servings = A.set_meta("note", note, { servings = servings }) end
+    if servings or course then undo.servings = A.set_meta("note", note, { servings = servings, course = course }) end
     if text ~= at.text then
         write_recipe(note, at, text)
         undo.text = { was = at.text, now = text }

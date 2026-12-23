@@ -62,7 +62,7 @@ function W.bare_html(env, rows, id)
         choices[#choices + 1] = '<a class="fh-btn" href="' .. esc(write) .. '" aria-label="' .. label .. ": " .. esc(row.dish) .. '">' .. label .. "</a>"
         choices[#choices + 1] = U.action("Needs nothing", { op = "dish_nothing", dish = row.dish }, { name = row.dish })
         local main = table.remove(choices, 1)
-        out[i] = (beside ~= "" and '<li class="fh-bare__two">' or "<li>") .. '<span class="fh-bare__dish">' .. esc(row.dish) .. " <small>" .. (row.later and "next week, " or "") .. (row.empty and "no ingredients yet" or "no recipe")
+        out[i] = (beside ~= "" and '<li class="fh-bare__two">' or "<li>") .. '<span class="fh-bare__dish">' .. esc(row.dish) .. W.allergy_html(env, { row.dish, named = true }) .. " <small>" .. (row.later and "next week, " or "") .. (row.empty and "no ingredients yet" or "no recipe")
             .. (#row.near > 0 and ". Did you mean:" or "") .. "</small></span>" .. main .. beside
             .. U.pop(id .. "-" .. row.week .. "-" .. row.dish:lower():gsub("[^%w]", function(c) return ("_%x"):format(c:byte()) end), "More for", row.dish, '<div class="fh-ideas">' .. table.concat(choices) .. "</div>", { quiet = true }) .. "</li>"
     end

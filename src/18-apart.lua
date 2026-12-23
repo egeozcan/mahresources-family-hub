@@ -323,6 +323,10 @@ local function worded(text, opts)
     local w = words_of(text)
     local n, first = #w, w[1] and w[1].key or ""
     if n < 2 then return text end
+    -- "What about risotto next Monday for dinner"
+    if n > 3 and (first == "what" or first == "how") and w[2].key == "about" then return worded(join(w, 3), opts) end
+    -- "Thu 24: Lena dentist 10:15"
+    if n > 2 and R.WEEKDAYS[first] and w[2].raw:find("^%d%d?:$") then return worded(w[1].raw .. " " .. w[2].raw:gsub(":$", "th") .. " " .. join(w, 3), opts) end
     -- "Half past 3 Lena pick up"
     if n > 2 and w[n - 1].key == "pick" and w[n].key == "up" then
         for i = 1, n - 2 do
@@ -542,6 +546,23 @@ function C.apart(text, opts)
 end
 
 -- "Vacuum Lena every Saturday": Lena does it, for nobody vacuums her.
+-- Under the "Add" of a day "nights Wed to Fri", "nights 13-15 Jan" and "late shift Mon Tue Wed" are the
+-- days they say, in the week of that day, as the box reads them. Without such days nil.
+C.BIN_WORDS = set_of("bins bin trash rubbish garbage")
+function C.over_days(read, text, opts)
+    if not opts.day or opts.photos or read.kind ~= "event" and read.kind ~= "todo" or opts.kind and opts.kind ~= "event" or read.ends_on or read.also or read.repeats or read.more then return nil end
+    local said = " " .. text:lower() .. " "
+    for _, word in ipairs({ "next", "week", "weekend", "tomorrow", "today", "tonight", "every", "until", "till", "or" }) do if said:find("%W" .. word .. "%W") then return nil end end
+    local from = D.add(D.week_start(opts.day), -1)
+    if from < opts.today then from = opts.today end
+    -- "28 to 30 Dec" is no year away under a day of January.
+    local dated = text:find("%d%.%d") ~= nil
+    for word in text:lower():gmatch("%a+") do if R.MONTHS[word] and not R.WEEKDAYS[word] then dated = true end end
+    if dated then from = opts.today end
+    local wide = C.parse(text, { today = from, people = opts.people, me = opts.me, kind = opts.kind, single = true })
+    return (wide.kind == "event" or wide.kind == "todo") and (wide.ends_on or wide.also) and not (wide.repeats or wide.more or wide.hint and wide.hint:find("not read as a day", 1, true)) and wide or nil
+end
+
 local CHORES = set_of("vacuum hoover mop sweep dust iron laundry dishes dishwasher recycling bathroom")
 
 -- What is said behind the entry, put the way the rest reads it: "Theo football Friday 4pm, Helga
@@ -718,6 +739,37 @@ function C.parse(text, opts)
                 break
             end
         end
+    end
+    read = C.over_days(read, text, opts) or read
+    -- "New years eve party 31.12.": the feast said the day, and so does the number.
+    if read.date and read.title and (read.kind == "event" or read.kind == "todo") then
+        local w, _, month, day = words_of(read.title), D.parse(read.date)
+        for i = #w, 2, -1 do
+            local d, m = w[i].raw:match("^(%d%d?)%.(%d%d?)%.?$")
+            if d and tonumber(d) == day and tonumber(m) == month then table.remove(w, i) read.title = join(w) end
+        end
+        -- "Emil comes over tomorrow"
+        if free and read.kind == "todo" and not (read.repeats or read.more or read.explicit) and (read.title:lower():find("%scomes%s+over$") or read.title:lower():find("%scoming%s+over$")) then
+            read = parse(text, { today = opts.today, people = opts.people, me = opts.me, kind = "event", day = opts.day, single = opts.single })
+        end
+    end
+    -- Theo called the ambulance the "weewoo taxi".
+    if free and not opts.day and read.kind == "todo" and not (read.explicit or read.date) then
+        local w = words_of(text)
+        local child = w[4] and C.person_named(opts.people, w[1].key)
+        if child and child.birthday and (w[2].key == "called" or w[2].key == "calls") and (text:find('"', 1, true) or text:find("\226\128\156", 1, true) or text:find("\226\128\158", 1, true)) and FH.dates.age_on(child.birthday, opts.today, false) < 16 then
+            read = parse(text, { today = opts.today, people = opts.people, me = opts.me, kind = "memory", single = opts.single })
+            read.guess = true
+        end
+    end
+    -- "Bins out Thursday evening" is a job, as it is on Thursday.
+    local part = read.kind == "event" and not (read.time or read.ends_on or read.with) and read.title:match("^(.+)%s+%(%a+%)$")
+    local chore = part and words_of(part)[1]
+    if chore and (CHORES[chore.key] or C.BIN_WORDS[chore.key]) then
+        local again = {}
+        for key, value in pairs(opts) do again[key] = value end
+        again.kind = "todo"
+        read = parse(text, again)
     end
     local two = read.kind == "todo" and not read.person_id and words_of(read.title) or {}
     local does = #two == 2 and CHORES[two[1].key] and C.person_named(opts.people, two[2].key) or nil

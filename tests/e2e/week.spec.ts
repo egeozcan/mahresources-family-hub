@@ -506,6 +506,8 @@ test('from a dinner to the list in one tap, on a phone', async () => {
   await page.keyboard.press('Tab');
   await expect(status()).toContainText(/Leftovers\./);
   // The keyboard goes on from where it was, and the button below the days is not under the message.
+  await expect(page.locator('#plan-next')).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(page.locator('#week-shop > summary')).toBeFocused();
   await form.getByLabel('Sunday').fill('');
   await form.getByLabel('Saturday').fill('');
@@ -1659,10 +1661,10 @@ test('"No dinner", eating out and a number of people work in the box and in the 
   const thursday = page.locator('#plan-form').getByLabel('Thursday');
   await thursday.fill('bean stew for 8');
   await page.keyboard.press('Tab');
-  await expect(status()).toContainText('Bean stew for 8. Not on the list: 1000 g beans and 6 leeks.');
+  await expect(status()).toContainText('Bean stew for 8. Not on the list: 1 kg beans and 6 leeks.');
   await expect(thursday).toHaveValue('Bean stew for 8');
   await page.locator('#week-shop-open').click();
-  await expect(page.locator('#week-shop-form')).toContainText('1000 g beans');
+  await expect(page.locator('#week-shop-form')).toContainText('1 kg beans');
   await expect(page.locator('#week-shop-form')).toContainText('6 leeks');
 
   await page.goto(HUB_PATH);
@@ -2412,4 +2414,51 @@ test('the further weekdays show as soon as a single event comes every week, and 
   await page.goto(`${WEEK}?week=${at(7)}`);
   for (const n of [8, 11]) await expect(col(at(n)).getByRole('link', { name: 'Pottery course', exact: true })).toHaveCount(1);
   expect(errors).toEqual([]);
+});
+
+test('a long dinner name stays inside the panels, and all recipes can be read on one page', async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const week = addDays(monday, 329);
+  await plan({ week, monday: 'Omelette', tuesday: "Grandma Helga's slow-cooked beef stew with red wine, pearl onions, mushrooms, buttered noodles and a green salad" });
+  await page.goto(`${WEEK}?week=${week}`);
+  await page.locator('summary[aria-label^="Change dinner: Monday"]').click();
+  const panel = page.locator('.fh-pop[open] .fh-pop__body');
+  const edge = (await panel.boundingBox())!;
+  for (const button of await panel.locator('button:visible, input:visible').all()) {
+    const at = (await button.boundingBox())!;
+    expect(at.x + at.width, await button.innerText()).toBeLessThanOrEqual(edge.x + edge.width);
+  }
+  await page.getByRole('link', { name: 'Read all recipes' }).click();
+  await expect(page.getByRole('heading', { name: /^Recipes \(\d+\)$/ })).toBeVisible();
+  const row = page.locator('.fh-recipes li').filter({ hasText: 'Vegetable curry' }).first();
+  await expect(row).toContainText('carrots');
+  await row.getByRole('link', { name: 'Plan it' }).click();
+  await expect(page.locator('#pick')).toContainText('Vegetable curry');
+  await page.goto(`${WEEK}?recipes=1`);
+  await page.getByRole('link', { name: 'Write down a recipe' }).click();
+  const form = page.locator('#recipe-form');
+  await form.getByLabel('Name of the dish').fill('Walnut loaf');
+  await form.getByLabel('What it is').selectOption('other');
+  await form.getByRole('button', { name: 'Save the recipe' }).click();
+  await expect(status()).toContainText('Recipe saved: Walnut loaf.');
+  await plan({ week, monday: '', tuesday: '' });
+  await page.setViewportSize({ width: 1280, height: 720 });
+});
+
+test('an idea leaves its place to the next one, and the others stay', async () => {
+  const week = addDays(monday, 336);
+  await page.goto(`${WEEK}?week=${week}#dinners`);
+  const ideas = page.locator('[data-fh-ideas] > .fh-btn');
+  const names = () => ideas.evaluateAll((all) => all.map((one) => one.firstChild!.textContent!.trim()));
+  const before = await names();
+  await ideas.first().click();
+  await expect(page.locator('#plan-monday')).toHaveValue(before[0]);
+  const after = await names();
+  if (after.length === before.length) expect(after.slice(1)).toEqual(before.slice(1));
+  // Two in a row, faster than the page is drawn, are two days.
+  await ideas.nth(1).click({ noWaitAfter: true });
+  await page.locator('[data-fh-ideas] > .fh-btn').nth(2).click();
+  await expect(page.locator('#plan-tuesday')).toHaveValue(before[1]);
+  await expect(page.locator('#plan-wednesday')).toHaveValue(before[2]);
+  await plan({ week, monday: '', tuesday: '', wednesday: '' });
 });

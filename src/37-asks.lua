@@ -563,7 +563,7 @@ local MOVES = {
     { "^(.+)%s+moved%s+to%s+(.+)$", said = true }, { "^(.+)%s+moved%s+(.+)$", said = true }, { "^(.+)%s+moves%s+to%s+(.+)$", said = true },
     { "^(.+)%s+rescheduled%s+to%s+(.+)$", said = true }, { "^(.+)%s+rescheduled%s+for%s+(.+)$", said = true }, { "^(.+)%s+postponed%s+to%s+(.+)$", said = true },
     { "^(.+)%s+postponed%s+until%s+(.+)$", said = true }, { "^(.+)%s+pushed%s+to%s+(.+)$", said = true }, { "^(.+)%s+pushed%s+back%s+to%s+(.+)$", said = true },
-    { "^(.+)%s+starts%s+(at%s+%d[%d:%.]*)$" }, { "^(.+)%s+is%s+(on%s+.+)%s+now$" }, { "^(.+)%s+is%s+(at%s+.+)%s+now$" }, { "^(.+)%s+is%s+(%d.*)%s+now$" }, { "^(.+)%s+is%s+now%s+(.+)$" }, { "^(.+)%s+now%s+(.+)$" }, { "^(.+)%s+instead%s+of%s+(.+)$", from = true }, { "^(.+)%s+not%s+(.+)$", from = true },
+    { "^(.+)%s+starts%s+(at%s+%d[%d:%.]*)$" }, { "^(.+)%s+is%s+(on%s+.+)%s+now$" }, { "^(.+)%s+is%s+(at%s+.+)%s+now$" }, { "^(.+)%s+is%s+(%d.*)%s+now$" }, { "^(.+)%s+is%s+now%s+(.+)$" }, { "^(.+)%s+now%s+(.+)$" }, { "^(.+)%s+(at%s+%d[%d:%.]*)%s+instead$" }, { "^(.+)%s+on%s+(%a+)%s+instead$" }, { "^(.+)%s+instead%s+of%s+(.+)$", from = true }, { "^(.+)%s+not%s+(.+)$", from = true },
 }
 local TRAILING = { " has been", " have been", " had to be", " was", " is", " got", " were" }
 
@@ -915,6 +915,11 @@ function K.preview(read, args, env)
     -- "Yoga Friday 7": in the morning or in the evening? Nobody but her knows.
     local half = open("time") and (read.kind == "event" or read.kind == "todo") and not read.also and FH.capture.other_half(text, read)
     if half then return { text = read.time .. " or " .. half .. "?", choices = { { label = "Make it " .. half, set = { time = half } } } } end
+    -- "Pick up Theo Wed 15:00", typed on a Wednesday: the next one, unless she says that it is today.
+    if (args.day or "") == "" and (read.kind == "event" or read.kind == "todo" or read.kind == "dinner") and open("date") and read.date and D.diff(env.today, read.date) == 7 and not (read.also or read.more or read.repeats or read.ends_on)
+        and FH.capture.bare_weekday(text, read.date, env.today) and not (read.time and tostring(args.clock):sub(1, 10) == env.today and read.time <= tostring(args.clock):sub(12, 16)) then
+        return { text = "Next " .. D.long(read.date):match("^%a+") .. ".", choices = { { label = "Today instead", set = { date = env.today } } } }
+    end
     -- The "Add" of a day asks the rest in the message.
     if (args.day or "") ~= "" then
         local skip = skips(read, env, text)
@@ -965,6 +970,16 @@ function K.preview(read, args, env)
     return nil
 end
 
+-- Whether a to-do that comes back is the one of the line: "Bins out: Our Flat" for "bins out". One with
+-- a day is only meant where a round of it falls on that day.
+function K.comes_back(row, read, due)
+    if row.ownerId and read.person_id and row.ownerId ~= read.person_id then return false end
+    if A.bare_words(row.name) ~= A.bare_words(read.title) and A.bare_words((row.name:gsub(":.*$", ""))) ~= A.bare_words(read.title) then return false end
+    if not read.date or not due or row.meta.repeats == "daily" then return true end
+    if D.parse(row.meta.repeats_until) and row.meta.repeats_until < read.date then return false end
+    return D.next_repeat(due, row.meta.repeats, read.date) == read.date
+end
+
 -- "Sort the cellar Saturday" while "Sort the cellar" is open without a day, or for another one.
 function K.other_day(read, env)
     local todos = read.kind == "todo" and FH.rules.entity_clause("todo", env.tax)
@@ -975,6 +990,9 @@ function K.other_day(read, env)
     local found = #long > 2 and mah.db.mrql_query(todos .. " AND " .. FH.rules.TODO_OPEN .. " AND name ~ " .. FH.week.quoted(long), { limit = 100, scope = "global" }) or nil
     for _, row in ipairs(found and found.items or {}) do
         local due = D.parse(row.meta.due) and row.meta.due or nil
+        if row.meta.repeats and K.comes_back(row, read, due) then
+            return { text = "“" .. A.brief(row.name) .. "” is there already, " .. (FH.hub.repeats_label(row.meta.repeats, due) or "again and again") .. ".", choices = { { label = "Don't add it again", op = { op = "keep_old", name = row.name }, clears = true } } }
+        end
         if A.bare_words(row.name) == A.bare_words(read.title) and not (due == read.date and row.name:lower() == read.title:lower()) and not row.meta.repeats and not (row.ownerId and read.person_id and row.ownerId ~= read.person_id) then
             local text = "“" .. A.brief(row.name) .. "” is there already, " .. (due and "for " .. D.short(due, env.today) or "without a day") .. "."
             if not read.date or due == read.date then return { text = text, choices = { { label = "Don't add it again", op = { op = "keep_old", name = row.name }, clears = true } } } end

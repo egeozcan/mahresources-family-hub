@@ -2166,9 +2166,9 @@ local PAGE = { [[
 .fh-pop summary{list-style:none}
 .fh-pop summary::-webkit-details-marker{display:none}
 .fh-pop summary::after{content:"";margin-left:.4rem;border:.3rem solid transparent;border-top-color:currentColor;border-bottom:0}
-.fh-pop__body{position:absolute;right:0;z-index:20;width:min(19rem,calc(100vw - 3rem));background:var(--fh-surface);border:1px solid var(--fh-line);border-radius:.5rem;box-shadow:0 .5rem 1.5rem rgba(0,0,0,.18);padding:.75rem;margin-top:.25rem;display:grid;gap:.6rem}
+.fh-pop__body{position:absolute;right:0;z-index:20;width:min(19rem,calc(100vw - 3rem));background:var(--fh-surface);border:1px solid var(--fh-line);border-radius:.5rem;box-shadow:0 .5rem 1.5rem rgba(0,0,0,.18);padding:.75rem;margin-top:.25rem;display:grid;grid-template-columns:minmax(0,1fr);gap:.6rem}
 .fh-pop__body .fh-actions{margin:0}
-.fh-pop__body form{display:grid;gap:.6rem;margin:0}
+.fh-pop__body form{display:grid;grid-template-columns:minmax(0,1fr);gap:.6rem;margin:0}
 .fh-fold>summary{display:flex;align-items:center;gap:.5rem;cursor:pointer;min-height:2.75rem;list-style:none}
 .fh-fold>summary::-webkit-details-marker{display:none}
 .fh-fold>summary::before{content:"";border:.35rem solid transparent;border-left-color:currentColor;border-right:0;transition:transform .15s}
@@ -4856,6 +4856,8 @@ local function errand(text, today)
     local need = text:lower():match("^need%s+(.+)$") or text:lower():match("^we%s+need%s+(.+)$")
     if need and C.no_goods(need) then return true end
     if not need and not text:lower():find("^buy%s") and not text:lower():find("^get%s") then return false end
+    -- Tickets are in no shop with a list.
+    if text:lower():find("^%a+%s.*tickets?$") or text:lower():find("^%a+%s.*tickets?%s+for%s") then return true end
     if text:lower():find("^buy%s+an?%s+present") or text:lower():find("^buy%s+an?%s+gift") then return true end
     local w = words_of(text)
     for i = 3, #w do
@@ -5536,7 +5538,7 @@ function C.for_all(w)
     local n = #w
     if n > 3 and w[n].key == "us" and w[n - 1].key == "of" and w[n - 2].key == "all" then
         for _ = 1, 3 do table.remove(w) end
-        if w[#w].key == "with" and #w > 1 then table.remove(w) end
+        if (w[#w].key == "with" or w[#w].key == "for") and #w > 1 then table.remove(w) end
         return true
     end
     return false
@@ -6497,8 +6499,8 @@ function C.parse(text, opts)
         if iso and AMBIGUOUS_DAY[w[i].key] and not LEAD_WORDS[lead] and not R.short_day(w, i) then iso = nil end
         local exact = iso and (w[i].key .. (w[i + 1] and MONTHS[w[i].key] and w[i + 1].key or "")):find("%d")
         local named = not exact and n == 1 and WEEKDAYS[w[i].key]
-        if named and i > 1 and (lead == "on" or not LEAD_WORDS[lead]) and lead ~= "next" and lead ~= "last" and lead ~= "the" and (not w[i + 1] or clock_at(w, i + 1, true)) then
-            exact, iso = true, D.add(D.week_start(opts.day), named - 1)
+        if named and i > 1 and (lead == "on" or not LEAD_WORDS[lead]) and lead ~= "next" and lead ~= "last" and lead ~= "the" and (not w[i + 1] or clock_at(w, i + 1, true) or PARTS[w[i + 1].key]) then
+            exact, iso = true, D.add(D.week_start(opts.day), (named + 6) % 7)
             if D.diff(today, iso) < 0 and D.diff(today, opts.day) >= 0 then iso = D.add(iso, 7) end
         end
         -- "Next Monday" is the same day wherever it is typed.
@@ -6908,7 +6910,7 @@ function C.parse(text, opts)
         -- "Fennel", "bike pump": a thing, which may as well be something to buy.
         out.thing = kind == "todo" and #w > 0 and #w < 3 and not (who or out.date or out.time or out.repeats or out.hint or opts.day or opts.photos or job or LIKE_A_JOB[w[1].key] or mentioned(w, people)) or nil
         -- A few words without a verb and a day, "birthday candles for the cake", may be to buy as well.
-        out.short = kind == "todo" and #w > 0 and #w < 6 and not (who or out.date or out.time or out.repeats or out.hint or opts.day or job or LIKE_A_JOB[w[1].key] or mentioned(w, people)) or nil
+        out.short = kind == "todo" and #w > 0 and #w < 6 and not (who or out.date or out.time or out.repeats or out.hint or opts.day or job or LIKE_A_JOB[w[1].key] or not receiver and mentioned(w, people)) or nil
         for i = 2, out.unsure and #w or 0 do
             if LIKE_A_JOB[w[i].key] == "anywhere" or i == 2 and (w[1].raw:match(":$") or person_named(people, w[1].key)) and (starts_job(w, 2) or LIKE_A_JOB[w[2].key] and not TOLD[w[2].key]) then out.unsure = nil end
         end
@@ -7633,6 +7635,10 @@ local function worded(text, opts)
     local w = words_of(text)
     local n, first = #w, w[1] and w[1].key or ""
     if n < 2 then return text end
+    -- "What about risotto next Monday for dinner"
+    if n > 3 and (first == "what" or first == "how") and w[2].key == "about" then return worded(join(w, 3), opts) end
+    -- "Thu 24: Lena dentist 10:15"
+    if n > 2 and R.WEEKDAYS[first] and w[2].raw:find("^%d%d?:$") then return worded(w[1].raw .. " " .. w[2].raw:gsub(":$", "th") .. " " .. join(w, 3), opts) end
     -- "Half past 3 Lena pick up"
     if n > 2 and w[n - 1].key == "pick" and w[n].key == "up" then
         for i = 1, n - 2 do
@@ -7852,6 +7858,23 @@ function C.apart(text, opts)
 end
 
 -- "Vacuum Lena every Saturday": Lena does it, for nobody vacuums her.
+-- Under the "Add" of a day "nights Wed to Fri", "nights 13-15 Jan" and "late shift Mon Tue Wed" are the
+-- days they say, in the week of that day, as the box reads them. Without such days nil.
+C.BIN_WORDS = set_of("bins bin trash rubbish garbage")
+function C.over_days(read, text, opts)
+    if not opts.day or opts.photos or read.kind ~= "event" and read.kind ~= "todo" or opts.kind and opts.kind ~= "event" or read.ends_on or read.also or read.repeats or read.more then return nil end
+    local said = " " .. text:lower() .. " "
+    for _, word in ipairs({ "next", "week", "weekend", "tomorrow", "today", "tonight", "every", "until", "till", "or" }) do if said:find("%W" .. word .. "%W") then return nil end end
+    local from = D.add(D.week_start(opts.day), -1)
+    if from < opts.today then from = opts.today end
+    -- "28 to 30 Dec" is no year away under a day of January.
+    local dated = text:find("%d%.%d") ~= nil
+    for word in text:lower():gmatch("%a+") do if R.MONTHS[word] and not R.WEEKDAYS[word] then dated = true end end
+    if dated then from = opts.today end
+    local wide = C.parse(text, { today = from, people = opts.people, me = opts.me, kind = opts.kind, single = true })
+    return (wide.kind == "event" or wide.kind == "todo") and (wide.ends_on or wide.also) and not (wide.repeats or wide.more or wide.hint and wide.hint:find("not read as a day", 1, true)) and wide or nil
+end
+
 local CHORES = set_of("vacuum hoover mop sweep dust iron laundry dishes dishwasher recycling bathroom")
 
 -- What is said behind the entry, put the way the rest reads it: "Theo football Friday 4pm, Helga
@@ -8028,6 +8051,37 @@ function C.parse(text, opts)
                 break
             end
         end
+    end
+    read = C.over_days(read, text, opts) or read
+    -- "New years eve party 31.12.": the feast said the day, and so does the number.
+    if read.date and read.title and (read.kind == "event" or read.kind == "todo") then
+        local w, _, month, day = words_of(read.title), D.parse(read.date)
+        for i = #w, 2, -1 do
+            local d, m = w[i].raw:match("^(%d%d?)%.(%d%d?)%.?$")
+            if d and tonumber(d) == day and tonumber(m) == month then table.remove(w, i) read.title = join(w) end
+        end
+        -- "Emil comes over tomorrow"
+        if free and read.kind == "todo" and not (read.repeats or read.more or read.explicit) and (read.title:lower():find("%scomes%s+over$") or read.title:lower():find("%scoming%s+over$")) then
+            read = parse(text, { today = opts.today, people = opts.people, me = opts.me, kind = "event", day = opts.day, single = opts.single })
+        end
+    end
+    -- Theo called the ambulance the "weewoo taxi".
+    if free and not opts.day and read.kind == "todo" and not (read.explicit or read.date) then
+        local w = words_of(text)
+        local child = w[4] and C.person_named(opts.people, w[1].key)
+        if child and child.birthday and (w[2].key == "called" or w[2].key == "calls") and (text:find('"', 1, true) or text:find("\226\128\156", 1, true) or text:find("\226\128\158", 1, true)) and FH.dates.age_on(child.birthday, opts.today, false) < 16 then
+            read = parse(text, { today = opts.today, people = opts.people, me = opts.me, kind = "memory", single = opts.single })
+            read.guess = true
+        end
+    end
+    -- "Bins out Thursday evening" is a job, as it is on Thursday.
+    local part = read.kind == "event" and not (read.time or read.ends_on or read.with) and read.title:match("^(.+)%s+%(%a+%)$")
+    local chore = part and words_of(part)[1]
+    if chore and (CHORES[chore.key] or C.BIN_WORDS[chore.key]) then
+        local again = {}
+        for key, value in pairs(opts) do again[key] = value end
+        again.kind = "todo"
+        read = parse(text, again)
     end
     local two = read.kind == "todo" and not read.person_id and words_of(read.title) or {}
     local does = #two == 2 and CHORES[two[1].key] and C.person_named(opts.people, two[2].key) or nil
@@ -10738,6 +10792,15 @@ local function reading(args, env)
         local person = not all and A.person(args.person_id, env) or nil
         read.person_id, read.person_name = person and person.id, person and person.name
         if all then read.with = FH.rules.ALL_OF_US elseif read.with == FH.rules.ALL_OF_US then read.with = nil end
+        -- "Swimming with Jonas" is for Theo, she says: with Jonas, and not with her who writes it.
+        local along = person and read.kind == "event" and FH.capture.companions(text, env.people) or {}
+        if #along > 0 then
+            local names = {}
+            for _, p in ipairs(along) do if p.id ~= person.id then names[#names + 1] = p.short end end
+            read.with = #names > 0 and table.concat(names, ", ") or nil
+        elseif person and read.with == person.short then
+            read.with = nil
+        end
     end
     -- "Museum with Oma" in her row is hers, with Oma.
     local along = cell and read.kind == "event" and FH.capture.companions(text, env.people) or {}
@@ -11030,10 +11093,14 @@ local function save(read, args, env, alone)
             whose[#whose + 1] = { label = "Make it an event", op = { op = "turn_into", carrier = "todo", id = row.id } }
         end
         -- "fennel", "bike pump": a thing and no job, so it may as well be bought.
-        if read.thing and (args.touched or "") == "" and not with then
+        -- "Beer for Jonas" may be a present besides.
+        local gift = read.may_be_gift and { label = "Make it a gift idea", op = FH.asks.instead("todo", row.id, { op = "capture", text = typed, kind = "gift_idea", touched = "kind" }) } or nil
+        if (read.thing or read.short) and (args.touched or "") == "" and not with then
             other = { label = "Put it on the shopping list", op = { op = "to_shopping", id = row.id }, choices = whose }
-        elseif read.may_be_gift and (args.touched or "") == "" and not with then
-            other = { label = "Make it a gift idea", op = FH.asks.instead("todo", row.id, { op = "capture", text = typed, kind = "gift_idea", touched = "kind" }), choices = whose }
+            if gift and whose then table.insert(whose, gift) end
+        elseif gift and (args.touched or "") == "" and not with then
+            gift.choices = whose
+            other = gift
         end
     end
     -- An appointment of a small child, or of nobody.
@@ -13034,7 +13101,7 @@ function A.parse(ctx)
         return answer(ctx, 400, { ok = false, error = type(read) == "table" and read.user or "That could not be read." })
     end
     -- What is only guessed is asked before it is saved: the other thing it may be.
-    local other = (read.kind == "note" and read.guess) and "todo" or read.kind == "todo" and read.states and "note" or read.kind == "todo" and (read.unsure or read.may_be_past) and "memory" or read.kind == "memory" and read.guess and not read.sure and "todo" or read.kind == "gift_idea" and read.wished and "todo" or read.may_be_gift and "gift_idea" or read.thing and "shopping" or ""
+    local other = (read.kind == "note" and read.guess) and "todo" or read.kind == "todo" and read.states and "note" or read.kind == "todo" and (read.unsure or read.may_be_past) and "memory" or read.kind == "memory" and read.guess and not read.sure and "todo" or read.kind == "gift_idea" and read.wished and "todo" or read.may_be_gift and "gift_idea" or (read.thing or read.short) and "shopping" or ""
     if tostring(args.touched or ""):find("kind", 1, true) then other = "" end
     -- "Friday" is a day and says nothing yet.
     if read.kind == "todo" and read.thing and FH.when.WEEKDAYS[read.title:lower():gsub("%p+$", "")] then other = "event" end
@@ -13626,7 +13693,7 @@ local MOVES = {
     { "^(.+)%s+moved%s+to%s+(.+)$", said = true }, { "^(.+)%s+moved%s+(.+)$", said = true }, { "^(.+)%s+moves%s+to%s+(.+)$", said = true },
     { "^(.+)%s+rescheduled%s+to%s+(.+)$", said = true }, { "^(.+)%s+rescheduled%s+for%s+(.+)$", said = true }, { "^(.+)%s+postponed%s+to%s+(.+)$", said = true },
     { "^(.+)%s+postponed%s+until%s+(.+)$", said = true }, { "^(.+)%s+pushed%s+to%s+(.+)$", said = true }, { "^(.+)%s+pushed%s+back%s+to%s+(.+)$", said = true },
-    { "^(.+)%s+starts%s+(at%s+%d[%d:%.]*)$" }, { "^(.+)%s+is%s+(on%s+.+)%s+now$" }, { "^(.+)%s+is%s+(at%s+.+)%s+now$" }, { "^(.+)%s+is%s+(%d.*)%s+now$" }, { "^(.+)%s+is%s+now%s+(.+)$" }, { "^(.+)%s+now%s+(.+)$" }, { "^(.+)%s+instead%s+of%s+(.+)$", from = true }, { "^(.+)%s+not%s+(.+)$", from = true },
+    { "^(.+)%s+starts%s+(at%s+%d[%d:%.]*)$" }, { "^(.+)%s+is%s+(on%s+.+)%s+now$" }, { "^(.+)%s+is%s+(at%s+.+)%s+now$" }, { "^(.+)%s+is%s+(%d.*)%s+now$" }, { "^(.+)%s+is%s+now%s+(.+)$" }, { "^(.+)%s+now%s+(.+)$" }, { "^(.+)%s+(at%s+%d[%d:%.]*)%s+instead$" }, { "^(.+)%s+on%s+(%a+)%s+instead$" }, { "^(.+)%s+instead%s+of%s+(.+)$", from = true }, { "^(.+)%s+not%s+(.+)$", from = true },
 }
 local TRAILING = { " has been", " have been", " had to be", " was", " is", " got", " were" }
 
@@ -13978,6 +14045,11 @@ function K.preview(read, args, env)
     -- "Yoga Friday 7": in the morning or in the evening? Nobody but her knows.
     local half = open("time") and (read.kind == "event" or read.kind == "todo") and not read.also and FH.capture.other_half(text, read)
     if half then return { text = read.time .. " or " .. half .. "?", choices = { { label = "Make it " .. half, set = { time = half } } } } end
+    -- "Pick up Theo Wed 15:00", typed on a Wednesday: the next one, unless she says that it is today.
+    if (args.day or "") == "" and (read.kind == "event" or read.kind == "todo" or read.kind == "dinner") and open("date") and read.date and D.diff(env.today, read.date) == 7 and not (read.also or read.more or read.repeats or read.ends_on)
+        and FH.capture.bare_weekday(text, read.date, env.today) and not (read.time and tostring(args.clock):sub(1, 10) == env.today and read.time <= tostring(args.clock):sub(12, 16)) then
+        return { text = "Next " .. D.long(read.date):match("^%a+") .. ".", choices = { { label = "Today instead", set = { date = env.today } } } }
+    end
     -- The "Add" of a day asks the rest in the message.
     if (args.day or "") ~= "" then
         local skip = skips(read, env, text)
@@ -14028,6 +14100,16 @@ function K.preview(read, args, env)
     return nil
 end
 
+-- Whether a to-do that comes back is the one of the line: "Bins out: Our Flat" for "bins out". One with
+-- a day is only meant where a round of it falls on that day.
+function K.comes_back(row, read, due)
+    if row.ownerId and read.person_id and row.ownerId ~= read.person_id then return false end
+    if A.bare_words(row.name) ~= A.bare_words(read.title) and A.bare_words((row.name:gsub(":.*$", ""))) ~= A.bare_words(read.title) then return false end
+    if not read.date or not due or row.meta.repeats == "daily" then return true end
+    if D.parse(row.meta.repeats_until) and row.meta.repeats_until < read.date then return false end
+    return D.next_repeat(due, row.meta.repeats, read.date) == read.date
+end
+
 -- "Sort the cellar Saturday" while "Sort the cellar" is open without a day, or for another one.
 function K.other_day(read, env)
     local todos = read.kind == "todo" and FH.rules.entity_clause("todo", env.tax)
@@ -14038,6 +14120,9 @@ function K.other_day(read, env)
     local found = #long > 2 and mah.db.mrql_query(todos .. " AND " .. FH.rules.TODO_OPEN .. " AND name ~ " .. FH.week.quoted(long), { limit = 100, scope = "global" }) or nil
     for _, row in ipairs(found and found.items or {}) do
         local due = D.parse(row.meta.due) and row.meta.due or nil
+        if row.meta.repeats and K.comes_back(row, read, due) then
+            return { text = "“" .. A.brief(row.name) .. "” is there already, " .. (FH.hub.repeats_label(row.meta.repeats, due) or "again and again") .. ".", choices = { { label = "Don't add it again", op = { op = "keep_old", name = row.name }, clears = true } } }
+        end
         if A.bare_words(row.name) == A.bare_words(read.title) and not (due == read.date and row.name:lower() == read.title:lower()) and not row.meta.repeats and not (row.ownerId and read.person_id and row.ownerId ~= read.person_id) then
             local text = "“" .. A.brief(row.name) .. "” is there already, " .. (due and "for " .. D.short(due, env.today) or "without a day") .. "."
             if not read.date or due == read.date then return { text = text, choices = { { label = "Don't add it again", op = { op = "keep_old", name = row.name }, clears = true } } } end
@@ -17800,7 +17885,8 @@ A.op("recipe_add", function(args, env)
     if link then how = from_link(link) .. (how ~= "" and "\n\n" .. how or "") end
     -- A recipe that is a link says nothing else.
     if how ~= "" then text = (text ~= "" and text .. "\n\n" or "") .. (link and #items == 0 and A.text(args.how, 15000) == "" and "" or W.HOW .. "\n\n") .. how end
-    local note = A.create_note(env.tax, "recipe", { name = name, description = text, meta = servings and { servings = servings } or nil })
+    local meta = { servings = servings, course = args.meal == "other" and "baking" or nil }
+    local note = A.create_note(env.tax, "recipe", { name = name, description = text, meta = next(meta) and meta or nil })
     local with = FH.memories.keep_with(env, args, "recipe", { note.id })
     local undo, offer = { op = "recipe_undo", id = note.id, now = text, fresh = with and with.undo and with.undo.fresh or nil }, nil
     local planned = ""
@@ -17883,7 +17969,7 @@ end)
 function W.recipe_parts(note)
     local at, found, _, lines = own_text(note), W.ingredients(note)
     local from = at.id or "description"
-    local out = { name = note.name or "", servings = tostring(W.servings(note) or ""), at = at, raw = {}, read = {}, place = {} }
+    local out = { name = note.name or "", servings = tostring(W.servings(note) or ""), meal = W.is_sweet(note) and "other" or "dinner", at = at, raw = {}, read = {}, place = {} }
     local all, whole = at.text:gsub("\r\n?", "\n") .. "\n", true
     for line in all:gmatch("(.-)\n") do out.raw[#out.raw + 1] = line end
     for _, line in ipairs(lines) do
@@ -18011,7 +18097,7 @@ end
 -- the form was opened with. The browser keeps what she typed.
 local function not_over_newer(parts, args)
     local newer, any = { form = A.text(args.form) }, false
-    for _, key in ipairs({ "name", "link", "servings", "ingredients", "how" }) do
+    for _, key in ipairs({ "name", "link", "servings", "meal", "ingredients", "how" }) do
         local now, was, mine = FH.util.trim(parts[key] or ""), args["was_" .. key], args[key]
         if mine ~= nil and type(was) == "string" and long_text(was) ~= now and long_text(mine) ~= now then newer[key], any = now, true end
     end
@@ -18053,13 +18139,15 @@ A.op("recipe_change", function(args, env)
     end
     local servings = args.servings ~= nil and (need_servings(args.servings) or A.NONE) or nil
     if servings == (tonumber(parts.servings) or A.NONE) then servings = nil end
+    -- "No dinner" is any course that is none; which one it is stays as it was chosen on its page.
+    local course = (args.meal == "other" or args.meal == "dinner") and args.meal ~= parts.meal and (args.meal == "other" and "baking" or "main") or nil
     local photos, there = A.resource_ids(args.resource_ids), {}
     local known = name:lower() ~= parts.name:lower() and W.recipes_named(env.tax, { name })[name:lower()]
     if known and known.id ~= note.id then
         error({ user = "There is a recipe called " .. known.name .. " already. Choose another name.", url = FH.core.entity_url("note", U.int(known.id)) }, 0)
     end
     local text = (typed or how) and rewritten(parts, typed, how) or at.text
-    if name == parts.name and text == at.text and not servings and #photos == 0 then return { message = "Nothing to change." } end
+    if name == parts.name and text == at.text and not servings and not course and #photos == 0 then return { message = "Nothing to change." } end
     local undo = { op = "recipe_back", id = note.id }
     for _, row in ipairs(#photos > 0 and FH.memories.held("note", note.id) or {}) do there[row.id] = true end
     local with = FH.memories.keep_with(env, args, "recipe", { note.id })
@@ -18067,7 +18155,7 @@ A.op("recipe_change", function(args, env)
         undo.photos, undo.fresh = {}, with.undo.fresh
         for _, id in ipairs(photos) do if not there[id] then undo.photos[#undo.photos + 1] = id end end
     end
-    if servings then undo.servings = A.set_meta("note", note, { servings = servings }) end
+    if servings or course then undo.servings = A.set_meta("note", note, { servings = servings, course = course }) end
     if text ~= at.text then
         write_recipe(note, at, text)
         undo.text = { was = at.text, now = text }
@@ -18602,10 +18690,15 @@ W.NO_DINNER = { dessert = true, baking = true, breakfast = true, drink = true, s
 W.SWEET = {}
 for word in ("cake cakes cupcakes muffins muffin cookies biscuits brownies brownie flapjack flapjacks scones cheesecake crumble pudding smoothie jam granola lemonade gingerbread bread rolls kuchen torte "
     .. "kekse pl\195\164tzchen marmelade brot muesli frosting icing buns"):gmatch("%S+") do W.SWEET[word] = true end
+W.FRUIT = {}
+for word in ("apple cherry berry blueberry blackberry strawberry raspberry plum rhubarb lemon lime peach pear banoffee pecan pumpkin custard treacle jam"):gmatch("%S+") do W.FRUIT[word] = true end
 function W.is_sweet(row)
-    local course = type(row.meta) == "table" and row.meta.course or nil
+    local course = row.meta and FH.shopping.meta_of(row).course
     if course then return W.NO_DINNER[course] or false end
-    return W.SWEET[tostring(row.name or ""):lower():match("(%S+)%s*$") or ""] or false
+    local name = tostring(row.name or ""):lower()
+    -- An apple pie, and not a fish pie.
+    local fruit = name:match("(%a+)%s+pies?%s*$") or name:match("(%a+)%s+tarts?%s*$")
+    return W.SWEET[name:match("(%S+)%s*$") or ""] or fruit and W.FRUIT[fruit] or false
 end
 
 -- Every recipe as an idea for the days of `view`, { id, name, last, near }, in the order of
@@ -18738,9 +18831,10 @@ end
 function W.planned(env, message, weeks, new, monday)
     local result, ops = { message = message }, {}
     local all, undo = W.settle(env, weeks)
+    local unsized = nil
     for _, c in ipairs(new or {}) do
         local read = all.dishes[c.dish:lower()]
-        if read and read.unsized then message = message .. " " .. W.unsized_text(read.unsized.name) break end
+        if read and read.unsized then message = message .. " " .. W.unsized_text(read.unsized.name) unsized = read.unsized break end
     end
     result.message = message .. W.warning(env, all, new or {})
     for i, w in ipairs(weeks) do ops[i] = w.undo end
@@ -18750,6 +18844,7 @@ function W.planned(env, message, weeks, new, monday)
         if not result.offer and (not monday or w.monday == monday) then W.offer_next(result, env, all, w) end
     end
     if #(new or {}) > 1 then W.say_bare(result, env, all, new) end
+    if unsized then result.url, result.url_text = W.PATH .. "?change=" .. U.int(unsized.id) .. "#change", "Say for how many" end
     return result
 end
 
@@ -19462,8 +19557,8 @@ function W.hand_on(all, first)
                 -- What she has taken off the list herself is not there for anybody.
                 local open = over and (bought and Q.beyond(over, bought) or not bought and over) or nil
                 -- What is still to buy waits for a dinner of these days: "Pizza every Friday" has one in
-                -- three weeks, too.
-                if to > from and not first[to] then open = nil end
+                -- three weeks, too. Nor does she buy today for one that was put off for so long.
+                if to > from and (not first[to] or to > D.add(from, 7)) then open = nil end
                 open = Q.least(open, all.stock[key])
                 local had = Q.max(b.past[key], b.got[key])
                 local lack = to ~= from and b.total[key] and Q.missing(b.total[key], Q.sum(Q.max(b.put[key], had), b.left[key]))
@@ -20200,15 +20295,19 @@ function W.shop_html(env)
         out[2] = need_html(env, from, sunday, days, days)
     end
     local later = need_html(env, D.add(sunday, 1), D.add(sunday, 7), "next week", "Next week")
-    local bare, told = {}, {}
+    local bare, next_week, told = {}, {}, {}
     for i, monday in ipairs(env.can_write and { D.week_start(today), D.add(sunday, 1) } or {}) do
         for _, row in ipairs(food_shown(env, monday) and W.bare_of(week_view(env, monday)) or {}) do
             row.later = i == 2
             -- "pizza" this week and "Pizza" next week are one line.
-            if not told[row.dish:lower()] then bare[#bare + 1], told[row.dish:lower()] = row, true end
+            local into = i == 2 and next_week or bare
+            if not told[row.dish:lower()] then into[#into + 1], told[row.dish:lower()] = row, true end
         end
     end
-    return table.concat(out), later .. W.bare_html(env, bare, "shop-bare")
+    -- In the shop those of next week are only a line.
+    local folded = #next_week > 0 and '<details class="fh-reveal" id="shop-next"><summary class="fh-more" id="shop-next-open">Next week: ' .. #next_week
+        .. (#next_week == 1 and " dinner" or " dinners") .. " to shop for by name</summary>" .. W.bare_html(env, next_week, "shop-bare-next") .. "</details>" or ""
+    return table.concat(out), later .. W.bare_html(env, bare, "shop-bare") .. folded
 end
 
 -- What stands on the shopping list for a dinner that is not planned any more, by list and
@@ -20363,7 +20462,7 @@ function W.dinner_pop(view, day)
         end
         -- The day stays in one piece beside a long dish.
         local function move_label(iso, there)
-            return '<span class="fh-day">' .. esc(day_label(iso)) .. "</span>" .. (there ~= "" and (" <small>swap with " .. esc(there) .. "</small>") or "")
+            return '<span class="fh-day">' .. esc(day_label(iso)) .. "</span>" .. (there ~= "" and (' <small class="fh-swap">swap with ' .. esc(there) .. "</small>") or "")
         end
         local days = {}
         for _, other in ipairs(dish and view.days or {}) do
@@ -20893,9 +20992,10 @@ local function text_area(id, name, extra, value)
 end
 
 -- The fields besides the name and the texts, which a new recipe and a changed one share.
-function W.recipe_fields(id, link, servings)
+function W.recipe_fields(id, link, servings, meal)
     return (link and U.field(id .. "-link", "Link (optional)", U.input(id .. "-link", "link", "text", link, 'inputmode="url" maxlength="2000" autocapitalize="off" spellcheck="false" placeholder="https://"')) or "")
         .. U.field(id .. "-servings", "For how many (optional)", U.input(id .. "-servings", "servings", "text", servings, 'inputmode="numeric" maxlength="20"'))
+        .. U.field(id .. "-meal", "What it is", U.select(id .. "-meal", "meal", U.option("dinner", "A dinner", meal ~= "other") .. U.option("other", "No dinner: a cake, breakfast, a drink", meal == "other")))
 end
 
 -- A new recipe with just what the shopping list needs. The dinners of the week that are
@@ -20928,7 +21028,7 @@ local function recipe_form(view, other)
         .. U.field("recipe-how", "How to make it (optional)", text_area("recipe-how", "how", 'rows="3" maxlength="15000"'))
         .. '<div class="fh-field">' .. U.photos_input("recipe-photos", "") .. "</div>"
         .. '<button type="submit" class="fh-btn fh-btn--main" id="recipe-save">Save the recipe</button></form></details>'
-        .. (#view.all > 0 and '<p class="fh-plan__next">' .. U.link(FH.core.list_url({ kind = "note" }, view.recipe_type), "Read all recipes") .. "</p>" or "")
+        .. (#view.all > 0 and '<p class="fh-plan__next">' .. U.link(W.PATH .. "?recipes=1", "Read all recipes") .. "</p>" or "")
 end
 
 -- With 2 tins on the list for the pasta and a chili that takes one more, the one is for the chili,
@@ -20960,6 +21060,16 @@ local function leftover_html(view, f)
         .. '<div class="fh-actions">' .. U.action(#out == 1 and "Take it off" or "Take them off", op) .. U.action("Leave on the list", leave) .. "</div></div>"
 end
 
+-- The same on the Shopping page, for this week and the next.
+function W.leftovers_html(env)
+    local out, weeks = {}, weeks_shown(env).weeks
+    for i, monday in ipairs(FH.util.sorted_keys(weeks)) do
+        local html = leftover_html({ monday = monday }, food_shown(env, monday))
+        out[#out + 1] = html ~= "" and html:gsub('id="week%-leftover"', 'id="shop-leftover-' .. i .. '"') or nil
+    end
+    return table.concat(out)
+end
+
 -- A recipe in the form that writes one, to be put right. What stands in several places of
 -- it is changed on its own page. `open` is for somebody who came to do just that.
 local function change_form(recipe, open)
@@ -20970,7 +21080,7 @@ local function change_form(recipe, open)
     return '<details class="fh-reveal" id="' .. id .. '"' .. (open and " open" or "") .. '><summary id="' .. id .. '-open" class="fh-btn">' .. esc(recipe.name) .. "</summary>"
         .. '<form id="' .. form .. '" aria-label="Change ' .. esc(recipe.name) .. '" data-fh-form="recipe_change" autocomplete="off" data-fh-args="' .. esc(FH.json.encode({ id = recipe.id, form = form })) .. '" data-fh-partial data-fh-guard data-fh-closes>'
         .. U.field(id .. "-name", "Name of the dish", U.input(id .. "-name", "name", "text", recipe.name, 'required maxlength="200"'))
-        .. W.recipe_fields(id, parts.link, parts.servings) .. (parts.ingredients == "" and W.recipe_photos(recipe.id, recipe.name) or "")
+        .. W.recipe_fields(id, parts.link, parts.servings, parts.meal) .. (parts.ingredients == "" and W.recipe_photos(recipe.id, recipe.name) or "")
         .. (parts.ingredients and U.field(id .. "-text", "Ingredients, one per line", text_area(id .. "-text", "ingredients", parts.ingredients ~= "" and INGREDIENTS_HINT or INGREDIENTS_HINT:gsub(" required", ""), parts.ingredients)) or "")
         .. (parts.how and U.field(id .. "-how", "How to make it (optional)", text_area(id .. "-how", "how", 'rows="' .. (open and 8 or 3) .. '" maxlength="15000"', parts.how)) or "")
         .. '<div class="fh-field">' .. U.photos_input(id .. "-photos", "") .. "</div>"
@@ -21113,7 +21223,7 @@ local function dinners_html(view)
             or "The dinners of the week above. Each day is saved as you go. “Pizza every Friday” is for the next " .. W.ROUNDS .. " weeks, and “Lentil soup for 8” shops for 8.") .. "</p>" .. (view.monday >= D.week_start(view.today) and W.ending_html(view.env, view.series) or "") .. ideas
         .. '<form class="fh-plan" id="plan-form" data-fh-form="dinners" data-fh-autosave data-fh-args="'
         .. esc(FH.json.encode({ week = view.monday })) .. '">' .. table.concat(rows) .. '<button type="submit" hidden>Save</button></form>'
-        .. '<p class="fh-plan__next">' .. U.link(W.url(D.add(view.monday, 7), "dinners"), (view.is_now and "Dinners of next week" or "Dinners of " .. W.span(D.add(view.monday, 7), view.today))) .. "</p>"
+        .. '<p class="fh-plan__next">' .. U.link(W.url(D.add(view.monday, 7), "dinners"), (view.is_now and "Dinners of next week" or "Dinners of " .. W.span(D.add(view.monday, 7), view.today))):gsub("^<a", '<a id="plan-next"') .. "</p>"
         .. shopping_html(view))
 end
 
@@ -21174,7 +21284,30 @@ end
 local DATED = { "persons", "events", "trips", "contracts", "vehicles", "projects", "id_documents", "receipts", "itineraries",
     "visit_logs", "todos", "residences" }
 
+-- All the recipes, to read through: what they need, for how many, and whom they do not agree with.
+function W.recipes_html(env)
+    local out, all, version = {}, all_recipes(env.tax), A.version()
+    env.allergies = env.allergies or W.allergies(env.people)
+    for from = 1, #all, 100 do
+        local ids = {}
+        for i = from, math.min(from + 99, #all) do ids[all[i].id] = true end
+        local notes = read_recipes(ids)
+        for i = from, math.min(from + 99, #all) do
+            local note = notes[all[i].id] or all[i]
+            local items, serves, words = W.ingredients(note), W.servings(note), {}
+            for n, item in ipairs(items) do words[n] = FH.amounts.read(item).plain end
+            out[i] = '<li><p class="fh-recipe__name">' .. U.link(FH.core.entity_url("note", U.int(note.id)), note.name) .. (serves and ' <span class="fh-muted">for ' .. U.int(serves) .. "</span>" or "")
+                .. W.allergy_html(env, { note.name, named = true, unpack(items) }) .. '</p><p class="fh-muted">' .. (#words > 0 and esc(table.concat(words, ", ")) or "No ingredients yet") .. "</p>"
+                .. (env.can_write and U.link(W.PATH .. "?recipe=" .. U.int(note.id) .. "#pick", "Plan it", "fh-btn") or "") .. "</li>"
+        end
+    end
+    return '<div data-fh-watch data-fh-version="' .. version .. '">' .. U.section("recipes", "Recipes (" .. #all .. ")", '<div class="fh-actions">' .. U.link(W.url(env.today, "dinners"), "Back to the dinners", "fh-btn")
+        .. (env.can_write and U.link(W.url(env.today, "week-recipe"), "Write down a recipe", "fh-btn") or "") .. "</div>"
+        .. (#all > 0 and '<ul class="fh-recipes" role="list">' .. table.concat(out) .. "</ul>" .. W.no_guarantee(env) or '<p class="fh-muted">No recipe yet.</p>')) .. "</div>"
+end
+
 function W.body(env)
+    if U.first_value(env.query.recipes) then return W.recipes_html(env) end
     -- Read before anything else, so that a change in between is noticed the next time.
     local tax, today, version = env.tax, env.today, A.version()
     local monday = W.monday_of(env.query.week, today)
@@ -21280,9 +21413,12 @@ FH.css.add([[
 .fh-correct p{flex:1 0 100%;margin:0 0 .35rem;font-size:.8125rem}
 .fh-correct .fh-reveal[open]{flex:1 0 100%}
 .fh-ideas{display:flex;flex-wrap:wrap;align-items:flex-start;gap:.35rem;scroll-margin-top:9rem}.fh-ideas[hidden]{display:none}
+.fh-ideas[data-fh-ideas]:not([hidden]){display:grid;grid-template-columns:repeat(auto-fill,minmax(min(9.5rem,100%),1fr))}.fh-ideas[data-fh-ideas]>:is(p,details){grid-column:1/-1}.fh-ideas[data-fh-ideas]>.fh-btn{height:100%;box-sizing:border-box}
 .fh-ideas p{flex:1 0 100%;min-width:0;margin:0;font-size:.8125rem;overflow-wrap:anywhere}
 .fh-hub :is(.fh-ideas,.fh-actions,.fh-correct,.fh-reveal,.fh-pop__body,.fh-toast) .fh-btn{max-width:100%;overflow-wrap:anywhere}
-.fh-hub .fh-btn .fh-day,.fh-ideas .fh-btn>small{white-space:nowrap}
+.fh-hub .fh-btn .fh-day,.fh-ideas .fh-btn>small:not(.fh-swap){white-space:nowrap}
+.fh-recipes{list-style:none;margin:0;padding:0}.fh-recipes li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 .75rem;padding:.5rem 0;border-top:1px solid var(--fh-line)}
+.fh-hub .fh-recipes p{margin:0;grid-column:1;overflow-wrap:anywhere}.fh-recipes .fh-btn{grid-column:2;grid-row:1/3}.fh-recipe__name a{display:inline-block;padding:.35rem 0;font-weight:600}.fh-recipe__name .fh-allergy{margin-left:.4rem}
 .fh-week__labels,.fh-week__plus{display:none}
 #late .fh-count{background:var(--fh-bad-bg);color:var(--fh-bad-ink)}
 .fh-jump{position:sticky;top:2.25rem;z-index:10;background:var(--fh-surface);border-bottom:1px solid var(--fh-line);margin:0 0 .5rem}
@@ -22916,7 +23052,7 @@ function W.bare_html(env, rows, id)
         choices[#choices + 1] = '<a class="fh-btn" href="' .. esc(write) .. '" aria-label="' .. label .. ": " .. esc(row.dish) .. '">' .. label .. "</a>"
         choices[#choices + 1] = U.action("Needs nothing", { op = "dish_nothing", dish = row.dish }, { name = row.dish })
         local main = table.remove(choices, 1)
-        out[i] = (beside ~= "" and '<li class="fh-bare__two">' or "<li>") .. '<span class="fh-bare__dish">' .. esc(row.dish) .. " <small>" .. (row.later and "next week, " or "") .. (row.empty and "no ingredients yet" or "no recipe")
+        out[i] = (beside ~= "" and '<li class="fh-bare__two">' or "<li>") .. '<span class="fh-bare__dish">' .. esc(row.dish) .. W.allergy_html(env, { row.dish, named = true }) .. " <small>" .. (row.later and "next week, " or "") .. (row.empty and "no ingredients yet" or "no recipe")
             .. (#row.near > 0 and ". Did you mean:" or "") .. "</small></span>" .. main .. beside
             .. U.pop(id .. "-" .. row.week .. "-" .. row.dish:lower():gsub("[^%w]", function(c) return ("_%x"):format(c:byte()) end), "More for", row.dish, '<div class="fh-ideas">' .. table.concat(choices) .. "</div>", { quiet = true }) .. "</li>"
     end
@@ -25223,7 +25359,8 @@ function S.body_html(env)
     else
         body = '<p class="fh-muted">' .. (dinner:find("fh-need", 1, true) and "Nothing is on the list yet." or "Nothing to buy.") .. (may_write and " Type what you need above: several things at once, with commas.</p>" or "</p>")
     end
-    local main = U.section("to-buy", "To buy" .. count_of(open), (dinner ~= "" and ('<div class="fh-shop__dinner">' .. dinner .. "</div>") or "") .. body
+    local main = U.section("to-buy", "To buy" .. count_of(open), (dinner ~= "" and ('<div class="fh-shop__dinner">' .. dinner .. "</div>") or "")
+        .. (may_write and more.unneeded and next(more.unneeded) and (not list or list == v.standing) and FH.week.leftovers_html(env) or "") .. body
         .. (bare ~= "" and ('<div class="fh-shop__bare">' .. bare .. "</div>") or ""))
     if #ticked > 0 then
         main = main .. U.section("in-basket", "In the basket" .. count_of(ticked), rows(list, ticked, may_write, "buy-", { others = more.others, env = env })

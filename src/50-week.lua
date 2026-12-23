@@ -214,10 +214,15 @@ W.NO_DINNER = { dessert = true, baking = true, breakfast = true, drink = true, s
 W.SWEET = {}
 for word in ("cake cakes cupcakes muffins muffin cookies biscuits brownies brownie flapjack flapjacks scones cheesecake crumble pudding smoothie jam granola lemonade gingerbread bread rolls kuchen torte "
     .. "kekse pl\195\164tzchen marmelade brot muesli frosting icing buns"):gmatch("%S+") do W.SWEET[word] = true end
+W.FRUIT = {}
+for word in ("apple cherry berry blueberry blackberry strawberry raspberry plum rhubarb lemon lime peach pear banoffee pecan pumpkin custard treacle jam"):gmatch("%S+") do W.FRUIT[word] = true end
 function W.is_sweet(row)
-    local course = type(row.meta) == "table" and row.meta.course or nil
+    local course = row.meta and FH.shopping.meta_of(row).course
     if course then return W.NO_DINNER[course] or false end
-    return W.SWEET[tostring(row.name or ""):lower():match("(%S+)%s*$") or ""] or false
+    local name = tostring(row.name or ""):lower()
+    -- An apple pie, and not a fish pie.
+    local fruit = name:match("(%a+)%s+pies?%s*$") or name:match("(%a+)%s+tarts?%s*$")
+    return W.SWEET[name:match("(%S+)%s*$") or ""] or fruit and W.FRUIT[fruit] or false
 end
 
 -- Every recipe as an idea for the days of `view`, { id, name, last, near }, in the order of
@@ -350,9 +355,10 @@ end
 function W.planned(env, message, weeks, new, monday)
     local result, ops = { message = message }, {}
     local all, undo = W.settle(env, weeks)
+    local unsized = nil
     for _, c in ipairs(new or {}) do
         local read = all.dishes[c.dish:lower()]
-        if read and read.unsized then message = message .. " " .. W.unsized_text(read.unsized.name) break end
+        if read and read.unsized then message = message .. " " .. W.unsized_text(read.unsized.name) unsized = read.unsized break end
     end
     result.message = message .. W.warning(env, all, new or {})
     for i, w in ipairs(weeks) do ops[i] = w.undo end
@@ -362,6 +368,7 @@ function W.planned(env, message, weeks, new, monday)
         if not result.offer and (not monday or w.monday == monday) then W.offer_next(result, env, all, w) end
     end
     if #(new or {}) > 1 then W.say_bare(result, env, all, new) end
+    if unsized then result.url, result.url_text = W.PATH .. "?change=" .. U.int(unsized.id) .. "#change", "Say for how many" end
     return result
 end
 
@@ -1074,8 +1081,8 @@ function W.hand_on(all, first)
                 -- What she has taken off the list herself is not there for anybody.
                 local open = over and (bought and Q.beyond(over, bought) or not bought and over) or nil
                 -- What is still to buy waits for a dinner of these days: "Pizza every Friday" has one in
-                -- three weeks, too.
-                if to > from and not first[to] then open = nil end
+                -- three weeks, too. Nor does she buy today for one that was put off for so long.
+                if to > from and (not first[to] or to > D.add(from, 7)) then open = nil end
                 open = Q.least(open, all.stock[key])
                 local had = Q.max(b.past[key], b.got[key])
                 local lack = to ~= from and b.total[key] and Q.missing(b.total[key], Q.sum(Q.max(b.put[key], had), b.left[key]))
@@ -1812,15 +1819,19 @@ function W.shop_html(env)
         out[2] = need_html(env, from, sunday, days, days)
     end
     local later = need_html(env, D.add(sunday, 1), D.add(sunday, 7), "next week", "Next week")
-    local bare, told = {}, {}
+    local bare, next_week, told = {}, {}, {}
     for i, monday in ipairs(env.can_write and { D.week_start(today), D.add(sunday, 1) } or {}) do
         for _, row in ipairs(food_shown(env, monday) and W.bare_of(week_view(env, monday)) or {}) do
             row.later = i == 2
             -- "pizza" this week and "Pizza" next week are one line.
-            if not told[row.dish:lower()] then bare[#bare + 1], told[row.dish:lower()] = row, true end
+            local into = i == 2 and next_week or bare
+            if not told[row.dish:lower()] then into[#into + 1], told[row.dish:lower()] = row, true end
         end
     end
-    return table.concat(out), later .. W.bare_html(env, bare, "shop-bare")
+    -- In the shop those of next week are only a line.
+    local folded = #next_week > 0 and '<details class="fh-reveal" id="shop-next"><summary class="fh-more" id="shop-next-open">Next week: ' .. #next_week
+        .. (#next_week == 1 and " dinner" or " dinners") .. " to shop for by name</summary>" .. W.bare_html(env, next_week, "shop-bare-next") .. "</details>" or ""
+    return table.concat(out), later .. W.bare_html(env, bare, "shop-bare") .. folded
 end
 
 -- What stands on the shopping list for a dinner that is not planned any more, by list and
@@ -1975,7 +1986,7 @@ function W.dinner_pop(view, day)
         end
         -- The day stays in one piece beside a long dish.
         local function move_label(iso, there)
-            return '<span class="fh-day">' .. esc(day_label(iso)) .. "</span>" .. (there ~= "" and (" <small>swap with " .. esc(there) .. "</small>") or "")
+            return '<span class="fh-day">' .. esc(day_label(iso)) .. "</span>" .. (there ~= "" and (' <small class="fh-swap">swap with ' .. esc(there) .. "</small>") or "")
         end
         local days = {}
         for _, other in ipairs(dish and view.days or {}) do
@@ -2505,9 +2516,10 @@ local function text_area(id, name, extra, value)
 end
 
 -- The fields besides the name and the texts, which a new recipe and a changed one share.
-function W.recipe_fields(id, link, servings)
+function W.recipe_fields(id, link, servings, meal)
     return (link and U.field(id .. "-link", "Link (optional)", U.input(id .. "-link", "link", "text", link, 'inputmode="url" maxlength="2000" autocapitalize="off" spellcheck="false" placeholder="https://"')) or "")
         .. U.field(id .. "-servings", "For how many (optional)", U.input(id .. "-servings", "servings", "text", servings, 'inputmode="numeric" maxlength="20"'))
+        .. U.field(id .. "-meal", "What it is", U.select(id .. "-meal", "meal", U.option("dinner", "A dinner", meal ~= "other") .. U.option("other", "No dinner: a cake, breakfast, a drink", meal == "other")))
 end
 
 -- A new recipe with just what the shopping list needs. The dinners of the week that are
@@ -2540,7 +2552,7 @@ local function recipe_form(view, other)
         .. U.field("recipe-how", "How to make it (optional)", text_area("recipe-how", "how", 'rows="3" maxlength="15000"'))
         .. '<div class="fh-field">' .. U.photos_input("recipe-photos", "") .. "</div>"
         .. '<button type="submit" class="fh-btn fh-btn--main" id="recipe-save">Save the recipe</button></form></details>'
-        .. (#view.all > 0 and '<p class="fh-plan__next">' .. U.link(FH.core.list_url({ kind = "note" }, view.recipe_type), "Read all recipes") .. "</p>" or "")
+        .. (#view.all > 0 and '<p class="fh-plan__next">' .. U.link(W.PATH .. "?recipes=1", "Read all recipes") .. "</p>" or "")
 end
 
 -- With 2 tins on the list for the pasta and a chili that takes one more, the one is for the chili,
@@ -2572,6 +2584,16 @@ local function leftover_html(view, f)
         .. '<div class="fh-actions">' .. U.action(#out == 1 and "Take it off" or "Take them off", op) .. U.action("Leave on the list", leave) .. "</div></div>"
 end
 
+-- The same on the Shopping page, for this week and the next.
+function W.leftovers_html(env)
+    local out, weeks = {}, weeks_shown(env).weeks
+    for i, monday in ipairs(FH.util.sorted_keys(weeks)) do
+        local html = leftover_html({ monday = monday }, food_shown(env, monday))
+        out[#out + 1] = html ~= "" and html:gsub('id="week%-leftover"', 'id="shop-leftover-' .. i .. '"') or nil
+    end
+    return table.concat(out)
+end
+
 -- A recipe in the form that writes one, to be put right. What stands in several places of
 -- it is changed on its own page. `open` is for somebody who came to do just that.
 local function change_form(recipe, open)
@@ -2582,7 +2604,7 @@ local function change_form(recipe, open)
     return '<details class="fh-reveal" id="' .. id .. '"' .. (open and " open" or "") .. '><summary id="' .. id .. '-open" class="fh-btn">' .. esc(recipe.name) .. "</summary>"
         .. '<form id="' .. form .. '" aria-label="Change ' .. esc(recipe.name) .. '" data-fh-form="recipe_change" autocomplete="off" data-fh-args="' .. esc(FH.json.encode({ id = recipe.id, form = form })) .. '" data-fh-partial data-fh-guard data-fh-closes>'
         .. U.field(id .. "-name", "Name of the dish", U.input(id .. "-name", "name", "text", recipe.name, 'required maxlength="200"'))
-        .. W.recipe_fields(id, parts.link, parts.servings) .. (parts.ingredients == "" and W.recipe_photos(recipe.id, recipe.name) or "")
+        .. W.recipe_fields(id, parts.link, parts.servings, parts.meal) .. (parts.ingredients == "" and W.recipe_photos(recipe.id, recipe.name) or "")
         .. (parts.ingredients and U.field(id .. "-text", "Ingredients, one per line", text_area(id .. "-text", "ingredients", parts.ingredients ~= "" and INGREDIENTS_HINT or INGREDIENTS_HINT:gsub(" required", ""), parts.ingredients)) or "")
         .. (parts.how and U.field(id .. "-how", "How to make it (optional)", text_area(id .. "-how", "how", 'rows="' .. (open and 8 or 3) .. '" maxlength="15000"', parts.how)) or "")
         .. '<div class="fh-field">' .. U.photos_input(id .. "-photos", "") .. "</div>"
@@ -2725,7 +2747,7 @@ local function dinners_html(view)
             or "The dinners of the week above. Each day is saved as you go. “Pizza every Friday” is for the next " .. W.ROUNDS .. " weeks, and “Lentil soup for 8” shops for 8.") .. "</p>" .. (view.monday >= D.week_start(view.today) and W.ending_html(view.env, view.series) or "") .. ideas
         .. '<form class="fh-plan" id="plan-form" data-fh-form="dinners" data-fh-autosave data-fh-args="'
         .. esc(FH.json.encode({ week = view.monday })) .. '">' .. table.concat(rows) .. '<button type="submit" hidden>Save</button></form>'
-        .. '<p class="fh-plan__next">' .. U.link(W.url(D.add(view.monday, 7), "dinners"), (view.is_now and "Dinners of next week" or "Dinners of " .. W.span(D.add(view.monday, 7), view.today))) .. "</p>"
+        .. '<p class="fh-plan__next">' .. U.link(W.url(D.add(view.monday, 7), "dinners"), (view.is_now and "Dinners of next week" or "Dinners of " .. W.span(D.add(view.monday, 7), view.today))):gsub("^<a", '<a id="plan-next"') .. "</p>"
         .. shopping_html(view))
 end
 
@@ -2786,7 +2808,30 @@ end
 local DATED = { "persons", "events", "trips", "contracts", "vehicles", "projects", "id_documents", "receipts", "itineraries",
     "visit_logs", "todos", "residences" }
 
+-- All the recipes, to read through: what they need, for how many, and whom they do not agree with.
+function W.recipes_html(env)
+    local out, all, version = {}, all_recipes(env.tax), A.version()
+    env.allergies = env.allergies or W.allergies(env.people)
+    for from = 1, #all, 100 do
+        local ids = {}
+        for i = from, math.min(from + 99, #all) do ids[all[i].id] = true end
+        local notes = read_recipes(ids)
+        for i = from, math.min(from + 99, #all) do
+            local note = notes[all[i].id] or all[i]
+            local items, serves, words = W.ingredients(note), W.servings(note), {}
+            for n, item in ipairs(items) do words[n] = FH.amounts.read(item).plain end
+            out[i] = '<li><p class="fh-recipe__name">' .. U.link(FH.core.entity_url("note", U.int(note.id)), note.name) .. (serves and ' <span class="fh-muted">for ' .. U.int(serves) .. "</span>" or "")
+                .. W.allergy_html(env, { note.name, named = true, unpack(items) }) .. '</p><p class="fh-muted">' .. (#words > 0 and esc(table.concat(words, ", ")) or "No ingredients yet") .. "</p>"
+                .. (env.can_write and U.link(W.PATH .. "?recipe=" .. U.int(note.id) .. "#pick", "Plan it", "fh-btn") or "") .. "</li>"
+        end
+    end
+    return '<div data-fh-watch data-fh-version="' .. version .. '">' .. U.section("recipes", "Recipes (" .. #all .. ")", '<div class="fh-actions">' .. U.link(W.url(env.today, "dinners"), "Back to the dinners", "fh-btn")
+        .. (env.can_write and U.link(W.url(env.today, "week-recipe"), "Write down a recipe", "fh-btn") or "") .. "</div>"
+        .. (#all > 0 and '<ul class="fh-recipes" role="list">' .. table.concat(out) .. "</ul>" .. W.no_guarantee(env) or '<p class="fh-muted">No recipe yet.</p>')) .. "</div>"
+end
+
 function W.body(env)
+    if U.first_value(env.query.recipes) then return W.recipes_html(env) end
     -- Read before anything else, so that a change in between is noticed the next time.
     local tax, today, version = env.tax, env.today, A.version()
     local monday = W.monday_of(env.query.week, today)
@@ -2892,9 +2937,12 @@ FH.css.add([[
 .fh-correct p{flex:1 0 100%;margin:0 0 .35rem;font-size:.8125rem}
 .fh-correct .fh-reveal[open]{flex:1 0 100%}
 .fh-ideas{display:flex;flex-wrap:wrap;align-items:flex-start;gap:.35rem;scroll-margin-top:9rem}.fh-ideas[hidden]{display:none}
+.fh-ideas[data-fh-ideas]:not([hidden]){display:grid;grid-template-columns:repeat(auto-fill,minmax(min(9.5rem,100%),1fr))}.fh-ideas[data-fh-ideas]>:is(p,details){grid-column:1/-1}.fh-ideas[data-fh-ideas]>.fh-btn{height:100%;box-sizing:border-box}
 .fh-ideas p{flex:1 0 100%;min-width:0;margin:0;font-size:.8125rem;overflow-wrap:anywhere}
 .fh-hub :is(.fh-ideas,.fh-actions,.fh-correct,.fh-reveal,.fh-pop__body,.fh-toast) .fh-btn{max-width:100%;overflow-wrap:anywhere}
-.fh-hub .fh-btn .fh-day,.fh-ideas .fh-btn>small{white-space:nowrap}
+.fh-hub .fh-btn .fh-day,.fh-ideas .fh-btn>small:not(.fh-swap){white-space:nowrap}
+.fh-recipes{list-style:none;margin:0;padding:0}.fh-recipes li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 .75rem;padding:.5rem 0;border-top:1px solid var(--fh-line)}
+.fh-hub .fh-recipes p{margin:0;grid-column:1;overflow-wrap:anywhere}.fh-recipes .fh-btn{grid-column:2;grid-row:1/3}.fh-recipe__name a{display:inline-block;padding:.35rem 0;font-weight:600}.fh-recipe__name .fh-allergy{margin-left:.4rem}
 .fh-week__labels,.fh-week__plus{display:none}
 #late .fh-count{background:var(--fh-bad-bg);color:var(--fh-bad-ink)}
 .fh-jump{position:sticky;top:2.25rem;z-index:10;background:var(--fh-surface);border-bottom:1px solid var(--fh-line);margin:0 0 .5rem}
