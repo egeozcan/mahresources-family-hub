@@ -1180,9 +1180,11 @@ for (const [width, height] of [[1280, 900], [390, 844]]) {
     await page.goto(`${WEEK}?week=${monday}`);
     for (const summary of await page.locator('.fh-week .fh-pop > summary').all()) {
       await summary.click();
-      const box = (await page.locator('.fh-pop[open] .fh-pop__body').boundingBox())!;
-      expect(box.x).toBeGreaterThanOrEqual(0);
-      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      // It is moved into the window once it has opened, a moment after the tap.
+      await expect.poll(async () => {
+        const box = (await page.locator('.fh-pop[open] .fh-pop__body').boundingBox())!;
+        return box.x >= 0 && box.x + box.width <= width;
+      }).toBe(true);
       await page.keyboard.press('Escape');
     }
   });
@@ -1234,7 +1236,8 @@ test('a trip skips what repeats while they are away, and one Undo takes it back'
     await expect(page.locator('.fh-item--off', { hasText: 'litter box' })).toHaveCount(0);
   }
   await expect(page.locator('.fh-item--off', { hasText: 'Climbing' }).or(page.locator('.fh-away', { hasText: 'Climbing' })).first()).toBeVisible();
-  await daily.getByRole('button', { name: 'Put back: Clean the litter box' }).click();
+  await expect(daily).toContainText('paused until ');
+  await daily.getByRole('button', { name: 'Only these days: Clean the litter box' }).click();
   await expect(status()).toContainText('Clean the litter box: back on');
   await expect(daily.locator('s')).toHaveCount(0);
   // A name has come to where the button was, and the card the host shows for it would lie over Undo.
@@ -2318,7 +2321,7 @@ test('a series that moves takes along what was left out of it, and one Undo brin
   for (const n of [9, 16]) {
     await page.goto(`${WEEK}?week=${at(n)}`);
     await expect(off(at(n))).toHaveCount(1);
-    await expect(off(at(n)).getByRole('button', { name: 'Put back: Unicycling' })).toBeVisible();
+    await expect(off(at(n)).getByRole('button', { name: /^(Put back|Only this time): Unicycling$/ })).toBeVisible();
   }
   await page.goto(`${WEEK}?week=${at(21)}`);
   await expect(col(at(23)).getByRole('link', { name: 'Unicycling', exact: true })).toHaveCount(1);
@@ -2354,7 +2357,7 @@ test('while Jonas is away only what is his waits, and Mira has his turn', async 
   await expect(status()).not.toContainText('Skipped');
   await expect(list).toContainText('Somebody does it meanwhile');
   await expect(col(at(1)).locator('.fh-item--off')).toHaveCount(0);
-  await expect(col(at(1)).locator('.fh-item', { hasText: 'Rowing' }).first()).toContainText('changed this time');
+  await expect(col(at(1)).locator('.fh-item', { hasText: 'Rowing' }).first()).toContainText('instead of Jonas');
   await undo();
   await expect(stairs.locator('option:checked')).toHaveText('Mira');
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -2627,4 +2630,69 @@ test('a pasted recipe is sorted, and how many it is for is said beside the plan'
   await page.goto('/plugins/family-hub/shopping');
   await expect(page.locator('.fh-buy', { hasText: '1 kg salsify' })).toBeVisible();
   await expect(page.locator('.fh-buy', { hasText: 'Pizza rustica' })).toBeVisible();
+});
+
+// What is read while the line is typed, before "Add".
+const box = async (line: string) => {
+  await page.goto(HUB_PATH);
+  await page.locator('#fh-capture-text').fill(line);
+};
+
+test('a pause typed in the box says until when, and ends in one tap', async () => {
+  const at = (n: number) => addDays(monday, 7 * n + 1);
+  await createGroup(hub.admin, { name: 'Handball', categoryId: tax!.groups.event, ownerId: ids.theo, meta: { date: at(0), time: '16:00', repeats: 'weekly' } });
+  await box(`pause handball until ${at(3)}`);
+  await expect(page.locator('#fh-capture-says')).toContainText('Pause Handball until ');
+  await page.locator('#fh-capture-text').press('Enter');
+  await expect(status()).toContainText('It goes on ');
+  const off = (n: number) => col(at(n)).locator('.fh-item--off', { hasText: 'Handball' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${WEEK}?week=${addDays(monday, 7)}`);
+  await expect(off(1)).toContainText('paused until ');
+  expect((await new AxeBuilder({ page }).include('.fh-week').analyze()).violations).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await off(1).getByRole('button', { name: 'End the pause: Handball' }).click();
+  await expect(status()).toContainText('Handball: the pause is over.');
+  await expect(off(1)).toHaveCount(0);
+  await undo();
+  await expect(off(1)).toHaveCount(1);
+  await off(1).getByRole('button', { name: 'Only this time: Handball' }).click();
+  await expect(status()).toContainText('Handball: back on');
+  await page.goto(`${WEEK}?week=${addDays(monday, 14)}`);
+  await expect(off(2)).toHaveCount(1);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await box('stop handball');
+  await expect(page.locator('#fh-capture-says')).toContainText('Stop Handball after ');
+});
+
+test('what came every day and was not ticked is over, and today it is the next one in the turns', async () => {
+  // Three days ago it was Lena's turn: today it is Theo's.
+  const id = await createNote(hub.admin, { name: 'Sort the marbles', noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', due: addDays(today, -3), repeats: 'daily', with: 'in turns with Theo' } });
+  await page.goto(HUB_PATH);
+  const row = page.locator('#today .fh-item', { hasText: 'Sort the marbles' }).first();
+  await expect(row).toContainText('not ticked yesterday');
+  await expect(row).not.toContainText('late');
+  await expect(page.locator('#needs-attention')).not.toContainText('Sort the marbles');
+  await row.locator('summary[aria-label="Change: Sort the marbles"]').click();
+  await page.getByRole('button', { name: 'It was done yesterday: Sort the marbles' }).click();
+  await expect(status()).toContainText("Today's is still to do.");
+  await expect(row).not.toContainText('not ticked');
+  await page.locator('#today').getByRole('button', { name: 'Done: Sort the marbles' }).first().click();
+  await expect(status()).toContainText('Next: Lena');
+  const note = (await listAll(hub.admin, '/v1/notes')).find((n) => (n.ID ?? n.id) === id);
+  const meta = note.Meta ?? note.meta;
+  expect((typeof meta === 'string' ? JSON.parse(meta) : meta).rounds).toMatch(new RegExp(`^${today} Theo .*, ${addDays(today, -1)} Lena `));
+});
+
+test('somebody who is ill leaves the chores to the others, for a single day as well', async () => {
+  const day = addDays(monday, 331);
+  await createNote(hub.admin, { name: 'Polish the taps', noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', due: day, repeats: 'weekly' } });
+  await box(`Lena class trip ${day}`);
+  await page.locator('#fh-capture-text').press('Enter');
+  const offer = page.locator('#fh-toast').getByText('Skip or give away what Lena has then');
+  await expect(offer).toBeVisible();
+  await offer.click();
+  const list = page.locator('.fh-away', { hasText: 'Class trip' }).or(page.locator('.fh-away', { hasText: 'class trip' })).first();
+  await expect(list.getByLabel(/^Meanwhile, Polish the taps/)).toBeVisible();
+  await expect(list).not.toContainText('Clean the litter box');
 });

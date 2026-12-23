@@ -2144,7 +2144,7 @@ local function add_pop(view, day)
     return '<div class="fh-week__add">' .. U.pop(id, "Add", D.long(day.iso), body) .. "</div>"
 end
 
-function W.every_day(repeats) return repeats == "daily" or repeats == "weekdays" end
+function W.every_day(repeats) return FH.rules.EVERY_DAY[repeats or ""] == true end
 
 -- "Thu 21 Jan to Sun 24 Jan" for days without a gap, or each of them.
 function W.days_text(dates)
@@ -2156,11 +2156,33 @@ end
 
 -- The rounds of a daily chore that were called off this week: one line, and one way back for
 -- those that are still to come.
-function W.daily_off(off, env)
+function W.daily_off(off, env, data)
     local dates = {}
     for _, iso in ipairs(off.dates) do if iso >= env.today then dates[#dates + 1] = iso end end
-    return "<s>" .. esc(off.row.name or "") .. "</s> <span class=\"fh-muted\">not " .. esc(W.days_text(off.dates)) .. "</span> "
-        .. (env.can_write and #dates > 0 and U.action("Put back", { op = "put_back", rule = off.rule, id = off.row.id, dates = dates }, { name = off.row.name, class = "fh-link" }) or "")
+    local until_text, back = W.pause_html(off, off.dates[#off.dates], dates, env, data)
+    return '<span class="fh-week__what"><s>' .. esc(off.row.name or "") .. '</s> <span class="fh-muted">not ' .. esc(W.days_text(off.dates)) .. (until_text and ", " .. esc(until_text) or "") .. "</span></span> " .. back
+end
+
+-- What a round that was called off says, "paused until Tue 2 Mar" when more than that one is off (else nil),
+-- and the ways back: only the rounds `dates`, those of it on this page that are still to come, or all of it.
+function W.pause_html(off, date, dates, env, data)
+    local note, parts = off.rule == TODO, { off.row }
+    for _, row in ipairs(off.row.meta.series and data[note and "todos" or "events"].items or {}) do
+        if row.id ~= off.row.id and type(row.meta) == "table" and row.meta.series == off.row.meta.series then parts[#parts + 1] = row end
+    end
+    local pause, left = FH.asks.pause_at(note and "note" or "group", parts, date), 0
+    for _, round in ipairs(pause and pause.rounds or {}) do if round.iso >= env.today then left = left + 1 end end
+    local name = off.row.name or ""
+    local function button(label, op) return U.action(label, op, { name = name, class = "fh-link" }) end
+    local only, back = { op = "put_back", rule = off.rule, id = off.row.id, dates = dates }, {}
+    if env.can_write and #dates > 0 then
+        if left <= #dates then back[1] = button("Put back", only)
+        else
+            back[1] = button(#dates == 1 and "Only this time" or "Only these days", only)
+            back[2] = button("End the pause", { op = "end_pause", rule = off.rule, id = off.row.id, date = dates[1] })
+        end
+    end
+    return pause and pause.on and pause.on > env.today and "paused until " .. D.short(pause.on, env.today) or nil, table.concat(back, " ")
 end
 
 -- What happens every day, or every day but the weekend, is said once above the week, with
@@ -2196,7 +2218,7 @@ function W.jump_html(view, counts)
 end
 
 -- On a phone what comes every day is one line, which opens; on a laptop it stands open.
--- `tally` counts the rounds of today: open, done, late.
+-- `tally` counts the rounds of today: open, done.
 function W.daily_html(lines, tally)
     if #lines == 0 then return "" end
     local all, said = tally.open + tally.done, table.concat(tally.names, ", ")
@@ -2204,7 +2226,7 @@ function W.daily_html(lines, tally)
         said = tally.open == 0 and (all == 1 and "done for today" or "all " .. all .. " done for today") or tally.open .. " of " .. all .. " open"
     end
     return '<details class="fh-everyday" id="week-every" data-fh-wide="64rem"><summary><strong>Every day:</strong> <span>' .. esc(said) .. "</span>"
-        .. (tally.late > 0 and ' <span class="fh-due fh-due--overdue">' .. tally.late .. " late</span>" or "") .. "</summary>"
+        .. "</summary>"
         .. '<div class="fh-week__daily"><strong>Every day:</strong> <ul role="list"><li>' .. table.concat(lines, "</li><li>") .. "</li></ul></div></details>"
 end
 
@@ -2267,8 +2289,9 @@ local function grid_html(view)
         g.used = true
         local cell = off.date .. g.key
         cells[cell] = cells[cell] or {}
-        cells[cell][#cells[cell] + 1] = '<li class="fh-item fh-item--off"><span class="fh-item__main"><s>' .. esc(name) .. '</s></span><span class="fh-item__meta"><span>not this time</span>'
-            .. (env.can_write and off.date >= env.today and U.action("Put back", { op = "put_back", rule = off.rule, id = off.row.id, date = off.date }, { name = name, class = "fh-link" }) or "") .. "</span></li>"
+        local until_text, back = W.pause_html(off, off.date, off.date >= env.today and { off.date } or {}, env, view.data)
+        cells[cell][#cells[cell] + 1] = '<li class="fh-item fh-item--off"><span class="fh-item__main"><s>' .. esc(name) .. '</s></span><span class="fh-item__meta"><span>'
+            .. esc(until_text or "not this time") .. "</span>" .. back .. "</span></li>"
         end
     end
     -- What is done stays where it was, ticked: otherwise the week looks as if nobody did
@@ -2351,7 +2374,7 @@ local function grid_html(view)
             .. table.concat(parts) .. "</div>"
     end
     local earlier = past > 0 and past < 7 and ('<details class="fh-fold fh-week__earlier" id="week-earlier"><summary>Earlier this week</summary></details>') or ""
-    local always, tally = {}, { open = 0, done = 0, late = 0, names = {} }
+    local always, tally = {}, { open = 0, done = 0, names = {} }
     for i = view.person and #daily or 0, 1, -1 do
         local theirs = FH.util.contains(daily[i].company or {}, view.person)
         for _, one in ipairs(daily_days[daily[i].key]) do theirs = theirs or shown(one.owner_id) end
@@ -2408,19 +2431,16 @@ local function grid_html(view)
         if not FH.util.contains(tally.names, item.title) then tally.names[#tally.names + 1] = item.title end
         if due then
             tally.open = tally.open + 1
-            if item.late then
-                tally.late = tally.late + 1
-                table.insert(said, 1, '<span class="fh-due fh-due--overdue">' .. (item.late == 1 and "1 day late" or item.late .. " days late") .. "</span>")
-            end
         elseif did and did.today then
             tally.done = tally.done + 1
         end
-        always[#always + 1] = (did and did.today and not due and ('<span class="fh-item--ticked">' .. H.untick(did.today.row, env) .. "</span>") or due and U.tick({ op = "done", rule = TODO, id = item.id, due = item.due }, item.title) or "") .. '<span class="fh-week__what">' .. (item.time and (esc(item.time) .. " ") or "") .. (env.can_write and item.rule ~= "bin_day" and H.name_link(item.url, item.title, "daily-" .. (item.projected and (item.date .. "-") or "") .. item.key:gsub("[^%w]", "-")) or U.link(item.url, item.title)) .. (#said > 0 and (" (" .. table.concat(said, ", ") .. ")") or "") .. "</span>" .. whose .. H.item_actions(item, env, "daily")
+        always[#always + 1] = (did and did.today and not due and ('<span class="fh-item--ticked">' .. H.untick(did.today.row, env) .. "</span>") or due and U.tick({ op = "done", rule = TODO, id = item.id, due = item.due }, item.title) or "") .. '<span class="fh-week__what">' .. (item.time and (esc(item.time) .. " ") or "") .. (env.can_write and item.rule ~= "bin_day" and H.name_link(item.url, item.title, "daily-" .. (item.projected and (item.date .. "-") or "") .. item.key:gsub("[^%w]", "-")) or U.link(item.url, item.title)) .. (#said > 0 and (" (" .. table.concat(said, ", ") .. ")") or "")
+            .. (due and item.missed and ' <span class="fh-muted">' .. esc(H.missed_text(item, env.today)) .. "</span>" or "") .. "</span>" .. whose .. H.item_actions(item, env, "daily")
     end
     for _, all in ipairs(daily_done) do
         if not all.shown then always[#always + 1] = U.link(FH.core.entity_url("note", U.int(all.row.id)), all.row.name or "") .. " (" .. esc(days_done(all)) .. ")" end
     end
-    for _, off in ipairs(daily_off) do always[#always + 1] = W.daily_off(off, env) end
+    for _, off in ipairs(daily_off) do always[#always + 1] = W.daily_off(off, env, view.data) end
     local above = W.daily_html(always, tally)
     return W.jump_html(view, any) .. W.people_html(view) .. FH.away.week_html(view) .. above .. earlier .. '<div class="fh-week"><div class="fh-week__labels" aria-hidden="true"><span class="fh-week__corner" style="grid-row:1/span ' .. line .. '"></span>' .. table.concat(labels) .. "</div>"
         .. table.concat(out) .. "</div>"
@@ -3103,7 +3123,7 @@ FH.css.add([[
 .fh-everyday>summary::-webkit-details-marker{display:none}.fh-everyday>summary>span:not(.fh-due){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fh-everyday>summary>*{flex:none}.fh-everyday>summary>span:not(.fh-due){flex:0 1 auto}
 @media (max-width:63.99rem){.fh-everyday .fh-week__daily{margin:0}.fh-everyday .fh-week__daily>strong{display:none}}
 @media (min-width:64rem){.fh-everyday{margin:0}.fh-everyday[open]>summary{display:none}}
-@media (max-width:63.99rem){.fh-week__daily{display:block}.fh-week__daily ul{display:block;margin:0;padding:0}.fh-week__daily li:not(:has(>.fh-reveal)){display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:0}.fh-week__daily .fh-tick{grid-row:1;margin-right:.35rem}.fh-week__what{grid-column:2;padding:.6rem 0}.fh-week__daily li>.fh-item__actions,.fh-week__daily li>.fh-pop{grid-row:1;grid-column:3}.fh-week__daily li>.fh-tick{grid-column:1}.fh-week__daily li>.fh-week__what{grid-column:2}.fh-week__daily li:has(>.fh-pop>.fh-whose):not(:has(>.fh-reveal)){grid-template-columns:auto minmax(0,1fr) auto auto}.fh-week__daily li:has(>.fh-pop>.fh-whose)>.fh-item__actions,.fh-week__daily li:has(>.fh-pop>.fh-whose)>.fh-pop--quiet{grid-column:4}
+@media (max-width:63.99rem){.fh-week__daily{display:block}.fh-week__daily ul{display:block;margin:0;padding:0}.fh-week__daily li:not(:has(>.fh-reveal,s)){display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:0}.fh-week__daily .fh-tick{grid-row:1;margin-right:.35rem}.fh-week__what{grid-column:2;padding:.6rem 0}.fh-week__daily li>.fh-item__actions,.fh-week__daily li>.fh-pop{grid-row:1;grid-column:3}.fh-week__daily li>.fh-tick{grid-column:1}.fh-week__daily li>.fh-week__what{grid-column:2}.fh-week__daily li:has(>.fh-pop>.fh-whose):not(:has(>.fh-reveal)){grid-template-columns:auto minmax(0,1fr) auto auto}.fh-week__daily li:has(>.fh-pop>.fh-whose)>.fh-item__actions,.fh-week__daily li:has(>.fh-pop>.fh-whose)>.fh-pop--quiet{grid-column:4}
 .fh-week .fh-item{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:0}.fh-week .fh-tick{grid-column:1;grid-row:1;margin-right:.35rem}.fh-week .fh-item__main{grid-column:2;grid-row:1}.fh-hub .fh-week .fh-item__meta.fh-item__meta{grid-column:2;grid-row:2;max-width:none;justify-content:flex-start;margin-top:-.4rem;padding-bottom:.4rem}.fh-week .fh-item__actions{grid-column:3;grid-row:1}}
 @media (min-width:64rem){.fh-week__people:not(.fh-week__people--one){display:none}}
 .fh-otherweek>summary{list-style:none}
