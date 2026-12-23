@@ -1074,6 +1074,11 @@ local function move_op(one, to, from, env)
     if to.repeats then
         if not again then return nil end
         op.span = "every"
+        -- "Now on Fridays", and it is off until school begins: the Friday of its next round, and not Christmas Day.
+        if to.repeats == "weekly" and D.diff(date, item.date) > 6 then
+            date = D.add(D.week_start(item.date), D.diff(D.week_start(date), date))
+            op.date = date
+        end
     end
     local time = to.time or item.time
     if again and not to.repeats and date ~= item.date then
@@ -1649,7 +1654,7 @@ end
 
 -- The way from an entry that was just made to what else the line may be: args.run in its place.
 -- The undo of both puts the entry back.
-local INSTEAD = { capture = true, bins = true, skip = true, skip_until = true, delete = true, move = true, to_person = true, expires = true, done = true, shop_tick = true }
+local INSTEAD = { capture = true, bins = true, skip = true, skip_until = true, delete = true, move = true, to_person = true, expires = true, done = true, shop_tick = true, new_rhythm = true }
 function K.instead(carrier, id, run)
     return { op = "instead", carrier = carrier, id = id, run = run }
 end

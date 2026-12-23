@@ -41,6 +41,7 @@ notice, so `compat_test.lua` looks for it.
 | 38-from-now-on | C | Wraps `K.move`, `cancelled`, `preview` and `saved` of `FH.asks`: "… from now on", "no more … after", whose chore it is, who goes along, and what would begin in the school holidays |
 | 39-same-days | C | Wraps `K.move`, `cancelled`, `untimed` and `bin_day` of `FH.asks`: an event of several days or a trip that is there already, the same to-do typed a second time (`K.there_already`), "delete …", "at 15:00 not 16:00" |
 | 39-this-time | C | Wraps `K.move`, `cancelled` and `preview` of `FH.asks`: one time that changes ("bins on Friday this week", "Mira does the bins this week", "no swimming 29 Dec and 5 Jan", op `skip_days`), and "is now at 17:00" for all that are to come |
+| 39-what-rhythm | C | Wraps `K.move`, `preview` and `saved` of `FH.asks`: another rhythm, weekdays or end for what is there already ("judo every two weeks from now on", "judo until end of June"), with the op `new_rhythm`; "Change it to …" where a line has the name of a series |
 | 40-hub | C | `FH.hub`: the hub's queries, model, agenda and sections, the upcoming page |
 | 47-allergens | C | `FH.week`: the allergies at home and the words, English and German, that name them |
 | 48-dishes | C | `FH.week`: what the words of a dinner mean: recipes, sides, ready made, nothing to cook |

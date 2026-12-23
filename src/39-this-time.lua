@@ -66,6 +66,8 @@ local function first_day(words, env)
     return read and FH.util.trim(read.title) == "x" and not read.time and not read.ends_on and not read.repeats and read.date and read.date > env.today and read.date or nil
 end
 
+K.first_day = first_day
+
 -- "Football at 17:00 from 13 January", "from January on football at 17:00": what is there has another hour from that day on.
 local function from_a_day(text, env)
     text = " " .. text .. " "

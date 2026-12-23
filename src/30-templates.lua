@@ -414,7 +414,8 @@ function H.done_once()
     send = send:gsub("meta%[name=csrf%-token%]", "meta&#91;name=csrf-token&#93;")
     return '<div class="fh-done-once" x-data="{ busy: false, said: null, ' .. send .. ' }" '
         .. "x-init=\"const s = JSON.parse(sessionStorage.getItem('fh-said') ?? 'null'); if (s?.id === entity.ID) { said = s; sessionStorage.removeItem('fh-said'); }\">"
-        .. "<button type=\"button\" class=\"fh-btn\" :disabled=\"busy\" @click=\"run({ op: 'done', rule: 'todo_due', id: entity.ID, due: entity.Meta?.due })\">Done this time</button>"
+        .. "<button type=\"button\" class=\"fh-btn\" :disabled=\"busy\" @click=\"run({ op: 'done', rule: 'todo_due', id: entity.ID, due: entity.Meta?.due })\">Done this time</button> "
+        .. "<a class=\"fh-btn\" :href=\"'/plugins/family-hub/week?week=' + String(entity.Meta?.due ?? '').slice(0, 10)\">Skip, move or pause it</a> "
         .. '<span role="status"><template x-if="said"><span><span x-text="said.message"></span> '
         .. '<button type="button" class="fh-btn" x-show="said.undo" :disabled="busy" @click="run(said.undo)">Undo</button></span></template></span></div>'
 end
@@ -845,7 +846,7 @@ function H.due_render(ctx)
         if now.status ~= ctx.value.status then return '<span class="fh-due fh-due--none" data-fh-due="ended">ended</span>' end
         -- The date beside the badge is the one that is written down.
         if now.due ~= raw then
-            return H.due_html(FH.dates.countdown(today, now.due), tonumber(attrs.warn) or 30, nil, now.due) .. ' <span class="fh-muted">Not ticked since then.'
+            return H.due_html(FH.dates.countdown(today, now.due), tonumber(attrs.warn) or 30, nil, now.due) .. ' <span class="fh-muted fh-due__note">Not ticked since then.'
                 .. (tostring(ctx.value.with):find(FH.rules.TURNS, 1, true) == 1 and ' <a href="/plugins/' .. FH.NAME .. '">Today</a> says whose turn it is now.' or "") .. "</span>"
         end
     end
@@ -873,11 +874,17 @@ function H.due_render(ctx)
     if attrs["repeat-path"] and attrs["repeat-path"] ~= "" then
         local freq = H.lookup(ctx.value or {}, attrs["repeat-path"])
         if freq == nil or freq == "" then freq = FH.rules.event_repeats(ctx.value or {}) end
-        local nxt = freq and FH.dates.next_round(date, freq, today, (ctx.value or {}).skips, (ctx.value or {}).repeats_until) or date
+        local nxt = freq and FH.dates.next_round(date, freq, today, (ctx.value or {}).skips, (ctx.value or {}).repeats_until) or not freq and date
+        -- Nobody is late for an event that is over, nor for a series that has ended.
+        if not nxt or nxt < today then
+            local last = nxt and FH.dates.parse(H.lookup(ctx.value or {}, "ends_on")) and H.lookup(ctx.value or {}, "ends_on"):sub(1, 10) or nxt
+            local on = last and last >= today
+            return '<span class="fh-due fh-due--' .. (on and "ok" or "none") .. '" data-fh-due="' .. (on and "ongoing" or "ended") .. '">' .. (on and "ongoing" or nxt and "over" or "ended") .. "</span>"
+        end
         local badge = H.due_html(FH.dates.countdown(today, nxt), warn, label, nxt)
         if nxt == date then return badge end
         -- The date beside it is the first of many: to change it changes them all.
-        return badge .. ' <span class="fh-muted">The date is the first time. <a href="/plugins/' .. FH.NAME .. "/week?week=" .. FH.dates.week_start(nxt)
+        return badge .. ' <span class="fh-muted fh-due__note">The date is the first time. <a href="/plugins/' .. FH.NAME .. "/week?week=" .. FH.dates.week_start(nxt)
             .. '">Change or skip one time</a> on the Week page.</span>'
     end
 

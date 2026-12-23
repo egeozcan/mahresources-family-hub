@@ -493,6 +493,8 @@ function C.parse(text, opts)
             if other and not opts.single and not read.more then read.more = { other } end
         end
     end
+    -- "Babysitter for Lena and Theo": the names are said beside it.
+    if read.kind == "event" and read.person_id and type(read.title) == "string" and #read.title > 6 then read.title = read.title:gsub("%s+for$", "") end
     if another and not opts.single and read.repeats and not read.more then read.more = another end
     return in_short_months(read, text, opts.today)
 end

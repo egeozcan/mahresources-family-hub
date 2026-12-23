@@ -97,6 +97,11 @@ local RULES = {
     { ".fh-month__day a", "display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" },
     { ".fh-month__day ul", "list-style:none;margin:0;padding:0" },
     { ".fh-fact__value .fh-muted", "white-space:nowrap" },
+    { ".fh-fact__value .fh-due__note", "white-space:normal" },
+    { ".fh-due__note a", "color:var(--fh-link);text-decoration:underline" },
+    -- What only the hub reads is not listed among the fields of its page.
+    { 'schema-editor div:has(>[title*="illed in by the hub"])', "display:none" },
+    { 'schema-editor div:has(>[title*="hub fills it in"])', "display:none" },
     { ".fh-kv", "display:inline-block;white-space:nowrap;margin:0 .9rem 0 0" },
     { ".fh-kv__k", "font-size:.75rem;color:var(--fh-muted)" },
     { ".fh-kv__v", "color:var(--fh-ink);font-weight:500" },

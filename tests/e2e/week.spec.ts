@@ -1868,7 +1868,7 @@ test('two days of one course change together when she says so, and two people ta
   await page.getByLabel('Change: piano').first().click();
   const panel = page.locator('.fh-pop[open]');
   await panel.getByLabel('Time', { exact: true }).fill('18:00');
-  await panel.getByRole('button', { name: 'Save from now on' }).click();
+  await panel.getByRole('button', { name: 'Only Mon from now on' }).click();
   await expect(status()).toContainText('now at 18:00');
   await page.getByRole('button', { name: 'Thursday as well' }).click();
   await expect(page.locator('.fh-week .fh-item', { hasText: 'piano' }).getByText('18:00')).toHaveCount(2);
@@ -1879,7 +1879,7 @@ test('two days of one course change together when she says so, and two people ta
   const thursday = panel.getByRole('checkbox', { name: 'Thu' });
   await expect(thursday).toBeChecked();
   await thursday.uncheck();
-  await panel.getByRole('button', { name: /from now on/ }).click();
+  await panel.getByRole('button', { name: 'Only Mon from now on' }).click();
   await expect(status()).toContainText('no longer on Thursday');
   await expect(page.locator('.fh-week .fh-item', { hasText: 'piano' })).toHaveCount(1);
   await page.getByRole('button', { name: 'Undo' }).click();
@@ -1888,7 +1888,7 @@ test('two days of one course change together when she says so, and two people ta
   // The round before a change does not say that it is the last one.
   await page.getByLabel('Change: piano').last().click();
   await panel.getByLabel('Time', { exact: true }).fill('18:30');
-  await panel.getByRole('button', { name: 'Save from now on' }).click();
+  await panel.getByRole('button', { name: 'Only Thu from now on' }).click();
   await expect(status()).toContainText('now at 18:30');
   await page.goto(`${WEEK}?week=${addDays(week, -7)}`);
   const before = page.locator('.fh-week .fh-item', { hasText: 'piano' }).last();
@@ -2132,8 +2132,9 @@ test('a new hour is for all days of a club or for one, a lesson is off in the ho
   await page.setViewportSize({ width: 1280, height: 900 });
   const small = await createGroup(hub.admin, { name: 'Pim Example', categoryId: tax!.groups.person, meta: { role: 'child', birthday: `${Number(today.slice(0, 4)) - 6}-01-02` } });
   const week = addDays(monday, 56);
+  const clubs: number[] = [];
   for (const n of [0, 2, 4]) {
-    await createGroup(hub.admin, { name: 'Unicycle club', categoryId: tax!.groups.event, ownerId: small, meta: { date: addDays(monday, 7 + n), time: '14:00', time_to: '15:00', repeats: 'weekly' } });
+    clubs[clubs.length] = await createGroup(hub.admin, { name: 'Unicycle club', categoryId: tax!.groups.event, ownerId: small, meta: { date: addDays(monday, 7 + n), time: '14:00', time_to: '15:00', repeats: 'weekly' } });
   }
   await page.goto(`${WEEK}?week=${week}`);
   const rows = page.locator('.fh-week .fh-item', { hasText: 'Unicycle club' });
@@ -2184,7 +2185,39 @@ test('a new hour is for all days of a club or for one, a lesson is off in the ho
   await expect(status()).toContainText('nobody needs to take Pim');
   await expect(rows).toHaveCount(3);
   await expect(rows.getByText('who takes Pim?')).toHaveCount(0);
+  // The later tests have their own evenings, and nobody of that name.
+  const parts = await rows.locator('a[href*="/group?id="]').evaluateAll((all) => all.map((a) => new URL((a as HTMLAnchorElement).href).searchParams.get('id')));
+  for (const id of new Set([...clubs.map(String), ...parts, String(small)])) await hub.admin.postForm(`/v1/group/delete?Id=${id}`, {});
   expect(errors).toEqual([]);
+});
+
+test('another rhythm that is typed changes what is there, and its own page has the way to skip it', async () => {
+  const club = await createGroup(hub.admin, { name: 'Trapeze', categoryId: tax!.groups.event, ownerId: ids.lena, meta: { date: addDays(today, 2), time: '17:00', repeats: 'weekly' } });
+  const chore = await createNote(hub.admin, { name: 'Rinse the aquarium', noteTypeId: tax!.notes.todo, meta: { status: 'open', due: addDays(today, 3), repeats: 'biweekly' } });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(HUB_PATH);
+  const box = page.locator('#fh-capture-text');
+  const says = page.locator('#fh-capture-says');
+  await box.fill('trapeze every two weeks from now on');
+  await expect(says).toContainText('Trapeze: every 2 weeks instead of every');
+  await box.press('Enter');
+  await expect(status()).toContainText('Trapeze: every 2 weeks, next on');
+  const read = async (path: string, id: number) => (await (await hub.admin.get(path, { id })).json());
+  expect((await read('/v1/group', club)).Meta).toMatchObject({ repeats: 'biweekly', date: addDays(today, 2) });
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(status()).toContainText('Undone');
+  expect((await read('/v1/group', club)).Meta.repeats).toBe('weekly');
+
+  await box.fill('rinse aquarium every 3 weeks');
+  await page.getByRole('button', { name: 'Change it to every 3 weeks' }).click();
+  await expect(status()).toContainText('Rinse the aquarium: every 3 weeks, next on');
+  expect((await read('/v1/note', chore)).Meta.repeats).toBe('three_weekly');
+  await page.goto(`/note?id=${chore}`);
+  await page.getByRole('link', { name: 'Skip, move or pause it' }).click();
+  await expect(page.locator('.fh-week .fh-item', { hasText: 'Rinse the aquarium' })).toHaveCount(1);
+  await hub.admin.postForm(`/v1/group/delete?Id=${club}`, {});
+  await hub.admin.postForm(`/v1/note/delete?Id=${chore}`, {});
+  await page.setViewportSize({ width: 1280, height: 900 });
 });
 
 test('each daily chore has its own tick, and what was changed and then skipped can be put back', async () => {
@@ -2885,7 +2918,7 @@ test('the holidays are said once above the week, and who is away in the line of 
   await createNote(hub.admin, { name: 'Fold the napkins', noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', due: from, repeats: 'daily', with: 'in turns with Theo' } });
   await page.goto(`${WEEK}?week=${from}`);
   await expect(page.locator('.fh-away', { hasText: 'School holidays' })).toHaveCount(1);
-  for (const [n, count] of [[0, 1], [1, 0], [2, 0], [3, 0], [4, 1]]) await expect(col(addDays(from, n)).locator('.fh-item', { hasText: 'School holidays' })).toHaveCount(count);
+  for (const [n, count] of [[0, 1], [1, 0], [2, 0], [3, 0], [4, 1]]) await expect(col(addDays(from, n)).getByRole('link', { name: 'School holidays', exact: true })).toHaveCount(count);
   await expect(page.locator('#week-every li', { hasText: 'Fold the napkins' })).toContainText('Lena Mon, Wed, Fri, Sun, away · Theo Tue, Thu, Sat)');
   // Whoever takes turns with her is there, and first.
   const meanwhile = page.locator('.fh-away', { hasText: 'Lena class trip' });

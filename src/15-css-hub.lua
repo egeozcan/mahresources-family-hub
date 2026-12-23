@@ -41,7 +41,7 @@ local PAGE = { [[
 .fh-capture__line .fh-input::placeholder{color:transparent}
 .fh-hub [data-fh-form=shop_add] .fh-input::placeholder{color:var(--fh-muted)}
 .fh-capture__hint{font-size:.8125rem;margin:.35rem 0 0}
-@media (max-width:40rem){.fh-capture__hint .fh-wide{display:none}.fh-capture{padding:.6rem .75rem;margin-bottom:.75rem}}
+@media (max-width:40rem){.fh-strip ul{gap:.1rem}.fh-strip a{padding:.25rem .65rem}.fh-capture__hint .fh-wide{display:none}.fh-capture{padding:.6rem .75rem;margin-bottom:.75rem}}
 .fh-capture:has(#fh-capture-more:not([hidden])) #fh-capture-hint{display:none}
 .fh-tick--ahead{visibility:hidden}
 .fh-hub .fh-tick--later:hover span,.fh-hub .fh-tick--later:active span,.fh-hub .fh-tick--later.fh-busy span{background:none;border-color:#57534e}.fh-hub .fh-tick--later span{border-style:dashed;border-width:1.5px;opacity:.6}

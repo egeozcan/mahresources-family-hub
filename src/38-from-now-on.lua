@@ -231,14 +231,16 @@ local function weekly(rule, row, env)
 end
 
 -- This weekday of it ends now, and keeps its past weeks. Returns the undo ops.
-local function ends_now(rule, kind, row, env)
-    local fine, out = pcall(A.OPS.stop_series, { rule = rule.id, id = row.id, date = env.today }, env)
+local function ends_now(rule, kind, row, env, date)
+    local fine, out = pcall(A.OPS.stop_series, { rule = rule.id, id = row.id, date = date or env.today }, env)
     local undo = fine and out.undo
     if not undo and (type(out) ~= "table" or not tostring(out.user):find("has not begun", 1, true)) then error(out, 0) end
     if not undo and kind == "note" and row.meta.done_on then undo = A.set_meta(kind, row, { status = "done", repeats_until = D.add(row.meta.due, -1) }) end
     undo = undo or A.OPS.delete({ carrier = rule.carrier, id = row.id, part = true }, env).undo
     return undo.op == "undo_all" and undo.ops or { undo }
 end
+
+K.ends_now, K.names_of = ends_now, names_of
 
 -- Something weekly is on `days` from now on (Sunday is 0) and on no others, as one change. `id` and `also` are its entries,
 -- one for each weekday it has: one that is not wanted moves to a day that is, or ends.
@@ -494,7 +496,7 @@ local function gives(text, env, date)
         op = { op = "move", rule = "todo_due", id = row.id, person_id = tostring(p.id), span = "every", with = (in_turns or company or meta.with == FH.rules.ALL_OF_US) and "" or nil } }
 end
 
-K.gives, K.chore_named = gives, chore_named
+K.gives, K.chore_named, K.telling = gives, chore_named, telling
 
 -- ---------------------------------------------------------------------------
 -- From now on

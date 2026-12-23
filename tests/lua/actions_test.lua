@@ -61,6 +61,10 @@ local function reset()
         or row.categoryId == tax.groups.trip and q:find("category = " .. tax.groups.trip .. " ", 1, true) then items[#items + 1] = row end
       if q:find("category = " .. tax.groups.person .. " ", 1, true) and row.categoryId == tax.groups.person then items[#items + 1] = row end
     end
+    -- What comes again, by name (src/39-what-rhythm.lua).
+    for _, row in pairs(q:find('AND meta.repeats != "" ORDER BY id ASC', 1, true) and lib.group or {}) do
+      if row.categoryId == tax.groups.event and row.meta.repeats then items[#items + 1] = row end
+    end
     for _, row in pairs(lib.breaks and q:find("meta.ends_on >= ", 1, true) and lib.group or {}) do
       if row.categoryId == tax.groups.event and row.meta.ends_on then items[#items + 1] = row end
     end
@@ -1086,7 +1090,7 @@ do
   eq(lib.note[other].name, "Pack the bag", "and takes it")
   -- Typed again at another rhythm, or on another weekday, which is meant so.
   local again = post({ op = "capture", text = "pack the bag every 2 weeks" })
-  truthy(again.message:find("It was there already, every Wed, so now it is there twice.", 1, true), "said")
+  truthy(again.message:find("It was there already, every Wed and Fri, so now it is there twice.", 1, true), "said")
   post(again.undo)
   again = post({ op = "capture", text = "pack the bag every Monday" })
   eq(again.message:find("twice", 1, true), nil, "Mondays as well")
@@ -2068,7 +2072,7 @@ do
   setup()
   job = add("note", "todo", "Litter box", { status = "open", due = TODAY, repeats = "daily" })
   html = FH.hub.move_form(item({ repeats = "daily", date = TODAY, due = TODAY, owner_id = false }), "x", env)
-  truthy(html:find(">Skip Tue 22 Dec</button>", 1, true) and not html:find(">Tomorrow</button>", 1, true), "one day: skipped, and not moved to where there is one already")
+  truthy(html:find(">Skip today</button>", 1, true) and not html:find(">Tomorrow</button>", 1, true), "one day: skipped, and not moved to where there is one already")
   local ahead = { { date = TODAY }, { date = "2026-12-23" }, { date = "2026-12-24" } }
   html = FH.hub.move_form(item({ repeats = "daily", date = TODAY, due = TODAY, days_ahead = ahead }), "x", env)
   truthy(html:find('<input type="radio" name="date" value="' .. TODAY .. '" checked> Today</label>', 1, true) and html:find('value="2026-12-24"> Thu 24</label>', 1, true), "the days still ahead, the first chosen")
@@ -3612,7 +3616,7 @@ do
   lib.calendar = lib.group
   local said = post({ op = "capture", text = "Lena: feed the fish today" }).message
   lib.calendar = nil
-  truthy(said:find("Lena sick that day.", 1, true), said)
+  truthy(said:find("Lena sick today.", 1, true), said)
 end
 
 -- A pause says until when, and can be ended early ----------------------------------------------
@@ -4502,6 +4506,86 @@ do
   eq(days.says .. " " .. days.ask.choices[1].label .. " | " .. days.ask.choices[2].label, "Band at 19:00 from Mon 18 Jan on: which days? All of them: Mon and Wed | Only Wednesdays, from Wed 20 Jan on", "on two days")
   eq(parse("band now at 19:00").says, "Band at 19:00 from now on: which days?", "not only this time")
   for id, one in pairs(lib.group) do if one.name == "Band" then lib.group[id] = nil end end
+
+  -- How often it comes, typed: of what is there, and not a second one, nor a move to today.
+  local function clear(name) for _, all in pairs({ lib.note, lib.group }) do for id, one in pairs(all) do if one.name == name then all[id] = nil end end end end
+  local function rounds(name)
+    local out = {}
+    for _, all in pairs({ lib.note, lib.group }) do for _, one in pairs(all) do if one.name == name then out[#out + 1] = (one.meta.due or one.meta.date) .. " " .. one.meta.repeats .. (one.meta.repeats_until and " to " .. one.meta.repeats_until or "") end end end
+    table.sort(out)
+    return table.concat(out, ", ")
+  end
+  add("group", "event", "Fencing", { date = "2026-12-17", time = "17:00", time_to = "18:00", repeats = "weekly" }, theo)
+  for _, said in ipairs({ "fencing every two weeks from now on", "from now on fencing every other week", "fencing is now every two weeks", "change fencing to every two weeks", "fencing fortnightly from now on", "fencing every 2 weeks instead", "fencing every 2 weeks instead of every week", "fencing only every other week", "Theo fencing every 2 weeks from now on" }) do
+    eq(parse(said).says, "Fencing: every 2 weeks instead of every Thu, from Thu 24 Dec", said)
+  end
+  eq(parse("fencing every week from now on").says, "Fencing is every Thu already.", "as it is")
+  eq(parse("Lena fencing every 2 weeks from now on").says ~= "Fencing: every 2 weeks instead of every Thu, from Thu 24 Dec", true, "not his for hers")
+  r = line("fencing every two weeks from January")
+  eq(r.message, "Fencing: every 2 weeks, next on Thu 7 Jan.", "from a day on")
+  eq(rounds("Fencing"), "2026-12-17 weekly to 2027-01-06, 2027-01-07 biweekly", "what comes before that stays")
+  send(r.undo)
+  eq(rounds("Fencing"), "2026-12-17 weekly", "one Undo")
+  r = line("fencing on Mondays and Thursdays from January")
+  eq(rounds("Fencing"), "2026-12-17 weekly, 2027-01-04 weekly", r.message)
+  send(r.undo)
+  r = line("fencing is on Tuesdays from January")
+  eq(rounds("Fencing"), "2026-12-17 weekly to 2027-01-04, 2027-01-05 weekly", r.message)
+  send(r.undo)
+  eq(parse("fencing every Tuesday from January").kind ~= "move", true, "which may be one more")
+  -- Its end: the last day, or the hour.
+  eq(parse("fencing until end of June").says, "Stop Fencing after Thu 24 Jun 2027", "no to-do of 30 June")
+  send(line("fencing until end of June").undo)
+  local when = parse("fencing ends 18:30")
+  eq(when.says .. " " .. when.ask.choices[1].label .. ", " .. when.ask.choices[2].label, "Fencing until 18:30: when? Only Thu 24 Dec, From now on", "asked")
+  r = line("fencing ends at 6:30 from now on")
+  eq(r.message, "Fencing: until 18:30, next on Thu 24 Dec.", "said")
+  local late = {}
+  for _, one in pairs(lib.group) do if one.name == "Fencing" then late[one.meta.date] = one.meta.time_to end end
+  eq(late["2026-12-17"] .. " " .. late["2026-12-24"], "18:00 18:30", "from the next one on, and in the evening")
+  send(r.undo)
+  eq(parse("homework until Friday").says:find("Stop", 1, true), nil, "a deadline")
+  clear("Fencing")
+  -- Two weekdays: both every other week, or one of them a month.
+  add("group", "event", "Fencing", { date = "2026-12-24", time = "17:00", repeats = "weekly" }, theo)
+  add("group", "event", "Fencing", { date = "2026-12-28", time = "17:00", repeats = "weekly" }, theo)
+  r = line("fencing every two weeks from now on")
+  eq(rounds("Fencing"), "2026-12-24 biweekly, 2026-12-28 biweekly", r.message)
+  send(r.undo)
+  r = line("fencing on Thursdays from February")
+  eq(rounds("Fencing"), "2026-12-24 weekly, 2026-12-28 weekly to 2027-01-25", r.message)
+  send(r.undo)
+  r = line("fencing every month from now on")
+  eq(rounds("Fencing"), "2026-12-24 monthly", r.message)
+  send(r.undo)
+  eq(rounds("Fencing"), "2026-12-24 weekly, 2026-12-28 weekly", "both are back")
+  clear("Fencing")
+  -- Chores: with small words or without, and ticked today.
+  local plants = add("note", "todo", "Water the ferns", { status = "open", due = "2026-12-24", repeats = "third_day" })
+  eq(parse("water the ferns every 4 days instead").says, "Water the ferns: every 4 days instead of every 3 days, from Thu 24 Dec", "a chore")
+  local plants_ask = parse("water ferns every Saturday").ask
+  eq(plants_ask.text .. " " .. plants_ask.choices[1].label .. ", " .. plants_ask.choices[2].label, "“Water the ferns” is there already, every 3 days. Change it to every Sat, Don't add it again", "asked before there are two")
+  r = line("water ferns every Saturday")
+  eq(r.offer.label, "Change it to every Sat", r.message)
+  r = send(r.offer.op)
+  eq(rounds("Water the ferns") .. rounds("water ferns"), "2026-12-26 weekly", r.message)
+  send(r.undo)
+  eq(rounds("Water the ferns") .. " " .. rounds("water ferns"), "2026-12-24 third_day 2026-12-26 weekly", "and back")
+  clear("water ferns")
+  lib.note[plants].meta.repeats, lib.note[plants].meta.due, lib.note[plants].meta.done_on = "daily", "2026-12-23", TODAY
+  eq(parse("water the ferns every other day from now on").says, "Water the ferns: every other day instead of every day, from Thu 24 Dec", "two days after the tick")
+  clear("Water the ferns")
+  add("note", "todo", "Change the water filter", { status = "open", due = "2027-02-10", repeats = "quarterly" })
+  eq((parse("water filter").ask or {}).text, "“Change the water filter” is there already, every 3 months, next on Wed 10 Feb.", "its name alone")
+  eq(parse("water filter every 6 months").ask.choices[1].label, "Change it to every 6 months", "and another rhythm")
+  eq((parse("water").ask or {}).text, nil, "not one word of it")
+  clear("Change the water filter")
+  -- "Now on Fridays" while it is off until school begins: not on Christmas Day.
+  add("group", "event", "Fencing", { date = "2026-12-17", time = "17:00", repeats = "weekly", skips = "2026-12-24, 2026-12-31, 2027-01-07", called_off = "2026-12-24, 2026-12-31, 2027-01-07" }, theo)
+  r = line("fencing now on Fridays")
+  truthy(r.message:find("Fri 15 Jan", 1, true), r.message)
+  send(r.undo)
+  clear("Fencing")
 
   -- Orchestra on three days: a new hour is for all of them at once, from the week she looks at.
   local first = add("group", "event", "Orchestra", { date = "2026-12-21", time = "18:00", time_to = "19:00", repeats = "weekly" }, lena)

@@ -250,7 +250,7 @@ function U.capture_box(people)
         .. '<button type="button" class="fh-btn" id="fh-capture-photo" aria-label="Add photos" title="Add photos (no videos)"><span aria-hidden="true">&#128247;</span></button>'
         .. '<button type="submit" class="fh-btn fh-btn--main">Add</button></div>'
         .. '<p class="fh-muted fh-capture__hint" id="fh-capture-hint">For example <em>dentist Friday 15:30</em> or '
-        .. '<em>buy milk and eggs</em><span class="fh-wide">, <em>water the plants every week</em>, <em>Theo: why is the moon following us?</em></span></p>'
+        .. '<em>bins every other Thursday</em><span class="fh-wide">, <em>buy milk and eggs</em>, <em>water the plants every week</em>, <em>Theo: why is the moon following us?</em></span></p>'
         .. '<div class="fh-capture__photos">' .. U.photos_input("fh-capture-photos", "fh-capture-date", { unseen = true }) .. "</div>"
         .. '<div class="fh-draft" id="fh-capture-draft" hidden><p role="status"></p><button type="button" class="fh-btn" id="fh-capture-discard">Discard</button></div>'
         .. '<div class="fh-capture__more" id="fh-capture-more" hidden>'

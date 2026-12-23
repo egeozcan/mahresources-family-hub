@@ -946,7 +946,7 @@ function H.clash_text(env, event)
                 home = home or p and (p.home or not p.role) or false
             end
             if #names > 0 or not travel and home then
-                away = away .. " " .. (FH.away.sort_of(at.title, env.people, at.owner_id, at.with) == "ill" and at.title .. " that day." or (#names == 0 and "You are" or table.concat(names, " and ") .. (#names == 1 and " is" or " are")) .. " away that day: " .. at.title .. ".")
+                away = away .. " " .. (FH.away.sort_of(at.title, env.people, at.owner_id, at.with) == "ill" and at.title .. (event.date == env.today and " today." or " that day.") or (#names == 0 and "You are" or table.concat(names, " and ") .. (#names == 1 and " is" or " are")) .. " away that day: " .. at.title .. ".")
             end
         end
     end
@@ -1603,7 +1603,7 @@ local function move_form(item, id, env)
     end
     if only and not item.days_ahead then
         -- The commonest exception stands in front of everything.
-        table.insert(first, 1, U.action(daily and ("Skip " .. D.short(round)) or "Skip it this time", { op = "skip", rule = item.rule, id = item.id, date = round }, { name = item.title }))
+        table.insert(first, 1, U.action(daily and ("Skip " .. (round == env.today and "today" or D.short(round))) or "Skip it this time", { op = "skip", rule = item.rule, id = item.id, date = round }, { name = item.title }))
     end
     -- For longer than once: until a day she chooses. From a round that was moved it is the same series.
     local series, starts = only and item.id or item.round_of, only and round or item.date
@@ -1705,7 +1705,7 @@ local function move_form(item, id, env)
     local also_was = item.also_days and {} or nil
     for i = 0, also_was and 6 or -1 do if item.also_days[i] then also_was[#also_was + 1] = i end end
     local fold, stop = only and '<details class="fh-change"><summary class="fh-btn">Time, who or how often</summary>' or "", only and "</details>" or ""
-    return picks .. (#first > 0 and '<div class="fh-actions fh-first">' .. table.concat(first) .. "</div>" or "") .. (#days > 0 and '<div class="fh-actions" role="group" aria-label="' .. (only and "Move this one to" or "Move to") .. '">' or "") .. (only and #days > 0 and '<span class="fh-muted fh-this-time">' .. "This time, move it to:" .. "</span>" or "") .. table.concat(days) .. (#days > 0 and "</div>" or "")
+    return picks .. (#first > 0 and '<div class="fh-actions fh-first">' .. table.concat(first) .. "</div>" or "") .. (#days > 0 and '<div class="fh-actions" role="group" aria-label="' .. (only and "Move this one to" or "Move to") .. '">' or "") .. (#days > 0 and '<span class="fh-muted fh-this-time">' .. (only and "This time, move it to:" or "Move it to:") .. "</span>" or "") .. table.concat(days) .. (#days > 0 and "</div>" or "")
         .. (#give > 0 and ('<div class="fh-actions" role="group" aria-label="' .. (only and "Give this one to" or "Give it to") .. '"><span class="fh-muted fh-this-time">' .. (only and "Give this one to:" or "Give it to:") .. "</span>" .. table.concat(give) .. "</div>") or "")
         .. (rota and ('<details class="fh-about"><summary>' .. ((item.turns or H.in_turns(item)) and "Change the turns" or event and "Take turns going along from now on" or "Take turns from now on") .. "</summary>" .. H.turns_html(item, env, id) .. "</details>") or "")
         .. fold .. U.form(id .. "-move", "move", { rule = item.rule, id = item.id, only = only, day = night, also_was = also_was, all = all_of }):gsub(">$", " data-fh-partial>")
@@ -1845,6 +1845,8 @@ function H.is_lift(title)
 end
 local function child_alone(item, env)
     if not env or item.carrier ~= "event" or not item.time or item.along or item.goes_alone or item.days < 0 then return nil end
+    -- A babysitter is for the children.
+    if (" " .. item.title:lower()):find("%Wbabysit") or (" " .. item.title:lower() .. " "):find("%Wsitter%W") then return nil end
     -- "Grandma" is no person of the hub, and may well be the one who goes.
     if item.with and #(item.company or {}) == 0 then return nil end
     local small = nil

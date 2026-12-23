@@ -367,7 +367,7 @@ carrier({
         F.date("round", "In place of", { description = "The day it would have been. The hub fills it in." }),
         F.string("usual", "Usually", { max_length = 40, description = "When it takes place as a rule. The hub fills it in." }),
         F.date("done_on", "Last done", { key_fact = true }),
-        F.string("done_by", "Last done by", { max_length = 200, key_fact = true }),
+        F.string("done_by", "Last ticked by", { max_length = 200, key_fact = true }),
         F.string("rounds", "Done before", { max_length = 6000, description = "Each round of something that repeats: the day it was due, the day it was done if that is another one, and whose it was. The hub fills it in." }),
         F.string("done_undo", "Before the last tick", { max_length = 4000, description = "What the hub puts back when that tick is taken back. Filled in by the hub." }),
     },

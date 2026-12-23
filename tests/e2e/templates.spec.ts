@@ -279,7 +279,7 @@ test.describe('due badges', () => {
   test('a one-off event does not repeat', async () => {
     const id = await createGroup(hub.admin, { name: 'Old party', categoryId: tax.groups.event, meta: { kind: 'party', date: addDays(-40), yearly: false } });
     await open(page, `/group?id=${id}`);
-    await expect(page.locator('.fh-due')).toHaveText('40 days overdue');
+    await expect(page.locator('.fh-due')).toHaveText('over');
   });
 });
 

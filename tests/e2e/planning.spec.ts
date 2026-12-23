@@ -155,8 +155,8 @@ test('one round of a repeating event can be skipped or moved, and the others sta
   await expect(tomorrow).toContainText('Climbing');
 
   await page.getByLabel('Change: Climbing').click();
-  // The day after it stands first.
-  const after = page.locator('.fh-pop[open]').getByRole('group', { name: 'Move this one to' }).getByRole('button').first();
+  // The days stand as they come: today, and then those after tomorrow.
+  const after = page.locator('.fh-pop[open]').getByRole('group', { name: 'Move this one to' }).getByRole('button').nth(1);
   const day = (await after.innerText()).slice(0, 3);
   await after.click();
   await expect(status()).toContainText(`this time on ${day}`);

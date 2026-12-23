@@ -49,6 +49,11 @@ do
   eq(chore() .. " " .. chore({ repeats = "weekly" }) .. " " .. chore({ repeats_until = FH.dates.add(day, -1) }), "today overdue ended", "no countdown to a day gone by")
   local function series(value) return T.due_render({ attrs = { path = "date", ["repeat-path"] = "repeats" }, value = value }) end
   truthy(series({ date = "2020-01-01", repeats = "weekly" }):find("The date is the first time.", 1, true), "a series says that its date is the first one")
+  -- Climbing that moved to Fridays goes on in another entry, and nobody is late for a birthday party that was.
+  local function state(value) return series(value):match('data%-fh%-due="(%a+)"') .. " " .. series(value):match(">([^<]+)</span>") end
+  eq(state({ date = FH.dates.add(day, -20), repeats = "weekly", repeats_until = FH.dates.add(day, -6) }), "ended ended", "a series that is over")
+  eq(state({ date = FH.dates.add(day, -20) }), "ended over", "a single event that was")
+  eq(state({ date = FH.dates.add(day, -2), ends_on = FH.dates.add(day, 1) }), "ongoing ongoing", "one of several days")
   eq(series({ date = "2099-01-01", repeats = "weekly" }):find("first time", 1, true), nil, "not before it began")
 end
 

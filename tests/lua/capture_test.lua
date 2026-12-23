@@ -1882,6 +1882,7 @@ do -- What somebody says: "we need to buy milk", two people on one day, medicine
   eq(#(parse("pay childminder 1st and 15th of the month").more or {}), 1, "two days are two entries")
   local twice = parse("antibiotics Theo every day at 8:00 and 20:00 for 7 days")
   eq(twice.title .. " " .. twice.time .. " " .. twice.until_day .. " +" .. FH.util.trim(twice.more[1]), "antibiotics 08:00 2026-12-28 +antibiotics Theo every day at 20:00 for 7 days", "twice a day is two entries")
+  eq(parse("babysitter for Lena and Theo Friday 19:00").title, "babysitter", "no word is left hanging")
   eq(#parse("eye drops Lena every day at 8:00, 14:00 and 20:00 for 5 days").more, 2, "three times")
   eq(parse("judo every Tuesday 16:00 to 17:00").more, nil, "an end is no second one")
   eq(parse("sweep every Thursday Lena").kind, "todo", "a bare chore")
