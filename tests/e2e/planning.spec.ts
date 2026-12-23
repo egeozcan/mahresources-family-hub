@@ -1381,3 +1381,40 @@ test('whose job the last line is can still be said while the next one is typed',
   await expect(box()).toHaveValue('visit Helga');
   await box().fill('');
 });
+
+test('late chores: the next day stays and can be left out, stopping takes the open one off, and what was paused goes on', async () => {
+  const chore = (name: string, days: number, repeats: string) =>
+    createNote(hub.admin, { name, noteTypeId: tax!.notes.todo, ownerId: seeded!.ids.mira, meta: { status: 'open', due: addDays(seeded!.today, days), repeats } });
+  const meta = async (id: number) => (await (await hub.admin.get('/v1/note', { id })).json()).Meta;
+  const toast = page.locator('#fh-toast');
+  const airing = await chore('Air the mattresses', -13, 'biweekly');
+  const oiling = await chore('Oil the hinges', -10, 'weekly');
+  await page.goto(HUB_PATH);
+
+  await page.getByRole('button', { name: 'Done: Air the mattresses' }).first().click();
+  await expect(status()).toContainText('Air the mattresses');
+  expect((await meta(airing)).due).toBe(addDays(seeded!.today, 1));
+  await toast.getByRole('button', { name: /^Leave out / }).click();
+  await expect(status()).toContainText('skipped');
+  expect((await meta(airing)).due).toBe(addDays(seeded!.today, 15));
+
+  await box().fill('stop oil the hinges');
+  await expect(says()).toContainText(/Stop Oil the hinges, and take off the open one of /);
+  await page.keyboard.press('Enter');
+  await expect(status()).toContainText('It is no longer open.');
+  expect((await meta(oiling)).status).toBe('done');
+  await toast.getByRole('button', { name: /^Undo/ }).click();
+  await expect.poll(async () => (await meta(oiling)).status).toBe('open');
+
+  await box().fill(`pause air the mattresses until ${addDays(seeded!.today, 40)}`);
+  await expect(says()).toContainText(/Pause Air the mattresses/);
+  await page.keyboard.press('Enter');
+  await expect(status()).toContainText('not on');
+  await box().fill('resume air the mattresses');
+  await expect(says()).toContainText('Air the mattresses goes on now');
+  await page.keyboard.press('Enter');
+  await expect(status()).toContainText('the pause is over');
+  // The one left out before touches the pause, and is back with it.
+  await expect.poll(async () => (await meta(airing)).due).toBe(addDays(seeded!.today, 1));
+  for (const id of [airing, oiling]) await hub.admin.postForm(`/v1/note/delete?Id=${id}`, {});
+});
