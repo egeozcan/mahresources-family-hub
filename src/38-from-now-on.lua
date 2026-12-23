@@ -133,14 +133,12 @@ local function gives(text, env, date)
     for i = 3, #w do what[#what + 1] = w[i].raw end
     local row, home = chore_named(verb, table.concat(what, " "), env)
     if home then
-        if not date then return { p = p, label = "Give Bins out to " .. p.short, op = { op = "bins", id = home.id, person_id = tostring(p.id) } } end
+        if not date then return { p = p, label = "Give “Bins out” to " .. p.short, op = { op = "bins", id = home.id, person_id = tostring(p.id) } } end
         if not FH.util.contains(home.meta.trash_days, D.weekday_name(date)) then return nil end
-        return { p = p, label = "Give Bins out on " .. D.short(date, env.today) .. " to " .. p.short, op = { op = "move", rule = "bin_day " .. date, id = home.id, person_id = tostring(p.id), only = date, span = "once" } }
+        return { p = p, label = "Give “Bins out” on " .. D.short(date, env.today) .. " to " .. p.short, op = { op = "move", rule = "bin_day " .. date, id = home.id, person_id = tostring(p.id), only = date, span = "once" } }
     end
     if not row then return nil end
-    local meta, name = row.meta, A.brief((row.name:gsub(":.*$", "")))
-    -- "Give “Take the bins out” to Jonas", and "Give Bins out to Jonas".
-    if C.begins_job(R.words_of(name:lower())) then name = "“" .. name .. "”" end
+    local meta, name = row.meta, "“" .. A.brief((row.name:gsub(":.*$", ""))) .. "”"
     local in_turns = tostring(meta.with):find(FH.rules.TURNS, 1, true) == 1
     local often = FH.hub.repeats_label(meta.repeats, meta.due) or "again and again"
     if date then

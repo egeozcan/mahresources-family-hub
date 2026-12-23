@@ -3764,6 +3764,12 @@ do
   send(r.undo)
   eq(parse("Mira cleans the litter box").ask.text, "“Clean the litter box” is Mira's already, every day.", "nothing to change")
   eq(parse("Lena brushes the litter box").ask, nil, "another job")
+  -- Bin day that is still the residence's.
+  lib.note[bins].meta.status = "done"
+  local home = add("group", "residence", "Our Flat", { trash_days = { "thursday" } })
+  lib.homes = home
+  eq((parse("Lena does the bins from now on").says or ""), "Give “Bins out” to Lena, from now on", "bin day becomes hers")
+  lib.note[bins].meta.status, lib.homes = "open", nil
   add("note", "todo", "Clean the litter box in the cellar", { status = "open", due = TODAY, repeats = "weekly" }, mira)
   eq(parse("Jonas cleans the litter box").ask, nil, "one of two is not guessed")
 

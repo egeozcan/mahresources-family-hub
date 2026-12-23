@@ -27,9 +27,11 @@ notice, so `compat_test.lua` looks for it.
 | 17-letters | C | `FH.capture.message`: greetings, sign-offs and what to bring in a pasted message |
 | 17-simpler | C | `FH.capture.simpler`: a line said the way the rest reads it ("swapped shifts, now late on Friday") |
 | 18-apart | C | `FH.capture.apart`: several entries in one line. Also "the kids", shifts "until Sunday", birthdays, and what is to buy "for Saturday" |
+| 19-rounds | C | Wraps `FH.capture.parse` and `apart`: who takes a child in turns (`C.goes_in_turns`), blocks of days and weekends that come again, two weekdays with an hour each |
 | 35-ui | C | `FH.ui`: the page frame, sections, buttons, panels, form fields, the capture box |
 | 36-actions | C | `FH.actions`: the ops behind the buttons, each with its undo |
 | 37-asks | C | `FH.asks`: what the hub asks about a typed line, and the ops that answer |
+| 38-from-now-on | C | Wraps `K.move`, `cancelled`, `preview` and `saved` of `FH.asks`: "… from now on", "no more … after", whose chore it is, who goes along, and what would begin in the school holidays |
 | 40-hub | C | `FH.hub`: the hub's queries, model, agenda and sections, the upcoming page |
 | 47-allergens | C | `FH.week`: the allergies at home and the words, English and German, that name them |
 | 48-dishes | C | `FH.week`: what the words of a dinner mean: recipes, sides, ready made, nothing to cook |
@@ -76,6 +78,9 @@ recipe, checklist, itinerary, house_manual, memory.
 
 - `away:kept`: `{[id] = {name, meta}}`, the days and the `skipped` of each trip that is not over
   (`Y.remember`), for when it is deleted on the host's page.
+- `removed:series`: the last five series that were removed today or yesterday, `{key, date, text, undo}`
+  (`A.removed`). `bring_back` runs that undo. The `recreate` in it has the key as `removed`, so that
+  neither the line nor the message can bring it back twice.
 - `print:<year>:out:<key>` and `print:<year>:in:<key>`: what was left out of the printed year
   or put into it by hand; the key is `12` for the photo 12 and `m7` for the memory 7. One entry
   for each choice, so two people who choose at once overwrite nothing of each other
@@ -152,7 +157,7 @@ A chore ticked late leaves out a round that is close by: `A.next_due` returns th
 `date`: `pause_part` does it for each part of a series and for its stand-ins (`round_of`), `also` are its
 other weekdays. `K.pauses` in `src/37-asks.lua` reads it from a line, the menu has it as "Pause until …".
 Nothing of its own is stored for a pause: `K.pause_at` finds it again in `called_off`, as several rounds in a row with none
-between them that takes place, and `end_pause` puts back what is left of it. `stop_series` is what "stop football" does (`stops`): the
+between them that takes place (a round that was put on another day does, there), and `end_pause` puts back what is left of it. `stop_series` is what "stop football" does (`stops`): the
 `repeats_until` of the menu, for all of its weekdays.
 `A.move_too` offers to move what is packed for an event that moved for good.
 
