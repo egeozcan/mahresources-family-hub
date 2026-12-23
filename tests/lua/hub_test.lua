@@ -533,7 +533,9 @@ do
     local swim, choir = ev(1, "Swimming", 1, "16:00", { with = "Jonas", company = { 3 } }), ev(2, "Choir", 2, "19:00")
     eq(clash(trips[i], swim, choir) .. " " .. tostring(swim.may_be_away) .. " " .. tostring(choir.may_be_away), "- | - | - " .. says .. " nil", says)
     swim.days = 0
-    truthy(Hub.item_html(swim, nil, "week"):find(says, 1, true), "on its row")
+    swim.clashes = { "Theo also: 15:00 Archery" }
+    local html = Hub.item_html(swim, nil, "week")
+    truthy(html:find(says, 1, true) and html:find("Theo also: 15:00 Archery", 1, true), "on its row, beside a clash")
   end
   eq(clash(away(), ev(1, "Boat tour", 9, "10:00"), ev(2, "Birthday", 1)), "- | - | -", "not for what belongs to the trip, or takes no time")
   eq(clash(away(), ev(1, "Course", 2, "10:00", { time_to = "12:00" }), ev(2, "Call", 2, "11:00")), "- | Lake that day | Lake that day, Mira also: 10:00 Course", "beside the other clashes")
