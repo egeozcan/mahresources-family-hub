@@ -1248,18 +1248,18 @@ test('a trip skips what repeats while they are away, and one Undo takes it back'
   const daily = page.locator('.fh-week__daily');
   for (const date of [first, last]) {
     await page.goto(week(date));
-    await expect(daily.locator('s', { hasText: 'Clean the litter box' })).toHaveCount(1);
+    // Off on some days of the week that is said in its line, and off all week it is crossed out.
+    await expect(daily.locator('li', { hasText: /Clean the litter box.*not / })).toHaveCount(1);
     await expect(page.locator('.fh-item--off', { hasText: 'litter box' })).toHaveCount(0);
   }
   await expect(page.locator('.fh-item--off', { hasText: 'Climbing' }).or(page.locator('.fh-away', { hasText: 'Climbing' })).first()).toBeVisible();
-  await expect(daily).toContainText('paused until ');
   await daily.getByRole('button', { name: /^Do it on .+: Clean the litter box$/ }).click();
   await expect(status()).toContainText('Clean the litter box: back on');
-  await expect(daily.locator('s')).toHaveCount(0);
+  await expect(daily.locator('li', { hasText: /Clean the litter box.*not / })).toHaveCount(0);
   // A name has come to where the button was, and the card the host shows for it would lie over Undo.
   await page.mouse.move(0, 0);
   await undo();
-  await expect(daily.locator('s')).toHaveCount(1);
+  await expect(daily.locator('li', { hasText: /Clean the litter box.*not / })).toHaveCount(1);
 });
 
 test('while everybody is away no dinner is shopped for, and they are skipped with the rest', async () => {
@@ -3495,4 +3495,48 @@ test('a lesson that stops takes its bag along, a daily chore says on which day i
   expect(errors).toEqual([]);
   await hub.admin.postForm(`/v1/group/delete?Id=${lesson}`, {});
   for (const id of [bag, goat]) await hub.admin.postForm(`/v1/note/delete?Id=${id}`, {});
+});
+
+test('the day chosen for a daily chore goes for all of its menu, and who fetches a child stands on each day', async () => {
+  const at = (n: number) => addDays(monday, 392 + n);
+  const short = (iso: string) => new Date(`${iso}T00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
+  const hens = await createNote(hub.admin, { name: 'Feed the hens', noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', due: at(0), repeats: 'daily' } });
+  const run = await createGroup(hub.admin, { name: 'Pick up Theo', categoryId: tax!.groups.event, ownerId: ids.theo, meta: { date: at(0), time: '15:00', repeats: 'weekdays', with: 'Jonas' } });
+  const away = await createGroup(hub.admin, { name: 'Jonas away', categoryId: tax!.groups.event, ownerId: ids.jonas, meta: { date: at(1), ends_on: at(3) } });
+  await page.goto(`${WEEK}?week=${at(0)}`);
+  await expect(page.locator('.fh-week__daily')).not.toContainText('Pick up Theo');
+  await expect(page.locator(`#day-${at(2)}`)).toBeAttached();
+  await expect(page.locator('.fh-week .fh-item, .fh-item').filter({ hasText: 'Pick up Theo' })).toHaveCount(10);
+  await expect(page.locator('.fh-item', { hasText: 'Pick up Theo' }).filter({ hasText: 'Jonas leaves that day' })).toHaveCount(2);
+  await expect(page.locator('.fh-item', { hasText: 'Pick up Theo' }).filter({ hasText: 'Jonas away that day' })).toHaveCount(2);
+  await expect(page.locator('.fh-item', { hasText: 'Pick up Theo' }).filter({ hasText: 'Jonas is back that day' })).toHaveCount(2);
+
+  const open = async () => {
+    await page.getByLabel('Change: Feed the hens').first().click();
+    return page.locator('.fh-pop[open]');
+  };
+  let pop = await open();
+  await expect(pop.getByRole('button', { name: `Only ${short(at(0))}` })).toBeVisible();
+  await pop.getByRole('radio').nth(3).check();
+  await expect(pop.getByLabel('Day', { exact: true })).toHaveValue(at(3));
+  await pop.getByLabel('Who', { exact: true }).selectOption({ label: 'Mira' });
+  await pop.getByRole('button', { name: `Only ${short(at(3))}` }).click();
+  await expect(status()).toContainText(short(at(3)));
+  const meta = async () => (await (await hub.admin.get('/v1/note', { id: hens })).json()).Meta;
+  expect((await meta()).skips).toBe(at(3));
+  await undo();
+  pop = await open();
+  await pop.getByRole('radio').nth(2).check();
+  await pop.getByText('Pause until …').click();
+  await pop.getByRole('button', { name: `1 week, until ${short(at(9))}` }).click();
+  await expect.poll(async () => String((await meta()).called_off).split(', ').slice(0, 1).concat(String((await meta()).called_off).split(', ').slice(-1))).toEqual([at(2), at(8)]);
+  await undo();
+  pop = await open();
+  await pop.getByRole('radio').nth(4).check();
+  await pop.getByText('Stop or remove').click();
+  await pop.getByRole('button', { name: new RegExp(`^Stop after ${short(at(4))}( \\d{4})?: Feed the hens$`) }).click();
+  await expect.poll(async () => (await meta()).repeats_until).toBe(at(4));
+  expect(errors).toEqual([]);
+  for (const id of [run, away]) await hub.admin.postForm(`/v1/group/delete?Id=${id}`, {});
+  await hub.admin.postForm(`/v1/note/delete?Id=${hens}`, {});
 });

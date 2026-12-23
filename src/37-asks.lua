@@ -453,6 +453,8 @@ local function bin_home(env)
     return #homes == 1 and homes[1] or nil
 end
 
+K.BINS, K.bin_home = BINS, bin_home
+
 -- "Skip bins on 6 January", "bins out done": bin day while it is no chore yet. `date` is the day to
 -- leave out, nil for the one to tick off, which is today's or tomorrow's.
 local function bin_round(words, date, env)
@@ -577,11 +579,30 @@ local function last_round(rule, row, stop, env)
     return rounds[#rounds]
 end
 
+-- What was changed "from now on" is an entry for before and one for after. Of the two only one ends: the later one, when it
+-- has begun by then, or the earlier one, which takes the later along.
+function K.last_parts(rule, kind, ids, stop, env)
+    local rows, out = {}, {}
+    for i, id in ipairs(ids) do rows[i] = A.entry(kind, id, rule.carrier, env.tax) end
+    for i, row in ipairs(rows) do
+        local series, at, stays = row.meta.series, tostring(row.meta[rule.field]), true
+        for k, other in ipairs(type(series) == "string" and rows or {}) do
+            if k ~= i and other.meta.series == series then
+                local on = tostring(other.meta[rule.field])
+                if on > at and stop and last_round(rule, other, stop, env) or on < at and not (stop and last_round(rule, row, stop, env)) then stays = false end
+            end
+        end
+        if stays then out[#out + 1] = ids[i] end
+    end
+    return out
+end
+
 A.op("stop_series", function(args, env)
     local rule = FH.rules.get(args.rule or "event_date")
     if not rule or rule.id ~= "event_date" and rule.id ~= "todo_due" then A.fail("That cannot be done from here.") end
     local kind, ids, ops, days, name, before = rule.id == "todo_due" and "note" or "group", { args.id }, {}, {}, nil, nil
     for _, id in ipairs(type(args.also) == "table" and args.also or {}) do ids[#ids + 1] = id end
+    ids = K.last_parts(rule, kind, ids, A.date(args.date), env)
     for _, id in ipairs(ids) do
         local row = A.entry(kind, id, rule.carrier, env.tax)
         local last, undo = last_round(rule, row, A.date(args.date), env), nil
@@ -959,12 +980,19 @@ local function goes_along(read, env, text)
     local place = child and by and by.id ~= child.id and text:lower():match("%sto%s+(.+)$")
     if read.also or read.repeats then return nil end
     local from, item = read.date or env.today, nil
+    local fetched, who = K.fetched(read, env)
+    if fetched and fetched.rule == "todo_due" then
+        if fetched.owner_id == who.id then return nil end
+        return { label = who.short .. " does “" .. A.brief(fetched.title) .. "”, " .. D.short(fetched.date, env.today) .. (fetched.time and (" " .. fetched.time) or ""), clears = true,
+            op = { op = "move", rule = "todo_due", id = fetched.id, person_id = tostring(who.id), only = (fetched.repeats or "") ~= "" and fetched.date or nil, span = (fetched.repeats or "") ~= "" and "once" or nil } }
+    end
+    if fetched then item, by, child, place = fetched, who, { id = fetched.owner_id }, true end
     if not place then
         item, by = K.along(read, env, text)
         if not item then return nil end
         child = { id = item.owner_id }
     end
-    if place then
+    if place and not fetched then
         local found, theirs = K.find(K.words_for(FH.capture.parse("x " .. place, { today = env.today, people = {}, kind = "event", single = true }).title:gsub("^x%s+", "") .. "", env.people), { child }, env, from, D.add(from, read.date and 1 or K.AHEAD))
         if theirs and #found == 1 then item = found[1].item end
     end
@@ -972,7 +1000,7 @@ local function goes_along(read, env, text)
     -- Every week it is somebody's job, and this time that of another; to the one dentist both may go.
     local instead = (item.repeats or "") ~= "" and #(item.company or {}) == 1 and not (" " .. text:lower() .. " "):find("%salso%s") and FH.hub.person_in(env, item.company[1]) or nil
     return {
-        label = by.short .. " goes along to " .. A.brief(item.title) .. ", " .. D.short(item.date, env.today) .. (item.time and (" " .. item.time) or "") .. (instead and ", instead of " .. instead.short or ""),
+        label = by.short .. (fetched and " does “" .. A.brief(item.title) .. "”, " or " goes along to " .. A.brief(item.title) .. ", ") .. D.short(item.date, env.today) .. (item.time and (" " .. item.time) or "") .. (instead and ", instead of " .. instead.short or ""),
         op = { op = "move", rule = "event_date", id = item.id, with = (not instead and (item.with or "") ~= "" and (item.with .. ", ") or "") .. by.short, only = (item.repeats or "") ~= "" and item.date or nil }, clears = true,
     }
 end

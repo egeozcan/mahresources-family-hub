@@ -764,6 +764,48 @@
     once.textContent = day ? `Only ${said({ weekday: 'short', day: 'numeric', month: 'short' })}` : once.dataset.fhSays;
     every.textContent = day && form.elements.repeats?.value === 'weekly' ? `${said({ weekday: 'short' })} from now on` : every.dataset.fhSays;
   }
+  // "Which day?" of a daily chore goes for the whole panel: its fields, "Pause" and "Stop after" are about the day
+  // chosen there, and the buttons name it.
+  function pickDay(radio) {
+    const days = radio.closest('[data-fh-days]');
+    const panel = radio.closest('.fh-pop__body');
+    if (!days || !panel) return;
+    const first = days.querySelector('input');
+    const was = days.dataset.fhDays || first.value;
+    const said = [...days.querySelectorAll('input')].find((one) => one.value === was).dataset.fhName;
+    if (was === radio.value) return;
+    days.dataset.fhDays = radio.value;
+    const day = (iso) => new Date(`${iso}T00:00Z`);
+    const later = (iso, n) => new Date(day(iso).getTime() + n * 864e5).toISOString().slice(0, 10);
+    const by = (day(radio.value) - day(was)) / 864e5;
+    for (const el of panel.querySelectorAll('[data-fh-args], [data-fh-do]')) {
+      for (const key of ['fhArgs', 'fhDo']) if (el.dataset[key]) el.dataset[key] = el.dataset[key].replaceAll(`"${was}"`, `"${radio.value}"`);
+    }
+    for (const field of panel.querySelectorAll('input[type=date][name=date]')) {
+      if (field.min) field.min = later(radio.value, 1);
+      if (field.defaultValue !== was) continue;
+      const untouched = field.value === was;
+      field.defaultValue = radio.value;
+      if (untouched) field.value = radio.value;
+      saves(field.form);
+    }
+    const renamed = (text) => text.replaceAll(said, radio.dataset.fhName);
+    for (const button of panel.querySelectorAll('[data-fh-do], [name=span]')) {
+      button.textContent = renamed(button.textContent);
+      if (button.dataset.fhSays) button.dataset.fhSays = renamed(button.dataset.fhSays);
+      if (button.ariaLabel) button.ariaLabel = renamed(button.ariaLabel);
+    }
+    // "1 week, until Mon 18 Jan" counts from that day.
+    for (const button of panel.querySelectorAll('.fh-pause [name=stop]')) {
+      if (!/^\d+ weeks?, until /.test(button.textContent)) continue;
+      const until = later(button.value.slice(0, 10), by);
+      button.value = until + button.value.slice(10);
+      const says = new Date(`${until}T00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
+      const year = / \d{4}$/.test(button.textContent) ? ` ${until.slice(0, 4)}` : '';
+      button.textContent = button.textContent.replace(/until .*$/, `until ${says}${year}`);
+    }
+  }
+  root.addEventListener('change', ({ target }) => { if (target.matches('[data-fh-days] input')) pickDay(target); });
   for (const type of ['input', 'change']) {
     root.addEventListener(type, (event) => {
       spans(event.target.form);

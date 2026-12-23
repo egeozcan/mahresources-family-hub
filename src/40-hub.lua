@@ -908,8 +908,23 @@ local function mark_clashes(rows, by_id, people)
             end
         end
     end
+    -- Whoever takes a child may be back by then or not yet gone: said, and no more.
+    local perhaps = {}
+    for _, at in ipairs(rows) do
+        local item, who = at.item, at.id and by_id[at.id]
+        for _, one in ipairs(who and item.rule == "event_date" and item.time and at.id ~= item.owner_id and rows or {}) do
+            local trip = one.item
+            local begins = not trip.first
+            if trip.date == item.date and trip.last and (begins or trip.last == item.date)
+                and (trip.rule == "trip_start" or trip.rule == "event_date" and FH.away.absence(trip.title, people, trip.owner_id, trip) == "away") then
+                local going = H.travels(trip, people)
+                if going and FH.util.contains(going, at.id) and not FH.util.contains(going, item.owner_id) then perhaps[item.carrier .. int(item.id) .. " " .. item.date] = who.short .. (begins and " leaves that day" or " is back that day") end
+            end
+        end
+    end
     for _, at in ipairs(rows) do
         local item = at.item
+        item.may_be_away = item.carrier and perhaps[item.carrier .. int(item.id) .. " " .. item.date] or nil
         local all = item.carrier and marked[item.carrier .. int(item.id) .. " " .. item.date]
         if all then
             item.clashes = {}
@@ -1420,10 +1435,10 @@ end
 local function one_day(item, id, env, able)
     local days, give = {}, {}
     for i, one in ipairs(item.days_ahead) do
-        days[i] = '<label class="fh-btn"><input type="radio" name="date" value="' .. one.date .. '"' .. (i == 1 and " checked" or "") .. "> " .. esc(day_name(one.date, env.today) .. (one.short and ": " .. one.short or "")) .. "</label>"
+        days[i] = '<label class="fh-btn"><input type="radio" name="date" value="' .. one.date .. '" data-fh-name="' .. esc(D.short(one.date, env.today)) .. '"' .. (i == 1 and " checked" or "") .. "> " .. esc(day_name(one.date, env.today) .. (one.short and ": " .. one.short or "")) .. "</label>"
     end
     for i, p in ipairs(able) do give[i] = '<button type="submit" class="fh-btn" name="to" value="' .. U.int(p.id) .. '" aria-label="' .. esc(p.short .. ": " .. item.title .. ", this one") .. '">' .. esc(p.short) .. "</button>" end
-    return U.form(id .. "-one", "one_day", { rule = item.rule, id = item.id }) .. '<div class="fh-also" role="radiogroup" aria-labelledby="' .. id .. '-one-day"><p id="' .. id .. '-one-day">Which day?</p><div class="fh-actions">' .. table.concat(days) .. "</div></div>"
+    return U.form(id .. "-one", "one_day", { rule = item.rule, id = item.id }) .. '<div class="fh-also" data-fh-days role="radiogroup" aria-labelledby="' .. id .. '-one-day"><p id="' .. id .. '-one-day">Which day?</p><div class="fh-actions">' .. table.concat(days) .. "</div></div>"
         .. '<div class="fh-actions"><button type="submit" class="fh-btn" name="to" value="skip" aria-label="' .. esc("Skip it: " .. item.title) .. '">Skip it</button></div>'
         .. (#give > 0 and '<div class="fh-actions" role="group" aria-label="Give this one to"><span class="fh-muted fh-this-time">Give this one to:</span>' .. table.concat(give) .. "</div>" or "") .. "</form>"
 end
@@ -1597,8 +1612,10 @@ local function move_form(item, id, env)
     if #(all_of or {}) == 0 then every_one, all_of = nil, nil end
     -- Two buttons say more than a choice she may overlook.
     local save = '<button type="submit" class="fh-btn fh-btn--main">Save</button>'
+    -- Of what comes every day, the buttons name the day that is chosen above them. The page keeps both in step.
+    local named = item.days_ahead and D.short(only, env.today) or nil
     if only then
-        save = '<div class="fh-actions fh-save" role="group" aria-label="Save"><button type="submit" class="fh-btn fh-btn--main" name="span" value="once">Save this time</button>'
+        save = '<div class="fh-actions fh-save" role="group" aria-label="Save"><button type="submit" class="fh-btn fh-btn--main" name="span" value="once">' .. (named and "Only " .. named or "Save this time") .. "</button>"
             .. (stand and H.is_last(item) and "" or '<button type="submit" class="fh-btn" name="span" value="every">' .. (stand and "Save all " .. (H.stops(item, env.today) or "of them") or "Save from now on") .. "</button>") .. "</div>"
         -- "Orchestra every Mon, Wed and Fri": a new hour is for all of them more often than for one.
         if every_one then
@@ -1671,9 +1688,9 @@ local function move_form(item, id, env)
             more[#more + 1] = U.action(names and "Keep going on " .. own or "Keep going after this one", { op = "move", rule = item.rule, id = item.id, repeats_until = "" }, { name = item.title })
         elseif only then
             -- The course is over, and this one does not take place any more either.
-            if item.had_some or item.begins and item.begins < round then more[#more + 1] = U.action("Stop now, without this one", { op = "stop_series", rule = item.rule, id = item.id, also = names and ids or nil, date = round }, { name = item.title }) end
+            if item.had_some or item.begins and item.begins < round then more[#more + 1] = U.action(named and "Stop before " .. named or "Stop now, without this one", { op = "stop_series", rule = item.rule, id = item.id, also = names and ids or nil, date = round }, { name = item.title }) end
             if names then more[#more + 1] = U.action("Stop " .. names .. " after this one", { op = "stop_series", rule = item.rule, id = item.id, also = ids, date = D.add(round, 1) }, { name = item.title }) end
-            more[#more + 1] = U.action(names and "Stop only " .. own .. " after this one" or "Stop after this one", { op = "move", rule = item.rule, id = item.id, repeats_until = round, stop = true }, { name = item.title })
+            more[#more + 1] = U.action(names and "Stop only " .. own .. " after this one" or "Stop after " .. (named or "this one"), { op = "move", rule = item.rule, id = item.id, repeats_until = round, stop = true }, { name = item.title })
         end
         if item.usual then foot[#foot + 1] = U.action("Like this from now on", { op = "from_now_on", rule = item.rule, id = item.id }, { name = item.title }) end
         if (night or event and not only and item.date and FH.away.absence(item.title, env.people, item.owner_id, item)) and not item.shift then foot[#foot + 1] = FH.away.way(env, item.id, FH.away.url(item.id, item.date > env.today and item.date or env.today), FH.away.event_label(env, item.title, item.owner_id, item)) end
@@ -2027,6 +2044,7 @@ function H.item_html(item, env, scope)
     -- Where it is and who is wanted elsewhere: under the title, with the whole width of a phone.
     local below = {}
     for i, clash in ipairs(item.clashes or {}) do below[i] = '<span class="fh-clash"><span class="fh-due fh-due--soon">' .. esc(clash) .. "</span></span>" end
+    if item.may_be_away and not item.clashes then below[#below + 1] = '<span class="fh-clash fh-muted">' .. esc(item.may_be_away) .. "</span>" end
     if item.location and (scope == "today" or scope == "tomorrow") then table.insert(below, 1, '<span class="fh-clash fh-muted">' .. esc(item.location) .. "</span>") end
     if item.note then meta[#meta + 1] = "<span>" .. esc(item.note) .. "</span>" end
     if item.rule == "person_birthday" and scope ~= "week" then
@@ -2045,7 +2063,9 @@ function H.item_html(item, env, scope)
     -- The round before a change says what comes next.
     if again and item.goes_on and not D.next_round(item.round or item.date, item.repeats, D.add(item.date, 1), nil, item.until_day) then
         local on = item.goes_on
-        again = again .. ", from " .. D.short(on.from, today) .. ((on.time or "") ~= (item.time or "") and on.time and " at " .. on.time or on.from and D.weekday(on.from) == D.weekday(item.date) and " changed" or " on") .. ""
+        local other = (item.repeats == "weekly" or item.repeats == "biweekly") and D.weekday(on.from) ~= D.weekday(item.date) and D.short(on.from, today) or nil
+        if other then again = again .. ", " .. other:match("^%a+") .. " from " .. other:match("^%a+ (.+)$") .. ((on.time or "") ~= (item.time or "") and on.time and " at " .. on.time or "")
+        else again = again .. ", from " .. D.short(on.from, today) .. ((on.time or "") ~= (item.time or "") and on.time and " at " .. on.time or on.from and D.weekday(on.from) == D.weekday(item.date) and " changed" or " on") .. "" end
     end
     -- One day of what comes every day is not "every day, for the last time" of whoever has it.
     if item.instead and not item.usual then again = (again and not H.is_last(item) and again .. ", " or "") .. "instead of " .. item.instead end

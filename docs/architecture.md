@@ -48,7 +48,7 @@ notice, so `compat_test.lua` looks for it.
 | 49-recipes | C | `FH.week`: reading and writing the ingredients of a recipe, one shopping line per ingredient |
 | 50-week | C | `FH.week`: the Week page and dinners |
 | 51-away | C | `FH.away`: what repeats is skipped while a trip or the holidays last |
-| 51-give-days | C | The op `give_days`: every day of a daily chore from one day to another is somebody else's. `K.along`: "gym on 9 January with Mira" |
+| 51-give-days | C | The op `give_days`: every day of a daily chore from one day to another is somebody else's. `K.along`: "gym on 9 January with Mira". `K.fetched`: "Jonas picks up Theo on Tuesday" |
 | 51-no-school | C | `FH.away`: single days without school, what is for school, and what is off then by itself |
 | 51-amounts | C | `FH.amounts`: reading, comparing and adding amounts ("2 on the list, 6 more, 8 in total") |
 | 51-said | C | `FH.week`: sentences about dinners: none, eating out, "instead of", swaps, "for 8", `recipe ...`, `ingredients for ...`, "what is for dinner", and "Make it the dinner" for what became something else |
@@ -57,7 +57,7 @@ notice, so `compat_test.lua` looks for it.
 | 51-missed | C | Wraps `FH.capture.parse`: what is packed for something is let go when it was missed (`let_go`) |
 | 51-rounds | C | `FH.week`: a dinner that comes back every week: said, stopped, gone on with |
 | 51-turns-by-week | C | Wraps `FH.capture.parse` and `K.move`: "one week Lena, one week Theo" (`turns_by`), also for a chore that is there already |
-| 51-who-does | C | Wraps `FH.capture.parse`, `K.move`, `K.cancelled`, `K.preview` and `K.saved`: a chore that is there already and is said again with whose it is, and a few other words for a change |
+| 51-who-does | C | Wraps `FH.capture.parse`, `K.move`, `K.cancelled`, `K.preview` and `K.saved`: a chore that is there already and is said again with whose it is, a few other words for a change, and bin day in the words of any chore (`no_bins`) |
 | 52-shopping | C | `FH.shopping`: the Shopping page, the hub section, ingredients |
 | 53-shelves | C | `FH.shelves`: where a thing probably stands in the shop, by its word |
 | 54-memories | C | `FH.memories`: the Memories page, On this day |
@@ -192,7 +192,8 @@ What is on several weekdays is an entry for each: `each_day` in `src/38-from-now
 `A.move_too` offers to move what is packed for an event that moved, for good or once.
 `K.without_holidays` in `src/38-from-now-on.lua` applies the two holiday buttons, which send the line again with `starts` or `no_school` (op `instead`; `also` are the entries of the other weekdays).
 
-`one_day` skips or gives away one day of what comes every day.
+`one_day` skips or gives away one day of what comes every day. The page (`pickDay`) writes the day chosen there into the
+other forms and buttons of the panel, too. `W.said_once` says what stands above the week and not on each day.
 
 `turn_into` writes an event again as a to-do, or the other way round, and deletes the first.
 

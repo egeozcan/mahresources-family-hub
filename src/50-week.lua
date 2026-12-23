@@ -2285,6 +2285,11 @@ local function add_pop(view, day)
 end
 
 function W.every_day(repeats) return FH.rules.EVERY_DAY[repeats or ""] == true end
+-- Said once above the week, and not on each of its days. Who picks Theo up is the plan of each day, and may clash there.
+function W.said_once(rule, repeats, title, with)
+    if not W.every_day(repeats) then return false end
+    return rule ~= "event_date" or (with or "") == H.ALL_OF_US or (with or "") == "" and not H.is_lift(title)
+end
 
 -- "Thu 21 Jan to Sun 24 Jan" for days without a gap, or each of them.
 function W.days_text(dates)
@@ -2365,7 +2370,7 @@ end
 function W.daily_apart(items)
     local out, daily, at, days = {}, {}, {}, {}
     for _, item in ipairs(items) do
-        if not W.every_day(item.repeats) then
+        if not W.said_once(item.rule, item.repeats, item.title, item.turns or item.company_text or item.with) then
             out[#out + 1] = item
         elseif not at[item.key] then
             daily[#daily + 1] = item
@@ -2471,7 +2476,7 @@ local function grid_html(view)
     for _, off in ipairs(H.called_off(view.data, view.monday, D.add(view.monday, 7), env.people)) do
         local g, name = groups[off.who] or everyone, off.row.name or ""
         local here = shown(groups[off.who] and off.who)
-        if here and W.every_day(off.row.meta.repeats) then
+        if here and W.said_once(off.rule, off.row.meta.repeats, name, off.row.meta.with) then
             local key = off.rule .. off.row.id
             if not daily_off[key] then
                 daily_off[key] = { row = off.row, rule = off.rule, dates = {} }
@@ -2653,9 +2658,12 @@ local function grid_html(view)
         -- Off on some of these days: that stands with it, and is no pause.
         local partly, back = daily_off[item.rule .. item.id], ""
         if partly then
-            said[#said + 1] = "not " .. esc(W.days_text(partly.dates))
+            local ways, until_text = W.back_html(partly, env, view.data)
+            -- Off until the end of this week, and longer.
+            local on = until_text and D.weekday(partly.dates[#partly.dates]) == 0 and ", " .. esc(until_text) or ""
+            said[#said + 1] = "not " .. esc(W.days_text(partly.dates)) .. on
             partly.said = true
-            back = '<span class="fh-week__back">' .. W.back_html(partly, env, view.data) .. "</span>"
+            back = '<span class="fh-week__back">' .. ways .. "</span>"
         end
         local did = item.rule == TODO and done_of[item.id] or nil
         if other and done_of[other.id] and did then
@@ -3392,7 +3400,7 @@ function W.body(env)
     return '<div class="fh-week__top" id="weeks"><nav class="fh-actions fh-week__nav" aria-label="Choose a week" data-fh-watch data-fh-version="' .. version .. '">' .. table.concat(nav) .. "</nav>"
         .. '<div class="fh-week__open">' .. W.late_html(view) .. W.left_html(view) .. "</div></div>" .. pick_html(view)
         .. U.section("week", W.title(monday, today), (H.section_error(data, DATED) or H.section_error(data, { "plans" }) or "") .. grid_html(view)
-            .. H.truncation(data, { "todos" }, { todos = "to-dos" }) .. H.removed_html(env))
+            .. H.truncation(data, { "todos" }, { todos = "to-dos" }) .. (D.diff(now, monday) <= 7 and H.removed_html(env) or ""))
         .. FH.memories.week_line(env, monday) .. side .. W.later_html(view)
         .. (env.can_write and recipe_names(env, view) or "")
 end

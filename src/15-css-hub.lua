@@ -136,6 +136,8 @@ local PAGE = { [[
 .fh-dots:hover{background:var(--fh-soft);color:var(--fh-ink)}
 .fh-pop--quiet summary::after{display:none}
 .fh-pop__body h3{margin:0}
+.fh-pop__body[data-fh-of]::before{content:attr(data-fh-of);font-weight:600;overflow-wrap:anywhere}
+@media (min-width:40rem){.fh-pop__body:has(>.fh-change){width:min(30rem,calc(100vw - 3rem))}.fh-pop__body>.fh-change .fh-pair{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (min-width:64rem){.fh-days,.fh-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.fh-cols{gap:0 1rem;align-items:start}}
 @media (max-width:40rem){.fh-item__actions:not(:has(>.fh-pop--quiet)){margin-left:0}.fh-item__actions>.fh-pop:first-child:not(.fh-pop--quiet) .fh-pop__body{right:auto;left:0}.fh-item:has(.fh-pop--quiet){flex-wrap:nowrap}.fh-item:has(.fh-pop--quiet) .fh-item__main{flex:1 1 auto}.fh-item:has(.fh-pop--quiet) .fh-item__meta{flex:0 1 auto;justify-content:flex-end;max-width:45%}}
 @media (prefers-reduced-motion:reduce){.fh-fold>summary::before{transition:none}}

@@ -526,6 +526,15 @@ do
   eq(clash(away(), ev(1, "Climbing", 1, "17:00"), ev(2, "Party", nil, "15:00")), "- | Lake that day | Lake that day", "everybody's trip, and an event of anybody")
   eq(clash(away({ travellers = { 2 } }), ev(1, "Climbing", 1, "17:00"), ev(2, "Choir", 2, "19:00"), ev(3, "Zoo", 1, "09:00", { with = "Mira", company = { 2 } })), "- | - | Lake that day | Lake that day", "only for who travels")
   eq(clash(away({ last = TODAY }), ev(1, "Climbing", 1, "17:00")) .. clash(away({ first = false, last = "2026-12-22" }), ev(1, "Climbing", 1, "17:00")), "- | -- | -", "not when they leave or come back")
+  -- Whoever takes a child on such a day may still be there: said, and no clash.
+  local trips = { { rule = "trip_start", carrier = "trip", id = 9, key = "trip:9", title = "Berlin", date = TODAY, last = "2026-12-30", travellers = { 3 } },
+    { rule = "trip_start", carrier = "trip", id = 9, key = "trip:9", title = "Berlin", date = TODAY, first = "2026-12-18", last = TODAY, travellers = { 3 } } }
+  for i, says in ipairs({ "Jonas leaves that day", "Jonas is back that day" }) do
+    local swim, choir = ev(1, "Swimming", 1, "16:00", { with = "Jonas", company = { 3 } }), ev(2, "Choir", 2, "19:00")
+    eq(clash(trips[i], swim, choir) .. " " .. tostring(swim.may_be_away) .. " " .. tostring(choir.may_be_away), "- | - | - " .. says .. " nil", says)
+    swim.days = 0
+    truthy(Hub.item_html(swim, nil, "week"):find(says, 1, true), "on its row")
+  end
   eq(clash(away(), ev(1, "Boat tour", 9, "10:00"), ev(2, "Birthday", 1)), "- | - | -", "not for what belongs to the trip, or takes no time")
   eq(clash(away(), ev(1, "Course", 2, "10:00", { time_to = "12:00" }), ev(2, "Call", 2, "11:00")), "- | Lake that day | Lake that day, Mira also: 10:00 Course", "beside the other clashes")
   eq(Hub.shifted("18:30", "17:00", "18:00"), "19:30", "an end moves along")

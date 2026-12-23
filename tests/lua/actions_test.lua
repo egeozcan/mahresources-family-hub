@@ -2079,7 +2079,7 @@ do
   truthy(html:find(">Skip today</button>", 1, true) and not html:find(">Tomorrow</button>", 1, true), "one day: skipped, and not moved to where there is one already")
   local ahead = { { date = TODAY }, { date = "2026-12-23" }, { date = "2026-12-24" } }
   html = FH.hub.move_form(item({ repeats = "daily", date = TODAY, due = TODAY, days_ahead = ahead }), "x", env)
-  truthy(html:find('<input type="radio" name="date" value="' .. TODAY .. '" checked> Today</label>', 1, true) and html:find('value="2026-12-24"> Thu 24</label>', 1, true), "the days still ahead, the first chosen")
+  truthy(html:find('<input type="radio" name="date" value="' .. TODAY .. '" data-fh-name="Tue 22 Dec" checked> Today</label>', 1, true) and html:find('value="2026-12-24" data-fh-name="Thu 24 Dec"> Thu 24</label>', 1, true), "the days still ahead, the first chosen")
   truthy(html:find('name="to" value="skip" aria-label="Skip it: Job">Skip it</button>', 1, true) and html:find('name="to" value="' .. jonas .. '" aria-label="Jonas: Job, this one">Jonas</button>', 1, true) and not html:find(">Skip Tue", 1, true), "and what happens on it")
   r = post({ op = "one_day", rule = "todo_due", id = job, date = "2026-12-24", to = "skip" })
   eq(r.message .. lib.note[job].meta.called_off .. lib.note[job].meta.due, "Litter box: not on Thu 24 Dec.2026-12-24" .. TODAY, "skipped on Thursday")
@@ -2549,7 +2549,7 @@ do
   -- Bin day, before it is a chore.
   local home = add("group", "residence", "Flat", { trash_days = { "wednesday" } })
   lib.homes = home
-  eq(labels(parse("skip bins on 6 january").ask), "Skip Bins out on Wed 6 Jan", "one collection")
+  eq(parse("skip bins on 6 january").says, "Skip Bins out on Wed 6 Jan, only this time", "one collection")
   eq(parse("skip bins on 7 january").ask, nil, "not on another day")
   eq(parse("bins on friday this week").says, "Move Bins out to Fri 25 Dec, only this time, instead of Wed 23 Dec", "a collection after a holiday")
   eq(parse("bins moved to friday").says, "Move Bins out to Fri 25 Dec, only this time, instead of Wed 23 Dec", "in the usual words")
@@ -4943,6 +4943,55 @@ do
   send(r.undo)
   for id, row in pairs(lib.note) do if row.name == "Clean the litter box" and not row.meta.round_of then litter = id end end
   eq(send({ op = "move", rule = "todo_due", id = litter, repeats_until = "2026-12-23" }).message, "Clean the litter box: until Wed 23 Dec. The days Mira was doing it (22 to 29 Jan) are off, too.", "and when it is stopped")
+
+  -- Bin day belongs to the home until somebody has it, and answers the same words either way.
+  for id, row in pairs(lib.group) do if type(row.meta) == "table" and row.meta.trash_days then lib.group[id] = nil end end
+  for id, row in pairs(lib.note) do if type(row.meta) == "table" and row.meta.bins_of then lib.note[id] = nil end end
+  local den = add("group", "residence", "Our Den", { trash_days = { "thursday" } })
+  lib.homes = den
+  for turn = 1, 2 do
+    for words, want in pairs({
+      ["skip the bins this week"] = "Skip Bins out on Thu 24 Dec, only this time",
+      ["no bins this week"] = "Skip Bins out on Thu 24 Dec, only this time",
+      ["no bins next week"] = "Skip Bins out on Thu 31 Dec, only this time",
+      ["no rubbish on Thursday"] = "Skip Bins out on Thu 24 Dec, only this time",
+      ["skip bins on 24 December"] = "Skip Bins out on Thu 24 Dec, only this time",
+      ["pause the bins until March"] = "Pause Bins out until Mon 1 Mar",
+      ["no bins until 10 January"] = "Pause Bins out until Sun 10 Jan",
+      ["bins are paused until 10 January"] = "Pause Bins out until Sun 10 Jan",
+      ["bins Lena from now on"] = "Give “Bins out” to Lena, from now on",
+    }) do eq(parse(words).says, want, words .. " " .. turn) end
+    r = send({ op = "capture", text = "pause the bins until 10 January" })
+    local chore = named("note", "Bins out: Our Den")
+    eq(chore and chore.meta.due, "2027-01-14", r.message)
+    send(r.undo)
+    if turn == 1 then send({ op = "capture", text = "Mira does the bins from now on" }) end
+  end
+  for id, row in pairs(lib.note) do if row.meta.bins_of == den then lib.note[id] = nil end end
+  lib.group[den], lib.homes = nil, nil
+
+  -- What was changed on the way ends with its later part.
+  send({ op = "capture", text = "Theo kayaking Thursdays 17:00" })
+  send({ op = "capture", text = "kayaking on Tuesdays from January" })
+  eq(rounds("kayaking"), "2026-12-24 weekly to 2027-01-04, 2027-01-05 weekly", "two parts")
+  r = send({ op = "capture", text = "kayaking until end of January" })
+  eq(rounds("kayaking") .. " " .. r.message, "2026-12-24 weekly to 2027-01-04, 2027-01-05 weekly to 2027-01-31 kayaking: until Sun 31 Jan, next on Tue 5 Jan.", "ends")
+  clear("kayaking")
+
+  -- Who picks him up this once: the one on the calendar, and no second one.
+  send({ op = "capture", text = "pick up Theo every school day 15:00 Mira" })
+  for _, words in ipairs({ "Lena picks up Theo tomorrow", "Lena picks Theo up tomorrow", "Lena collects Theo tomorrow", "Lena picks up Theo tomorrow at 15:00" }) do
+    local got = parse(words)
+    eq(got.ask and got.ask.choices[1].label or "", "Lena does “pick up Theo”, Wed 23 Dec 15:00, instead of Mira, this time", words)
+  end
+  eq(parse("Lena picks up Theo tomorrow at 18:00").ask, nil, "another hour is another one")
+  clear("pick up Theo")
+  local fetch = add("note", "todo", "Pick up Theo", { status = "open", due = TODAY, repeats = "weekdays" }, mira)
+  r = parse("Lena picks up Theo tomorrow")
+  eq(r.ask and r.ask.choices[1].label or "", "Lena does “Pick up Theo”, Wed 23 Dec", "as a job")
+  lib.note[fetch] = nil
+
+  eq(parse("dentist next week on Wednesday 10:00").says:match("· ([^·]-) ·"), "Wed 30 Dec 10:00", "the weekday of next week")
 end
 
 -- Metadata survives a round trip through Lua -------------------------------------------------

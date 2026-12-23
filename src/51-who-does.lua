@@ -1,6 +1,6 @@
 -- FH.capture and FH.asks: "Lena cleans the litter box every day" while that is a chore already, "vacuum on Saturdays instead
 -- of Mondays", "pause climbing for 4 weeks", "climbing starts at 17:30 from February".
-local C, K, A, D, R, U = FH.capture, FH.asks, FH.actions, FH.dates, FH.when, FH.util
+local C, K, A, D, R, U, Y = FH.capture, FH.asks, FH.actions, FH.dates, FH.when, FH.util, FH.away
 local WEEKS = { weekly = true, biweekly = true }
 
 -- ---------------------------------------------------------------------------
@@ -85,9 +85,81 @@ local function is_over(line)
     return nil
 end
 
+-- "Skip the bins this week", "no bins on Thursday", "pause the bins until March": bin day is a chore of somebody, or stands
+-- with the home (K.bin_home). Nil when no bins are out then.
+local function bin_days(env)
+    local home, out = K.bin_home(env), {}
+    if not home then return nil end
+    local chores = mah.db.mrql_query(FH.rules.entity_clause("todo", env.tax) .. " AND meta.bins_of = " .. FH.ui.int(home.id) .. " AND " .. FH.rules.TODO_OPEN, { limit = 100, scope = "global" }).items or {}
+    function out.on(iso)
+        for _, row in ipairs(chores) do
+            local rounds = Y.rounds("note", row.meta, iso, iso, env.today)
+            if #rounds > 0 then return "todo_due", row.id end
+        end
+        if #chores == 0 and U.contains(home.meta.trash_days, D.weekday_name(iso)) and not tostring(home.meta.skips):find(iso, 1, true) then return "bin_day " .. iso, home.id end
+        return nil
+    end
+    function out.next(from, stop)
+        while from < stop do
+            local rule, id = out.on(from)
+            if rule then return from, rule, id end
+            from = D.add(from, 1)
+        end
+        return nil
+    end
+    return out
+end
+local function bins_named(words) return words and K.BINS[U.trim((words:lower():gsub("^the%s+", ""):gsub("%s+out$", "")))] or false end
+local function month_first(when)
+    for _, name in ipairs(D.MONTH_NAMES) do if #when > 2 and name:lower():sub(1, #when) == when:lower() then return "1 " .. name end end
+    return when
+end
+local function no_bins(line, env)
+    local low = line:lower()
+    if not (low:find("bin", 1, true) or low:find("rubbish", 1, true) or low:find("trash", 1, true) or low:find("garbage", 1, true)) then return nil end
+    local what, till = low:match("^pause%s+(.-)%s+until%s+(.+)$")
+    if not what then what, till = low:match("^no%s+(.-)%s+until%s+(.+)$") end
+    if not what then what, till = low:match("^(.-)%s+paused%s+until%s+(.+)$") end
+    local function day_of(words) return C.parse("bins " .. words, { today = env.today, people = env.people, me = env.me }).date end
+    if what then
+        what = what:gsub("%s+is$", ""):gsub("%s+are$", "")
+        local stop = bins_named(what) and day_of("on " .. month_first(till)) or nil
+        local days = stop and stop > env.today and bin_days(env) or nil
+        local from, rule, id = nil, nil, nil
+        if days then from, rule, id = days.next(env.today, stop) end
+        if not from then return nil end
+        return { kind = "move", title = "bins", says = "Pause Bins out until " .. D.short(stop, env.today), op = { op = "skip_until", rule = rule, id = id, date = stop } }
+    end
+    local when
+    for _, words in ipairs({ "^skip%s+(.+)$", "^no%s+(.+)$", "^cancel%s+(.+)$" }) do what = what or low:match(words) end
+    if not what then return nil end
+    for _, one in ipairs({ "this week", "next week", "today", "tomorrow" }) do
+        if not when and what:sub(-#one - 1) == " " .. one then what, when = what:sub(1, -#one - 2), one end
+    end
+    if not when then
+        local head, rest = what:match("^(.-)%s+(on%s.+)$")
+        if not head then head, rest = what:match("^(.-)%s+(this%s.+)$") end
+        if head then what, when = head, rest end
+    end
+    local days = when and bins_named(what) and bin_days(env) or nil
+    if not days then return nil end
+    local from, stop = env.today, D.add(D.week_start(env.today), 7)
+    if when == "next week" then from, stop = stop, D.add(stop, 7)
+    elseif when ~= "this week" then
+        from = day_of(when)
+        if not from or from < env.today then return nil end
+        stop = D.add(from, 1)
+    end
+    local on, rule, id = days.next(from, stop)
+    if not on then return nil end
+    return { kind = "move", title = "bins", says = "Skip Bins out on " .. D.short(on, env.today) .. ", only this time", op = { op = "skip", rule = rule, id = id, date = on } }
+end
+
 local cancelled = K.cancelled
 function K.cancelled(read, env, text)
     local plain = U.trim(tostring(text or "")):gsub("[%.!]+$", "")
+    local off = no_bins(plain, env)
+    if off then return off end
     local line = paused_for(plain, env) or is_over(plain)
     local there = line and cancelled(C.parse(line, { today = env.today, people = env.people, me = env.me }), env, line) or nil
     if there then return there end
@@ -122,6 +194,9 @@ end
 local function bins_said(line, env)
     local once, usual = of_bins(line)
     if once then return K.move(once, env) end
+    -- "Bins Jonas from now on".
+    local what, whose = line:match("^(.+)%s+(%S+)%s+from%s+now%s+on$")
+    if whose and bins_named(what) and C.person_named(env.people, whose:lower()) then return K.move(whose .. " does the bins from now on", env) end
     if not usual then return nil end
     local read = C.parse(usual, { today = env.today, people = env.people, me = env.me })
     local bins = K.bin_day(read, env)

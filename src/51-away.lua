@@ -453,7 +453,8 @@ function Y.list(env, trip, plans, homes, data)
             local on_day = day(kind == "note" and meta.due or meta.date)
             if meta.round_of and passed[kind .. tostring(meta.round_of):gsub("%.0$", "")] and (#rounds > 0 or (freq or "") == "" and on_day and on_day >= from and on_day <= to) then
                 local who = kind == "note" and owner or kind == "group" and H.person_in(env, with[1])
-                out.given[#out.given + 1] = (row.name or "") .. (who and " (" .. who.short .. ")" or "")
+                local line = (row.name or "") .. (who and " (" .. who.short .. ")" or "")
+                if not FH.util.contains(out.given, line) then out.given[#out.given + 1] = line end
                 given_on[row.name or ""] = { at = #out.given, days = #rounds > 0 and rounds or { on_day } }
             -- What was changed for one time stands by itself, and is not skipped with the others.
             elseif meta.round_of and (freq or "") == "" then
@@ -1208,7 +1209,8 @@ end
 local function undecided(list)
     local n, seen = 0, {}
     for _, one in ipairs(list.rows) do
-        if one.on and not seen[one.row.name or ""] then n, seen[one.row.name or ""] = n + 1, true end
+        -- And who takes Theo, until somebody does.
+        if (one.on or one.ask == "child" and not one.preset) and not seen[one.row.name or ""] then n, seen[one.row.name or ""] = n + 1, true end
     end
     return n
 end

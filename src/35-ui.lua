@@ -127,7 +127,7 @@ function U.pop(id, label, name, body, opts)
     local quiet, class = opts and opts.quiet, opts and opts.class or "fh-btn"
     return '<details class="fh-pop' .. (quiet and " fh-pop--quiet" or "") .. '" id="' .. id .. '"><summary class="'
         .. (quiet and "fh-dots" or class) .. '" aria-label="' .. esc(label .. ": " .. name) .. '" title="' .. esc(label) .. '">'
-        .. (quiet and '<span aria-hidden="true">&#8943;</span>' or esc(label)) .. '</summary><div class="fh-pop__body">' .. body .. "</div></details>"
+        .. (quiet and '<span aria-hidden="true">&#8943;</span>' or esc(label)) .. '</summary><div class="fh-pop__body"' .. (quiet and ' data-fh-of="' .. esc(name) .. '"' or "") .. ">" .. body .. "</div></details>"
 end
 
 function U.option(value, label, selected)

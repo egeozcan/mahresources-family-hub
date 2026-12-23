@@ -286,7 +286,7 @@ do
   truthy(html:find('<a href="#day-2026-12-22" aria-current="date"><span>Tue</span> <span>22</span><', 1, true), "a strip of the days, with today marked")
   for i = 21, 27 do truthy(html:find('href="#day-2026-12-' .. i .. '"', 1, true) and html:find('id="day-2026-12-' .. i .. '"', 1, true), "a way to day " .. i) end
   truthy(html:find("choir every Friday 19:00", 1, true), "Add on a Friday shows how to say that it repeats")
-  truthy(html:find('name="date" value="2026-12-22" checked> Today</label>', 1, true) and html:find('name="date" value="2026-12-27"> Sun 27</label>', 1, true)
+  truthy(html:find('name="date" value="2026-12-22" data-fh-name="Tue 22 Dec" checked> Today</label>', 1, true) and html:find('name="date" value="2026-12-27" data-fh-name="Sun 27 Dec"> Sun 27</label>', 1, true)
     and not html:find('name="date" value="2026-12-21"', 1, true) and html:find('name="to" value="skip"', 1, true) and not html:find(">Skip it this time</button>", 1, true), "what comes every day asks which day is skipped")
   local ahead = W.body(env("2026-12-22", { week = "2026-12-28" }))
   truthy(ahead:find('<details class="fh-fold" id="left-fold">', 1, true), "what is still open is one line until it is opened")
@@ -1280,6 +1280,13 @@ end
 do
   local usual = { id = 5, key = "todo:5", rule = "todo_due", repeats = "daily", date = "2026-12-24" }
   local stand = { id = 9, key = "todo:9", rule = "todo_due", repeats = "daily", date = "2026-12-22", stands_for = 5 }
+  -- Who picks Theo up is the plan of each day, and stands there.
+  local function run(over)
+    local one = { rule = "event_date", carrier = "event", id = 7, key = "event:7", date = "2026-12-22", title = "School", repeats = "weekdays" }
+    for k, v in pairs(over) do one[k] = v end
+    return #FH.week.daily_apart({ one })
+  end
+  eq(run({}) .. run({ time = "08:00" }) .. run({ with = "all of us" }) .. run({ title = "pick up Theo" }) .. run({ title = "Judo", with = "Jonas" }) .. run({ rule = "todo_due", title = "pick up Theo" }), "000110", "in the grid")
   local _, daily, days = FH.week.daily_apart({ stand, usual })
   eq(#daily .. " " .. daily[1].id .. " " .. daily[1].meanwhile.id, "1 9 5", "one line, for the one that is due first")
   eq(days[daily[1].key][1].date .. " " .. days[daily[1].key][2].date, "2026-12-22 2026-12-24", "with the days of both")

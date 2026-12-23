@@ -49,6 +49,37 @@ A.op("give_days", function(args, env)
     return { message = A.brief(row.name) .. ": " .. person.short .. " has it " .. (#days == 1 and "on " or "") .. days_said(days, env) .. ".", undo = { op = "undo_all", ops = { copy, skip } } }
 end)
 
+-- "Jonas picks up Theo on Tuesday", where that is on the calendar of every school day: whom he has to fetch, or nil.
+local FETCHES = { "^(%S+)%s+picks%s+up%s+(%S+)$", "^(%S+)%s+picks%s+(%S+)%s+up$", "^(%S+)%s+collects%s+(%S+)$", "^(%S+)%s+fetches%s+(%S+)$", "^(%S+)%s+gets%s+(%S+)$" }
+local function picked_up(read, env)
+    for _, words in ipairs(FETCHES) do
+        local who, whom = U.trim(tostring(read.title)):match(words)
+        local by, child = who and C.person_named(env.people, who:lower()), whom and C.person_named(env.people, whom:lower())
+        if by and child and by.id ~= child.id then return child, by end
+    end
+    return nil
+end
+
+-- What it stands for on the calendar or as a job of that day: "pick up Theo", with or without its hour.
+function K.fetched(read, env)
+    if read.also or read.repeats or read.more or read.ends_on or read.explicit or not read.date or read.date < env.today then return nil end
+    local child, by = picked_up(read, env)
+    if not child then return nil end
+    local there = nil
+    for _, verb in ipairs({ "pick", "collect", "fetch" }) do
+        for _, one in ipairs((K.find({ verb }, { child }, env, read.date, D.add(read.date, 1)))) do
+            local item = one.item
+            local his = item.owner_id == child.id or (" " .. item.title:lower() .. " "):find("%s" .. FH.ui.first_name(child.name):lower() .. "%s") ~= nil
+            if his and H.is_lift(item.title) and (not read.time or not item.time or read.time == item.time) then
+                -- At noon and in the evening: which of them is for her to say.
+                if there and (there.id ~= item.id or there.rule ~= item.rule) then return nil end
+                there = item
+            end
+        end
+    end
+    return there, by
+end
+
 -- "Gym on 9 January with Mira", "Mira goes along to gym", "Mira takes Theo swimming": what a child goes to is on the
 -- calendar, and Mira goes along. Returns the event and the person, or nil.
 function K.along(read, env, text)

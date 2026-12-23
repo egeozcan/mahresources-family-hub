@@ -305,6 +305,14 @@ local function ends(text, env)
     for i = #all, 1, -1 do if not all[i].whole or all[i].rule ~= "event_date" or bare_clock and not all[i].rows[1].row.meta.time then table.remove(all, i) end end
     return answer(all, text, env, function(one)
         local ops, to, final = {}, bare_clock, nil
+        -- What was changed on the way ends with its later part.
+        if not to and #one.rows > 1 then
+            local ids, left = {}, {}
+            for i, at in ipairs(one.rows) do ids[i] = at.row.id end
+            local last_ones = K.last_parts(FH.rules.get(one.rule), "group", ids, D.add(last, 1), env)
+            for _, at in ipairs(one.rows) do if FH.util.contains(last_ones, at.row.id) then left[#left + 1] = at end end
+            one = setmetatable({ rows = left }, { __index = one })
+        end
         if to and to <= one.rows[1].row.meta.time and tonumber(to:sub(1, 2)) < 12 then to = string.format("%02d", tonumber(to:sub(1, 2)) + 12) .. to:sub(3) end
         if to and to <= one.rows[1].row.meta.time then return nil end
         for i, at in ipairs(one.rows) do

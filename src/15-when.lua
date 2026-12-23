@@ -114,6 +114,8 @@ local function mend(text)
     text = text:gsub("(expires%s+)(%a+)", function(lead, month) return MONTHS[month:lower()] and lead .. "in " .. month or nil end)
     -- "impfung 12.1. um 10"
     text = text:gsub("(%d%.?%s+)[uU]m(%s+%d)", "%1at%2")
+    -- "climbing next week on Wednesday"
+    text = text:gsub("([nN]ext%s+week),?(%s+)[oO]n%s+(%a+)", function(week, gap, day) return WEEKDAYS[day:lower()] and "on " .. day .. gap .. week or nil end)
     -- "football sat/sun"
     text = text:gsub("(%a+)/(%a+)", function(a, b) return WEEKDAYS[a:lower()] and WEEKDAYS[b:lower()] and a .. " and " .. b or nil end)
     -- "Football Mon + Wed", "late shift 28/29/30 Dec"
