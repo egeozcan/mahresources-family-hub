@@ -77,10 +77,10 @@ do
     for i, row in ipairs(W.ideas(rows, dinners, { monday = monday or "2026-12-21", today = "2026-12-22" })) do names[i] = row.name .. (row.near and row.near:sub(9) or "") end
     return table.concat(names, ",")
   end
-  eq(ideas({ ["2026-12-22"] = "a", ["2026-12-10"] = "B", ["2026-12-01"] = "C" }), "D,C,B,A22", "ideas: longest ago first, and what is planned behind them")
-  eq(ideas({ ["2026-12-15"] = "A", ["2026-12-14"] = "B", ["2027-01-03"] = "C", ["2027-01-04"] = "D" }), "D,B,C03,A15", "a week back and two weeks on, the further away the better")
+  eq(ideas({ ["2026-12-22"] = "a", ["2026-12-10"] = "B", ["2026-12-01"] = "C" }), "D,C,B10,A22", "ideas: longest ago first, and what is planned behind them")
+  eq(ideas({ ["2026-12-15"] = "A", ["2026-12-14"] = "B", ["2027-01-03"] = "C", ["2027-01-04"] = "D" }), "D04,C03,B14,A15", "two weeks back and three on, the further away the better")
   eq(ideas({ ["2026-12-20"] = "A", ["2026-12-25"] = "A", ["2026-12-27"] = "A", ["2027-01-01"] = "A" }), "B,C,D,A25", "the next one that is planned counts")
-  eq(ideas({ ["2026-12-20"] = "A", ["2026-12-21"] = "B", ["2026-12-24"] = "C" }, "2026-12-28"), "D,A,B21,C24", "for the next week from its own days")
+  eq(ideas({ ["2026-12-20"] = "A", ["2026-12-21"] = "B", ["2026-12-24"] = "C" }, "2026-12-28"), "D,A20,B21,C24", "for the next week from its own days")
 end
 
 eq(W.monday_of("2027-01-03", "2026-12-22"), "2026-12-28", "any day of a week opens it")
@@ -466,19 +466,20 @@ do
   shop("4 carrots", "400 ml coconut milk", "1 cauliflower", "1 onion")
   eq(shown(), "1 cauliflower | 1 onion | 4 carrots | 400 ml coconut milk | rice | candles", "everything is on the list")
   local other = run("dinners", { week = monday, thursday = "Pizza" })
-  eq(other.message, "Dinner on Thu 24 Dec: Pizza. Still on the shopping list: 1 cauliflower, 2 of the 4 carrots and 400 ml coconut milk.",
+  eq(other.message, "Dinner on Thu 24 Dec: Pizza. Still on the shopping list: 1 cauliflower, 2 of the 4 carrots and 400 ml coconut milk. No recipe yet.",
     "it says what is left over")
   local html = W.body(env("2026-12-22"))
   truthy(html:find("no dinner needs it any more: 1 cauliflower, 2 of the 4 carrots and 400 ml coconut milk.", 1, true), "the page says so, too")
-  local off = run("week_take_off", other.offer.op)
+  local off = run("week_take_off", other.offer.choices[1].op)
+  eq(other.offer.choices[2].label, "Write it down", "and the new dish can be written down")
   eq(off.message, "Off the list: 1 cauliflower, 2 of the 4 carrots and 400 ml coconut milk.", "one tap")
   eq(shown(), "1 onion | 2 carrots | rice | candles", "what the soup needs and what she typed stay")
   falsy(W.body(env("2026-12-22")):find("week-leftover", 1, true), "nothing is left to ask")
-  falsy(run("week_take_off", other.offer.op), "a second tap is refused")
+  falsy(run("week_take_off", other.offer.choices[1].op), "a second tap is refused")
   run("undo_all", off.undo)
   eq(shown(), "1 cauliflower | 1 onion | 4 carrots | 400 ml coconut milk | rice | candles", "undo puts each back in its place")
   local leave = {}
-  for k, v in pairs(other.offer.op) do leave[k] = v end
+  for k, v in pairs(other.offer.choices[1].op) do leave[k] = v end
   leave.leave = true
   local left = run("week_take_off", leave)
   falsy(W.body(env("2026-12-22")):find("week-leftover", 1, true), "or it stays, and she is not asked again")

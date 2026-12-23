@@ -778,11 +778,36 @@ do
   truthy(text:find("## Ingredients\n\nFor the chilli:", 1, true), "a line of its own: " .. text)
   eq(W.servings(host.stores.note[chilli.undo.id]), 4, "and for how many it is, is noted")
 
+  -- Written down for the six it was planned for, which is what the form starts with. What a pasted
+  -- one says itself goes before that, and what she typed before both.
+  start()
+  run("dinners", { week = THIS, friday = "Goulash for 6" })
+  local form = W.body(env(TODAY, { write = "Goulash for 6" })):match('<form id="recipe%-form".-</form>')
+  truthy(form:find('name="guess" value="6"', 1, true) and form:match('id="recipe%-servings"[^>]*'):find('value="6"', 1, true), "for six")
+  eq(W.servings(host.stores.note[run("recipe_add", { name = "Goulash", ingredients = "1.5 kg beef", servings = "6", guess = "6", week = THIS }).undo.id]), 6, "as it was shown")
+  eq(W.servings(host.stores.note[run("recipe_add", { name = "Stew", ingredients = "Serves 4\n1 kg beef", servings = "6", guess = "6", week = THIS }).undo.id]), 4, "the pasted one says four")
+  eq(W.servings(host.stores.note[run("recipe_add", { name = "Roast", ingredients = "Serves 4\n1 kg beef", servings = "8", guess = "6", week = THIS }).undo.id]), 8, "she says eight")
+
+  -- "Raclette" was on the list by its name, until somebody wrote down what it takes.
+  start()
+  run("dinners", { week = THIS, friday = "Raclette" })
+  run("dish_buy", { week = THIS, dish = "Raclette" })
+  eq(shown(), "Raclette", "by its name")
+  local melted = run("recipe_add", { name = "Raclette", ingredients = "800 g cheese\n1 kg potatoes", week = THIS })
+  truthy(melted.message:find("“Raclette” is off the shopping list", 1, true), melted.message)
+  eq(shown(), "", "in its place is what it takes")
+  run(melted.offer.op.op, melted.offer.op)
+  eq(shown(), "1 kg potatoes | 800 g cheese", "one tap later")
+
+  for label, want in pairs({ ["juice of 1 lime"] = "1 lime", ["4 heaped tbsp crunchy satay paste"] = "crunchy satay paste", ["600g chicken breast, cut into strips"] = "600g chicken breast", ["300 g basmati rice, to serve"] = "300 g basmati rice" }) do
+    eq(FH.amounts.for_shop(label), want, "in the shop: " .. label)
+  end
+
   -- One letter wrong is no other dish.
   start({ Goulash = "- 500 g beef" })
   run("dinners", { week = "2026-12-14", friday = "Goulasch", saturday = "Risotto" }, "2026-12-14")
   local ideas = W.body(env(TODAY, { week = NEXT }))
-  truthy(ideas:find('>Risotto<', 1, true), "what was cooked is an idea")
+  truthy(ideas:find('>Risotto <', 1, true), "what was cooked is an idea, and says when it was")
   falsy(ideas:find('>Goulasch<', 1, true), "the misspelt one is there already as Goulash")
 end
 

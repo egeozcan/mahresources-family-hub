@@ -211,7 +211,7 @@ Each day on the Week page is saved as you type it, from your recipes or in any w
 
 **Ideas**
 
-- For an empty day there are up to four recipes, and up to two dishes without one, that were not had lately and are not planned. Where that is not enough, the others follow with the reason they come later, "had Thu" or "planned Fri". What somebody at home may not eat comes last.
+- For an empty day there are up to four recipes, and up to two dishes without one, that were not had in the last two weeks and are not planned. Where that is not enough, the others follow with the reason they come later, "had Thu" or "planned Fri". What somebody at home may not eat comes last.
 - The ideas are for the empty day you are at. While you type one dinner they go on to the next empty day, so typing and tapping can take turns. An idea that you tap stays where it is or makes room for one new idea; the others do not move.
 - A cake or a breakfast is no idea for a dinner. The form of a recipe asks "What it is".
 - On Saturday and Sunday, Today and Shopping lead to the dinners of the next week until its working days have some. "Dinners of next week" below the days always does, and "All recipes" above them is the page of all: what each needs, for how many it is, whom it does not agree with, and "Plan it". A new one is written down there as well, and with more than 12 of them a field finds a recipe by its name or an ingredient.
@@ -247,7 +247,7 @@ Each day on the Week page is saved as you type it, from your recipes or in any w
 - A dish with a side keeps its recipe: "lentil soup and bread" is Lentil soup, with bread as one more ingredient, and "lentil soup / pasta" is two recipes. "2x lentil soup" and "Lentil soup (double)" need twice the amounts.
 - A dish that is nearly the name of a recipe ("pasta", "vegetable cury") is asked about, never changed by itself. A recipe that gets a new name keeps the dinners it is planned for.
 - Leftovers, takeaway, eating out, "Pizza from Luigi" and "Lena cooks" ask for nothing. "Lentil soup from Sunday" does so when it was the dinner in the week before. "Needs nothing" says so of any other dish, and is remembered. Guests ("with Lena's parents", "with the neighbours") are not put on the list. "Put it on the list" buys a dish ready made, and remembers it for the next time.
-- A dinner without a recipe, or with a recipe that has no ingredients yet, has a line of its own on the Week and the Shopping page: one button puts it on the list, "Needs nothing" stands beside it, and the dots have "Write it down". A recipe without ingredients has "Add the ingredients". For two and more there is one button that puts all of them on the list. On the Shopping page those of the next week are one line to unfold.
+- A dinner without a recipe, or with a recipe that has no ingredients yet, has a line of its own on the Week and the Shopping page: one button puts it on the list, "Write it down" stands beside it, and the dots have "Needs nothing". More than two are folded. A recipe without ingredients has "Add the ingredients". For two and more there is one button that puts all of them on the list. On the Shopping page those of the next week are one line to unfold.
 - "Fish curry (Jonas cooks)" is fish curry: what stands in brackets about its cook is only shown.
 
 **Writing a recipe**
@@ -258,7 +258,8 @@ Each day on the Week page is saved as you type it, from your recipes or in any w
 - A line in the box that begins with "recipe" is one: `recipe goulash`, `recipe ramen https://example.org/ramen`, and `Recipe lasagne` with a photo. `Buy ingredients for vegetable curry` or `add the ingredients for vegetable curry` puts what that recipe needs on the list, also for two dishes at once.
 - A recipe that is only a photo shows it first on its page, and above the field while you type the ingredients.
 - The page of a recipe says what it takes when it is planned for more or fewer people in the next days: "Tonight it is for 8", with the amounts and the steps right below them.
-- "For how many" takes "4-6" as well: the amounts are then those for 4, and the message says so.
+- "For how many" takes "4-6" as well: the amounts are then those for 4, and the message says so. "Write it down" starts with the number the dinner was planned for ("Goulash for 6"), or else with those at home; "Serves 4" in a pasted recipe goes before that.
+- When "Raclette" was put on the list by its name and its recipe is written down, the name leaves the list and the ingredients are offered.
 - A dinner that was planned before its recipe was written follows the recipe, also when that gets another name.
 - What you have begun is there again when you come back to the page, until you save or discard it; photos have to be added again. Once it is saved, "Plan it" asks for the day.
 - "Change this recipe" on the page of a recipe opens the same form, filled in, on a page of its own with the way back and "Delete this recipe" (which has an Undo); so do the names of the recipes under "Check ingredients". What else the recipe says stays as it is, and a change that somebody else made meanwhile is never overwritten unseen.

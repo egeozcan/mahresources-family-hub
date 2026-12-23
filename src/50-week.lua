@@ -219,7 +219,7 @@ W.all_recipes = all_recipes
 -- in the two weeks of `view`: the next one that is planned, or the last one it was had.
 function W.recall(idea, days, view)
     local first = view.monday > view.today and view.monday or view.today
-    local from, to = D.add(first, -7), D.add(view.monday, 14)
+    local from, to = D.add(first, -14), D.add(first, 15)
     table.sort(days)
     idea.last, idea.near, idea.off = "", nil, 0
     for _, iso in ipairs(days) do
@@ -1361,6 +1361,10 @@ function W.offer_next(result, env, all, w)
         end
         result.offer = { choices = choices }
     end
+    if one and not empty and not new and #mine > 0 then
+        result.message = result.message .. " No recipe yet."
+        result.offer = { choices = { result.offer, { label = "Write it down", op = { op = "dinner_page", week = monday, write = one.dish } } } }
+    end
     if only and not only.every and read.sized and w.monday == D.week_start(only.iso) then
         result.message = result.message .. " " .. W.sized_text(read)
         local choices = result.offer and (result.offer.choices or { result.offer }) or {}
@@ -1395,6 +1399,29 @@ function W.name_dinner(env, week, was, name)
         end
     end
     return any and W.set_dinners(env, args).undo or nil
+end
+
+-- "Raclette" that the plan put on the list by its name, as a change that takes it off: now there is a
+-- recipe for it. Nil where another thing or another week is meant with it as well.
+function W.stand_in(env, week, name)
+    local monday = D.week_start(type(week) == "string" and D.parse(week) and week >= env.today and week or env.today)
+    local rows, things = plans_of(env, monday), W.things(name, env.people)
+    if not rows[1] or #things ~= 1 or not FH.shopping.host_ok() then return nil end
+    local f, key = W.food(env, rows, monday), FH.amounts.read(W.in_words(things[1])).key
+    if not f.put[key] then return nil end
+    for other, w in pairs(f.weeks) do
+        for _, day in ipairs(w.days) do
+            for _, item in ipairs(day.gone and {} or day.items) do
+                if FH.amounts.read(item).key == key and (other ~= monday or W.for_people(day.name):lower() ~= name:lower()) then return nil end
+            end
+        end
+    end
+    for _, list in ipairs(f.lists) do
+        for _, item in ipairs(list.open) do
+            if FH.amounts.read(item.label).key == key then return { list = list.id, item = item.id, to = "", label = item.label } end
+        end
+    end
+    return nil
 end
 
 -- After the recipe of a planned dish was written down, its ingredients are next. What is
@@ -2737,7 +2764,9 @@ end
 function W.recipe_fields(id, link, servings, meal, part)
     local link_field = link and U.field(id .. "-link", "Link (optional)", U.input(id .. "-link", "link", "text", link, 'inputmode="url" maxlength="2000" autocapitalize="off" spellcheck="false" placeholder="https://"')) or ""
     if part == "link" then return link_field end
-    return (part and "" or link_field) .. U.field(id .. "-servings", "For how many (optional)", U.input(id .. "-servings", "servings", "text", servings, 'inputmode="numeric" maxlength="20"'))
+    local many = U.field(id .. "-servings", "For how many (optional)", U.input(id .. "-servings", "servings", "text", servings, 'inputmode="numeric" maxlength="20"'))
+    if part == "many" then return many end
+    return (part and "" or link_field) .. (part == "meal" and "" or many)
         .. U.field(id .. "-meal", "What it is", U.select(id .. "-meal", "meal", U.option("dinner", "A dinner", meal ~= "other") .. U.option("other", "No dinner: a cake, breakfast, a drink", meal == "other")))
 end
 
@@ -2747,7 +2776,8 @@ local function recipe_form(view, other)
     if view.recipe_type == 0 then return "" end
     local dishes = {}
     for _, dish in ipairs(other) do
-        dishes[#dishes + 1] = '<button type="button" class="fh-btn" data-fh-fill="recipe-name">' .. esc((W.for_people(dish))) .. "</button>"
+        local plain, many = W.for_people(dish)
+        dishes[#dishes + 1] = '<button type="button" class="fh-btn" data-fh-fill="recipe-name"' .. (many and ' data-fh-many="' .. many .. '"' or "") .. ">" .. esc(plain) .. "</button>"
     end
     -- Somebody came to write down this one.
     local wanted = U.first_value(view.env.query.write)
@@ -2757,9 +2787,13 @@ local function recipe_form(view, other)
     local write = (day or FH.util.contains(other, wanted)) and wanted
     if not write then link = nil end
     if link and words == "" then words = W.name_in_link(link) end
-    local name = link and words or write and W.for_people(write) or ""
+    local name, many = link and words or "", nil
+    if write and not link then name, many = W.for_people(write) end
+    -- "Goulash for 6" is written down for six, and any other for those at home. What a pasted recipe
+    -- says about itself goes before a number nobody chose.
+    local guess = many or write and not link and W.household(view.env) > 1 and W.household(view.env) or nil
     return '<details class="fh-reveal" id="week-recipe"' .. (write and " open" or "") .. '><summary id="week-recipe-open" class="fh-btn">Write down a recipe</summary>'
-        .. '<form id="recipe-form" data-fh-form="recipe_add" autocomplete="off"' .. (write and " data-fh-start" or "") .. " data-fh-closes data-fh-draft>" .. hidden("week", view.monday) .. (day and hidden("day", day) or link and hidden("dinner", write) or "")
+        .. '<form id="recipe-form" data-fh-form="recipe_add" autocomplete="off"' .. (write and " data-fh-start" or "") .. " data-fh-closes data-fh-draft>" .. hidden("week", view.monday) .. (day and hidden("day", day) or link and hidden("dinner", write) or "") .. (guess and hidden("guess", guess) or "")
         .. '<div class="fh-draft" id="recipe-draft" hidden><p role="status">You had begun this one. It is not saved yet.</p><button type="button" class="fh-btn" data-fh-discard>Discard it</button></div>'
         .. (#dishes > 0 and ('<div class="fh-ideas" role="group" aria-label="Take the name of a dinner"><p class="fh-muted">Dinners without a recipe:</p>'
             .. table.concat(dishes) .. "</div>") or "")
@@ -2768,10 +2802,13 @@ local function recipe_form(view, other)
         .. (link and W.recipe_fields("recipe", link, nil, nil, "link") or "")
         .. (link and '<p class="fh-muted">Copy the ingredients from that page and paste them here, all at once.</p>' or "")
         .. U.field("recipe-ingredients", "Ingredients, one per line (now or later)", text_area("recipe-ingredients", "ingredients", (INGREDIENTS_HINT:gsub(" required", ""))))
-        .. W.recipe_fields("recipe", nil, nil, nil, "rest")
+        .. W.recipe_fields("recipe", nil, guess and U.int(guess) or nil, nil, "many")
+        -- What can wait is folded: on a phone the button stands right below.
+        .. '<details class="fh-fold" id="recipe-more"><summary id="recipe-more-open">' .. (link and "How to make it, photos" or "How to make it, link, photos") .. "</summary>"
         .. U.field("recipe-how", "How to make it (optional)", text_area("recipe-how", "how", 'rows="3" maxlength="15000"'))
         .. (link and "" or W.recipe_fields("recipe", "", nil, nil, "link"))
         .. '<div class="fh-field">' .. U.photos_input("recipe-photos", "") .. "</div>"
+        .. W.recipe_fields("recipe", nil, nil, nil, "meal") .. "</details>"
         .. '<button type="submit" class="fh-btn fh-btn--main" id="recipe-save">Save the recipe</button></form></details>'
 end
 
@@ -2883,8 +2920,9 @@ function W.change_html(env, id)
     local head = FH.rules.entity_clause("recipe", env.tax)
     local note = head and fetch("recipes", head .. " AND id = " .. U.int(id)).items[1] and read_recipes({ [id] = true })[id] or nil
     local week = D.parse(env.query.week) and D.week_start(env.query.week) or nil
-    local ways = U.link(W.url(week or env.today, "dinners"), week and week ~= D.week_start(env.today) and "Back to the dinners of " .. W.span(week, env.today) or "Dinners of the week", week and "fh-btn fh-btn--main" or "fh-btn")
-        .. (note and U.link(FH.core.entity_url("note", U.int(id)), "Back to the recipe", "fh-btn") or "") .. U.link(W.PATH .. "?recipes=1", "All recipes", "fh-btn")
+    local back = note and U.link(FH.core.entity_url("note", U.int(id)), "Back to the recipe", week and "fh-btn" or "fh-btn fh-btn--main") or ""
+    local ways = (week and "" or back) .. U.link(W.url(week or env.today, "dinners"), week and week ~= D.week_start(env.today) and "Back to the dinners of " .. W.span(week, env.today) or "Dinners of the week", week and "fh-btn fh-btn--main" or "fh-btn")
+        .. (week and back or "") .. U.link(W.PATH .. "?recipes=1", "All recipes", "fh-btn")
         .. (note and U.action("Delete this recipe", { op = "delete", carrier = "recipe", id = note.id }, { name = note.name }) or "")
     return '<div data-fh-watch data-fh-version="' .. version .. '">' .. U.section("change", "Change a recipe",
         (note and change_form(note, true) or '<p class="fh-muted">That recipe is gone.</p>') .. '<div class="fh-actions">' .. ways .. "</div>") .. "</div>"
@@ -3243,7 +3281,7 @@ FH.css.add([[
 .fh-need p{margin:0;min-width:0;overflow-wrap:anywhere}
 .fh-need:has(.fh-actions){flex-wrap:wrap;row-gap:.35rem}.fh-need:has(.fh-actions) p{flex:1 1 100%}.fh-need .fh-actions{margin:0}
 .fh-need .fh-btn{flex:none}
-.fh-need__look[open]{flex:1 0 100%}.fh-need__look form p{flex:none;margin:.5rem 0}.fh-need__look[open]+*{display:none}
+.fh-need__look[open]{flex:1 0 100%}.fh-need .fh-need__look{margin:0}.fh-need__look form p{flex:none;margin:.5rem 0}.fh-need__look[open]+*{display:none}
 .fh-hub input[name=servings]{max-width:7rem}
 .fh-correct{display:flex;flex-wrap:wrap;gap:0 .35rem;margin:.75rem 0 0}
 .fh-unsized{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .5rem;margin:.5rem 0}

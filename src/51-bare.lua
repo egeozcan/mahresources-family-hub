@@ -53,6 +53,9 @@ local function use(row, near)
     return U.action(near.name, op, { name = "in place of " .. row.dish })
 end
 
+-- More of them than this are folded.
+W.BARE_SHOWN = 2
+
 -- `rows` as above, `row.later` for one of the next week. `id` begins the ids of the panels.
 function W.bare_html(env, rows, id)
     local out, all, empty = {}, {}, true
@@ -64,24 +67,30 @@ function W.bare_html(env, rows, id)
         local write = row.empty and W.change_url(row.empty.id, row.week) or W.write_url(row.week, row.dish)
         local choices = {}
         for n = 1, math.min(#row.near, W.IDEAS) do choices[n] = use(row, row.near[n]) end
-        -- Whoever has no such recipe finds the other answer beside it.
         local nothing = U.action("Needs nothing", { op = "dish_nothing", dish = row.dish }, { name = row.dish })
-        local beside = buy and (#choices > 0 and buy or nothing) or ""
-        if beside == nothing then choices[#choices + 1] = buy end
         local label = row.empty and "Add the ingredients" or "Write it down"
-        choices[#choices + 1] = '<a class="fh-btn" href="' .. esc(write) .. '" aria-label="' .. label .. ": " .. esc(row.dish) .. '">' .. label .. "</a>"
-        if beside ~= nothing then choices[#choices + 1] = nothing end
+        local down = '<a class="fh-btn" href="' .. esc(write) .. '" aria-label="' .. label .. ": " .. esc(row.dish) .. '">' .. label .. "</a>"
+        -- Written down once, it is never asked about again: that stands in sight.
+        if buy then choices[#choices + 1] = buy end
+        choices[#choices + 1] = down
+        choices[#choices + 1] = nothing
         local main = table.remove(choices, 1)
-        out[i] = (beside ~= "" and '<li class="fh-bare__two">' or "<li>") .. '<span class="fh-bare__dish">' .. esc(row.dish) .. W.allergy_html(env, { row.dish, named = true }) .. " <small>" .. (row.later and "next week, " or "") .. (row.empty and "no ingredients yet" or "no recipe")
+        local beside = table.remove(choices, 1)
+        out[i] = '<li class="fh-bare__two">' .. '<span class="fh-bare__dish">' .. esc(row.dish) .. W.allergy_html(env, { row.dish, named = true }) .. " <small>" .. (row.later and "next week, " or "") .. (row.empty and "no ingredients yet" or "no recipe")
             .. (#row.near > 0 and ". Did you mean:" or "") .. "</small></span>" .. main .. beside
-            .. U.pop(id .. "-" .. row.week .. "-" .. row.dish:lower():gsub("[^%w]", function(c) return ("_%x"):format(c:byte()) end), "More for", row.dish, '<div class="fh-ideas">' .. table.concat(choices) .. "</div>", { quiet = true }) .. "</li>"
+            .. (#choices > 0 and U.pop(id .. "-" .. row.week .. "-" .. row.dish:lower():gsub("[^%w]", function(c) return ("_%x"):format(c:byte()) end), "More for", row.dish, '<div class="fh-ideas">' .. table.concat(choices) .. "</div>", { quiet = true }) or "") .. "</li>"
     end
     if #out == 0 then return "" end
     local names = {}
     for i, row in ipairs(all) do names[i] = W.in_words(row.dish) end
-    local head = #out > 1 and '<div class="fh-bare__head"><p>' .. #out .. (empty and " recipes without ingredients" or " dinners without a recipe") .. "</p>"
+    local fold, says = #out > W.BARE_SHOWN, #out .. (empty and " recipes without ingredients" or " dinners without a recipe")
+    local head = #out > 1 and '<div class="fh-bare__head">' .. (fold and "" or "<p>" .. says .. "</p>")
         .. (#all > 1 and U.action(#all == #out and put_label(#all) or "Put " .. FH.shopping.names(names) .. " on the list", { op = "dish_buy", dishes = all }) or "") .. "</div>" or ""
-    return '<div class="fh-bare" id="' .. id .. '">' .. head .. '<ul role="list">' .. table.concat(out) .. "</ul></div>"
+    local rowed = head .. '<ul role="list">' .. table.concat(out) .. "</ul>"
+    -- The list to look through has a tick for each of these: said once is enough.
+    local class = "fh-bare" .. (#W.by_name_only(env, rows) == #rows and " fh-bare--ticked" or "")
+    if fold then return '<details class="fh-fold ' .. class .. '" id="' .. id .. '"><summary id="' .. id .. '-open">' .. says .. "</summary>" .. rowed .. "</details>" end
+    return '<div class="' .. class .. '" id="' .. id .. '">' .. rowed .. "</div>"
 end
 
 -- After several dinners were typed at once: which of them have nothing to shop by. `changed` are those
@@ -141,6 +150,7 @@ end
 
 FH.css.add([[
 .fh-bare{margin:0 0 .75rem}
+#week-shop[open]~.fh-bare--ticked{display:none}
 .fh-bare__head{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .75rem;margin:0 0 .25rem}
 .fh-hub .fh-bare__head p{flex:1 1 auto;margin:0;font-weight:600}
 .fh-bare ul{list-style:none;margin:0;padding:0}

@@ -169,6 +169,8 @@ end
 
 -- "2 onions, chopped" are bought whole.
 function Q.uncut(label)
+    -- The juice of a lime is a lime there.
+    label = label:gsub("^[jJ]uice of an?%s", "1 "):gsub("^[jJ]uice of (%d)", "%1"):gsub("^[zZ]est of an?%s", "1 "):gsub("^[zZ]est of (%d)", "%1")
     local tail = Q.read(label).tail
     return tail and label:sub(-#tail) == tail and (label:sub(1, -#tail - 1):gsub("[%s,]+$", "")) or label
 end

@@ -481,7 +481,7 @@ A.op("recipe_add", function(args, env)
     local rest, steps, many = W.pasted(typed)
     typed = rest
     local how, text, items, servings, range = long_text(args.how), "", {}, need_servings(args.servings)
-    servings = servings or many and need_servings(many) or nil
+    if many and (not servings or A.text(args.guess) ~= "" and A.text(args.guess) == A.text(args.servings)) then servings = need_servings(many) end
     if steps then how = FH.util.trim(how .. "\n\n" .. steps) end
     if typed ~= "" then text, items = need_ingredients(typed) end
     if link then how = from_link(link) .. (how ~= "" and "\n\n" .. how or "") end
@@ -514,6 +514,12 @@ A.op("recipe_add", function(args, env)
     -- The week that was written just now has it already.
     W.tie(env, note.id, name, written)
     offer = offer or W.offer_saved(env, args.week, name, note.id)
+    -- Its name was on the list in place of what it takes.
+    local stand_in = #items > 0 and offer.op.op == "week_add" and W.stand_in(env, args.week, name) or nil
+    if stand_in then
+        undo = { op = "undo_all", ops = { FH.shopping.change(env, { stand_in })[1], undo } }
+        planned = planned .. " “" .. stand_in.label .. "” is off the shopping list, for its ingredients can go there now."
+    end
     -- There is nothing to put on the list yet.
     if #items == 0 and offer.op.op == "week_add" then offer = nil end
     return {
@@ -890,7 +896,8 @@ function W.unit_for(n, unit)
 end
 
 local PREP = { "chopped", "diced", "sliced", "minced", "grated", "peeled", "crushed", "finely", "roughly", "to taste", "boiled", "cooked", "cubed", "melted", "softened", "beaten", "drained", "rinsed", "trimmed",
-    "optional", "gehackt", "gew\195\188rfelt", "geschnitten", "gerieben" }
+    "optional", "cut into", "cut in ", "to serve", "for serving", "to garnish", "for garnish", "for decoration", "halved", "quartered", "deseeded", "shredded", "torn", "crumbled", "mashed", "thawed", "toasted", "washed", "juiced", "zested",
+    "plus extra", "at room temperature", "gehackt", "zum servieren", "zum garnieren", "halbiert", "in streifen", "in scheiben", "gew\195\188rfelt", "geschnitten", "gerieben" }
 
 -- An amount behind the name: "500g", "3 kg", "x2", "2x". Not milligrams, which say how
 -- strong a medicine is. A bare number, "eggs 6", counts when it is small and stands behind an
@@ -983,6 +990,7 @@ function W.split_amount(text)
         local whole = rest:lower():match("^" .. part .. " of ()") or rest:lower():match("^juice and zest of ()") or rest:lower():match("^zest and juice of ()")
         if whole then rest = rest:sub(whole):gsub("^an?%s", "1 ") end
     end
+    for _, word in ipairs({ "heaped", "level", "rounded", "scant", "generous" }) do rest = rest:gsub("^([%d%./\194-\195\226\128-\191]+)%s+" .. word .. "%s+", "%1 ") end
     rest = rest:gsub("^(%d+) and a half%s", "%1.5 "):gsub("^([%d%.,]+)%s*\195\151%s+", "%1 "):gsub("^(%d+)%s*[xX]%s+", "%1 ")
     -- "2 x 400 g tins of tomatoes" are two tins, and "400 g tin of tomatoes" is one.
     rest = rest:gsub("^(%d+)%s+%d+%s*m?[gGlL]%s+(%a+%s)", function(n, unit) return TIN[unit:lower():sub(1, -2)] and (n .. " " .. unit) or nil end)

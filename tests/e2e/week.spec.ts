@@ -435,6 +435,7 @@ test('a dish becomes a recipe in place, and brings its ingredients', async () =>
   await expect(form.getByLabel('Name of the dish')).toHaveValue('Pizza');
   await expect(form.getByLabel('Ingredients, one per line')).toBeFocused();
   await page.keyboard.type('500 g flour\n2 balls of mozzarella\nsalt and pepper');
+  await form.getByText('How to make it, link, photos').click();
   await form.getByLabel(/How to make it/).fill('Bake it.');
   await form.getByRole('button', { name: 'Save the recipe' }).click();
   await expect(status()).toContainText('Recipe saved: Pizza.');
@@ -448,7 +449,6 @@ test('a dish becomes a recipe in place, and brings its ingredients', async () =>
   const id = await createNote(hub.editor, { name: 'Dumplings', noteTypeId: tax!.notes.recipe, description: 'Ask Helga.' });
   await page.locator('#plan-form').getByLabel('Friday').fill('Dumplings');
   await page.keyboard.press('Enter');
-  await page.locator('#week-bare li', { hasText: 'Dumplings' }).getByLabel('More for: Dumplings').click();
   await page.getByRole('link', { name: 'Add the ingredients: Dumplings' }).click();
   const change = page.locator(`#recipe-${id}`);
   await expect(change.getByLabel('How to make it (optional)')).toHaveValue('Ask Helga.');
@@ -970,10 +970,11 @@ test('from Shopping to the recipe form of that very dish', async () => {
   await page.goto(`${HUB_PATH}/shopping`);
   // It is a dinner of the next week, which is a line to unfold.
   await page.locator('#shop-next-open').click();
-  await page.getByLabel('More for: Ratatouille').click();
   await page.getByRole('link', { name: /^Write it down.*Ratatouille$/ }).click();
   const form = page.locator('#recipe-form');
   await expect(form.getByLabel('Name of the dish')).toHaveValue('Ratatouille');
+  // For those at home, unless the recipe says otherwise.
+  await expect(form.getByLabel('For how many (optional)')).not.toHaveValue('');
   await expect(form.getByLabel('Ingredients, one per line')).toBeFocused();
   await page.keyboard.type('2 courgettes, 1 aubergine, garlic (2 cloves)');
   await page.locator('#recipe-save').click();
@@ -992,6 +993,9 @@ test('a recipe that was just written gets its day, and its amounts go into the b
   await page.goto(`${WEEK}?week=${week}#week-recipe`);
   await page.locator('#recipe-name').fill('Parsnip bake');
   await page.locator('#recipe-ingredients').fill('2 kg parsnips\nfennel\n4 turnips\nsalt');
+  // The button stands right below what a recipe needs: the rest is folded.
+  await expect(page.locator('#recipe-how')).toBeHidden();
+  await page.locator('#recipe-more-open').click();
   await page.locator('#recipe-how').fill('Slice.\nBake.');
   await page.locator('#recipe-save').click();
   await expect(status()).toContainText('Recipe saved: Parsnip bake.');
@@ -2265,10 +2269,10 @@ test('dinners without a recipe are one line each, and go on the list together', 
   const bare = page.locator('#week-bare');
   await expect(bare).toContainText('2 dinners without a recipe');
   await expect(bare.getByRole('listitem')).toHaveCount(2);
-  // Two buttons for each, and the way to write it down behind the dots.
-  await expect(bare.getByRole('listitem').getByRole('button')).toHaveCount(4);
-  await bare.getByLabel('More for: Kohlrabi schnitzel').click();
+  // To buy it as it is or to write it down for good, and the rest behind the dots.
   await expect(bare.getByRole('link', { name: 'Write it down: Kohlrabi schnitzel' })).toBeVisible();
+  await expect(bare.getByRole('link', { name: 'Add the ingredients: Shakshuka deluxe' })).toBeVisible();
+  await bare.getByLabel('More for: Kohlrabi schnitzel').click();
   await expect(bare.getByRole('button', { name: 'Needs nothing: Kohlrabi schnitzel' })).toBeVisible();
   expect((await new AxeBuilder({ page }).include('#week-bare').analyze()).violations).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

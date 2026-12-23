@@ -20361,7 +20361,7 @@ A.op("recipe_add", function(args, env)
     local rest, steps, many = W.pasted(typed)
     typed = rest
     local how, text, items, servings, range = long_text(args.how), "", {}, need_servings(args.servings)
-    servings = servings or many and need_servings(many) or nil
+    if many and (not servings or A.text(args.guess) ~= "" and A.text(args.guess) == A.text(args.servings)) then servings = need_servings(many) end
     if steps then how = FH.util.trim(how .. "\n\n" .. steps) end
     if typed ~= "" then text, items = need_ingredients(typed) end
     if link then how = from_link(link) .. (how ~= "" and "\n\n" .. how or "") end
@@ -20394,6 +20394,12 @@ A.op("recipe_add", function(args, env)
     -- The week that was written just now has it already.
     W.tie(env, note.id, name, written)
     offer = offer or W.offer_saved(env, args.week, name, note.id)
+    -- Its name was on the list in place of what it takes.
+    local stand_in = #items > 0 and offer.op.op == "week_add" and W.stand_in(env, args.week, name) or nil
+    if stand_in then
+        undo = { op = "undo_all", ops = { FH.shopping.change(env, { stand_in })[1], undo } }
+        planned = planned .. " “" .. stand_in.label .. "” is off the shopping list, for its ingredients can go there now."
+    end
     -- There is nothing to put on the list yet.
     if #items == 0 and offer.op.op == "week_add" then offer = nil end
     return {
@@ -20770,7 +20776,8 @@ function W.unit_for(n, unit)
 end
 
 local PREP = { "chopped", "diced", "sliced", "minced", "grated", "peeled", "crushed", "finely", "roughly", "to taste", "boiled", "cooked", "cubed", "melted", "softened", "beaten", "drained", "rinsed", "trimmed",
-    "optional", "gehackt", "gew\195\188rfelt", "geschnitten", "gerieben" }
+    "optional", "cut into", "cut in ", "to serve", "for serving", "to garnish", "for garnish", "for decoration", "halved", "quartered", "deseeded", "shredded", "torn", "crumbled", "mashed", "thawed", "toasted", "washed", "juiced", "zested",
+    "plus extra", "at room temperature", "gehackt", "zum servieren", "zum garnieren", "halbiert", "in streifen", "in scheiben", "gew\195\188rfelt", "geschnitten", "gerieben" }
 
 -- An amount behind the name: "500g", "3 kg", "x2", "2x". Not milligrams, which say how
 -- strong a medicine is. A bare number, "eggs 6", counts when it is small and stands behind an
@@ -20863,6 +20870,7 @@ function W.split_amount(text)
         local whole = rest:lower():match("^" .. part .. " of ()") or rest:lower():match("^juice and zest of ()") or rest:lower():match("^zest and juice of ()")
         if whole then rest = rest:sub(whole):gsub("^an?%s", "1 ") end
     end
+    for _, word in ipairs({ "heaped", "level", "rounded", "scant", "generous" }) do rest = rest:gsub("^([%d%./\194-\195\226\128-\191]+)%s+" .. word .. "%s+", "%1 ") end
     rest = rest:gsub("^(%d+) and a half%s", "%1.5 "):gsub("^([%d%.,]+)%s*\195\151%s+", "%1 "):gsub("^(%d+)%s*[xX]%s+", "%1 ")
     -- "2 x 400 g tins of tomatoes" are two tins, and "400 g tin of tomatoes" is one.
     rest = rest:gsub("^(%d+)%s+%d+%s*m?[gGlL]%s+(%a+%s)", function(n, unit) return TIN[unit:lower():sub(1, -2)] and (n .. " " .. unit) or nil end)
@@ -21215,7 +21223,7 @@ W.all_recipes = all_recipes
 -- in the two weeks of `view`: the next one that is planned, or the last one it was had.
 function W.recall(idea, days, view)
     local first = view.monday > view.today and view.monday or view.today
-    local from, to = D.add(first, -7), D.add(view.monday, 14)
+    local from, to = D.add(first, -14), D.add(first, 15)
     table.sort(days)
     idea.last, idea.near, idea.off = "", nil, 0
     for _, iso in ipairs(days) do
@@ -22357,6 +22365,10 @@ function W.offer_next(result, env, all, w)
         end
         result.offer = { choices = choices }
     end
+    if one and not empty and not new and #mine > 0 then
+        result.message = result.message .. " No recipe yet."
+        result.offer = { choices = { result.offer, { label = "Write it down", op = { op = "dinner_page", week = monday, write = one.dish } } } }
+    end
     if only and not only.every and read.sized and w.monday == D.week_start(only.iso) then
         result.message = result.message .. " " .. W.sized_text(read)
         local choices = result.offer and (result.offer.choices or { result.offer }) or {}
@@ -22391,6 +22403,29 @@ function W.name_dinner(env, week, was, name)
         end
     end
     return any and W.set_dinners(env, args).undo or nil
+end
+
+-- "Raclette" that the plan put on the list by its name, as a change that takes it off: now there is a
+-- recipe for it. Nil where another thing or another week is meant with it as well.
+function W.stand_in(env, week, name)
+    local monday = D.week_start(type(week) == "string" and D.parse(week) and week >= env.today and week or env.today)
+    local rows, things = plans_of(env, monday), W.things(name, env.people)
+    if not rows[1] or #things ~= 1 or not FH.shopping.host_ok() then return nil end
+    local f, key = W.food(env, rows, monday), FH.amounts.read(W.in_words(things[1])).key
+    if not f.put[key] then return nil end
+    for other, w in pairs(f.weeks) do
+        for _, day in ipairs(w.days) do
+            for _, item in ipairs(day.gone and {} or day.items) do
+                if FH.amounts.read(item).key == key and (other ~= monday or W.for_people(day.name):lower() ~= name:lower()) then return nil end
+            end
+        end
+    end
+    for _, list in ipairs(f.lists) do
+        for _, item in ipairs(list.open) do
+            if FH.amounts.read(item.label).key == key then return { list = list.id, item = item.id, to = "", label = item.label } end
+        end
+    end
+    return nil
 end
 
 -- After the recipe of a planned dish was written down, its ingredients are next. What is
@@ -23733,7 +23768,9 @@ end
 function W.recipe_fields(id, link, servings, meal, part)
     local link_field = link and U.field(id .. "-link", "Link (optional)", U.input(id .. "-link", "link", "text", link, 'inputmode="url" maxlength="2000" autocapitalize="off" spellcheck="false" placeholder="https://"')) or ""
     if part == "link" then return link_field end
-    return (part and "" or link_field) .. U.field(id .. "-servings", "For how many (optional)", U.input(id .. "-servings", "servings", "text", servings, 'inputmode="numeric" maxlength="20"'))
+    local many = U.field(id .. "-servings", "For how many (optional)", U.input(id .. "-servings", "servings", "text", servings, 'inputmode="numeric" maxlength="20"'))
+    if part == "many" then return many end
+    return (part and "" or link_field) .. (part == "meal" and "" or many)
         .. U.field(id .. "-meal", "What it is", U.select(id .. "-meal", "meal", U.option("dinner", "A dinner", meal ~= "other") .. U.option("other", "No dinner: a cake, breakfast, a drink", meal == "other")))
 end
 
@@ -23743,7 +23780,8 @@ local function recipe_form(view, other)
     if view.recipe_type == 0 then return "" end
     local dishes = {}
     for _, dish in ipairs(other) do
-        dishes[#dishes + 1] = '<button type="button" class="fh-btn" data-fh-fill="recipe-name">' .. esc((W.for_people(dish))) .. "</button>"
+        local plain, many = W.for_people(dish)
+        dishes[#dishes + 1] = '<button type="button" class="fh-btn" data-fh-fill="recipe-name"' .. (many and ' data-fh-many="' .. many .. '"' or "") .. ">" .. esc(plain) .. "</button>"
     end
     -- Somebody came to write down this one.
     local wanted = U.first_value(view.env.query.write)
@@ -23753,9 +23791,13 @@ local function recipe_form(view, other)
     local write = (day or FH.util.contains(other, wanted)) and wanted
     if not write then link = nil end
     if link and words == "" then words = W.name_in_link(link) end
-    local name = link and words or write and W.for_people(write) or ""
+    local name, many = link and words or "", nil
+    if write and not link then name, many = W.for_people(write) end
+    -- "Goulash for 6" is written down for six, and any other for those at home. What a pasted recipe
+    -- says about itself goes before a number nobody chose.
+    local guess = many or write and not link and W.household(view.env) > 1 and W.household(view.env) or nil
     return '<details class="fh-reveal" id="week-recipe"' .. (write and " open" or "") .. '><summary id="week-recipe-open" class="fh-btn">Write down a recipe</summary>'
-        .. '<form id="recipe-form" data-fh-form="recipe_add" autocomplete="off"' .. (write and " data-fh-start" or "") .. " data-fh-closes data-fh-draft>" .. hidden("week", view.monday) .. (day and hidden("day", day) or link and hidden("dinner", write) or "")
+        .. '<form id="recipe-form" data-fh-form="recipe_add" autocomplete="off"' .. (write and " data-fh-start" or "") .. " data-fh-closes data-fh-draft>" .. hidden("week", view.monday) .. (day and hidden("day", day) or link and hidden("dinner", write) or "") .. (guess and hidden("guess", guess) or "")
         .. '<div class="fh-draft" id="recipe-draft" hidden><p role="status">You had begun this one. It is not saved yet.</p><button type="button" class="fh-btn" data-fh-discard>Discard it</button></div>'
         .. (#dishes > 0 and ('<div class="fh-ideas" role="group" aria-label="Take the name of a dinner"><p class="fh-muted">Dinners without a recipe:</p>'
             .. table.concat(dishes) .. "</div>") or "")
@@ -23764,10 +23806,13 @@ local function recipe_form(view, other)
         .. (link and W.recipe_fields("recipe", link, nil, nil, "link") or "")
         .. (link and '<p class="fh-muted">Copy the ingredients from that page and paste them here, all at once.</p>' or "")
         .. U.field("recipe-ingredients", "Ingredients, one per line (now or later)", text_area("recipe-ingredients", "ingredients", (INGREDIENTS_HINT:gsub(" required", ""))))
-        .. W.recipe_fields("recipe", nil, nil, nil, "rest")
+        .. W.recipe_fields("recipe", nil, guess and U.int(guess) or nil, nil, "many")
+        -- What can wait is folded: on a phone the button stands right below.
+        .. '<details class="fh-fold" id="recipe-more"><summary id="recipe-more-open">' .. (link and "How to make it, photos" or "How to make it, link, photos") .. "</summary>"
         .. U.field("recipe-how", "How to make it (optional)", text_area("recipe-how", "how", 'rows="3" maxlength="15000"'))
         .. (link and "" or W.recipe_fields("recipe", "", nil, nil, "link"))
         .. '<div class="fh-field">' .. U.photos_input("recipe-photos", "") .. "</div>"
+        .. W.recipe_fields("recipe", nil, nil, nil, "meal") .. "</details>"
         .. '<button type="submit" class="fh-btn fh-btn--main" id="recipe-save">Save the recipe</button></form></details>'
 end
 
@@ -23879,8 +23924,9 @@ function W.change_html(env, id)
     local head = FH.rules.entity_clause("recipe", env.tax)
     local note = head and fetch("recipes", head .. " AND id = " .. U.int(id)).items[1] and read_recipes({ [id] = true })[id] or nil
     local week = D.parse(env.query.week) and D.week_start(env.query.week) or nil
-    local ways = U.link(W.url(week or env.today, "dinners"), week and week ~= D.week_start(env.today) and "Back to the dinners of " .. W.span(week, env.today) or "Dinners of the week", week and "fh-btn fh-btn--main" or "fh-btn")
-        .. (note and U.link(FH.core.entity_url("note", U.int(id)), "Back to the recipe", "fh-btn") or "") .. U.link(W.PATH .. "?recipes=1", "All recipes", "fh-btn")
+    local back = note and U.link(FH.core.entity_url("note", U.int(id)), "Back to the recipe", week and "fh-btn" or "fh-btn fh-btn--main") or ""
+    local ways = (week and "" or back) .. U.link(W.url(week or env.today, "dinners"), week and week ~= D.week_start(env.today) and "Back to the dinners of " .. W.span(week, env.today) or "Dinners of the week", week and "fh-btn fh-btn--main" or "fh-btn")
+        .. (week and back or "") .. U.link(W.PATH .. "?recipes=1", "All recipes", "fh-btn")
         .. (note and U.action("Delete this recipe", { op = "delete", carrier = "recipe", id = note.id }, { name = note.name }) or "")
     return '<div data-fh-watch data-fh-version="' .. version .. '">' .. U.section("change", "Change a recipe",
         (note and change_form(note, true) or '<p class="fh-muted">That recipe is gone.</p>') .. '<div class="fh-actions">' .. ways .. "</div>") .. "</div>"
@@ -24239,7 +24285,7 @@ FH.css.add([[
 .fh-need p{margin:0;min-width:0;overflow-wrap:anywhere}
 .fh-need:has(.fh-actions){flex-wrap:wrap;row-gap:.35rem}.fh-need:has(.fh-actions) p{flex:1 1 100%}.fh-need .fh-actions{margin:0}
 .fh-need .fh-btn{flex:none}
-.fh-need__look[open]{flex:1 0 100%}.fh-need__look form p{flex:none;margin:.5rem 0}.fh-need__look[open]+*{display:none}
+.fh-need__look[open]{flex:1 0 100%}.fh-need .fh-need__look{margin:0}.fh-need__look form p{flex:none;margin:.5rem 0}.fh-need__look[open]+*{display:none}
 .fh-hub input[name=servings]{max-width:7rem}
 .fh-correct{display:flex;flex-wrap:wrap;gap:0 .35rem;margin:.75rem 0 0}
 .fh-unsized{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .5rem;margin:.5rem 0}
@@ -24566,6 +24612,8 @@ end
 
 -- "2 onions, chopped" are bought whole.
 function Q.uncut(label)
+    -- The juice of a lime is a lime there.
+    label = label:gsub("^[jJ]uice of an?%s", "1 "):gsub("^[jJ]uice of (%d)", "%1"):gsub("^[zZ]est of an?%s", "1 "):gsub("^[zZ]est of (%d)", "%1")
     local tail = Q.read(label).tail
     return tail and label:sub(-#tail) == tail and (label:sub(1, -#tail - 1):gsub("[%s,]+$", "")) or label
 end
@@ -26089,6 +26137,9 @@ local function use(row, near)
     return U.action(near.name, op, { name = "in place of " .. row.dish })
 end
 
+-- More of them than this are folded.
+W.BARE_SHOWN = 2
+
 -- `rows` as above, `row.later` for one of the next week. `id` begins the ids of the panels.
 function W.bare_html(env, rows, id)
     local out, all, empty = {}, {}, true
@@ -26100,24 +26151,30 @@ function W.bare_html(env, rows, id)
         local write = row.empty and W.change_url(row.empty.id, row.week) or W.write_url(row.week, row.dish)
         local choices = {}
         for n = 1, math.min(#row.near, W.IDEAS) do choices[n] = use(row, row.near[n]) end
-        -- Whoever has no such recipe finds the other answer beside it.
         local nothing = U.action("Needs nothing", { op = "dish_nothing", dish = row.dish }, { name = row.dish })
-        local beside = buy and (#choices > 0 and buy or nothing) or ""
-        if beside == nothing then choices[#choices + 1] = buy end
         local label = row.empty and "Add the ingredients" or "Write it down"
-        choices[#choices + 1] = '<a class="fh-btn" href="' .. esc(write) .. '" aria-label="' .. label .. ": " .. esc(row.dish) .. '">' .. label .. "</a>"
-        if beside ~= nothing then choices[#choices + 1] = nothing end
+        local down = '<a class="fh-btn" href="' .. esc(write) .. '" aria-label="' .. label .. ": " .. esc(row.dish) .. '">' .. label .. "</a>"
+        -- Written down once, it is never asked about again: that stands in sight.
+        if buy then choices[#choices + 1] = buy end
+        choices[#choices + 1] = down
+        choices[#choices + 1] = nothing
         local main = table.remove(choices, 1)
-        out[i] = (beside ~= "" and '<li class="fh-bare__two">' or "<li>") .. '<span class="fh-bare__dish">' .. esc(row.dish) .. W.allergy_html(env, { row.dish, named = true }) .. " <small>" .. (row.later and "next week, " or "") .. (row.empty and "no ingredients yet" or "no recipe")
+        local beside = table.remove(choices, 1)
+        out[i] = '<li class="fh-bare__two">' .. '<span class="fh-bare__dish">' .. esc(row.dish) .. W.allergy_html(env, { row.dish, named = true }) .. " <small>" .. (row.later and "next week, " or "") .. (row.empty and "no ingredients yet" or "no recipe")
             .. (#row.near > 0 and ". Did you mean:" or "") .. "</small></span>" .. main .. beside
-            .. U.pop(id .. "-" .. row.week .. "-" .. row.dish:lower():gsub("[^%w]", function(c) return ("_%x"):format(c:byte()) end), "More for", row.dish, '<div class="fh-ideas">' .. table.concat(choices) .. "</div>", { quiet = true }) .. "</li>"
+            .. (#choices > 0 and U.pop(id .. "-" .. row.week .. "-" .. row.dish:lower():gsub("[^%w]", function(c) return ("_%x"):format(c:byte()) end), "More for", row.dish, '<div class="fh-ideas">' .. table.concat(choices) .. "</div>", { quiet = true }) or "") .. "</li>"
     end
     if #out == 0 then return "" end
     local names = {}
     for i, row in ipairs(all) do names[i] = W.in_words(row.dish) end
-    local head = #out > 1 and '<div class="fh-bare__head"><p>' .. #out .. (empty and " recipes without ingredients" or " dinners without a recipe") .. "</p>"
+    local fold, says = #out > W.BARE_SHOWN, #out .. (empty and " recipes without ingredients" or " dinners without a recipe")
+    local head = #out > 1 and '<div class="fh-bare__head">' .. (fold and "" or "<p>" .. says .. "</p>")
         .. (#all > 1 and U.action(#all == #out and put_label(#all) or "Put " .. FH.shopping.names(names) .. " on the list", { op = "dish_buy", dishes = all }) or "") .. "</div>" or ""
-    return '<div class="fh-bare" id="' .. id .. '">' .. head .. '<ul role="list">' .. table.concat(out) .. "</ul></div>"
+    local rowed = head .. '<ul role="list">' .. table.concat(out) .. "</ul>"
+    -- The list to look through has a tick for each of these: said once is enough.
+    local class = "fh-bare" .. (#W.by_name_only(env, rows) == #rows and " fh-bare--ticked" or "")
+    if fold then return '<details class="fh-fold ' .. class .. '" id="' .. id .. '"><summary id="' .. id .. '-open">' .. says .. "</summary>" .. rowed .. "</details>" end
+    return '<div class="' .. class .. '" id="' .. id .. '">' .. rowed .. "</div>"
 end
 
 -- After several dinners were typed at once: which of them have nothing to shop by. `changed` are those
@@ -26177,6 +26234,7 @@ end
 
 FH.css.add([[
 .fh-bare{margin:0 0 .75rem}
+#week-shop[open]~.fh-bare--ticked{display:none}
 .fh-bare__head{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .75rem;margin:0 0 .25rem}
 .fh-hub .fh-bare__head p{flex:1 1 auto;margin:0;font-weight:600}
 .fh-bare ul{list-style:none;margin:0;padding:0}

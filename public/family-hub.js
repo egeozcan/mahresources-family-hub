@@ -1578,6 +1578,7 @@
     if (fill) {
       const field = document.getElementById(fill.dataset.fhFill);
       field.value = fill.textContent;
+      if (fill.dataset.fhMany) field.form.elements.servings.value = fill.dataset.fhMany;
       field.dispatchEvent(new Event('input', { bubbles: true }));
       // On to the first thing that is still to be written.
       ([...field.form.elements].find((el) => (el.required || el.matches('textarea')) && !el.value) ?? field).focus();
@@ -2196,6 +2197,7 @@
       fieldsOf(form).forEach((el) => { el.value = words[el.name] ?? el.value; });
       form.dataset.dirty = '1';
       form.closest('details').open = true;
+      for (const fold of form.querySelectorAll('details')) fold.open = !!words.photos || fieldsOf(form).some((el) => el.value && fold.contains(el));
       const told = form.querySelector('.fh-draft');
       told.querySelector('p').textContent = `You had begun this one. It is not saved yet.${words.photos ? ` Add the ${words.photos === '1' ? 'photo' : 'photos'} again.` : ''}`;
       told.hidden = false;
