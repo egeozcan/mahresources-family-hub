@@ -574,6 +574,8 @@ function Y.list(env, trip, plans, homes, data)
                 if (idle or school and kind == "note" and Y.from_school(env, trip, row)) and not stays[(row.name or ""):lower()] then one.on = true end
                 -- What comes every two weeks or less often is done when they are back, and not half as often.
                 if one.on and kind == "note" and out.away and not idle and (D.REPEAT_DAYS[freq] or 0) > 13 then one.on, one.waits = false, true end
+                -- Looked at, and left as it is. When they are all away, somebody has to be found.
+                one.stays = some and stays[(row.name or ""):lower()] or false
                 if #rounds > 0 then out.rows[#out.rows + 1] = one end
             end
         end
@@ -1181,9 +1183,17 @@ A.op("away", function(args, env)
             if id == "0" then wanted[key] = true elseif not wanted[key] then gives[key] = A.person(id, env) end
         end
     end
+    -- Nothing ticked: it all goes on, and is not asked again. While all of them are away, who feeds the cat is still to be said.
     if not next(wanted) and not next(gives) then
-        if type(args.meanwhile) == "table" and #args.meanwhile > 0 then return { message = "Nothing was changed. It is all still open." } end
-        A.fail(#list.others > 0 and "Tick what to skip, or say who does it." or "Tick what to skip.")
+        local open, names_on, seen = false, {}, {}
+        for _, one in ipairs(list.rows) do
+            local name = one.row.name or ""
+            if one.ask and not one.waits and not list.some then open = true
+            elseif not seen[name] then names_on[#names_on + 1], seen[name] = (name:gsub(";", ",")), true end
+        end
+        if #names_on == 0 then return { message = "Nothing was changed. It is all still open." } end
+        return { message = open and "The rest goes on. Who does what is marked “still open” is still to be said." or "Nothing is skipped. It all goes on.",
+            undo = A.set_meta("group", trip, { goes_on = table.concat(names_on, "; ") }) }
     end
     for name in tostring(trip.meta.goes_on or ""):gmatch("[^;]+") do stay[#stay + 1] = FH.util.trim(name) end
     for _, one in ipairs(list.rows) do
@@ -1216,7 +1226,7 @@ A.op("away", function(args, env)
             local said = one.kind == "dinner" and dishes or names
             if not FH.util.contains(said, A.brief(name)) then said[#said + 1] = A.brief(name) end
             for i = #stay, 1, -1 do if stay[i] == plain(name) then table.remove(stay, i) end end
-        elseif one.on and not FH.util.contains(stay, plain(name)) then
+        elseif (one.on or list.some) and not FH.util.contains(stay, plain(name)) then
             stay[#stay + 1] = plain(name)
         end
     end
@@ -1300,7 +1310,7 @@ local function undecided(list)
     local n, seen = 0, {}
     for _, one in ipairs(list.rows) do
         -- And who takes Theo or feeds the cat, until somebody does.
-        if (one.on or one.ask and not one.waits) and not seen[one.row.name or ""] then n, seen[one.row.name or ""] = n + 1, true end
+        if (one.on or one.ask and not one.waits and not one.stays) and not seen[one.row.name or ""] then n, seen[one.row.name or ""] = n + 1, true end
     end
     return n
 end
@@ -1316,7 +1326,8 @@ local function has_rows(env, id)
             local off = list and #list.off + #list.given or 0
             -- Dinner and the bins, which the page has not read, are looked up only where nothing else is left.
             if list and not list.some and #list.rows + off == 0 then list = Y.list(env, row, nil, nil, env.away_data) end
-            env.away_has[id] = list and (off > 0 and { off = #list.off, given = #list.given, new = undecided(list) } or #list.rows > 0 and "rows") or false
+            env.away_has[id] = list and (off > 0 and { off = #list.off, given = #list.given, new = undecided(list) }
+                or #list.rows > 0 and not (undecided(list) == 0 and tostring(row.meta.goes_on or "") ~= "") and "rows") or false
         end
     end
     return env.away_has[id]
@@ -1415,9 +1426,9 @@ function Y.form_html(trip, list)
     end
     local first = first_day(trip.meta)
     return U.form(id .. "-form", "away", { id = trip.id, carrier = not day(trip.meta.starts_on) and "event" or nil, starts = first, ends = day(trip.meta.ends_on) or first })
-        .. '<p id="' .. id .. '-says">' .. (list.school and "Ticked is what the children go to, and what is for school. Untick what goes on."
+        .. '<p id="' .. id .. '-says">' .. (list.school and (ticked and "Ticked is what the children go to, and what is for school. Untick what goes on." or "Tick what is off on these days.")
             or asks and (ticked and "Ticked is what is skipped. For the rest, say" or "Say") .. " who does it meanwhile, or tick what nobody has to do."
-            or daily and "Ticked is what is skipped. Who feeds the cat meanwhile? Tick only what nobody has to do." or ticked and "Untick what goes on." or "Nothing is skipped so far. Tick what is.") .. "</p>"
+            or daily and "Ticked is what is skipped. Who feeds the cat meanwhile? Tick only what nobody has to do." or ticked and "Untick what goes on." or #list.off > 0 and "Tick what else is off." or "Nothing is skipped so far. Tick what is.") .. "</p>"
         .. '<ul role="list" class="fh-away__list" aria-describedby="' .. id .. '-says">' .. table.concat(rows) .. "</ul>"
         .. '<button type="submit" class="fh-btn fh-btn--main">' .. (asks and "Save" or "Skip what is ticked") .. '</button></form>'
 end
@@ -1465,7 +1476,8 @@ function Y.week_html(view)
             if #list.given > 0 then off = off .. '<p class="fh-muted">Somebody does it meanwhile: ' .. esc(FH.shopping.names(list.given)) .. ".</p>" end
             if #list.apart > 0 then off = off .. '<p class="fh-muted">Changed for one time, and still on: ' .. esc(FH.shopping.names(list.apart)) .. ". Skip it on its day if it is off.</p>" end
             local done = #list.off + #list.given
-            local open = '<details class="fh-reveal" id="' .. id .. '"><summary class="fh-btn">' .. (done > 0 and done_already({ off = #list.off, given = #list.given, new = undecided(list) }) or list.some and Y.label(env, trip.ownerId, trip.meta) or event and label_then(trip.meta) or Y.LABEL) .. "</summary>"
+            local on = done == 0 and undecided(list) == 0 and tostring(trip.meta.goes_on or "") ~= ""
+            local open = '<details class="fh-reveal" id="' .. id .. '"><summary class="fh-btn">' .. (on and "It all goes on · See list" or done > 0 and done_already({ off = #list.off, given = #list.given, new = undecided(list) }) or list.some and Y.label(env, trip.ownerId, trip.meta) or event and label_then(trip.meta) or Y.LABEL) .. "</summary>"
             out[#out + 1] = '<div class="fh-away"><p><strong>' .. U.link(FH.core.entity_url("group", U.int(trip.id)), trip.name or "") .. "</strong> "
                 .. esc(D.short(first, env.today) .. (to ~= first and (" to " .. D.short(to, env.today)) or "")) .. "</p>"
                 .. (#gone > 0 and ('<p class="fh-away__moved">Its days have changed. ' .. U.action("Put back " .. some(gone, env), { op = "away_back", id = trip.id, carrier = event and "event" or nil }) .. "</p>") or "")

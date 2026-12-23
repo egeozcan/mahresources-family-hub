@@ -681,6 +681,27 @@ function A.may_do(id, read, env)
     return whose
 end
 
+-- "Football Theo Mondays and Fridays 16:00": who goes along, asked once for all of its days.
+function A.goes_on_all(read, days, made, env)
+    local item = { carrier = "event", rule = "event_date", id = made[1], title = read.title, date = days[1], time = read.time, time_to = read.time_to, days = D.diff(env.today, days[1]), owner_id = read.person_id, repeats = read.repeats }
+    local names, child = FH.hub.who_goes(item, env)
+    if not names or not child then return nil end
+    local said, out = {}, {}
+    for i, iso in ipairs(days) do said[i] = D.short(iso):match("^%a+") end
+    for i, one in ipairs(names) do
+        local op = one.op
+        if op.op == "goes_alone" then op = { op = "goes_alone", id = made[1], also = { unpack(made, 2) } }
+        else
+            local ops = {}
+            for k, id in ipairs(made) do ops[k] = { op = "move", rule = "event_date", id = id, with = op.with, only = days[k], span = "every" } end
+            op = { op = "each_day", ops = ops, days = FH.shopping.names(said) }
+        end
+        -- (Busy on the first of the days says nothing about the others.)
+        out[i] = { label = one.label:gsub("%s*%(.*$", ""), op = op }
+    end
+    return out
+end
+
 local function save(read, args, env, alone)
     if read.title == "" and read.kind == "memory" and #A.resource_ids(args.resource_ids) > 0 then return FH.memories.photos_only(env, read, args) end
     if read.title == "" then A.fail(read.kind == "recipe" and "What is the dish called? Write its name behind “recipe”." or "Type a few words first.") end
@@ -847,6 +868,9 @@ local function save(read, args, env, alone)
         if names and not tostring(args.touched or ""):find("person_id", 1, true) or child and names then
             whose, asks = { unpack(names) }, child and " Who goes along?" or FH.capture.comes_home(read.title) and " Who is at home?" or " Who goes?"
         end
+    elseif alone and read.kind == "event" and #days > 1 and read.repeats == "weekly" and read.time and read.person_id and not read.with and not other and not twice and not with then
+        whose = A.goes_on_all(read, days, made, env)
+        if whose then asks = " Who goes along?" end
     end
     -- A lesson comes in the school holidays, too, unless she says so: for good, with one tap.
     local term = alone and not twice and not with and (not other or whose or ask and ask.begins) and FH.away.term_offer(read, made, first, env) or nil
@@ -1622,9 +1646,10 @@ local function tick(row, rule_id, env)
     end
     local undo, whose = next_round(kind, row, changes, env)
     A.set_meta(kind, row, { rounds = rounds, done_undo = FH.json.encode({ at = at, undo = undo }) })
+    local next_id = whose
     whose = whose and FH.hub.person_in(env, whose) or nil
     if whose then message = message:gsub("Next time ", function() return "Next: " .. (env.me and env.me.id == whose.id and "you" or whose.short) .. ", " end, 1) end
-    return message, { op = "undone", id = row.id, at = at }
+    return message, { op = "undone", id = row.id, at = at }, next_id
 end
 
 -- A round of an earlier day of what comes every day, which was done and not ticked: it is written down, and
@@ -1678,7 +1703,10 @@ A.op("done", function(args, env)
     local first = sooner(row, nxt, env)
     -- It was his turn, and she did it: then he can have her next one.
     local swap = args.rule == "todo_due" and env.me and nxt and A.swap(FH.rules.get("todo_due"), row, { only = tostring(row.meta.due):sub(1, 10), person_id = env.me.id }, env) or nil
-    local message, undo = tick(row, args.rule, env)
+    local had = swap and FH.hub.person_in(env, (A.whose_round(row, tostring(row.meta.due):sub(1, 10), env))) or nil
+    local message, undo, next_id = tick(row, args.rule, env)
+    -- Counted from the round that is next now: with some that were missed, it is not the one that it was before.
+    if had and next_id then swap = A.turn_back(FH.rules.get("todo_due"), { id = row.id, meta = row.meta, ownerId = next_id }, had, env.me.id, D.add(nxt, -1), env) end
     if first and first ~= nxt then message = message:gsub("Next time .-%.$", function() return "Next time " .. D.short(first, env.today) .. "." end) end
     -- It was late, and the usual day is close.
     local offer = near and { label = "Leave out " .. D.short(near, env.today), op = { op = "skip", rule = "todo_due", id = row.id, date = near } } or nil
@@ -2007,6 +2035,19 @@ local function whose_round(row, round, env)
     return turn or holder, with
 end
 A.whose_round = whose_round
+
+-- `had` had this turn, and `taker` does it: then he can have the next one of hers after `round`. nil when it was hers, or she has none.
+function A.turn_back(rule, row, had, taker, round, env)
+    local next_one = round
+    for _ = 1, had and had.id ~= taker and 9 or 0 do
+        next_one = D.next_round(FH.rules.todo_series(row.meta), row.meta.repeats, D.add(next_one, 1), row.meta.skips, row.meta.repeats_until)
+        if not next_one then return nil end
+        if next_one >= env.today and whose_round(row, next_one, env) == taker then
+            return { label = had.short .. " takes " .. D.short(next_one, env.today) .. " instead", op = { op = "move", rule = rule.id, id = row.id, person_id = tostring(had.id), only = next_one, swapped = true } }
+        end
+    end
+    return nil
+end
 
 -- One round on another day, at another time or for somebody else: that round is left
 -- out, and an entry of its own takes its place. The same for one day (args.day) of an
@@ -2900,15 +2941,7 @@ end
 function A.swap(rule, row, args, env)
     local round, taker = D.parse(args.only) and args.only or nil, U.positive_int(args.person_id)
     if rule.id ~= "todo_due" or not round or not taker or args.span == "every" or args.swapped or FH.rules.by_week(row.meta) or not row.meta.repeats or A.EVERY_N[row.meta.repeats] or tostring(row.meta.with):find(FH.rules.TURNS, 1, true) ~= 1 then return nil end
-    local had, next_one = FH.hub.person_in(env, (whose_round(row, round, env))), round
-    for _ = 1, had and had.id ~= taker and 9 or 0 do
-        next_one = D.next_round(FH.rules.todo_series(row.meta), row.meta.repeats, D.add(next_one, 1), row.meta.skips, row.meta.repeats_until)
-        if not next_one then return nil end
-        if next_one >= env.today and whose_round(row, next_one, env) == taker then
-            return { label = had.short .. " takes " .. D.short(next_one, env.today) .. " instead", op = { op = "move", rule = rule.id, id = row.id, person_id = tostring(had.id), only = next_one, swapped = true } }
-        end
-    end
-    return nil
+    return A.turn_back(rule, row, FH.hub.person_in(env, (whose_round(row, round, env))), taker, round, env)
 end
 
 A.op("move", function(args, env)

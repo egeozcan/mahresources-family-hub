@@ -230,6 +230,8 @@ Seven days side by side, one row per person, with every appointment and to-do on
 
 - What comes every day, such as feeding the cat, is not ticked at first, and neither is what comes once a month or less, such as the rent. Bin day goes on.
 - `Lena and Theo take turns walking the dog every Monday and Thursday` goes one by one, and the preview says who begins: "Thu Lena, Mon Theo". "A week each instead", or `, a week each` behind it, gives both days of a week to one of them.
+- When nothing is off in the holidays, save the list with nothing ticked: the hub does not ask again.
+- `Climbing every Friday instead of Thursday` changes the one that is there, for good.
 - `Vacuum Mira and Jonas every Saturday` is a job of both; "In turns" is one tap. `Yoga alternate Mondays`, `babysitter first and third Friday` and `piano Lena Tue 16:00 10 lessons from 12 January` are read as they are meant, and ten lessons are still ten when you let them start after the holidays.
 - `homework Lena mon to thu` is every week, as are the school run, the dishes and practice. Of anything else the hub asks: `gym mon to wed` is once, with "Every Mon to Wed" beside it. `dishes weekdays Lena, weekends Theo` is one entry for each.
 - When a holiday takes somebody's turn, so that the other one has it twice in a row, "Theo does Mop the hall on Mon 18 Jan instead" is offered after "Save".

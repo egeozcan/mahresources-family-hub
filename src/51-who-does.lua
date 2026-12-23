@@ -171,6 +171,9 @@ local function other_words(line)
     -- "Vacuum on Saturdays instead of Mondays": for good. "On Saturday instead of Monday" is once.
     local what, to, from = line:match("^(.-)%s+on%s+(%a+)s%s+instead%s+of%s+o?n?%s*(%a+)s$")
     if what and R.WEEKDAYS[to:lower()] and R.WEEKDAYS[from:lower()] then return what .. " on " .. to .. "s from now on" end
+    -- "Bins every Friday instead of Thursday"
+    local job, day, was = line:match("^(.-)%s+[eE]very%s+(%a+)%s+instead%s+of%s+e?v?e?r?y?%s*(%a+)$")
+    if job and R.WEEKDAYS[day:lower()] and R.WEEKDAYS[was:lower()] then return job .. " on " .. day:gsub("s$", "") .. "s from now on" end
     -- "Gym moves to Tuesday from January".
     local course, on, since = line:match("^(.-)%s+moves?%s+to%s+(%a+)%s+(from%s+.+)$")
     if course and R.WEEKDAYS[on:lower():gsub("s$", "")] and not since:lower():find("^from%s+now%s+on") then return course .. " on " .. on:gsub("s$", "") .. "s " .. since end

@@ -184,7 +184,7 @@ function Y.leave_out(read, args, env)
     for _, one in ipairs(off) do for _, iso in ipairs(one.rounds) do days[iso] = true end end
     if #off == 0 then
         -- She asked for it by name, and nothing on the calendar says when that is.
-        if read.but_school and #Y.free_days(env, first) == 0 then read.hint = Y.NO_HOLIDAYS end
+        if read.but_school and #Y.free_days(env, env.today) == 0 then read.hint = Y.NO_HOLIDAYS end
         return
     end
     local list = FH.util.sorted_keys(days)

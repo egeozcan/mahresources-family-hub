@@ -196,6 +196,7 @@ local function that_week(line, env)
 end
 
 local move = K.move
+local function weekday_of(word) local d = R.WEEKDAYS[(word or ""):lower()] return d and d % 7 or nil end
 function K.move(text, env, day, office, this_week)
     local said = U.trim(tostring(text or "")):gsub("[%.!]+$", ""):gsub("\226\128\153", "'")
     if day or office or this_week or #said > 100 or said:find("[\n%?]") then return move(text, env, day, office, this_week) end
@@ -214,6 +215,15 @@ function K.move(text, env, day, office, this_week)
     there = move(text, env, day, office, this_week)
     if there then return there end
     if not line and not other then there = this_day(said, env) end
+    -- "Bins every Friday instead of Thursday": the bins that are there, and no second ones.
+    local job, on, was = said:match("^(.-%s+[eE]very%s+(%a+))%s+instead%s+of%s+e?v?e?r?y?%s*(%a+)$")
+    if not there and job and weekday_of(on) and weekday_of(was) then
+        local read = C.parse(job, { today = env.today, people = env.people, me = env.me })
+        local ask = read and read.repeats and K.preview(read, { text = job }, env)
+        local change = ask and ask.choices and ask.choices[1]
+        local to = change and change.op and tostring(change.label):match("^Change it (to .+)$")
+        if to then there = { kind = "move", title = read.title, says = "Change " .. A.brief(read.title) .. " " .. to, op = change.op } end
+    end
     return there
 end
 
@@ -299,7 +309,6 @@ local function day_of(n, month, today)
     local iso = m and n and D.fmt(y, m, n) or nil
     return iso and D.parse(iso) and iso or nil
 end
-local function weekday_of(word) local d = R.WEEKDAYS[(word or ""):lower()] return d and d % 7 or nil end
 
 -- "Mon to Thu", the weekdays from one to the other written out: "homework every monday, tuesday, wednesday and thursday".
 -- nil without such days, or where the line says which week or how often.

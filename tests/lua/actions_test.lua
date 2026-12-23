@@ -1383,7 +1383,7 @@ do
   setup({ starts_on = "2026-12-20", ends_on = "2026-12-24" })
   eq(listed(), "+Climbing 1, -Litter box 3", "from today on")
   eq(select(2, post({ op = "away", id = trip, starts = "2026-12-20", ends = "2026-12-23", items = { "note:" .. litter } })), 400, "the trip has changed")
-  eq(post({ op = "away", id = trip, starts = "2026-12-20", ends = "2026-12-24" }).error, "Tick what to skip.", "nothing ticked")
+  eq(post({ op = "away", id = trip, starts = "2026-12-20", ends = "2026-12-24" }).message, "Nothing is skipped. It all goes on.", "nothing ticked")
   setup({ starts_on = "2026-12-10", ends_on = "2026-12-14" })
   eq(go({ "note:" .. litter }).error, "That trip is over.", "over")
   eq(FH.away.week_html({ env = env, monday = "2026-12-07", data = { trips = { items = { lib.group[trip] } } } }), "", "and not offered")
@@ -5025,6 +5025,30 @@ do
   send({ op = "capture", text = "Karate Theo Mondays 16:00 10 times", touched = "date", date = "2027-01-11" })
   eq(named("group", "Karate").meta.repeats_until, "2027-03-15", "all ten")
   clear("Karate")
+  -- Two of Theo's turns went by, and Mira does it: he can have the next one, which would be hers.
+  local mopped = add("note", "todo", "Mop the attic", { status = "open", due = "2026-12-05", repeats = "weekly", with = "in turns with Mira" }, theo)
+  calendar()
+  r = send({ op = "done", rule = "todo_due", id = mopped, due = "2026-12-05" })
+  eq(r.message .. " " .. (r.offer or {}).label, "Done: Mop the attic. Next: you, Sat 26 Dec. Theo takes Sat 26 Dec instead", "the one just named")
+  r = send(r.offer.op)
+  truthy(r.message:find("given to Theo", 1, true) or r.message:find("Theo", 1, true), r.message)
+  clear("Mop the attic")
+  -- Nothing is off in the holidays: said once, and not asked again.
+  add("group", "event", "Puppet theatre", { date = "2026-12-24", time = "16:00", repeats = "weekly" }, lena)
+  local no_school = lib.group[add("group", "event", "Winter break, no school", { date = "2026-12-24", ends_on = "2027-01-06" })]
+  calendar()
+  r = send({ op = "away", carrier = "event", id = no_school.id, starts = "2026-12-24", ends = "2027-01-06" })
+  eq(r.message or r.error, "Nothing is skipped. It all goes on.", "an empty list is an answer")
+  truthy(tostring(no_school.meta.goes_on):find("Puppet theatre", 1, true), tostring(no_school.meta.goes_on))
+  -- On two days a week, in term time: what is said, and who is asked, is as for one.
+  r = send({ op = "capture", text = "Marimba Theo Mondays and Fridays 16:00 during term" })
+  truthy(r.message:find("Off while there is no school: until Wed 6 Jan", 1, true) and not r.message:find("No school holidays", 1, true), r.message)
+  eq(r.offer.choices[1].op.op .. #r.offer.choices[1].op.ops, "each_day2", "for both days")
+  send(r.offer.choices[1].op)
+  for _, row in pairs(lib.group) do if row.name == "Marimba" then eq(tostring(row.meta.with), r.offer.choices[1].label, "on each") end end
+  clear("Marimba")
+  clear("Puppet theatre")
+  lib.group[no_school.id] = nil
   -- What comes every ten days, and is nine days late.
   local filter = add("note", "todo", "Rinse the filter", { status = "open", due = "2026-12-13", repeats = "ten_day" }, mira)
   r = send({ op = "done", rule = "todo_due", id = filter, due = "2026-12-13" })

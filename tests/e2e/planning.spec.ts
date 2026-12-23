@@ -1598,3 +1598,27 @@ test('a late job without a day of its own counts from today, and a course keeps 
   await expect(page.locator('#fh-capture').getByRole('button', { name: 'In turns' })).toBeVisible();
   await box().fill('');
 });
+
+test('holidays in which nothing is off are answered once, and "instead of" changes what is there', async () => {
+  const today = seeded!.today;
+  const lesson = await createGroup(hub.admin, { name: 'Puppet theatre', categoryId: tax!.groups.event, ownerId: seeded!.ids.lena, meta: { date: today, time: '18:10', repeats: 'weekly' } });
+  const free = await createGroup(hub.admin, { name: 'School holidays', categoryId: tax!.groups.event, meta: { date: today, ends_on: addDays(today, 6) } });
+  await page.goto(HUB_PATH);
+  const row = page.locator('#today li', { has: page.getByRole('link', { name: 'School holidays', exact: true }) }).first();
+  await row.getByRole('link', { name: /^Skip what repeats/ }).click();
+  const list = page.locator('.fh-away', { hasText: 'School holidays' }).first();
+  await list.locator('details').first().evaluate((el) => { (el as HTMLDetailsElement).open = true; });
+  for (const box of await list.getByRole('checkbox').all()) await box.uncheck();
+  await list.getByRole('button', { name: 'Skip what is ticked' }).click();
+  await expect(status()).toContainText('Nothing is skipped. It all goes on.');
+  await expect(list.locator('summary').first()).toContainText('It all goes on · See list');
+  await page.goto(HUB_PATH);
+  await expect(row).toBeVisible();
+  await expect(row.getByRole('link', { name: /^Skip what repeats|See list/ })).toHaveCount(0);
+  const named = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
+  await box().fill(`puppet theatre every ${named(addDays(today, 2))} instead of ${named(today)}`);
+  await expect(page.locator('#fh-capture')).toContainText('Move Puppet theatre');
+  await box().fill('');
+  await hub.admin.postForm(`/v1/group/delete?Id=${free}`, {});
+  await hub.admin.postForm(`/v1/group/delete?Id=${lesson}`, {});
+});
