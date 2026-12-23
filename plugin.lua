@@ -19040,7 +19040,7 @@ end
 -- they follow when it gets another name. `written` is the week that has it already.
 function W.tie(env, id, name, written)
     local now = D.week_start(env.today)
-    local query = W.plans_query(env.tax, now, D.add(now, W.FAR))
+    local query = W.plans_query(env.tax, now, D.add(now, 371))
     local known = { recipes = { [name:lower()] = { id = id, name = name } } }
     for _, row in ipairs(query and fetch("plans", query).items or {}) do
         local line = not W.named_by(row)[id] and type(row.meta) == "table" and row.meta.week_of ~= written and type(row.meta.dinners) == "table" and W.recipes_line(row.meta.dinners, known)

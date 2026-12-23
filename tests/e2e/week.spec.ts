@@ -2437,12 +2437,22 @@ test('a long dinner name stays inside the panels, and all recipes can be read on
   await row.getByRole('link', { name: 'Plan it' }).click();
   await expect(page.locator('#pick')).toContainText('Vegetable curry');
   await page.goto(`${WEEK}?recipes=1`);
-  await page.getByRole('link', { name: 'Write down a recipe' }).click();
+  await page.locator('#week-recipe-open').click();
   const form = page.locator('#recipe-form');
   await form.getByLabel('Name of the dish').fill('Walnut loaf');
   await form.getByLabel('What it is').selectOption('other');
+  await form.getByLabel('For how many').fill('a few');
+  await form.getByRole('button', { name: 'Save the recipe' }).click();
+  await expect(status()).toContainText('Write a number');
+  await expect(form.getByLabel('For how many')).toBeFocused();
+  await expect(form.getByLabel('For how many')).toBeInViewport();
+  await form.getByLabel('For how many').fill('8-10');
   await form.getByRole('button', { name: 'Save the recipe' }).click();
   await expect(status()).toContainText('Recipe saved: Walnut loaf.');
+  await expect(status()).toContainText('It is for 8.');
+  // It is there, on the same page.
+  await expect(page.locator('#recipes-list li').filter({ hasText: 'Walnut loaf' })).toContainText('for 8');
+  await expect(page).toHaveURL(/recipes=1/);
   await plan({ week, monday: '', tuesday: '' });
   await page.setViewportSize({ width: 1280, height: 720 });
 });
@@ -2522,3 +2532,38 @@ test('while one of them is in another town, his turn is marked and offered', asy
   await expect(list).not.toContainText('Climbing');
   expect((await new AxeBuilder({ page }).include('.fh-away').analyze()).violations).toEqual([]);
 });
+
+test('a recipe is changed on a page of its own, and its dinner follows the name it gets', async () => {
+  const week = addDays(monday, 343);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await plan({ week, tuesday: 'Barley hotpot' });
+  const res = await hub.editor.postJSON('/v1/plugins/family-hub/api/do', { op: 'recipe_add', name: 'Barley hotpot', ingredients: '200 g barley', servings: '4' });
+  expect(res.ok()).toBe(true);
+  await page.goto(`${WEEK}?recipes=1`);
+  await page.getByRole('link', { name: 'Barley hotpot', exact: true }).click();
+  await page.getByRole('link', { name: 'Change this recipe' }).click();
+  await page.getByLabel('Name of the dish').fill('Winter hotpot');
+  await page.getByRole('button', { name: 'Save the recipe' }).click();
+  await expect(status()).toContainText('Barley hotpot is called Winter hotpot now.');
+  await expect(page.getByRole('heading', { name: 'Change a recipe' })).toBeInViewport();
+  await expect(page.locator('#change .fh-actions').getByRole('link', { name: 'Back to the recipe' })).toBeVisible();
+  expect((await new AxeBuilder({ page }).include('#fh-live').analyze()).violations).toEqual([]);
+  await page.goto(`${WEEK}?week=${week}#dinners`);
+  await expect(page.locator('#plan-tuesday')).toHaveValue('Winter hotpot');
+  await plan({ week, tuesday: '' });
+  await page.setViewportSize({ width: 1280, height: 720 });
+});
+
+test('a long list of recipes is searched by name or ingredient', async () => {
+  for (let i = 1; i <= 13; i += 1) {
+    const res = await hub.editor.postJSON('/v1/plugins/family-hub/api/do', { op: 'recipe_add', name: `Test dish ${i}`, ingredients: i === 7 ? '1 celeriac' : '1 swede' });
+    expect(res.ok()).toBe(true);
+  }
+  await page.goto(`${WEEK}?recipes=1`);
+  await page.getByLabel('Find a recipe, by name or ingredient').fill('CELERIAC');
+  await expect(page.locator('#recipes-list li:visible')).toHaveCount(1);
+  await expect(page.locator('#recipes-find-says')).toHaveText('1 found');
+  await page.getByLabel('Find a recipe, by name or ingredient').fill('');
+  await expect(page.locator('#recipes-list li:visible')).not.toHaveCount(1);
+});
+

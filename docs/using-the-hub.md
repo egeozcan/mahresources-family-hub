@@ -72,7 +72,10 @@ A letter or a message can be pasted as it is. The greeting and "Kind regards, Mr
 - `Climbing Wed 18:00`, while Climbing stands on that Wednesday at 17:00, offers to move it. `Dentist called, move Theo's appointment to Monday 9am` finds the dentist by itself, when Theo has only that one.
 - `Jonas takes Theo to the dentist` offers to put Jonas down for the appointment that is on the calendar.
 - A pause of something that repeats works in the same way, and the line names the days it leaves out before you press Add: `no climbing until 10 January`, `pause ballet until 24 January`, `climbing break 24 December to 6 January`, `no climbing in January`, and `no homework check until 11 January` for a chore. With "until" it goes on that day; of a "break until" that day is still off.
-- `Piano moved to Wednesday 17:00 this week` and `piano lesson tomorrow instead` move one time, `climbing is now Fridays` moves it for good.
+- `Piano moved to Wednesday 17:00 this week` and `piano lesson tomorrow instead` move one time, `climbing is now Fridays` moves it for good. `Dentist changed, now 12 January 10:30`, `dentist new date 12 January` and `dentist rescheduled, 12 January` move the one that is there.
+- `Can't make climbing tomorrow` skips it that day. `Eye clinic postponed`, without a new day, offers to take it off the calendar.
+- `Jonas swapped shifts, now late on Friday`, `Jonas not working tomorrow` and `Jonas has to work on Sunday` are his shift or his day off on that day. A roster is read as a whole: `Jonas shifts next week: Mon early, Tue late, Wed off`, `Jonas Mon 6-14, Tue 6-14, Wed off`. A shift without a time offers the hours of his last one of that kind.
+- `Emma's birthday party Sunday 3pm, buy a present` is the party, and a to-do that says what the present is for and is due the day before.
 - `Bought milk` and `school form signed` tick off the milk on the list and "Sign the school form", where there is only one it can be; "Make a new entry" writes it down instead. `Bins out done` offers to tick off the bin day of today or tomorrow, and `skip bins on 6 January` leaves one out.
 - `Theo football Friday 4pm, Helga drives` is Theo's football with Helga. `Cinema Friday 20:15 Mira Jonas` is for both.
 - `Jonas early Mon Tue, late Wed, nights Fri-Sun`, or `Jonas: Mon early, Tue late, Wed off`, is a whole roster: one entry for each kind of shift, each later than the one before.
@@ -193,7 +196,7 @@ Each day on the Week page is saved as you type it, from your recipes or in any w
 - For an empty day there are up to four recipes, and up to two dishes without one, that were not had lately and are not planned. Where that is not enough, the others follow with the reason they come later, "had Thu" or "planned Fri". What somebody at home may not eat comes last.
 - The ideas are for the empty day you are at. While you type one dinner they go on to the next empty day, so typing and tapping can take turns. An idea that you tap stays where it is or makes room for one new idea; the others do not move.
 - A cake or a breakfast is no idea for a dinner. The form of a recipe asks "What it is".
-- On Saturday and Sunday, Today and Shopping lead to the dinners of the next week until its working days have some. "Dinners of next week" below the days always does, and "Read all recipes" is the page of all of them: what each needs, for how many it is, whom it does not agree with, and "Plan it".
+- On Saturday and Sunday, Today and Shopping lead to the dinners of the next week until its working days have some. "Dinners of next week" below the days always does, and "Read all recipes" is the page of all of them: what each needs, for how many it is, whom it does not agree with, and "Plan it". A new one is written down there as well, and with more than 12 of them a field finds a recipe by its name or an ingredient.
 - Dinners without a recipe can go on the shopping list with one button. One that may be a slip for a recipe ("lentil sup") is asked about by itself.
 - "N more recipes" has all the others, and "All recipes" in the panel of a day on the Week page leads there.
 
@@ -236,8 +239,10 @@ Each day on the Week page is saved as you type it, from your recipes or in any w
 - A line in the box that begins with "recipe" is one: `recipe goulash`, `recipe ramen https://example.org/ramen`, and `Recipe lasagne` with a photo. `Buy ingredients for vegetable curry` or `add the ingredients for vegetable curry` puts what that recipe needs on the list, also for two dishes at once.
 - A recipe that is only a photo shows it first on its page, and above the field while you type the ingredients.
 - The page of a recipe says what it takes when it is planned for more or fewer people in the next days: "Tonight it is for 8", with the amounts.
+- "For how many" takes "4-6" as well: the amounts are then those for 4, and the message says so.
+- A dinner that was planned before its recipe was written follows the recipe, also when that gets another name.
 - What you have begun is there again when you come back to the page, until you save or discard it; photos have to be added again. Once it is saved, "Plan it" asks for the day.
-- "Change this recipe" on the page of a recipe opens the same form, filled in; so do the names of the recipes under "Check ingredients". What else the recipe says stays as it is, and a change that somebody else made meanwhile is never overwritten unseen.
+- "Change this recipe" on the page of a recipe opens the same form, filled in, on a page of its own with the way back; so do the names of the recipes under "Check ingredients". What else the recipe says stays as it is, and a change that somebody else made meanwhile is never overwritten unseen.
 
 **Changes**
 
