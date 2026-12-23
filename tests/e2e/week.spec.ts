@@ -2318,7 +2318,7 @@ test('a series that moves takes along what was left out of it, and one Undo brin
   for (const n of [9, 16]) {
     await page.goto(`${WEEK}?week=${at(n)}`);
     await expect(off(at(n))).toHaveCount(1);
-    await expect(off(at(n)).getByRole('button', { name: 'Put back: Unicycling' })).toBeVisible();
+    await expect(off(at(n)).getByRole('button', { name: /^(Put back|Only this time): Unicycling$/ })).toBeVisible();
   }
   await page.goto(`${WEEK}?week=${at(21)}`);
   await expect(col(at(23)).getByRole('link', { name: 'Unicycling', exact: true })).toHaveCount(1);
@@ -2354,7 +2354,7 @@ test('while Jonas is away only what is his waits, and Mira has his turn', async 
   await expect(status()).not.toContainText('Skipped');
   await expect(list).toContainText('Somebody does it meanwhile');
   await expect(col(at(1)).locator('.fh-item--off')).toHaveCount(0);
-  await expect(col(at(1)).locator('.fh-item', { hasText: 'Rowing' }).first()).toContainText('changed this time');
+  await expect(col(at(1)).locator('.fh-item', { hasText: 'Rowing' }).first()).toContainText('instead of Jonas');
   await undo();
   await expect(stairs.locator('option:checked')).toHaveText('Mira');
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -2527,7 +2527,7 @@ test('while one of them is in another town, his turn is marked and offered', asy
 // What is read while the line is typed, before "Add".
 const box = async (line: string) => {
   await page.goto(HUB_PATH);
-  await page.locator('#fh-capture-input').fill(line);
+  await page.locator('#fh-capture-text').fill(line);
 };
 
 test('a pause typed in the box says until when, and ends in one tap', async () => {
@@ -2535,7 +2535,7 @@ test('a pause typed in the box says until when, and ends in one tap', async () =
   await createGroup(hub.admin, { name: 'Handball', categoryId: tax!.groups.event, ownerId: ids.theo, meta: { date: at(0), time: '16:00', repeats: 'weekly' } });
   await box(`pause handball until ${at(3)}`);
   await expect(page.locator('#fh-capture-says')).toContainText('Pause Handball until ');
-  await page.locator('#fh-capture-input').press('Enter');
+  await page.locator('#fh-capture-text').press('Enter');
   await expect(status()).toContainText('It goes on ');
   const off = (n: number) => col(at(n)).locator('.fh-item--off', { hasText: 'Handball' });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -2565,7 +2565,7 @@ test('what came every day and was not ticked is over, and today it is the next o
   await expect(row).toContainText('not ticked yesterday');
   await expect(row).not.toContainText('late');
   await expect(page.locator('#needs-attention')).not.toContainText('Sort the marbles');
-  await openPop('Change: Sort the marbles');
+  await row.locator('summary[aria-label="Change: Sort the marbles"]').click();
   await page.getByRole('button', { name: 'It was done yesterday: Sort the marbles' }).click();
   await expect(status()).toContainText("Today's is still to do.");
   await expect(row).not.toContainText('not ticked');
@@ -2580,7 +2580,7 @@ test('somebody who is ill leaves the chores to the others, for a single day as w
   const day = addDays(monday, 331);
   await createNote(hub.admin, { name: 'Polish the taps', noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', due: day, repeats: 'weekly' } });
   await box(`Lena class trip ${day}`);
-  await page.locator('#fh-capture-input').press('Enter');
+  await page.locator('#fh-capture-text').press('Enter');
   const offer = page.locator('#fh-toast').getByText('Skip or give away what Lena has then');
   await expect(offer).toBeVisible();
   await offer.click();
