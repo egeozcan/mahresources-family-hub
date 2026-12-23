@@ -37,7 +37,7 @@ local function in_month(text, today)
         if EVERY[word.key] and w[i + 1] and not LONG[w[i + 1].key] and not (w[i + 2] and LONG[w[i + 2].key]) or OFTEN[word.key] or R.plural_day(word.key) then rhythm = rhythm or i end
         if rhythm and word.key == "in" and w[i + 1] and #w[i + 1].key > 2 and R.MONTHS[w[i + 1].key] and not from then
             from, to = i, i + 1
-            if w[to + 1] and (ANDS[w[to + 1].key] or w[to + 1].key == "to") and w[to + 2] and #w[to + 2].key > 2 and R.MONTHS[w[to + 2].key] and not (w[to + 3] and w[to + 3].key:find("^%d")) then to = to + 2 end
+            if w[to + 1] and (ANDS[w[to + 1].key] or w[to + 1].key == "to") and w[to + 2] and #w[to + 2].key > 2 and R.MONTHS[w[to + 2].key] and not (w[to + 3] and w[to + 3].key:find("^%d+%.?$")) then to = to + 2 end
         end
     end
     if not from or w[to + 1] and w[to + 1].key:find("^%d%d%d%d$") then return text end

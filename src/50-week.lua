@@ -2306,12 +2306,11 @@ end
 -- What a round that was called off says, "paused until Tue 2 Mar" when more than that one is off (else nil),
 -- and the ways back: only the rounds `dates`, those of it on this page that are still to come, or all of it.
 function W.pause_html(off, date, dates, env, data)
-    local note, parts = off.rule == TODO, { off.row }
-    for _, row in ipairs(off.row.meta.series and data[note and "todos" or "events"].items or {}) do
-        if row.id ~= off.row.id and type(row.meta) == "table" and row.meta.series == off.row.meta.series then parts[#parts + 1] = row end
+    local note = off.rule == TODO
+    local pause, left, first = FH.asks.pause_at(note and "note" or "group", H.parts_of(off.row, data[note and "todos" or "events"]), date, env), 0, nil
+    for _, round in ipairs(pause and pause.rounds or {}) do
+        if round.iso >= env.today then left, first = left + 1, first or round.iso end
     end
-    local pause, left = FH.asks.pause_at(note and "note" or "group", parts, date, env), 0
-    for _, round in ipairs(pause and pause.rounds or {}) do if round.iso >= env.today then left = left + 1 end end
     local name = off.row.name or ""
     local function button(label, op) return U.action(label, op, { name = name, class = "fh-link" }) end
     local only, back = { op = "put_back", rule = off.rule, id = off.row.id, dates = dates }, {}
@@ -2319,8 +2318,10 @@ function W.pause_html(off, date, dates, env, data)
         if left <= #dates then back[1] = button("Put back", only)
         else
             -- What the press brings: these rounds, and the rest stays paused.
-            back[1] = button((note and "Do it" or "It takes place") .. (#dates == 1 and " on " .. D.short(dates[1], env.today) or " on these days"), only)
-            back[2] = button("End the pause", { op = "end_pause", rule = off.rule, id = off.row.id, date = dates[1] })
+            back[1] = button((note and "Do it" or "It takes place") .. (#dates == 1 and (dates[1] == env.today and " today" or " on " .. D.short(dates[1], env.today)) or " on these days"), only)
+            -- From the days she looks at, and not from tomorrow on.
+            local from = dates[1] > first and dates[1] or nil
+            back[2] = button(from and "Go on from " .. D.short(from, env.today) or "Go on now", { op = "end_pause", rule = off.rule, id = off.row.id, date = dates[1], from = from })
         end
     end
     return pause and pause.on and pause.on > env.today and "paused until " .. D.short(pause.on, env.today) or nil, table.concat(back, " ")

@@ -579,7 +579,7 @@ do
   eq(told("Mum eye clinic Monday 11:15").person_id, 1, "and known from then on")
   eq(read("bus 5 to 8").ends_on, nil, "two numbers are no dates")
   eq(read("Theo dentist Friday 15:30 with Mira").with, "Mira", "who comes along")
-  truthy(read("change filter every 5 days").hint:find("“every 5 days”", 1, true), "an unknown repeat is said")
+  truthy(read("change filter every 9 days").hint:find("“every 9 days”", 1, true), "an unknown repeat is said")
   eq(read("water the plants every week").hint, nil, "a known one is not")
 end
 

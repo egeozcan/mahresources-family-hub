@@ -46,7 +46,7 @@ local PAGE = { [[
 .fh-tick--ahead{visibility:hidden}
 .fh-hub .fh-tick--later:hover span,.fh-hub .fh-tick--later:active span,.fh-hub .fh-tick--later.fh-busy span{background:none;border-color:#57534e}.fh-hub .fh-tick--later span{border-style:dashed;border-width:1.5px;opacity:.6}
 .fh-item--off s{color:var(--fh-muted)}
-.fh-hub .fh-paused{list-style:none}.fh-hub .fh-paused summary{padding:.8rem 0;min-height:2.75rem;box-sizing:border-box;color:var(--fh-muted);font-size:.875rem;cursor:pointer;overflow-wrap:anywhere}.fh-hub .fh-paused ul{list-style:none;margin:0;padding:0}
+.fh-hub .fh-paused{list-style:none}.fh-hub .fh-paused summary{padding:.8rem 0;min-height:2.75rem;box-sizing:border-box;color:var(--fh-muted);font-size:.875rem;cursor:pointer;overflow-wrap:anywhere;text-decoration:underline;text-underline-offset:.2em}.fh-hub .fh-paused summary::before{content:"▸ ";content:"▸ " / ""}.fh-hub .fh-paused [open]>summary::before{content:"▾ ";content:"▾ " / ""}.fh-hub .fh-pop__paused{flex:1 0 100%;margin:0}.fh-hub .fh-pause__for{margin:0 0 .5rem}.fh-hub .fh-paused ul{list-style:none;margin:0;padding:0}
 .fh-first{align-items:start}
 .fh-removed{list-style:none;margin:.5rem 0 0;padding:0}
 .fh-week .fh-item--ticked .fh-item__main a{color:var(--fh-muted)}

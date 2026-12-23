@@ -1013,11 +1013,16 @@ function A.stand_ins(carrier, kind, row, env)
     return ahead, past
 end
 
--- "Sat 9 Jan and Sat 16 Jan"
+-- "Sat 9 Jan and Sat 16 Jan", and of a week that is somebody else's "the days Helga was doing it (22 to 29 Jan)". The second
+-- value is true for more than one day.
 function A.days_of(rows, env)
-    local out = {}
-    for i, one in ipairs(rows) do out[i] = A.span_of(one, env) or D.short(one.meta.date or one.meta.due, env.today) end
-    return FH.shopping.names(out)
+    local out, many = {}, #rows > 1
+    for i, one in ipairs(rows) do
+        local span, who = A.span_of(one, env), one.meta.due and FH.hub.person_in(env, one.ownerId)
+        out[i] = span and who and "the days " .. who.short .. " was doing it (" .. span .. ")" or span or D.short(one.meta.date or one.meta.due, env.today)
+        many = many or span ~= nil
+    end
+    return FH.shopping.names(out), many
 end
 
 -- "22 to 29 Jan", of one that stands in for a week of them; nil for a single round.
@@ -1366,7 +1371,7 @@ A.RULES = {
 
 -- The round of a repeating to-do after the one that is due, and the changes that
 -- make it the due one. nil when it does not repeat.
-A.EVERY_N = { other_day = true, third_day = true }
+A.EVERY_N = { other_day = true, third_day = true, four_day = true, five_day = true, six_day = true }
 function A.next_due(meta, today)
     if not meta.repeats or meta.repeats == "" then return nil end
     local anchor, round = FH.rules.todo_series(meta)
@@ -2590,7 +2595,10 @@ local function follow(out, rule, kind, row, before, now, env)
         end
     end
     if #undo > mine then out.undo = { op = "undo_all", ops = undo } end
-    if #gone > 0 then out.message = out.message .. " " .. A.days_of(gone, env) .. (#gone == 1 and " goes" or " go") .. " with it." end
+    if #gone > 0 then
+        local days, many = A.days_of(gone, env)
+        out.message = out.message .. " " .. days:gsub("^%l", string.upper) .. (many and " are" or " is") .. " off, too."
+    end
     if #along > 0 then
         local days, one = A.days_of(along, env), #along == 1
         out.message = out.message .. ((now.time ~= nil or now.date ~= nil) and " " .. days .. (one and " keeps its" or " keep their") .. " day and time." or " Also on " .. days .. (one and ", which was moved." or ", which were moved."))
