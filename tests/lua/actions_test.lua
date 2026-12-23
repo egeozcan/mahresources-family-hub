@@ -2559,6 +2559,11 @@ do
   for _, text in ipairs({ "climbing moved to thursday 17:30", "lena climbing training moved to thu 17:30", "climbing moved from wed to thu 17:30", "climbing thursday 17:30 instead of wed" }) do
     eq(parse(text).says, "Move Climbing: Wed 23 Dec 17:00 → Thu 24 Dec 17:30, only this time", text)
   end
+  eq(parse("can't make climbing tomorrow").says, "Skip Climbing, Wed 23 Dec 17:00, only this time", "off")
+  eq(parse("we can\226\128\153t make it to the eye clinic").says, "Remove Eye clinic, Thu 24 Dec 10:00", "too")
+  eq(parse("can't make pancakes tomorrow").kind, "todo", "and what is made")
+  eq(parse("climbing 18:00 instead of wednesday", { day = "2026-12-26" }).says, "Move Climbing: Wed 23 Dec 17:00 \226\134\146 Sat 26 Dec 18:00, only this time", "under the Add of a Saturday it is that week's, and goes there")
+  eq(parse("climbing instead of wednesday", { day = "2026-12-26" }).says, "Move Climbing: Wed 23 Dec 17:00 \226\134\146 Sat 26 Dec 17:00, only this time", "without a time, too")
   post({ op = "capture", text = "climbing moved to thursday 17:30" })
   eq(events(), count + 1, "one round, as an entry of its own")
   truthy(lib.group[climbing].meta.skips:find("2026-12-23", 1, true), "and the series goes on without it")
@@ -2567,6 +2572,11 @@ do
   for _, text in ipairs({ "dentist called, moved theo's appointment to monday 9:00", "moved theo's dentist to monday 9:00", "the dentist moved theo to monday 9:00" }) do
     eq(parse(text).says, "Move Dentist: Tue 29 Dec 15:30 → Mon 28 Dec 09:00", text)
   end
+  for _, text in ipairs({ "Theo's dentist changed, now 12 January 10:30", "dentist changed to 12 Jan 10:30", "Theo's dentist rescheduled, 12 January 10:30", "Dentist new date 12 January 10:30", "dentist postponed, 12 January 10:30" }) do
+    eq(parse(text).says, "Move Dentist: Tue 29 Dec 15:30 \226\134\146 Tue 12 Jan 10:30", text)
+  end
+  eq(parse("judo changed, now friday 16:00").title, "judo", "and none of these words in the name of a new one")
+  eq(parse("eye clinic postponed").ask.choices[1].label, "Delete Eye clinic on Thu 24 Dec", "without the new day it is asked about")
   eq(parse("eye clinic is on monday now").says, "Move Eye clinic: Thu 24 Dec 10:00 → Mon 28 Dec 10:00", "as said by somebody")
   eq(parse("eye clinic starts at 11:00").says, "Move Eye clinic: Thu 24 Dec 10:00 → Thu 24 Dec 11:00", "a new time for what is there")
   eq(parse("judo starts at 11:00").kind, "event", "and a new entry where nothing is")

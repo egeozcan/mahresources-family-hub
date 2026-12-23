@@ -215,7 +215,7 @@ Each day on the Week page is saved as you type it, from your recipes or in any w
 
 - After each dinner the message says which ingredients are not on the shopping list and adds them in one press; so do the dinner lines on Today and Shopping. Up to three are named, and more are a number that leads to the list. "Add all 7" adds what the other dinners of the week lack as well, "Add ingredients" only what this one needs.
 - "potatoes" on the list without an amount becomes "1 kg potatoes" for the dinner. Undo gives your own line back.
-- "Check ingredients" shows first what is missing, and the rest is folded below. Untick what is at home: it is left out that week, and "Always at home" in the message keeps it unticked from then on. Water, salt, a spoon of oil and a teaspoon of a dried spice count as at home.
+- "Check ingredients" shows first what is missing, and the rest is folded below. Untick what is at home: it is left out that week, and "Usually at home" in the message keeps it unticked from then on. Water, salt, a spoon of oil and a teaspoon of a dried spice count as at home.
 - Dinners on days when everybody is away are not counted, and the list names them.
 - The bold amount is what the tick adds, and the line below says what is there already ("2 carrots", "for Vegetable curry, besides the 2 in the basket"). Half an onion is a whole one on the list. Tinned tomatoes and fresh ones are two things, and so are frozen peas and peas.
 - What was bought for one dinner counts for that dinner only, so the next dish with carrots asks for its own, and garlic or parsley without an amount count for their week. When a dinner moves or is dropped, its things count for any dinner that still needs them, and only when none does the page offer to take them off.

@@ -184,6 +184,8 @@ local FEASTS = {
     ["christmas day"] = { 12, 25 }, ["boxing day"] = { 12, 26 }, ["valentine's day"] = { 2, 14 }, ["xmas eve"] = { 12, 24 }, nye = { 12, 31 },
 }
 local SHORT_FEASTS = { christmas = { 12, 25 }, xmas = { 12, 25 }, ["new year"] = { 1, 1 }, halloween = { 10, 31 } }
+-- What a feast has: "a lovely evening at Christmas market" is on any day.
+FH.when.OF_FEAST = set_of("market markets tree party play concert fair bazaar lights shopping cards card dinner lunch breakfast present presents decorations cookies baking songs carols crafts do jumper sale film movie")
 local FEAST_LEAD = { on = true, by = true, before = true, at = true, ["until"] = true, till = true }
 -- The month and the day of the feast named at i, and how many words that takes. `loose` takes
 -- the short names without such a word: "Christmas at Helga's".
@@ -192,7 +194,7 @@ function FH.when.feast_named(w, i, loose)
     for n = 1, 3 do
         if not w[i + n - 1] then break end
         said = said .. (n > 1 and " " or "") .. w[i + n - 1].key:gsub("\226\128\153", "'")
-        local day = FEASTS[said] or (loose or i > 1 and FEAST_LEAD[w[i - 1].key]) and not (n == 1 and w[i + 1] and (w[i + 1].key == "eve" or w[i + 1].key == "day")) and SHORT_FEASTS[said]
+        local day = FEASTS[said] or (loose or i > 1 and FEAST_LEAD[w[i - 1].key]) and not (n == 1 and w[i + 1] and (w[i + 1].key == "eve" or w[i + 1].key == "day")) and not (w[i + n] and FH.when.OF_FEAST[w[i + n].key]) and SHORT_FEASTS[said]
         if day then return day[1], day[2], n end
     end
     return nil

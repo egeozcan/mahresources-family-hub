@@ -1557,4 +1557,34 @@ do
   }) do eq(read(text), want, "as it is meant: " .. text) end
 end
 
+-- Said another way ---------------------------------------------------------------------
+do
+  local function read(text)
+    local r = FH.capture.parse(text, { today = "2026-12-22", people = PEOPLE, me = PEOPLE[1] })
+    local out = r.kind .. " " .. tostring(r.title) .. " " .. tostring(r.date) .. (r.ends_on and ">" .. r.ends_on or "") .. (r.time and " " .. r.time or "") .. (r.also and "+" .. table.concat(r.also, "+") or "")
+    for _, line in ipairs(r.more or {}) do out = out .. " / " .. line end
+    return out
+  end
+  local WHO = "Jonas"
+  local ROSTER = "event " .. WHO .. " early 2026-12-28 / " .. WHO .. " late Tue / " .. WHO .. " off 30.12."
+  for text, want in pairs({
+    ["swapped shifts, now late on Friday"] = "event W late 2026-12-25", ["swapped his shift, off on Friday"] = "event W off 2026-12-25",
+    ["swapped with Ali, works Saturday instead of Sunday"] = "event W works 2026-12-26",
+    ["shifts Mon early, Tue late, Wed off"] = ROSTER, ["roster: Mon early, Tue late, Wed off"] = ROSTER,
+    ["shift Mon 6-14, Tue 6-14, Wed off"] = "event W shift 2026-12-28 06:00 / W shift 6-14 Tue / W off 30.12.",
+    ["next week: early Wed and Thu, off Fri"] = "event W early 2026-12-30+2026-12-31 / W off 1.1.",
+    ["not working tomorrow"] = "event W off 2026-12-23", ["has to work on Sunday"] = "event W works 2026-12-27",
+    ["needs to work on the shelf Sunday"] = "todo work on the shelf 2026-12-27",
+  }) do eq(read(WHO .. " " .. text), (want:gsub("W (%l)", WHO .. " %1")), WHO .. " " .. text) end
+  for text, want in pairs({
+    ["school starts later tomorrow, 9:30"] = "event school starts later 2026-12-23 09:30",
+    ["We had a lovely evening at Christmas market"] = "memory We had a lovely evening at Christmas market 2026-12-22",
+    ["Lovely day at Christmas market"] = "memory Lovely day at Christmas market 2026-12-22", ["Lovely walk at the lake on Sunday 14:00"] = "event Lovely walk at the lake 2026-12-27 14:00",
+    ["First snow today, built a snowman"] = "memory First snow today, built a snowman 2026-12-22",
+    ["The Christmas play was wonderful"] = "memory The Christmas play was wonderful 2026-12-22", ["party at Christmas"] = "event party 2026-12-25",
+  }) do eq(read(text), want, text) end
+  eq(table.concat(FH.capture.apart("Emma's birthday party Sunday 3pm, buy a present", { today = "2026-12-22", people = PEOPLE, me = PEOPLE[1] }), " | "),
+    "Emma's birthday party Sunday 3pm | buy a present (Emma's birthday party) by 26.12.", "for whom, and in time")
+end
+
 H.finish()

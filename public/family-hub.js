@@ -185,6 +185,7 @@
       throw Object.assign(new Error(answer.error || 'The server did not accept that. Reload the page and try again.'), {
         url: answer.url,
         offer: answer.offer,
+        field: answer.field,
         // The files were no pictures, and none of them was kept.
         none: answer.none,
         // Not the hub's own answer: she is signed out, or the page is from before that.
@@ -1050,6 +1051,12 @@
         const fresh = old && await refresh({ from: source?.closest('.fh-pop') }).then(() => true, () => false);
         if (fresh) error.message = error.message.replace('Reload the page.', 'The page is up to date now.');
         say(explain(error.message, error), { bad: true, undoOp: again, offered: error.offer ?? more(), url: error.url });
+        // To what has to be put right, which may be a screen above the button.
+        const wrong = error.field && now(source)?.elements?.[error.field];
+        if (wrong) {
+          wrong.focus({ preventScroll: true });
+          wrong.scrollIntoView({ block: 'center' });
+        }
         return false;
       }
       if (answer.goto_url) {
@@ -1672,6 +1679,19 @@
   document.getElementById('fh-toast-close').addEventListener('click', () => {
     toast.hidden = true;
     undo = null;
+  });
+
+  // ---- A long list that shows only what has all the words typed above it -------
+  root.addEventListener('input', ({ target }) => {
+    if (!target.dataset.fhFind) return;
+    const words = target.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let count = 0;
+    for (const row of document.getElementById(target.dataset.fhFind).children) {
+      const text = row.textContent.toLowerCase();
+      row.hidden = !words.every((word) => text.includes(word));
+      if (!row.hidden) count += 1;
+    }
+    document.getElementById(`${target.id}-says`).textContent = !words.length ? '' : count ? `${count} found` : 'Nothing found';
   });
 
   // ---- Small panels: one open at a time, closed by Escape or a tap elsewhere --

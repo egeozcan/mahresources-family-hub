@@ -151,14 +151,26 @@ end
 local SHIFT = set_of("early late night nights lates earlies off free")
 local WORDS_OF_SHIFT = set_of("shift shifts duty")
 local function shifts(text, opts)
-    local w = words_of((text:gsub("^(%S+)%s+%-%s+", "%1 ")))
-    if #w < 5 or not C.person_named(opts.people, w[1].key) or w[1].raw:find("'s") then return nil end
+    text = text:gsub("^(%S+)%s+%-%s+", "%1 ")
+    -- "Jonas next week: early Mon, off Tue", "... next week" at its end: those of that week.
+    local monday = nil
+    local name, rest = text:match("^(%S+)%s+[nN]ext%s+[wW]eek:?%s+(.+)$")
+    if not name then name, rest = text:match("^(%S+)%s+(.+)%s+[nN]ext%s+[wW]eek%p*$") end
+    if name then text, monday = name .. " " .. rest, D.add(D.week_start(opts.today), 7) end
+    local w = words_of(text)
+    if #w < (monday and 3 or 5) or not C.person_named(opts.people, w[1].key) or w[1].raw:find("'s") then return nil end
     local function day_at(i)
         local from, last, long = R.range_at(w, i, opts.today)
-        if from and last and from < last then return from, last, long end
-        local on, used = date_at(w, i, opts.today)
-        if on then return on, on, used end
+        if not (from and last and from < last) then
+            from, long = date_at(w, i, opts.today)
+            last = from
+        end
+        if not from then return nil end
+        while monday and from < monday do from, last = D.add(from, 7), D.add(last, 7) end
+        while monday and from >= D.add(monday, 7) do from, last = D.add(from, -7), D.add(last, -7) end
+        return from, last, long
     end
+    local function hours(i) return w[i] and w[i].key:find("^%d%d?[:%.]?%d*%-%d%d?[:%.]?%d*$") and true or false end
     local days_first = day_at(2) ~= nil
     if not days_first and not SHIFT[w[2].key] then return nil end
     -- The shift, with its hours, and its days, in either order.
@@ -168,11 +180,17 @@ local function shifts(text, opts)
         if not w[i] then return nil end
         local group = { days = {} }
         local function said()
+            -- "Mon 6-14" is a shift with its hours only.
+            if days_first and hours(i) then
+                group.words = "shift " .. w[i].raw:gsub(",$", "")
+                i = i + 1
+                return true
+            end
             if not (w[i] and SHIFT[w[i].key]) then return false end
             local from = i
             i = i + 1
             if w[i] and WORDS_OF_SHIFT[w[i].key] then i = i + 1 end
-            if w[i] and w[i].key:find("^%d%d?[:%.]?%d*%-%d%d?[:%.]?%d*$") and not day_at(i) then i = i + 1 end
+            if hours(i) and (days_first or not day_at(i)) then i = i + 1 end
             group.words = join(w, from, i - 1):gsub(",$", ""):gsub(",(%s)", "%1")
             return true
         end
@@ -181,7 +199,7 @@ local function shifts(text, opts)
                 local at = (w[i].key == "and" or w[i].key == "on" or w[i].key == "&") and i + 1 or i
                 local from, last, used = nil, nil, nil
                 if w[at] then from, last, used = day_at(at) end
-                if not from or days_first and #group.days > 0 and at > i and w[at + used] and SHIFT[w[at + used].key] then break end
+                if not from or days_first and #group.days > 0 and at > i and w[at + used] and (SHIFT[w[at + used].key] or hours(at + used)) then break end
                 group.days[#group.days + 1] = { from, last, join(w, at, at + used - 1):gsub(",$", "") }
                 i = at + used
             end
@@ -194,14 +212,14 @@ local function shifts(text, opts)
         end
         groups[#groups + 1] = group
     end
-    if #groups < 2 then return nil end
+    if #groups < 2 and not monday then return nil end
     local out, before = {}, nil
     for k, group in ipairs(groups) do
         local days = {}
         for d, day in ipairs(group.days) do
             local from, last, words = day[1], day[2], day[3]
-            if before and from < before and not words:find("%d") then
-                from, last = D.add(from, 7), D.add(last, 7)
+            if (monday or before and from < before) and not words:find("%d") then
+                if not monday then from, last = D.add(from, 7), D.add(last, 7) end
                 words = tonumber(from:sub(9)) .. "." .. tonumber(from:sub(6, 7)) .. "." .. (last ~= from and "-" .. tonumber(last:sub(9)) .. "." .. tonumber(last:sub(6, 7)) .. "." or "")
             end
             before, days[d] = last, words
@@ -533,6 +551,7 @@ end
 
 -- "Dentist Theo 15:30 Friday, take insurance card": the card is for that day.
 local ALONG = set_of("take bring pack wear")
+local FOR_THAT = set_of("buy get find wrap make bake order")
 local apart = C.apart
 function C.apart(text, opts)
     local lines = apart(text, opts)
@@ -542,6 +561,15 @@ function C.apart(text, opts)
         along = along and ALONG[w[1].key] and not has_day(lines[i], opts.today) or false
     end
     if along then return nil end
+    -- "Emma's birthday party Sunday 3pm, buy a present": a week later nobody knows for whom.
+    local first = lines and has_day(lines[1], opts.today) and C.parse(lines[1], { today = opts.today, people = opts.people, me = opts.me, single = true })
+    for i = 2, first and first.kind == "event" and first.date and first.date >= opts.today and #lines or 0 do
+        local w = words_of(lines[i])
+        if FOR_THAT[w[1].key] and #w < 5 and not has_day(lines[i], opts.today) and not lines[i]:find("[%(%):]") then
+            local due = D.add(first.date, first.date > opts.today and -1 or 0)
+            lines[i] = lines[i]:gsub("[%.!]+$", "") .. " (" .. first.title .. ") by " .. tonumber(due:sub(9)) .. "." .. tonumber(due:sub(6, 7)) .. "."
+        end
+    end
     return lines
 end
 
@@ -635,6 +663,7 @@ local parse = C.parse
 function C.parse(text, opts)
     text = tostring(text or "")
     local free = not opts.kind and not opts.photos
+    if free and not opts.single then text = C.no_instead(C.simpler(text, opts), opts) end
     if free and opts.people and #text < 300 and not text:find("\n") then
         if text:lower():find("^note:%s*%S") then return parse(text:gsub("^%a+:%s*", ""), { today = opts.today, people = opts.people, me = opts.me, kind = "note" }) end
         local mended = R.mend(text)
@@ -645,7 +674,7 @@ function C.parse(text, opts)
     local each = free and opts.people and not (opts.single or opts.day) and (shifts(text, opts) or each_ones(text, opts)) or nil
     if each then
         local first = parse(each[1], { today = opts.today, people = opts.people, me = opts.me, single = true })
-        first.more = { unpack(each, 2) }
+        first.more = each[2] and { unpack(each, 2) } or nil
         return first
     end
     local aim = nil
@@ -788,7 +817,7 @@ function C.parse(text, opts)
             again.kind = "todo"
             read = parse(text, again)
         end
-    elseif read.kind == "todo" and not read.person_id and text:lower():find("^first%s+%a+%s+today%p*$") and FIRSTS[text:lower():match("^first%s+(%a+)")] then
+    elseif read.kind == "todo" and not read.explicit and (C.tells(text, opts) or not read.person_id and text:lower():find("^first%s+%a+%s+today%p*$") and FIRSTS[text:lower():match("^first%s+(%a+)")]) then
         read = parse(text, { today = opts.today, people = opts.people, me = opts.me, kind = "memory", single = opts.single })
         read.guess = true
     end

@@ -532,7 +532,7 @@ test('what is at home stays unticked, and a wrong ingredient is put right in pla
   await shop.getByLabel(/^\s*rice/).uncheck();
   await shop.getByRole('button').click();
   await expect(status()).toContainText('Left out this time: rice.');
-  await page.locator('#fh-toast').getByRole('button', { name: 'Always at home' }).click();
+  await page.locator('#fh-toast').getByRole('button', { name: 'Usually at home' }).click();
   await expect(status()).toContainText('Usually at home from now on: rice.');
   await page.reload();
   await page.locator('#week-shop > summary').click();

@@ -70,6 +70,7 @@ The hub lives at `/plugins/family-hub` and works on a phone. Its pages are Today
 | `cat food` | A shopping item, when it is on a list or was bought before |
 | `get milk and dishwasher salt` | Two shopping items. `get Theo from school` stays a to-do |
 | `Jonas late shift Mon, Tue and Thu 13:30` | Three events |
+| `Jonas next week: early Mon and Tue, off Wed` | His shifts, each on its days. Without a time, one tap takes the hours of the last such shift |
 | `Theo swimming Saturday 10-11:30` | An event that ends at 11:30 |
 | `Lena dentist Monday 9:00, Theo haircut Wednesday 14:00` | Two events |
 | `tacos Friday and pizza Saturday` | Two dinners |

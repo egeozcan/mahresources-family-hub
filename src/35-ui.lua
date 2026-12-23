@@ -35,6 +35,7 @@
 --   form[data-fh-start]          goes to its first empty field when the page opens
 --   form[data-fh-autosave]       each field is saved on its own when she leaves it, with
 --                                what stood there before as was_<name>
+--   input[data-fh-find="id"]     shows of the list with that id only what has its words
 --   button[data-fh-fill="id"]    writes its text into the field with that id
 --   [data-fh-uncovered]          is scrolled up when a message would lie over it
 --   textarea[data-fh-names="id"]  ticks the people named in the text in the fieldset

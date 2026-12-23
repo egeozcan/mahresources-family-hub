@@ -25,6 +25,7 @@ notice, so `compat_test.lua` looks for it.
 | 15-when | C | `FH.when`: days, times and rhythms in a typed line |
 | 16-capture | C | `FH.capture.parse(text, opts)`: one typed line to kind, title, person, date, time, repeat |
 | 17-letters | C | `FH.capture.message`: greetings, sign-offs and what to bring in a pasted message |
+| 17-simpler | C | `FH.capture.simpler`: a line said the way the rest reads it ("swapped shifts, now late on Friday") |
 | 18-apart | C | `FH.capture.apart`: several entries in one line. Also "the kids", shifts "until Sunday", birthdays, and what is to buy "for Saturday" |
 | 35-ui | C | `FH.ui`: the page frame, sections, buttons, panels, form fields, the capture box |
 | 36-actions | C | `FH.actions`: the ops behind the buttons, each with its undo |

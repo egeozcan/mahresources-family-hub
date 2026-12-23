@@ -2624,7 +2624,7 @@ function A.run(ctx)
         return answer(ctx, 200, result)
     end
     if type(result) == "table" and result.user then
-        return answer(ctx, 400, { ok = false, error = result.user, url = result.url, offer = result.offer, none = result.none })
+        return answer(ctx, 400, { ok = false, error = result.user, url = result.url, offer = result.offer, none = result.none, field = result.field })
     end
     mah.log("error", "family-hub action failed", { op = tostring(args.op), error = tostring(result) })
     return answer(ctx, 500, { ok = false, error = "Something went wrong. The change was not saved." })

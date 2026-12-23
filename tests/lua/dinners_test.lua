@@ -29,7 +29,7 @@ local function mrql(query)
   local from, to = query:match('meta%.week_of >= "(.-)" AND meta%.week_of < "(.-)"')
   for _, n in pairs(host.stores.note) do
     local meta = P.decode(n.meta or "{}")
-    local ok = id and n.id == id or kind and n.note_type_id == kind
+    local ok = (not id or n.id == id) and (not kind or n.note_type_id == kind) and (id or kind) and true or false
     if from then ok = ok and meta.week_of >= from and meta.week_of < to or false end
     if query:find("name = ", 1, true) then ok = ok and query:lower():find('name = "' .. n.name:lower() .. '"', 1, true) or false end
     if ok then out[#out + 1] = { id = n.id, name = n.name, noteTypeId = n.note_type_id, meta = meta, description = n.description } end
@@ -270,7 +270,9 @@ do
   local reader = env(TODAY, { change = tostring(cake) })
   reader.can_write = false
   falsy(W.body(reader):find('id="change"', 1, true), "not for somebody who may only read")
-  falsy(W.body(env(TODAY, { change = "999" })):find('id="change"', 1, true), "nor for what is no recipe")
+  truthy(W.body(env(TODAY, { change = "999" })):find("That recipe is gone", 1, true), "nor for what is not there")
+  local other = mah.db.create_note({ name = "Private words", note_type_id = tax.notes.todo, meta = "{}" }).id
+  falsy(W.body(env(TODAY, { change = tostring(other) })):find("Private words", 1, true), "nor for what is no recipe")
   run("dinners", { week = THIS, thursday = "Onion cake" })
   truthy(W.body(env()):find('id="ing-' .. cake .. '-form" aria-label="Change Onion cake" data-fh-form="recipe_change"', 1, true), "the same form below the ingredients of the week")
 
@@ -634,7 +636,7 @@ do
   run("dinners", { week = NEXT, monday = "Pasta with sauce" })
   local out = run("week_shop", { plan = plan(NEXT).id, items = { "500 g pasta" }, shown = { "pasta", "onion" } })
   eq(out.message, "On the shopping list now: 1 kg pasta instead of 500 g pasta. Left out this time: onion.", "also when an amount on the list grows")
-  eq(out.offer.label, "Always at home", "with the button")
+  eq(out.offer.label, "Usually at home", "with the button")
 end
 
 -- How much of a line is for tonight ---------------------------------------------------------
@@ -1132,7 +1134,7 @@ do
   truthy(html:find("carrots, rice", 1, true) or html:find("carrots", 1, true) and html:find("rice", 1, true), "what each needs")
   truthy(html:find("&lt;b&gt;Pie", 1, true) and not html:find("<b>Pie", 1, true), "a name is text")
   truthy(html:find("No ingredients yet", 1, true), "one without")
-  truthy(html:find("#week-recipe", 1, true) and html:find("#pick", 1, true), "and on to the form, or a day")
+  truthy(html:find('data-fh-form="recipe_add"', 1, true) and html:find("#pick", 1, true), "with the form for one more, and on to a day")
 end
 
 -- Recipes without ingredients, and dinners without a recipe ---------------------------
@@ -1378,6 +1380,52 @@ do
       eq(W.recipe_parts(note).how, "", "no steps in: " .. text)
     end
   end
+end
+
+-- A dinner that was there before its recipe follows it, too -------------------------------
+do
+  start()
+  run("dinners", { week = THIS, friday = "Goulash" })
+  run("dinners", { week = NEXT, monday = "goulash for 6" })
+  local id = run("recipe_add", { name = "Goulash", ingredients = "2 tbsp peanut butter\n500 g beef", servings = "4-6 people" })
+  truthy(id.message:find("It is for 4.", 1, true), "the smaller number, and it says so: " .. id.message)
+  local note = mrql("noteType = " .. tax.notes.recipe).items[1]
+  run("recipe_change", { id = note.id, was_name = "Goulash", name = "Hungarian goulash" })
+  local html = W.body(env())
+  truthy(html:find("Hungarian goulash", 1, true) and not html:find("Did you mean", 1, true), "renamed on its day")
+  eq(W.dinners(W.plans_of(env(), NEXT))["2026-12-28"], "Hungarian goulash for 6", "and on that of the week after, with its number")
+
+  -- One the host has made, which only its new name tells of.
+  start()
+  run("dinners", { week = THIS, friday = "Goulash" })
+  local own = recipe("Goulash", "500 g beef")
+  run("recipe_change", { id = own, was_name = "Goulash", name = "Beef stew" })
+  eq(W.dinners(W.plans_of(env(), THIS))["2026-12-25"], "Beef stew", "as well")
+
+  for typed, n in pairs({ ["4"] = 4, ["4 people"] = 4, ["4\226\128\1476"] = 4, ["2 to 3 persons"] = 2, ["serves 4 or 5"] = 4 }) do
+    start()
+    run("recipe_add", { name = "Stew", servings = typed })
+    eq(mrql("noteType = " .. tax.notes.recipe).items[1].meta.servings, n, "for how many: " .. typed)
+  end
+  local _, words, all = run("recipe_add", { name = "Other stew", servings = "a few" })
+  eq(words .. " " .. tostring(all.field), "For how many is it? Write a number, like 4. servings", "and which field it is about")
+
+  -- What pasted lines are in the shop.
+  for line, want in pairs({ ["juice of 1 lemon"] = "1 lemon", ["Zest of 2 limes"] = "2 limes", ["juice of a lemon"] = "1 lemon", ["juice and zest of 1 orange"] = "1 orange",
+    ["200g/7oz butter"] = "200 g butter", ["1 tin (400 g) chopped tomatoes"] = "1 tin chopped tomatoes", ["500 ml/2 cups milk"] = "500 ml milk" }) do
+    local a, b = FH.amounts.read(line), FH.amounts.read(want)
+    eq(a.key .. " " .. FH.amounts.amounts(a), b.key .. " " .. FH.amounts.amounts(b), line)
+  end
+
+  -- Tonight as written, on Monday for two: the page of the recipe is about tonight.
+  start()
+  local soup = recipe("Lentil soup", "250 g lentils")
+  run("recipe_change", { id = soup, servings = "4", was_servings = "" })
+  run("dinners", { week = THIS, wednesday = "Lentil soup" })
+  run("dinners", { week = NEXT, monday = "Lentil soup for 2" })
+  local whole = mah.db.query_notes({ mrql = "id = " .. soup, limit = 1, include_blocks = true })[1]
+  eq(W.planned_for(tax, whole, TODAY), "", "nothing about Monday tonight")
+  truthy(W.planned_for(tax, whole, "2026-12-24"):find("Mon 28 Dec", 1, true), "but from tomorrow on")
 end
 
 H.finish()

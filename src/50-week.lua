@@ -87,6 +87,22 @@ function W.recipes_line(dinners, known)
     return #out > 0 and table.concat(out, "\n") or nil
 end
 
+-- A dinner that was planned before its recipe was written has only the words. From here on
+-- the plans of today and later also hold which recipe `id`, called `name`, they mean, so that
+-- they follow when it gets another name. `written` is the week that has it already.
+function W.tie(env, id, name, written)
+    local now = D.week_start(env.today)
+    local query = W.plans_query(env.tax, now, D.add(now, W.FAR))
+    local known = { recipes = { [name:lower()] = { id = id, name = name } } }
+    for _, row in ipairs(query and fetch("plans", query).items or {}) do
+        local line = not W.named_by(row)[id] and type(row.meta) == "table" and row.meta.week_of ~= written and type(row.meta.dinners) == "table" and W.recipes_line(row.meta.dinners, known)
+        if line then
+            local there = type(row.meta.recipes) == "string" and row.meta.recipes ~= "" and row.meta.recipes .. "\n" or ""
+            A.set_meta("note", row, { recipes = there .. line })
+        end
+    end
+end
+
 -- The Week Plan notes of the weeks in [from, to), or nil when setup is older than
 -- the plan type.
 function W.plans_query(tax, from, to)
@@ -957,6 +973,8 @@ function W.planned_for(tax, note, today)
         local iso = D.add(today, ahead)
         local read = dinners[iso] and W.read_dish(dinners[iso], { recipes = { [tostring(note.name):lower()] = note } })
         local eaters, often = read and read.eaters[note.id], read and read.times[note.id]
+        -- What is cooked first is what she reads the recipe for.
+        if read and #read.rows > 0 and not eaters and not often then return "" end
         if eaters or often then
             local when, items = ahead == 0 and "Tonight" or "On " .. D.short(iso, today), W.needed(note, read)
             local serves, rows = W.servings(note), {}
@@ -1417,12 +1435,12 @@ end)
 
 -- Of two or three things each has a button: the onions were for this week, and the parmesan is always there.
 function W.always_offer(names)
-    if #names > 3 then return { label = "Always at home", op = { op = "at_home", names = names } } end
+    if #names > 3 then return { label = "Usually at home", op = { op = "at_home", names = names } } end
     local choices = {}
     for i, name in ipairs(names) do
         local rest = {}
         for _, other in ipairs(names) do rest[#rest + 1] = other ~= name and other or nil end
-        choices[i] = { label = #names == 1 and "Always at home" or "Always at home: " .. FH.amounts.read(name).plain, op = { op = "at_home", names = { name }, rest = #rest > 0 and rest or nil } }
+        choices[i] = { label = #names == 1 and "Usually at home" or "Usually at home: " .. FH.amounts.read(name).plain, op = { op = "at_home", names = { name }, rest = #rest > 0 and rest or nil } }
     end
     return #choices == 1 and choices[1] or { choices = choices }
 end
@@ -2602,7 +2620,7 @@ local function change_form(recipe, open)
     local parts, form, own = W.recipe_parts(recipe), id .. "-form", {}
     if not parts.ingredients then own[1] = "ingredients" end
     if not parts.how then own[#own + 1] = "steps" end
-    return '<details class="fh-reveal" id="' .. id .. '"' .. (open and " open" or "") .. '><summary id="' .. id .. '-open" class="fh-btn">' .. esc(recipe.name) .. "</summary>"
+    return '<details class="fh-reveal" id="' .. id .. '"' .. (open and " open" or "") .. '><summary id="' .. id .. '-open" class="fh-btn">' .. (open and "Change " or "") .. esc(recipe.name) .. "</summary>"
         .. '<form id="' .. form .. '" aria-label="Change ' .. esc(recipe.name) .. '" data-fh-form="recipe_change" autocomplete="off" data-fh-args="' .. esc(FH.json.encode({ id = recipe.id, form = form })) .. '" data-fh-partial data-fh-guard data-fh-closes>'
         .. U.field(id .. "-name", "Name of the dish", U.input(id .. "-name", "name", "text", recipe.name, 'required maxlength="200"'))
         .. W.recipe_fields(id, parts.link, parts.servings, parts.meal) .. (parts.ingredients == "" and W.recipe_photos(recipe.id, recipe.name) or "")
@@ -2613,14 +2631,16 @@ local function change_form(recipe, open)
         .. '<button type="submit" class="fh-btn fh-btn--main">Save the recipe</button></form></details>'
 end
 
--- Came from the page of a recipe to change it.
-function W.change_html(view)
-    local id = view.env.can_write and U.positive_int(view.env.query.change)
-    local note = nil
-    for _, r in ipairs(id and view.all or {}) do
-        if r.id == id then note = view.food and view.food.notes[id] or read_recipes({ [id] = true })[id] end
-    end
-    return note and U.section("change", "Change a recipe", change_form(note, true)) or ""
+-- The page of one recipe that is changed. She came from its own page or from a message, and once it
+-- is saved the ways on are there, and not a week she did not ask for.
+function W.change_html(env, id)
+    local version = A.version()
+    local head = FH.rules.entity_clause("recipe", env.tax)
+    local note = head and fetch("recipes", head .. " AND id = " .. U.int(id)).items[1] and read_recipes({ [id] = true })[id] or nil
+    local ways = (note and U.link(FH.core.entity_url("note", U.int(id)), "Back to the recipe", "fh-btn") or "") .. U.link(W.PATH .. "?recipes=1", "All recipes", "fh-btn")
+        .. U.link(W.url(env.today, "dinners"), "Dinners of the week", "fh-btn")
+    return '<div data-fh-watch data-fh-version="' .. version .. '">' .. U.section("change", "Change a recipe",
+        (note and change_form(note, true) or '<p class="fh-muted">That recipe is gone.</p>') .. '<div class="fh-actions">' .. ways .. "</div>") .. "</div>"
 end
 
 local function corrections_html(f)
@@ -2810,6 +2830,7 @@ local DATED = { "persons", "events", "trips", "contracts", "vehicles", "projects
     "visit_logs", "todos", "residences" }
 
 -- All the recipes, to read through: what they need, for how many, and whom they do not agree with.
+W.FIND_FROM = 12
 function W.recipes_html(env)
     local out, all, version = {}, all_recipes(env.tax), A.version()
     env.allergies = env.allergies or W.allergies(env.people)
@@ -2827,12 +2848,16 @@ function W.recipes_html(env)
         end
     end
     return '<div data-fh-watch data-fh-version="' .. version .. '">' .. U.section("recipes", "Recipes (" .. #all .. ")", '<div class="fh-actions">' .. U.link(W.url(env.today, "dinners"), "Back to the dinners", "fh-btn")
-        .. (env.can_write and U.link(W.url(env.today, "week-recipe"), "Write down a recipe", "fh-btn") or "") .. "</div>"
-        .. (#all > 0 and '<ul class="fh-recipes" role="list">' .. table.concat(out) .. "</ul>" .. W.no_guarantee(env) or '<p class="fh-muted">No recipe yet.</p>')) .. "</div>"
+        .. "</div>" .. (env.can_write and recipe_form({ env = env, today = env.today, monday = D.week_start(env.today), all = {}, recipe_type = FH.core.carrier_id(env.tax, "recipe") or 0 }, {}) or "")
+        .. (#all > W.FIND_FROM and U.field("recipes-find", "Find a recipe, by name or ingredient", U.input("recipes-find", "find", "search", "", 'data-fh-find="recipes-list" autocomplete="off" maxlength="60"'))
+            .. '<p class="fh-muted" id="recipes-find-says" role="status"></p>' or "")
+        .. (#all > 0 and '<ul class="fh-recipes" role="list" id="recipes-list">' .. table.concat(out) .. "</ul>" .. W.no_guarantee(env) or '<p class="fh-muted">No recipe yet.</p>')) .. "</div>"
 end
 
 function W.body(env)
     if U.first_value(env.query.recipes) then return W.recipes_html(env) end
+    local change = env.can_write and U.positive_int(env.query.change)
+    if change then return W.change_html(env, change) end
     -- Read before anything else, so that a change in between is noticed the next time.
     local tax, today, version = env.tax, env.today, A.version()
     local monday = W.monday_of(env.query.week, today)
@@ -2912,7 +2937,7 @@ function W.body(env)
     local dinners = dinners_html(view)
     local side = (tray ~= "" and dinners ~= "") and ('<div class="fh-cols"><div>' .. tray .. "</div><div>" .. dinners .. "</div></div>") or (tray .. dinners)
     return '<div class="fh-week__top" id="weeks"><nav class="fh-actions fh-week__nav" aria-label="Choose a week" data-fh-watch data-fh-version="' .. version .. '">' .. table.concat(nav) .. "</nav>"
-        .. '<div class="fh-week__open">' .. W.late_html(view) .. W.left_html(view) .. "</div></div>" .. W.change_html(view) .. pick_html(view)
+        .. '<div class="fh-week__open">' .. W.late_html(view) .. W.left_html(view) .. "</div></div>" .. pick_html(view)
         .. U.section("week", W.title(monday, today), (H.section_error(data, DATED) or H.section_error(data, { "plans" }) or "") .. grid_html(view)
             .. H.truncation(data, { "todos" }, { todos = "to-dos" }))
         .. FH.memories.week_line(env, monday) .. side .. W.later_html(view)
@@ -2938,7 +2963,7 @@ FH.css.add([[
 .fh-correct p{flex:1 0 100%;margin:0 0 .35rem;font-size:.8125rem}
 .fh-correct .fh-reveal[open]{flex:1 0 100%}
 .fh-ideas{display:flex;flex-wrap:wrap;align-items:flex-start;gap:.35rem;scroll-margin-top:9rem}.fh-ideas[hidden]{display:none}
-.fh-ideas[data-fh-ideas]:not([hidden]){display:grid;grid-template-columns:repeat(auto-fill,minmax(min(9.5rem,100%),1fr))}.fh-ideas[data-fh-ideas]>:is(p,details){grid-column:1/-1}.fh-ideas[data-fh-ideas]>.fh-btn{height:100%;box-sizing:border-box}
+.fh-ideas[data-fh-ideas]:not([hidden]){display:grid;grid-template-columns:repeat(auto-fill,minmax(min(9.5rem,100%),1fr))}.fh-ideas[data-fh-ideas]>:is(p,details){grid-column:1/-1}.fh-ideas[data-fh-ideas]>.fh-btn{height:100%;box-sizing:border-box;flex-direction:column;justify-content:center;gap:0;padding-inline:.5rem}
 .fh-ideas p{flex:1 0 100%;min-width:0;margin:0;font-size:.8125rem;overflow-wrap:anywhere}
 .fh-hub :is(.fh-ideas,.fh-actions,.fh-correct,.fh-reveal,.fh-pop__body,.fh-toast) .fh-btn{max-width:100%;overflow-wrap:anywhere}
 .fh-hub .fh-btn .fh-day,.fh-ideas .fh-btn>small:not(.fh-swap){white-space:nowrap}

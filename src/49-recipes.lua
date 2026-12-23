@@ -352,8 +352,13 @@ end
 local function need_servings(v)
     local text = A.text(v, 40)
     if text == "" then return nil end
-    local n = tonumber((text:match("^(%d%d?)$") or text:match("^(%d%d?)%s+%a+$")))
-    return n and n > 0 and n or A.fail("For how many is it? Write a number, like 4.")
+    text = text:lower():gsub("\226\128\147", "-"):gsub("^serves%s+", ""):gsub("^for%s+", "")
+    -- "4-6 people", as many a page says: the amounts are taken as those for 4.
+    local n, rest = text:match("^(%d%d?)(.*)$")
+    local range = rest and (rest:match("^%s*%-%s*%d%d?(.*)$") or rest:match("^%s+to%s+%d%d?(.*)$") or rest:match("^%s+or%s+%d%d?(.*)$"))
+    n, rest = tonumber(n), range or rest
+    if n and n > 0 and (rest == "" or rest:match("^%s+%a+$")) then return n, range ~= nil end
+    error({ user = "For how many is it? Write a number, like 4.", field = "servings" }, 0)
 end
 
 -- Takes the lines that are only an address out of the ingredients: "https://...", "Source: www...".
@@ -408,19 +413,22 @@ A.op("recipe_add", function(args, env)
             url = FH.core.entity_url("note", U.int(known.id)) }, 0)
     end
     local typed, link = take_link(long_text(args.ingredients), need_link(args.link))
-    local how, text, items, servings = long_text(args.how), "", {}, need_servings(args.servings)
+    local how, text, items, servings, range = long_text(args.how), "", {}, need_servings(args.servings)
     if typed ~= "" then text, items = need_ingredients(typed) end
     if link then how = from_link(link) .. (how ~= "" and "\n\n" .. how or "") end
     -- A recipe that is a link says nothing else.
     if how ~= "" then text = (text ~= "" and text .. "\n\n" or "") .. (link and #items == 0 and A.text(args.how, 15000) == "" and "" or W.HOW .. "\n\n") .. how end
     local meta = { servings = servings, course = args.meal == "other" and "baking" or nil }
     local note = A.create_note(env.tax, "recipe", { name = name, description = text, meta = next(meta) and meta or nil })
+    env.written = { id = note.id, name = name, meta = meta }
     local with = FH.memories.keep_with(env, args, "recipe", { note.id })
     local undo, offer = { op = "recipe_undo", id = note.id, now = text, fresh = with and with.undo and with.undo.fresh or nil }, nil
+    local written = nil
     local planned = ""
     if A.text(args.dinner) ~= "" and FH.dates.parse(args.week) then
         -- The dinner was only the address of this recipe: now it has a name.
         local back = W.name_dinner(env, args.week, A.text(args.dinner), name)
+        written = back and FH.dates.week_start(args.week) or nil
         if back then
             undo = { op = "undo_all", ops = { back, undo } }
             offer = W.add_offer(env, args.week, name)
@@ -431,13 +439,16 @@ A.op("recipe_add", function(args, env)
         local back, was = W.plan_new(env, day, name)
         planned = " It is the dinner on " .. FH.dates.short(day, env.today) .. (was and " instead of " .. was or "") .. "."
         if back then undo = { op = "undo_all", ops = { back, undo } } end
+        written = back and FH.dates.week_start(day) or nil
         offer = W.add_offer(env, FH.dates.week_start(day), name)
     end
+    -- The week that was written just now has it already.
+    W.tie(env, note.id, name, written)
     offer = offer or W.offer_saved(env, args.week, name, note.id)
     -- There is nothing to put on the list yet.
     if #items == 0 and offer.op.op == "week_add" then offer = nil end
     return {
-        message = "Recipe saved: " .. name .. (with and with.text or "") .. ". " .. (#items > 0 and counted(items) or "No ingredients yet.") .. (with and with.after or "") .. planned .. warned(env, name, items),
+        message = "Recipe saved: " .. name .. (with and with.text or "") .. ". " .. (#items > 0 and counted(items) or "No ingredients yet.") .. (range and " It is for " .. servings .. "." or "") .. (with and with.after or "") .. planned .. warned(env, name, items),
         url = FH.core.entity_url("note", U.int(note.id)), undo = undo, offer = offer, drop = with and with.drop,
     }
 end)
@@ -689,6 +700,7 @@ A.op("recipe_change", function(args, env)
         undo.text = { was = at.text, now = text }
     end
     if name ~= parts.name then
+        W.tie(env, note.id, parts.name)
         A.must(mah.db.patch_note(note.id, { name = name }))
         undo.name = { was = parts.name, now = name }
     end
@@ -870,6 +882,15 @@ function W.split_amount(text)
         local unit = head and head:match("%a*$")
         if not head or unit ~= "" and not UNITS[unit:lower()] then break end
         front[#front + 1], rest = head, tail
+    end
+    -- "200 g/7 oz butter" says it twice.
+    rest = rest:gsub("^(%d[%d%.,]*%s*k?[gG])%s*/%s*%d[^/%a]*%a+%s+", "%1 "):gsub("^(%d[%d%.,]*%s*[mcd]?[lL])%s*/%s*%d[^/%a]*%a+%s+", "%1 ")
+    -- "1 tin (400 g) chopped tomatoes" is a tin.
+    rest = rest:gsub("^(%d+%s+)(%a+)%s+%(%d+%s*m?[gGlL]%)%s+", function(n, unit) return TIN[unit:lower()] and (n .. unit .. " ") or nil end)
+    -- The juice of a lemon is a lemon in the shop.
+    for _, part in ipairs({ "juice", "zest" }) do
+        local whole = rest:lower():match("^" .. part .. " of ()") or rest:lower():match("^juice and zest of ()") or rest:lower():match("^zest and juice of ()")
+        if whole then rest = rest:sub(whole):gsub("^an?%s", "1 ") end
     end
     rest = rest:gsub("^(%d+) and a half%s", "%1.5 "):gsub("^([%d%.,]+)%s*\195\151%s+", "%1 "):gsub("^(%d+)%s*[xX]%s+", "%1 ")
     -- "2 x 400 g tins of tomatoes" are two tins, and "400 g tin of tomatoes" is one.

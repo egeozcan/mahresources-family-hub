@@ -143,7 +143,7 @@ end)
 -- No climbing on Wednesday
 -- ---------------------------------------------------------------------------
 
-local OFF = { " has been cancelled ", " was cancelled ", " is cancelled ", " cancelled ", " canceled ", " is called off ", " called off ", " does not take place ", " is off ", " off " }
+local OFF = { " has been cancelled ", " was cancelled ", " is cancelled ", " cancelled ", " canceled ", " is called off ", " called off ", " is postponed ", " postponed ", " does not take place ", " is off ", " off " }
 local NOT_GOING = { "%snot%s+going%s+", "%sisn't%s+going%s+", "%sisnt%s+going%s+", "%saren't%s+going%s+", "%swon't%s+go%s+", "%swont%s+go%s+", "%scan't%s+go%s+", "%scannot%s+go%s+" }
 local FILLER = { the = true, a = true, ["and"] = true, is = true, s = true }
 
@@ -462,7 +462,7 @@ function K.cancelled(read, env, text)
         return { kind = "move", title = title, op = long.op, says = long.says }
     end
     local said, sure = " " .. title .. " ", false
-    for _, words in ipairs(OFF) do sure = sure or words ~= " off " and said:sub(-#words) == words or false end
+    for _, words in ipairs(OFF) do sure = sure or words ~= " off " and not words:find("postponed", 1, true) and said:sub(-#words) == words or false end
     -- "No climbing tomorrow", "Lena not climbing tomorrow": with its day there is no doubt either, but "next week" has seven.
     if not sure and read.date and not tostring(text):lower():find("%sweek%s*%p*$") then sure = title:find("^no%s") ~= nil or title:find("^skip%s") ~= nil or title:find("%snot%s+%S+$") ~= nil end
     if not sure then return nil end
@@ -709,8 +709,11 @@ local MOVES = {
     { "^move%s+(.+)%s+to%s+(.+)$", verb = true }, { "^reschedule%s+(.+)%s+to%s+(.+)$", verb = true }, { "^reschedule%s+(.+)%s+for%s+(.+)$", verb = true },
     { "^postpone%s+(.+)%s+to%s+(.+)$", verb = true }, { "^postpone%s+(.+)%s+until%s+(.+)$", verb = true }, { "^push%s+(.+)%s+to%s+(.+)$", verb = true },
     { "^(.+)%s+moved%s+to%s+(.+)$", said = true }, { "^(.+)%s+moved%s+(.+)$", said = true }, { "^(.+)%s+moves%s+to%s+(.+)$", said = true },
+    { "^(.+)%s+changed%s+to%s+(.+)$", said = true }, { "^(.+)%s+changed,?%s+now%s+(.+)$", said = true }, { "^(.+)%s+changed,?%s+(.+)$", said = true },
+    { "^(.+)%s+new%s+date%s+(.+)$", said = true }, { "^(.+)%s+new%s+date%s+is%s+(.+)$", said = true }, { "^(.+)%s+new%s+time%s+(.+)$", said = true }, { "^(.+)%s+new%s+time%s+is%s+(.+)$", said = true },
     { "^(.+)%s+rescheduled%s+to%s+(.+)$", said = true }, { "^(.+)%s+rescheduled%s+for%s+(.+)$", said = true }, { "^(.+)%s+postponed%s+to%s+(.+)$", said = true },
     { "^(.+)%s+postponed%s+until%s+(.+)$", said = true }, { "^(.+)%s+pushed%s+to%s+(.+)$", said = true }, { "^(.+)%s+pushed%s+back%s+to%s+(.+)$", said = true },
+    { "^(.+)%s+rescheduled,?%s+(.+)$", said = true }, { "^(.+)%s+postponed,?%s+(.+)$", said = true },
     { "^(.+)%s+starts%s+(at%s+%d[%d:%.]*)$" }, { "^(.+)%s+is%s+(on%s+.+)%s+now$" }, { "^(.+)%s+is%s+(at%s+.+)%s+now$" }, { "^(.+)%s+is%s+(%d.*)%s+now$" }, { "^(.+)%s+is%s+now%s+(.+)$" }, { "^(.+)%s+now%s+(.+)$" }, { "^(.+)%s+(at%s+%d[%d:%.]*)%s+instead$" }, { "^(.+)%s+on%s+(%a+)%s+instead$" }, { "^(.+)%s+instead%s+of%s+(.+)$", from = true }, { "^(.+)%s+not%s+(.+)$", from = true },
 }
 local TRAILING = { " has been", " have been", " had to be", " was", " is", " got", " were" }
@@ -823,6 +826,8 @@ function K.move(text, env, day, office, this_week)
     -- "... is at 6 instead of 5" says the same as "is at 6".
     if text:lower():find("%sis%s+n?o?w?%s*at%s") then text = text:gsub("%s+instead%s+of%s+%d%d?[:%.]?%d*[ap]?m?%p*$", "") end
     text = text:gsub("[%.!]+$", ""):gsub("%s([mM]oved)%s+from%s+(.-)%s+to%s", " %2 %1 to ")
+    -- "Dentist, new date: 12 January"
+    text = text:gsub("[,:]%s+([nN]ew%s+[dt][ai][tm]e)", " %1"):gsub("(%s[nN]ew%s+[dt][ai][tm]e):", "%1")
     local lower, how, what, when, said = text:lower(), nil, nil, nil, nil
     for _, m in ipairs(MOVES) do
         if not what then
@@ -848,7 +853,11 @@ function K.move(text, env, day, office, this_week)
         local read = FH.capture.parse(what, { today = env.today, people = env.people, kind = "event", single = true })
         if how.from then
             from = when.date
+            -- Opened on a Saturday, "instead of Thursday" is the one of that week.
+            local week = day and from and not said:find("%d") and D.add(D.week_start(day), D.diff(D.week_start(from), from)) or nil
+            if week and week >= env.today then from = week end
             to = { date = says_day(what, env.today) and read.date or nil, time = read.time, time_to = read.time_to }
+            if day and not to.date and from and from ~= day then to.date = day end
             if not to.date and not to.time or read.repeats then return nil end
         else
             from = read.date
@@ -1240,6 +1249,28 @@ function K.whose_memory(env, id, text)
 end
 
 -- After it was saved as `id`, where she did not answer: { text, offer } for the message.
+-- "Jonas late shift Friday": his last one had its hours, and one tap gives them to this one.
+K.SHIFT_BACK = 60
+local function shift_kind(title, people)
+    local w, kind = FH.when.words_of(title), nil
+    if #w == 0 or not FH.capture.only_shift(w, people) then return nil end
+    for _, word in ipairs(w) do kind = kind or word.key:match("^(late)") or word.key:match("^(earl)") or word.key:match("^(night)") end
+    return kind
+end
+function K.shift_hours(read, env, id)
+    if read.kind ~= "event" or not (read.date and read.person_id) or read.date < env.today or read.time or read.repeats or read.also or read.more or read.ends_on then return nil end
+    local kind, head = shift_kind(read.title, env.people), FH.rules.entity_clause("event", env.tax)
+    if not kind or not head then return nil end
+    local rows = FH.hub.fetch({ { key = "shifts", query = head .. ' AND name ~ "' .. kind .. '" AND meta.time != "" AND meta.date >= ' .. D.lit(D.add(env.today, -K.SHIFT_BACK)) .. " ORDER BY meta.date DESC LIMIT 60", kind = "items" } }).shifts.items or {}
+    for _, row in ipairs(rows) do
+        local meta = type(row.meta) == "table" and row.meta or {}
+        if row.id ~= id and row.ownerId == read.person_id and meta.time and shift_kind(row.name or "", env.people) == kind then
+            return { text = "", offer = { label = "At " .. meta.time .. (meta.time_to and "–" .. meta.time_to or "") .. ", as last time", op = { op = "move", rule = "event_date", id = id, date = read.date, time = meta.time, time_to = meta.time_to } } }
+        end
+    end
+    return nil
+end
+
 function K.saved(read, args, env, id)
     local text, choices = A.text(args.text, A.LINE_MAX), {}
     if read.evenings then
@@ -1294,6 +1325,8 @@ function K.saved(read, args, env, id)
     if read.week == "weekdays" and read.ends_on and read.time and touched == "" then
         return { text = "", offer = { label = "Every weekday", op = K.instead(read.kind, id, { op = "capture", text = text, touched = "repeats", repeats = "weekdays", day = args.day, cell = args.cell }) } }
     end
+    local hours = touched == "" and K.shift_hours(read, env, id) or nil
+    if hours then return hours end
     if read.both and touched == "" then
         return { text = " It is one entry.", offer = { label = "Make it two", op = K.instead(read.kind, id, { op = "capture", text = text, touched = "both", both = "1" }) } }
     end
