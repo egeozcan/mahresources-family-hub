@@ -1381,7 +1381,10 @@ test('the "+" of a cell keeps the page where it is and leads to the new entry', 
   const before = await page.evaluate(() => scrollY);
   await page.keyboard.type('call the piano tuner');
   await page.keyboard.press('Enter');
-  await expect(col(addDays(monday, 149)).getByRole('link', { name: 'call the piano tuner' })).toBeFocused();
+  // On the button beside it: on the link the host would open the card of the entry over the next cells.
+  await expect(col(addDays(monday, 149)).getByLabel('Change: call the piano tuner')).toBeFocused();
+  await page.waitForTimeout(400);
+  await expect(page.locator('#hovercard-popover')).toBeHidden();
   expect(Math.abs(await page.evaluate(() => scrollY) - before)).toBeLessThan(200);
 });
 
