@@ -333,7 +333,7 @@ end
 -- One dated row of a rule as a display item.
 -- One time of something that repeats, put elsewhere or given to somebody.
 function H.stands_in(item, meta)
-    item.stands_for, item.school_days, item.let_go = U.positive_int(meta.round_of) or nil, meta.school_days, meta.let_go == true or nil
+    item.stands_for, item.school_days, item.let_go = U.positive_int(meta.round_of) or nil, meta.school_days, item.carrier == "todo" and FH.rules.lets_go(meta, item.title) or nil
     item.goes_alone = meta.goes_alone == true or nil
     item.off = type(meta.called_off) == "string" and meta.called_off ~= "" and meta or nil
     if meta.round_of and type(meta.usual) == "string" and meta.usual ~= "" and not item.repeats then

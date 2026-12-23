@@ -4765,7 +4765,7 @@ do
   local later = FH.rules.as_of(bag, "2026-12-24", env().people)
   eq(later.meta.due .. " " .. later.lapsed.missed, "2026-12-29 2026-12-22", "then it is the next one")
   r = send({ op = "move", rule = "todo_due", id = bag.id, only = TODAY, span = "every", let_go = "" })
-  eq(tostring(bag.meta.let_go) .. " " .. r.message, "nil Pack the swim bag: stays until it is ticked.", "or not")
+  eq(tostring(bag.meta.let_go) .. " " .. r.message, "false Pack the swim bag: stays until it is ticked.", "or not")
   eq(FH.rules.as_of(bag, "2026-12-24", env().people), bag, "late then")
   send({ op = "delete", carrier = "todo", id = bag.id })
   eq(FH.rules.as_of({ ownerId = mira, meta = { due = TODAY, over_after = "2026-12-24" } }, "2026-12-24", {}).meta.status, nil, "what Helga does while they are away")

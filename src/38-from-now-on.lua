@@ -163,7 +163,7 @@ function A.is_so(row, args)
         if args[key] ~= nil and A.text(args[key]) ~= (row.meta[key] or "") then return false end
     end
     if args.term ~= nil and (args.term == "1") ~= (row.meta.school_days == true) then return false end
-    if args.let_go ~= nil and (args.let_go == "1") ~= (row.meta.let_go == true) then return false end
+    if args.let_go ~= nil and (args.let_go == "1") ~= FH.rules.lets_go(row.meta, row.name) then return false end
     if args.person_id == "all" then return row.meta.with == FH.rules.ALL_OF_US end
     return (args.name == nil or A.text(args.name) == row.name) and (args.person_id == nil or U.positive_int(args.person_id) == row.ownerId)
 end

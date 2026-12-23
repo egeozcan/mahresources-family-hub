@@ -1631,7 +1631,12 @@ end
 FH.rules.EVERY_DAY = { daily = true, weekdays = true }
 -- The same, a day later, for what is let go when it is missed (let_go): the climbing bag of last Tuesday helps nobody
 -- any more. And what somebody did for a family that was away is over with the trip (over_after).
-function FH.rules.passes(meta) return FH.rules.EVERY_DAY[meta.repeats or ""] or meta.let_go == true and (meta.repeats or "") ~= "" or false end
+-- Where nobody has said it (let_go is nil), the name of the chore does.
+function FH.rules.lets_go(meta, name)
+    if (meta.repeats or "") == "" or meta.let_go == false then return false end
+    return meta.let_go == true or FH.capture.no_use_later(name) and not (FH.hub.DAILY[meta.repeats] or meta.round_of) or false
+end
+function FH.rules.passes(meta, name) return FH.rules.EVERY_DAY[meta.repeats or ""] or FH.rules.lets_go(meta, name) end
 -- Whether such a to-do was there on a day, however long ago (counted from that Monday).
 function FH.rules.was_on(meta, iso)
     if FH.rules.EVERY_DAY[meta.repeats or ""] then return D.next_round(D.week_start(iso), meta.repeats, iso, meta.skips) == iso end
@@ -1642,7 +1647,7 @@ function FH.rules.as_of(row, today, people)
     local meta = row.meta
     if type(meta) ~= "table" or meta.status == "done" or not D.parse(meta.due) or meta.due:sub(1, 10) >= today then return row end
     local over = D.parse(meta.over_after) and meta.over_after:sub(1, 10) < today
-    if not over and not FH.rules.passes(meta) then return row end
+    if not over and not FH.rules.passes(meta, row.name) then return row end
     -- The bag of Monday evening may still be packed on Tuesday morning.
     local from = not FH.rules.EVERY_DAY[meta.repeats or ""] and not over and D.add(today, -1) or today
     if meta.due:sub(1, 10) >= from then return row end
@@ -13665,7 +13670,7 @@ function A.entry(kind, id, carrier, tax, raw)
         end
     end
     if type(row.meta) ~= "table" then row.meta = {} end
-    if carrier == "todo" and not raw and (FH.rules.passes(row.meta) or row.meta.over_after) then
+    if carrier == "todo" and not raw and (FH.rules.passes(row.meta, row.name) or row.meta.over_after) then
         local now = FH.rules.as_of(row, mah.util.today(), function() return U.people(tax) end)
         if now.meta.status == row.meta.status then row = now end
     end
@@ -15214,7 +15219,7 @@ end
 A.op("done", function(args, env)
     local rule, _, kind = rule_of(args, "done")
     local row = A.entry(kind, args.id, rule.carrier, env.tax)
-    if rule.id == "todo_due" and FH.rules.passes(row.meta) and row.meta.status ~= "done" and D.parse(args.due) and D.parse(row.meta.due) and args.due < row.meta.due then
+    if rule.id == "todo_due" and FH.rules.passes(row.meta, row.name) and row.meta.status ~= "done" and D.parse(args.due) and D.parse(row.meta.due) and args.due < row.meta.due then
         -- "It was done yesterday" (args.on), or a tap of yesterday that is only sent now.
         local ago, on, late = tonumber(args.days_ago), D.parse(args.on) and args.on < env.today and args.on or nil, row.lapsed
         if not on and ago and ago >= 1 and ago <= 30 then on = D.add(env.today, -math.floor(ago)) end
@@ -15904,8 +15909,8 @@ local function about(rule, kind, row, args, env)
         parts[1] = freq and FH.hub.repeats_label(freq, freq:find("^month_") and first) .. (not D.parse(meta[rule.field]) and (", first " .. D.short(first, env.today)) or "") or "only once"
     end
     -- What helps nobody the day after.
-    if rule.id == "todo_due" and args.let_go ~= nil and (args.let_go == "1") ~= (meta.let_go == true) then
-        changes.let_go = args.let_go == "1" or A.NONE
+    if rule.id == "todo_due" and args.let_go ~= nil and (args.let_go == "1") ~= FH.rules.lets_go(meta, row.name) then
+        changes.let_go = args.let_go == "1"
         parts[#parts + 1] = args.let_go == "1" and "let go a day after it was missed" or "stays until it is ticked"
     end
     local last = args.repeats_until ~= nil and A.date(args.repeats_until) or nil
@@ -18912,7 +18917,7 @@ function A.is_so(row, args)
         if args[key] ~= nil and A.text(args[key]) ~= (row.meta[key] or "") then return false end
     end
     if args.term ~= nil and (args.term == "1") ~= (row.meta.school_days == true) then return false end
-    if args.let_go ~= nil and (args.let_go == "1") ~= (row.meta.let_go == true) then return false end
+    if args.let_go ~= nil and (args.let_go == "1") ~= FH.rules.lets_go(row.meta, row.name) then return false end
     if args.person_id == "all" then return row.meta.with == FH.rules.ALL_OF_US end
     return (args.name == nil or A.text(args.name) == row.name) and (args.person_id == nil or U.positive_int(args.person_id) == row.ownerId)
 end
@@ -20540,7 +20545,7 @@ end
 -- One dated row of a rule as a display item.
 -- One time of something that repeats, put elsewhere or given to somebody.
 function H.stands_in(item, meta)
-    item.stands_for, item.school_days, item.let_go = U.positive_int(meta.round_of) or nil, meta.school_days, meta.let_go == true or nil
+    item.stands_for, item.school_days, item.let_go = U.positive_int(meta.round_of) or nil, meta.school_days, item.carrier == "todo" and FH.rules.lets_go(meta, item.title) or nil
     item.goes_alone = meta.goes_alone == true or nil
     item.off = type(meta.called_off) == "string" and meta.called_off ~= "" and meta or nil
     if meta.round_of and type(meta.usual) == "string" and meta.usual ~= "" and not item.repeats then

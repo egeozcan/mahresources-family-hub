@@ -144,7 +144,12 @@ end
 FH.rules.EVERY_DAY = { daily = true, weekdays = true }
 -- The same, a day later, for what is let go when it is missed (let_go): the climbing bag of last Tuesday helps nobody
 -- any more. And what somebody did for a family that was away is over with the trip (over_after).
-function FH.rules.passes(meta) return FH.rules.EVERY_DAY[meta.repeats or ""] or meta.let_go == true and (meta.repeats or "") ~= "" or false end
+-- Where nobody has said it (let_go is nil), the name of the chore does.
+function FH.rules.lets_go(meta, name)
+    if (meta.repeats or "") == "" or meta.let_go == false then return false end
+    return meta.let_go == true or FH.capture.no_use_later(name) and not (FH.hub.DAILY[meta.repeats] or meta.round_of) or false
+end
+function FH.rules.passes(meta, name) return FH.rules.EVERY_DAY[meta.repeats or ""] or FH.rules.lets_go(meta, name) end
 -- Whether such a to-do was there on a day, however long ago (counted from that Monday).
 function FH.rules.was_on(meta, iso)
     if FH.rules.EVERY_DAY[meta.repeats or ""] then return D.next_round(D.week_start(iso), meta.repeats, iso, meta.skips) == iso end
@@ -155,7 +160,7 @@ function FH.rules.as_of(row, today, people)
     local meta = row.meta
     if type(meta) ~= "table" or meta.status == "done" or not D.parse(meta.due) or meta.due:sub(1, 10) >= today then return row end
     local over = D.parse(meta.over_after) and meta.over_after:sub(1, 10) < today
-    if not over and not FH.rules.passes(meta) then return row end
+    if not over and not FH.rules.passes(meta, row.name) then return row end
     -- The bag of Monday evening may still be packed on Tuesday morning.
     local from = not FH.rules.EVERY_DAY[meta.repeats or ""] and not over and D.add(today, -1) or today
     if meta.due:sub(1, 10) >= from then return row end
