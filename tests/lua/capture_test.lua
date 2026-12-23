@@ -1428,7 +1428,7 @@ do
   for text, want in pairs({
     ["haircut Sat 11:00 Theo, Lena"] = "event haircut|Theo|Lena", ["Theo, Lena and Mira to the dentist Monday 10:00"] = "event Theo, Lena and Mira to the dentist|Theo|Lena, Mira",
     ["Theo, Lena and I to the zoo Saturday"] = "event Theo, Lena and I to the zoo|Theo|Lena, Mira", ["Theo and Lena haircut Saturday"] = "event Theo and Lena haircut|Theo|Lena",
-    ["take Theo to swimming every Saturday 9:00 with Jonas and Mira in turns"] = "event take Theo to swimming|Theo|Jonas",
+    ["take Theo to swimming every Saturday 9:00 with Jonas and Mira in turns"] = "event take Theo to swimming|Theo|in turns with Jonas, Mira",
   }) do
     local r = read(text)
     eq(r.kind .. " " .. r.title .. "|" .. tostring(r.person_name):match("^%S+") .. "|" .. tostring(r.with), want, "all of them: " .. text)
@@ -1616,6 +1616,50 @@ do
   eq(FH.capture.parse("Jonas swimming 4:30 Tuesday", { today = "2026-12-22", people = grown }).time, "16:30", "but not at night")
   eq(table.concat(FH.capture.apart("Emma's birthday party Sunday 3pm, buy a present", { today = "2026-12-22", people = PEOPLE, me = PEOPLE[1] }), " | "),
     "Emma's birthday party Sunday 3pm | buy a present (Emma's birthday party) by 26.12.", "for whom, and in time")
+end
+
+-- Who takes a child in turns, and several days again and again (src/19-rounds.lua) --------------------
+do
+  local ALL = { { id = 1, name = "Mira Example", birthday = "1985-01-01" }, { id = 2, name = "Jonas Example" }, { id = 3, name = "Theo Example", birthday = "2020-05-02" }, { id = 4, name = "Lena Example", birthday = "2015-05-02" }, { id = 5, name = "Helga Example" } }
+  local function said(text)
+    local r = FH.capture.parse(text, { today = "2026-12-22", people = ALL, me = ALL[1] })
+    return table.concat({ r.kind, r.title, r.person_name and r.person_name:match("^%S+") or "-", r.with or "-", r.date or "-", r.time or "-", r.ends_on or "-", r.repeats or "-", r.until_day or "-" }, "|"), r
+  end
+  local swim = "event|%s|Theo|in turns with Mira, Jonas|2026-12-22|16:00|-|weekly|-"
+  for _, line in ipairs({ "Theo swimming every tuesday 16:00, Mira and Jonas take turns", "Theo swimming every tuesday 16:00 with Mira and Jonas in turns", "Swimming every tuesday 16:00 Theo, Mira and Jonas take turns driving",
+      "Theo swimming every tuesday 16:00, Mira and Jonas alternate", "Theo swimming every tuesday 16:00, me and Jonas take turns driving him", "Theo swimming every Tuesday 16:00, Mira in turns with Jonas",
+      "Theo swimming in turns with Mira and Jonas every Tuesday 16:00", "Mira and Jonas take turns driving Theo to swimming every Tuesday 16:00" }) do
+    local got, r = said(line)
+    eq(got, swim:format(r.title), line)
+    truthy(r.title:lower():gsub("theo ", "") == "swimming", line .. ": " .. r.title)
+    eq(r.hint, nil, line .. " asks nothing")
+  end
+  eq((said("Lena choir every Thursday 17:00, Jonas and Helga take turns taking her")), "event|Lena choir|Lena|in turns with Jonas, Helga|2026-12-24|17:00|-|weekly|-", "the grown-ups take turns")
+  eq((said("Theo swimming every tuesday 16:00, Mira, Jonas and Helga take turns")):match("in turns[^|]*"), "in turns with Mira, Jonas, Helga", "three of them")
+  local _, once = said("Theo swimming, Mira and Jonas take turns")
+  truthy(once.hint:find("How often?", 1, true), "without a rhythm it asks")
+  -- A chore of the two stays one, also one about a child.
+  eq((said("Lena and Theo take turns emptying the dishwasher every day")), "todo|emptying the dishwasher|Lena|in turns with Theo|2026-12-22|-|-|daily|-", "a chore of the children")
+  eq((said("dishwasher every day, Theo, Mira and Jonas take turns")), "todo|dishwasher|Theo|in turns with Mira, Jonas|2026-12-22|-|-|daily|-", "a chore of three")
+  eq((said("bath for Theo every Sunday, Mira and Jonas take turns")), "todo|bath for Theo|Mira|in turns with Jonas|2026-12-27|-|-|weekly|-", "a job for the two")
+  eq((said("Mira and Jonas take turns putting Theo to bed every day")), "todo|putting Theo to bed|Mira|in turns with Jonas|2026-12-22|-|-|daily|-", "and another one")
+
+  -- Blocks of days.
+  eq((said("Jonas night duty 4 Jan to 7 Jan every 3 weeks")), "event|Jonas night duty|Jonas|-|2027-01-04|-|2027-01-07|three_weekly|-", "four days every three weeks")
+  eq((said("Jonas nights mon-thu every 3 weeks")), "event|Jonas nights|Jonas|-|2026-12-28|-|2026-12-31|three_weekly|-", "by their weekdays")
+  eq((said("Lena at Helga's every other weekend")), "event|Lena at Helga's|Lena|-|2026-12-26|-|2026-12-27|biweekly|-", "Saturday to Sunday")
+  eq((said("away every weekend")), "event|away|-|-|2026-12-26|-|2026-12-27|weekly|-", "nobody's to do")
+  eq((said("Theo football every weekend")), "event|Theo football|Theo|-|2026-12-26|-|-|weekly|-", "one match")
+  eq((said("clean the flat every weekend")), "todo|clean the flat|-|-|2026-12-26|-|-|weekly|-", "a job is one day")
+  eq((said("Lena piano 16:00 every week from 5 Jan to 23 Mar")), "event|Lena piano|Lena|-|2027-01-05|16:00|-|weekly|2027-03-23", "longer than its rhythm is an end")
+  eq((said("Lena swim camp every day from 4 January to 8 January 9:00")), "event|Lena swim camp|Lena|-|2027-01-04|09:00|-|daily|2027-01-08", "every day as before")
+
+  -- Two weekdays with an hour each.
+  for _, line in ipairs({ "Theo judo tue 17:00 and thu 16:30 every week", "judo every tuesday 17:00 and thursday 16:30 Theo", "Theo judo tuesdays 17:00 and thursdays 16:30", "Theo judo every tue 17:00, every thu 16:30" }) do
+    local got, r = said(line)
+    local second = r.more and #r.more == 1 and FH.capture.parse(r.more[1], { today = "2026-12-22", people = ALL, me = ALL[1], single = true }) or {}
+    eq(got:match("|(2026.+)$") .. " " .. tostring(second.date) .. " " .. tostring(second.time) .. " " .. tostring(second.repeats), "2026-12-22|17:00|-|weekly|- 2026-12-24 16:30 weekly", line)
+  end
 end
 
 H.finish()

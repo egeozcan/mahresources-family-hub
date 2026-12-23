@@ -557,9 +557,10 @@ A.op("stop_series", function(args, env)
     end
     table.sort(days)
     local one = #ids == 1 and days[1]
+    local now = not args.date and K.stop_now({ op = "stop_series", rule = rule.id, id = args.id, also = args.also }, env) or nil
     return { message = A.brief(name) .. ": the last " .. (#days > 1 and "ones are " or one < env.today and "one was " or "one is ") .. K.days_text(days, env) .. ".",
         undo = #ops == 1 and ops[1] or { op = "undo_all", ops = ops },
-        offer = one and one >= env.today and { label = "Skip " .. D.short(one, env.today) .. " as well", op = { op = "skip", rule = rule.id, id = args.id, date = one } } or nil }
+        offer = one and one >= env.today and not args.date and { label = "Stop now, without " .. D.short(one, env.today), op = { op = "skip", rule = rule.id, id = args.id, date = one } } or now }
 end)
 
 -- The series that a line ends, "stop football", "Theo stops swimming in March", "no more ballet", in the shape of
@@ -1119,6 +1120,12 @@ function K.move(text, env, day, office, this_week)
             if not to.date and not to.time or read.repeats then return nil end
         else
             from = read.date
+        end
+        -- "Judo on Saturday 16 January instead of Friday" is the Friday beside that Saturday, and not the next one.
+        local days = to.date and from and not (how.from and said or what):find("%d") and D.diff(from, to.date) or 0
+        if days > 6 then
+            local beside = D.add(from, math.floor(days / 7 + 0.5) * 7)
+            if K.find(K.words_for(read.title, env.people), FH.capture.all_mentioned(what, env.people), env, beside, D.add(beside, 1))[1] then from = beside end
         end
         what = read.title
         if not how.from then name = FH.capture.parse(name, { today = env.today, people = env.people, kind = "event", single = true, day = nil }).title end

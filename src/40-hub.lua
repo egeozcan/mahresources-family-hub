@@ -477,6 +477,12 @@ function H.with_text(with)
     return "with " .. with
 end
 
+-- Who takes Theo, where all who do are named: "with Mira and Jonas in turns".
+function H.along_text(with)
+    if with:sub(1, #FH.rules.TURNS) ~= FH.rules.TURNS then return H.with_text(with) end
+    return (("with " .. with:sub(#FH.rules.TURNS + 1)):gsub(", ([^,]+)$", " and %1")) .. " in turns"
+end
+
 -- "with Jonas, in turns with Mira": who goes along to this round of an event, and who else does.
 function H.goes_text(item)
     if not item.turns or item.along then return H.with_text(item.with) end

@@ -256,7 +256,7 @@ local function reading(args, env)
     local kind = one_of(touched.kind and args.kind or nil, FH.capture.KINDS)
     -- Typed into a row of the week it is that person's, unless the line names another one.
     local cell = (args.cell or "") ~= "" and not touched.person_id and A.person(args.cell, env) or nil
-    local opts = { today = env.today, people = env.people, me = cell or env.me, kind = kind, day = A.date(args.day), both = touched.both }
+    local opts = { today = env.today, people = env.people, me = cell or env.me, kind = kind, day = A.date(args.day), both = touched.both, cell = cell }
     local text = A.text(args.text, A.LINE_MAX)
     if cell and not kind then text = FH.capture.in_row(text, env.today) end
     if FH.memories.photo_count(args) > 0 then
@@ -387,7 +387,7 @@ local function reading(args, env)
         if all then read.with = FH.rules.ALL_OF_US elseif read.with == FH.rules.ALL_OF_US then read.with = nil end
         -- "Swimming with Jonas" is for Theo, she says: with Jonas, and not with her who writes it.
         local along = person and read.kind == "event" and FH.capture.companions(text, env.people) or {}
-        if #along > 0 then
+        if #along > 0 and not read.turns then
             local names = {}
             for _, p in ipairs(along) do if p.id ~= person.id then names[#names + 1] = p.short end end
             read.with = #names > 0 and table.concat(names, ", ") or nil
@@ -397,7 +397,7 @@ local function reading(args, env)
     end
     -- "Museum with Oma" in her row is hers, with Oma.
     local along = cell and read.kind == "event" and FH.capture.companions(text, env.people) or {}
-    if #along > 0 then
+    if #along > 0 and not read.turns then
         local names = {}
         for _, p in ipairs(along) do if p.id ~= cell.id then names[#names + 1] = p.short end end
         read.person_id, read.person_name, read.with = cell.id, cell.name, #names > 0 and table.concat(names, ", ") or nil
@@ -732,7 +732,7 @@ local function save(read, args, env, alone)
     asks = (asks or "") .. (planned or "")
     return {
         message = read.message or message .. (who ~= "" and (" for " .. who) or "") .. (read.with and read.kind == "todo" and ((read.with == FH.rules.ALL_OF_US and " for " or who ~= "" and #FH.rules.company(read.with, env.people) > 0 and " and " or ", ") .. read.with) or "")
-            .. (read.with and read.kind == "event" and (read.with == FH.rules.ALL_OF_US and " for all of us" or ", " .. FH.hub.with_text(read.with)) or "")
+            .. (read.with and read.kind == "event" and (read.with == FH.rules.ALL_OF_US and " for all of us" or ", " .. FH.hub.along_text(read.with)) or "")
             .. (when ~= "" and (", " .. when) or read.kind == "todo" and #days == 1 and " under “To do, no date yet”" or "") .. (with and with.text or "") .. "." .. (with and with.after or "")
             .. (read.hint and read.hint ~= "" and (" " .. read.hint) or "")
             .. ((read.kind == "event" or read.kind == "todo") and FH.hub.clash_text(env, read) or "")
@@ -2738,7 +2738,7 @@ function says(read, env)
     if read.repeats and shown.date == env.today then out[#out] = "starting " .. out[#out] end
     if read.kind == "dinner" then return table.concat(out, " · ") end
     local who = who_text(read, env)
-    local with = read.with and FH.hub.with_text(read.with)
+    local with = read.with and (read.kind == "event" and FH.hub.along_text or FH.hub.with_text)(read.with)
     if read.with == FH.rules.ALL_OF_US then out[#out + 1] = with else out[#out + 1] = (who ~= "" and who or read.kind == "memory" and #env.people > 0 and "about all of you" or "nobody yet") .. (with and (", " .. with) or "") end
     if read.kind == "event" and read.location then out[#out + 1] = read.location end
     if read.bring then out[#out + 1] = "to bring: " .. table.concat(read.bring, ", ", 2) end
