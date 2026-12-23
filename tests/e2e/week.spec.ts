@@ -3117,7 +3117,8 @@ test('no school: what is every school day is off by itself, the rest is ticked; 
   await page.goto(`${WEEK}?week=${at(14)}`);
   const trip = page.locator('.fh-away', { hasText: 'Sailing week' });
   await trip.getByText('Skip what repeats while we are away').click();
-  while (await trip.getByRole('checkbox', { checked: true }).count()) await trip.getByRole('checkbox', { checked: true }).first().uncheck();
+  // In one go: by now a lot repeats in this household.
+  await trip.locator('input[type="checkbox"]').evaluateAll((all) => all.forEach((one) => { (one as HTMLInputElement).checked = false; }));
   await trip.getByRole('checkbox', { name: /Bins out: Boat House/ }).check();
   await trip.getByRole('button', { name: /^(Save|Skip what is ticked)$/ }).click();
   await expect(status()).toContainText('Skipped while you are away: Bins out: Boat House.');

@@ -19,8 +19,7 @@ local ASKS = { " when ", " if ", " ask ", " before ", " whether ", " why " }
 local FREE = { " teacher training ", " teachers training ", " teacher training day ", " inset ", " inset day ", " pd day ", " student free day ", " pupil free day ", " staff day ", " bridge day ", " public holiday ", " bank holiday ",
     " national holiday ", " school holiday ", " feiertag ", " snow day ", " snowday ", " heat day ", " hitzefrei ", " schulfrei ", " no lessons " }
 
--- Whether a name says that there is no school on its day: "school", "small" where it is only the kindergarten, or nil.
-function Y.no_school_on(name)
+local function read_name(name)
     local text = " " .. tostring(name):lower():gsub("['\226\128\153]+", ""):gsub("[%-%p]", " "):gsub("%s+", " ") .. " "
     for _, words in ipairs(FREE) do if text:find(words, 1, true) then return "school" end end
     for _, word in ipairs(ASKS) do if text:find(word, 1, true) then return nil end end
@@ -37,6 +36,18 @@ function Y.no_school_on(name)
     if closed("school") or closed("schools") then return "school" end
     for _, place in ipairs(SMALL) do if closed(place) then return "small" end end
     return nil
+end
+
+-- Whether a name says that there is no school on its day: "school", "small" where it is only the kindergarten, or nil.
+-- A page asks this of every entry for each trip and each menu, so the answer is kept for the names of a household.
+local said, count = {}, 0
+function Y.no_school_on(name)
+    name = tostring(name)
+    if said[name] == nil then
+        if count >= 1000 then said, count = {}, 0 end
+        said[name], count = read_name(name) or false, count + 1
+    end
+    return said[name] or nil
 end
 
 -- The teacher in the family has her training day at school.

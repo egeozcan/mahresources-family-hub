@@ -1460,6 +1460,21 @@ function H.stops(item, today)
     return (item.also_days and item.also_open and D.short(item.round or item.date):match("^%a+") .. " " or "") .. "until " .. D.short(item.until_day, today)
 end
 
+-- The school holidays the page has read, once for all of its menus.
+local function school_holidays(env)
+    if env.holidays_of ~= env.away_rows or not env.holidays then
+        env.holidays, env.holidays_of = {}, env.away_rows
+        for _, row in ipairs(env.away_rows or {}) do
+            local meta = meta_of(row)
+            local first, last = iso_day(meta.date), iso_day(meta.ends_on)
+            if first and last and FH.away.absence(row.name, env.people, row.ownerId, meta) == "school" then
+                env.holidays[#env.holidays + 1] = { from = first, to = last }
+            end
+        end
+    end
+    return env.holidays
+end
+
 -- "1 week", "2 weeks" and "after the holidays", with the day on which it goes on. `ids`: with its other weekdays.
 function H.pauses_html(item, starts, ids, env)
     local from, step, out, seen = starts > env.today and starts or env.today, D.REPEAT_DAYS[item.repeats] or item.repeats == "weekdays" and 1 or 14, {}, {}
@@ -1474,10 +1489,9 @@ function H.pauses_html(item, starts, ids, env)
     if step <= 7 then add("2 weeks", D.add(from, 14)) end
     if step == 7 then add("4 weeks", D.add(from, 28)) end
     local ends = nil
-    for _, row in ipairs(env.away_rows or {}) do
-        local meta = meta_of(row)
-        local first, last = iso_day(meta.date), iso_day(meta.ends_on)
-        if first and last and last >= from and first <= D.add(from, 14) and FH.away.absence(row.name, env.people, row.ownerId, meta) == "school" and not (ends and ends <= last) then ends = last end
+    local soon = D.add(from, 14)
+    for _, one in ipairs(school_holidays(env)) do
+        if one.to >= from and one.from <= soon and not (ends and ends <= one.to) then ends = one.to end
     end
     if ends then add("After the holidays", D.add(ends, 1), ", on ") end
     return #out > 0 and '<div class="fh-actions fh-pause__for">' .. table.concat(out) .. "</div>" or ""
