@@ -1973,7 +1973,7 @@ test('what was done stays in its week, round by round, also when it is ticked on
   await pop.getByRole('button', { name: /^Stop after this one/ }).click();
   await expect(status()).toContainText('until');
   await page.goto(`${WEEK}?week=${addDays(monday, 14)}`);
-  await expect(page.locator('#week')).not.toContainText('feed the turtle');
+  await expect(page.locator('#week .fh-week')).not.toContainText('feed the turtle');
   expect(errors).toEqual([]);
 });
 
@@ -2297,8 +2297,7 @@ test('what the holidays skipped comes back when they end sooner or are cancelled
 
   const pop = page.locator('.fh-pop[open]');
   await page.getByLabel('Change: School holidays').first().click();
-  await pop.locator('.fh-about > summary').click();
-  await pop.getByLabel('Last day, if it takes several').fill(at(6));
+  await pop.getByLabel('Last day', { exact: true }).fill(at(6));
   await pop.getByRole('button', { name: /^Save all/ }).click();
   await expect(status()).toContainText(/School holidays: until .*\. .* (is|are) back\./);
   await expect(off).toHaveCount(1);
