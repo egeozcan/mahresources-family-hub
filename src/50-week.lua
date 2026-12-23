@@ -2670,10 +2670,17 @@ local function grid_html(view)
         if not all.shown then always[#always + 1] = U.link(FH.core.entity_url("note", U.int(all.row.id)), all.row.name or "") .. " (" .. esc(days_done(all)) .. ")" end
     end
     tally.paused = {}
+    local off_lines, off_names = {}, {}
     for _, off in ipairs(daily_off) do
-        always[#always + 1] = W.daily_off(off, env, view.data)
+        off_lines[#off_lines + 1] = W.daily_off(off, env, view.data)
+        if not FH.util.contains(off_names, off.row.name) then off_names[#off_names + 1] = off.row.name end
         if off.row.name and not FH.util.contains(tally.names, off.row.name) then tally.paused[#tally.paused + 1] = off.row.name end
     end
+    -- In the holidays that may be all of them: one line, which opens.
+    if #off_lines > 1 then
+        off_lines = { '<div class="fh-paused"><details class="fh-reveal" id="week-off"><summary>Paused: ' .. esc(table.concat(off_names, ", ")) .. '</summary><ul role="list"><li>' .. table.concat(off_lines, "</li><li>") .. "</li></ul></details></div>" }
+    end
+    if off_lines[1] then always[#always + 1] = off_lines[1] end
     local above = W.daily_html(always, tally)
     return W.jump_html(view, any) .. W.people_html(view) .. banner .. above .. earlier .. '<div class="fh-week"><div class="fh-week__labels" aria-hidden="true"><span class="fh-week__corner" style="grid-row:1/span ' .. line .. '"></span>' .. table.concat(labels) .. "</div>"
         .. table.concat(out) .. "</div>"
@@ -3464,6 +3471,7 @@ FH.css.add([[
 @media (max-width:40rem){.fh-toast:is(:has(#fh-offer:not([hidden])),:has(#fh-choices:not([hidden]))){gap:.25rem .35rem;padding:.4rem .75rem;font-size:.9375rem;line-height:1.35}.fh-toast:is(:has(#fh-offer:not([hidden])),:has(#fh-choices:not([hidden]))) p{flex:1 0 100%}.fh-toast .fh-choices:not([hidden]){display:contents}.fh-toast:has(#fh-choices:not([hidden])) p{padding-right:2.25rem}.fh-toast:not(.fh-toast--tucked):has(#fh-choices:not([hidden])) #fh-toast-close{position:absolute;top:.1rem;right:.25rem}.fh-hub .fh-toast .fh-btn{padding-inline:.6rem}}
 .fh-hub:has(#plan-form){padding-bottom:7rem}
 .fh-week__daily s+span{margin-left:.35rem}
+.fh-week__daily .fh-paused ul{display:block}.fh-week__daily .fh-paused li{display:flex}
 @media (max-width:29.99rem){.fh-week__month{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
 .fh-check{display:flex;flex-wrap:wrap;align-items:center;gap:0 .6rem;min-height:2.75rem;cursor:pointer}
 .fh-check input{width:1.35rem;height:1.35rem;margin:0;flex:none;border-color:#57534e}

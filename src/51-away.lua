@@ -393,6 +393,8 @@ local function who_has(kind, row, iso, env, more)
     return { id or holder }, with
 end
 
+Y.who_has = who_has
+
 -- Everything that repeats, and what stands in for a round of it: { events, todos }.
 function Y.repeating(env)
     local event, todo = FH.rules.entity_clause("event", env.tax), FH.rules.entity_clause("todo", env.tax)
@@ -1213,17 +1215,22 @@ local function has_rows(env, id)
             local off = list and #list.off + #list.given or 0
             -- Dinner and the bins, which the page has not read, are looked up only where nothing else is left.
             if list and not list.some and #list.rows + off == 0 then list = Y.list(env, row, nil, nil, env.away_data) end
-            env.away_has[id] = list and (#list.rows > 0 and "rows" or off > 0 and { off = off, given = #list.off == 0 }) or false
+            env.away_has[id] = list and (off > 0 and { off = off, given = #list.off == 0, on = #list.rows } or #list.rows > 0 and "rows") or false
         end
     end
     return env.away_has[id]
+end
+
+-- What was done with it, and how much goes on: "Skipped: 6, 2 go on, change".
+local function done_already(has)
+    return (has.given and "Given away: " or "Skipped: ") .. has.off .. (has.on > 0 and ", " .. has.on .. (has.on == 1 and " goes on" or " go on") or "") .. ", change"
 end
 
 -- The way to the list: `label` as long as there is something to skip, and then what is done. nil without either.
 function Y.way(env, id, url, label)
     local has = has_rows(env, id)
     if has == false then return nil end
-    return U.link(url, type(has) == "table" and (has.given and "Given away: " or "Skipped: ") .. has.off .. ", change" or label, "fh-btn")
+    return U.link(url, type(has) == "table" and done_already(has) or label, "fh-btn")
 end
 
 -- On Today and in Coming up: a button that leads to the list, above the first week of it. A trip
@@ -1344,7 +1351,8 @@ function Y.week_html(view)
             local off = #list.off > 0 and ('<p class="fh-muted">Skipped already: ' .. esc(FH.shopping.names(list.off)) .. ". The week shows it crossed out, with a way back.</p>") or ""
             if #list.given > 0 then off = off .. '<p class="fh-muted">Somebody does it meanwhile: ' .. esc(FH.shopping.names(list.given)) .. ".</p>" end
             if #list.apart > 0 then off = off .. '<p class="fh-muted">Changed for one time, and still on: ' .. esc(FH.shopping.names(list.apart)) .. ". Skip it on its day if it is off.</p>" end
-            local open = '<details class="fh-reveal" id="' .. id .. '"><summary class="fh-btn">' .. (list.some and Y.label(env, trip.ownerId, trip.meta) or event and label_then(trip.meta) or Y.LABEL) .. "</summary>"
+            local done = #list.off + #list.given
+            local open = '<details class="fh-reveal" id="' .. id .. '"><summary class="fh-btn">' .. (done > 0 and done_already({ off = done, given = #list.off == 0, on = #list.rows }) or list.some and Y.label(env, trip.ownerId, trip.meta) or event and label_then(trip.meta) or Y.LABEL) .. "</summary>"
             out[#out + 1] = '<div class="fh-away"><p><strong>' .. U.link(FH.core.entity_url("group", U.int(trip.id)), trip.name or "") .. "</strong> "
                 .. esc(D.short(first, env.today) .. (to ~= first and (" to " .. D.short(to, env.today)) or "")) .. "</p>"
                 .. (#gone > 0 and ('<p class="fh-away__moved">Its days have changed. ' .. U.action("Put back " .. some(gone, env), { op = "away_back", id = trip.id, carrier = event and "event" or nil }) .. "</p>") or "")

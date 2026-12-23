@@ -1911,6 +1911,7 @@ do -- What somebody says: "we need to buy milk", two people on one day, medicine
     eq(read.with, "in turns with Jonas", line .. ": in turns")
   end
   eq(parse("Bins alternate weeks").repeats, "biweekly", "alternate weeks, of nobody")
+  eq(parse("Cooking every day Mira, Jonas, Lena, Theo take turns").with, "in turns with Jonas, Lena, Theo", "four, without an and")
   -- In the order that the list under Repeats has.
   for line, want in pairs({ ["Tidy room Lena every month on the first Saturday"] = "Tidy room month_weekday 2027-01-02", ["Cut claws monthly on the last Sunday"] = "Cut claws month_last 2026-12-27" }) do
     local read = parse(line)

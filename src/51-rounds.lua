@@ -444,6 +444,9 @@ local function plainly(text, people)
     end)
     local often = line:lower():find("%severy%s+%a+day[%s,%.]") or line:lower():find("%a%a%a+days[%s,%.]")
     if often then line = line:gsub("%s[wW]eekly([%s,%.])", "%1") end
+    -- "Mira, Jonas, Lena, Theo take turns": four names, and no "and".
+    line = line:gsub("(%a+),%s+(%a+)(,?%s+[tT]ake%s+turns)", function(one, two, turns) return C.person_named(people, one:lower()) and C.person_named(people, two:lower()) and one .. " and " .. two .. turns or nil end)
+        :gsub("(%a+),%s+(%a+)(,?%s+[iI]n%s+turns)", function(one, two, turns) return C.person_named(people, one:lower()) and C.person_named(people, two:lower()) and one .. " and " .. two .. turns or nil end)
     if often or line:lower():find("%severy%s") or line:lower():find("%sdaily[%s,]") or line:lower():find("%sweekly[%s,]") then line = in_term(line) end
     if line:lower():find("%severy%s") then
         local before, one, other = line:match("^(.-)[%s,;]+[oO]ne%s+week%s+(%a+)[%s,;]+[%a%s]-(%a+)[%s%.]*$")

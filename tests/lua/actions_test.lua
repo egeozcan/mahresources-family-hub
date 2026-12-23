@@ -2052,7 +2052,7 @@ do
   html = FH.hub.turns_html(item({ owner_id = lena, usually = "Mira Example", with = "in turns with Jonas" }), env, "x")
   eq(chosen("person_id") .. " " .. chosen("with") .. " " .. chosen("third"), "Mira Jonas the first again", "whoever has it this once does not take turns")
   html = FH.hub.turns_html(item({ with = "in turns with Theo, Jonas, Lena" }), env, "x")
-  eq(chosen("third"), "Jonas, then Lena", "four of them stay four")
+  eq(chosen("third") .. " " .. chosen("fourth"), "Jonas Lena", "four of them stay four")
   html = FH.hub.turns_html(item(), env, "x")
   eq(chosen("person_id") .. " " .. chosen("with") .. (html:find(">Take turns<", 1, true) and " new" or ""), "Mira Jonas new", "nobody takes turns yet")
   eq(select(2, html:match('name="with".-</select>'):gsub("<option", "")), 4, "everybody at home can")
@@ -4844,6 +4844,30 @@ do
   send(rent.choices[1].op)
   eq(rounds("pay the piper"), "2027-01-03 monthly", "that one")
   clear("pay the piper")
+
+  -- "Off until" is a pause, and no end.
+  send({ op = "capture", text = "Theo kayaking Mondays 17:00" })
+  for _, words in ipairs({ "kayaking off until 10 January", "kayaking is off until 10 January" }) do
+    truthy(not tostring(parse(words).says):find("Stop", 1, true) and tostring(parse(words).says):find("28 Dec", 1, true), words .. ": " .. tostring(parse(words).says))
+  end
+  clear("kayaking")
+  -- A chore that was ticked late keeps its weekday when it comes less often.
+  local paper = add("note", "todo", "Sort the paper", { status = "open", due = "2026-12-28", repeats = "weekly", done_on = TODAY })
+  r = send({ op = "capture", text = "sort the paper every 2 weeks instead" })
+  eq(lib.note[paper].meta.due .. " " .. lib.note[paper].meta.repeats, "2027-01-04 biweekly", r.message)
+  lib.note[paper] = nil
+  -- A whole week of a daily job, and only the days that are not his anyway.
+  local pans = add("note", "todo", "Scrub the pans", { status = "open", due = TODAY, repeats = "daily", with = "in turns with Theo" }, lena)
+  eq(parse("Mira does the pans next week").says, "Give “Scrub the pans” to Mira, Mon 28 Dec to Sun 3 Jan", "all of it")
+  eq(parse("Theo does the pans this week").says, "Give “Scrub the pans” to Theo, Tue 22 Dec, Thu 24 Dec and Sat 26 Dec", "what is Lena's")
+  r = send({ op = "capture", text = "Mira does the pans next week" })
+  eq(r.message, "Scrub the pans: Mira has it Mon 28 Dec to Sun 3 Jan.", "said")
+  local stands
+  for id, row in pairs(lib.note) do if row.name == "Scrub the pans" and id ~= pans then stands = row end end
+  eq(stands.meta.due .. " " .. stands.meta.repeats_until .. " " .. tostring(stands.ownerId == mira) .. " " .. #lib.note[pans].meta.skips, "2026-12-28 2027-01-03 true " .. (7 * 12 - 2), "an entry of its own")
+  send(r.undo)
+  eq(tostring(lib.note[pans].meta.skips), "nil", "undone")
+  clear("Scrub the pans")
 
   -- On two weekdays in turns: Friday is this week's, and both of the next week are the other one's.
   send({ op = "capture", text = "Beat the rugs Tuesdays and Fridays Mira and Theo take turns" })

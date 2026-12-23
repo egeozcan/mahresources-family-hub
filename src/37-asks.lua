@@ -948,14 +948,23 @@ function K.untimed_text(item) return "“" .. A.brief(item.title) .. "” is the
 local function goes_along(read, env, text)
     local child, by = FH.capture.fetching(text, env.people)
     local place = child and by and by.id ~= child.id and text:lower():match("%sto%s+(.+)$")
-    if not place or read.also or read.repeats then return nil end
-    local from = read.date or env.today
-    local found, theirs = K.find(K.words_for(FH.capture.parse("x " .. place, { today = env.today, people = {}, kind = "event", single = true }).title:gsub("^x%s+", "") .. "", env.people), { child }, env, from, D.add(from, read.date and 1 or K.AHEAD))
-    local item = theirs and #found == 1 and found[1].item
+    if read.also or read.repeats then return nil end
+    local from, item = read.date or env.today, nil
+    if not place then
+        item, by = K.along(read, env, text)
+        if not item then return nil end
+        child = { id = item.owner_id }
+    end
+    if place then
+        local found, theirs = K.find(K.words_for(FH.capture.parse("x " .. place, { today = env.today, people = {}, kind = "event", single = true }).title:gsub("^x%s+", "") .. "", env.people), { child }, env, from, D.add(from, read.date and 1 or K.AHEAD))
+        if theirs and #found == 1 then item = found[1].item end
+    end
     if not item or item.rule ~= "event_date" or item.owner_id ~= child.id or FH.util.contains(item.company or {}, by.id) or item.with == FH.rules.ALL_OF_US then return nil end
+    -- Every week it is somebody's job, and this time that of another; to the one dentist both may go.
+    local instead = (item.repeats or "") ~= "" and #(item.company or {}) == 1 and not (" " .. text:lower() .. " "):find("%salso%s") and FH.hub.person_in(env, item.company[1]) or nil
     return {
-        label = by.short .. " goes along to " .. A.brief(item.title) .. ", " .. D.short(item.date, env.today) .. (item.time and (" " .. item.time) or ""),
-        op = { op = "move", rule = "event_date", id = item.id, with = ((item.with or "") ~= "" and (item.with .. ", ") or "") .. by.short, only = (item.repeats or "") ~= "" and item.date or nil }, clears = true,
+        label = by.short .. " goes along to " .. A.brief(item.title) .. ", " .. D.short(item.date, env.today) .. (item.time and (" " .. item.time) or "") .. (instead and ", instead of " .. instead.short or ""),
+        op = { op = "move", rule = "event_date", id = item.id, with = (not instead and (item.with or "") ~= "" and (item.with .. ", ") or "") .. by.short, only = (item.repeats or "") ~= "" and item.date or nil }, clears = true,
     }
 end
 

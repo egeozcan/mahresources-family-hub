@@ -1364,23 +1364,25 @@ function H.turns_html(item, env, id, op)
         end
         for _, p in ipairs(away) do order[#order + 1] = p end
     end
-    local all, first, second, third, rest = {}, {}, {}, {}, {}
+    local all, first, second, third, fourth, rest = {}, {}, {}, {}, {}, {}
     for _, p in ipairs(event and H.go_along(item, env) or env.people) do if event or p.home or known[p.id] then all[#all + 1] = p end end
     if #all < 2 or #order < 2 then return "" end
     for i = 3, turns and #order or 0 do rest[#rest + 1] = order[i].short end
-    third[1] = U.option("", "the first again", #rest == 0)
-    -- Four of them: the last two stand together.
-    if #rest > 1 then third[2] = U.option(table.concat(rest, ", "), table.concat(rest, ", then "), true) end
+    third[1], fourth[1] = U.option("", "the first again", #rest == 0), U.option("", "the first again", #rest < 2)
+    -- Five of them: the last ones stand together.
+    if #rest > 2 then fourth[2] = U.option(table.concat(rest, ", ", 2), table.concat(rest, ", then ", 2), true) end
     for i, p in ipairs(all) do
         first[i] = U.option(event and p.short or U.int(p.id), p.short, p.id == order[1].id)
         second[i] = U.option(FH.rules.TURNS .. p.short, p.short, p.id == order[2].id)
-        third[#third + 1] = U.option(p.short, p.short, #rest == 1 and rest[1] == p.short)
+        third[#third + 1] = U.option(p.short, p.short, rest[1] == p.short)
+        fourth[#fourth + 1] = U.option(p.short, p.short, #rest == 2 and rest[2] == p.short)
     end
     local on = not item.undated and (event and item.first or item.date) or nil
     return U.form(id .. "-turns", op or "move", { rule = item.rule, id = item.id, span = "every", first_on = not event and on or nil, only = not item.bins and on or nil }) .. '<div class="fh-pair">'
         .. U.field(id .. "-turns-a", on and "On " .. D.short(on, env.today) or "First", U.select(id .. "-turns-a", event and "takes" or "person_id", table.concat(first)))
         .. U.field(id .. "-turns-b", "Then", U.select(id .. "-turns-b", "with", table.concat(second))) .. "</div>"
         .. (#third > 3 and U.field(id .. "-turns-c", "And then", U.select(id .. "-turns-c", "third", table.concat(third))) or "")
+        .. (#fourth > 4 and #rest > 0 and U.field(id .. "-turns-d", "After that", U.select(id .. "-turns-d", "fourth", table.concat(fourth))) or "")
         .. (not event and H.DAILY[item.repeats or ""] and U.field(id .. "-turns-by", "They change", U.select(id .. "-turns-by", "turns_by", U.option("", "every time", not item.by_week) .. U.option("week", "every week, on Mondays", item.by_week))) or "") .. '<button type="submit" class="fh-btn">' .. (turns and "Change the turns" or "Take turns") .. "</button></form>"
 end
 
@@ -1715,7 +1717,8 @@ local function move_form(item, id, env)
         end
     end
     -- Who takes Theo to this one.
-    for _, p in ipairs(event and only and item.turns and not item.days_ahead and H.go_along(item, env) or {}) do
+    local drives = event and only and (item.turns or #(item.company or {}) == 1 and H.is_young(env, item.owner_id))
+    for _, p in ipairs(drives and not item.days_ahead and H.go_along(item, env) or {}) do
         if p.id ~= item.company[1] then
             local button = U.action(p.short, { op = "move", rule = item.rule, id = item.id, with = p.short, only = only, span = "once" }, { name = item.title .. ", this time" })
             table.insert(give, FH.util.contains(H.turn_order(item, env), p) and 1 or #give + 1, button)
@@ -1734,7 +1737,7 @@ local function move_form(item, id, env)
     for i = 0, also_was and 6 or -1 do if item.also_days[i] then also_was[#also_was + 1] = i end end
     local fold, stop = only and '<details class="fh-change"><summary class="fh-btn">Time, who or how often</summary>' or "", only and "</details>" or ""
     return picks .. (#first > 0 and '<div class="fh-actions fh-first">' .. table.concat(first) .. "</div>" or "") .. (#days > 0 and '<div class="fh-actions" role="group" aria-label="' .. (only and "Move this one to" or "Move to") .. '">' or "") .. (#days > 0 and '<span class="fh-muted fh-this-time">' .. (only and "This time, move it to:" or starts_on and "All days, begin on:" or night and "Only this day, move it to:" or "Move it to:") .. "</span>" or "") .. table.concat(days) .. (#days > 0 and "</div>" or "")
-        .. (#give > 0 and ('<div class="fh-actions" role="group" aria-label="' .. (only and "Give this one to" or "Give it to") .. '"><span class="fh-muted fh-this-time">' .. (only and "Give this one to:" or "Give it to:") .. "</span>" .. table.concat(give) .. "</div>") or "")
+        .. (#give > 0 and ('<div class="fh-actions" role="group" aria-label="' .. (drives and "This time with" or only and "Give this one to" or "Give it to") .. '"><span class="fh-muted fh-this-time">' .. (drives and "This time with:" or only and "Give this one to:" or "Give it to:") .. "</span>" .. table.concat(give) .. "</div>") or "")
         .. (rota and ('<details class="fh-about"><summary>' .. ((item.turns or H.in_turns(item)) and "Change the turns" or event and "Take turns going along from now on" or "Take turns from now on") .. "</summary>" .. H.turns_html(item, env, id) .. "</details>") or "")
         .. fold .. U.form(id .. "-move", "move", { rule = item.rule, id = item.id, only = only, day = night, begins = starts_on, also_was = also_was, all = all_of }):gsub(">$", " data-fh-partial>")
         .. '<div class="fh-pair">' .. table.concat(fields) .. "</div>" .. rhythm .. about .. save .. "</form>" .. stop
@@ -1853,6 +1856,11 @@ function H.takers_of(title, env, some)
     local out, named = {}, H.does_it(title, env)
     if named then out[1] = named end
     for _, p in ipairs(some or H.takers(env)) do if not (named and p.id == named.id) then out[#out + 1] = p end end
+    -- "Recorder practice Theo" may well be his own. "Bath Theo" is not.
+    local last = tostring(title):match("^%S+%s+%S.*%s([%a\128-\255]+)$")
+    local lead = last and tostring(title):lower():match("(%S+)%s+%S+$") or ""
+    local own = last and not H.is_lift(title) and lead ~= "for" and lead ~= "with" and lead ~= "to" and lead ~= "and" and lead ~= "from" and FH.capture.person_named(env.people, last:lower()) or nil
+    if own and own.home and not FH.util.contains(out, own) then out[#out + 1] = own end
     return out
 end
 function H.is_child(people, id)

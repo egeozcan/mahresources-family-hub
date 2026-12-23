@@ -165,7 +165,13 @@ local function changed(one, read, env, day, from)
             if i == 1 or WEEKS[freq] and not day then
                 local date = day and read.date or at.round
                 -- Ticked today: two days from now, and not tomorrow.
-                if not day and not from and rule == "todo_due" and at.row.meta.done_on == env.today and at.round < D.add(env.today, 7) then date = D.next_repeat(env.today, freq, D.add(env.today, 1)) or date end
+                if not day and not from and rule == "todo_due" and at.row.meta.done_on == env.today and at.round < D.add(env.today, 7) then
+                    -- Of what stays on its weekday it is counted from the round that was ticked, and not from the day of the tick.
+                    local had, has = D.REPEAT_DAYS[at.row.meta.repeats], D.REPEAT_DAYS[freq]
+                    if had and has and had % 7 == 0 and has % 7 == 0 then date = D.add(at.round, has - had)
+                        while date <= env.today do date = D.add(date, 7) end
+                    else date = D.next_repeat(env.today, freq, D.add(env.today, 1)) or date end
+                end
                 ops[#ops + 1] = { op = "move", rule = rule, id = at.row.id, only = at.round, date = date ~= at.round and date or nil, repeats = value, span = "every" }
                 if not starts or date < starts then starts = date end
             else
@@ -283,7 +289,8 @@ local function ends(text, env)
     for _, words in ipairs({ "[iI]s%s+[oO]n%s+[uU]ntil", "[iI]s%s+[uU]ntil", "[gG]oes%s+[oO]n%s+[uU]ntil", "[gG]oes%s+[uU]ntil", "[uU]ntil", "[nN]ow%s+ends", "[eE]nds", "[fF]inishes" }) do
         if not name then name, rest = t:match("^%s*(%S.-)%s+" .. words .. "%s+(%S.-)%s*$") end
     end
-    if not name or #name > 60 then return nil end
+    -- "Football off until 10 January" is a pause.
+    if not name or #name > 60 or name:lower():find("%soff$") or name:lower():find("%scancelled$") then return nil end
     rest = rest:gsub("^[oO]n%s+", ""):gsub("^[aA]t%s+", ""):gsub("^[iI]n%s+", "")
     local clock = C.parse("x at " .. rest, opts_of(env, nil, "event"))
     local bare_clock = rest:find("^%d%d?[:%.]?%d?%d?%s*[ap]?m?$") and clock.time and FH.util.trim(clock.title) == "x" and clock.time or nil
@@ -322,6 +329,10 @@ end
 local inside = false
 function K.move(text, env, day, office, this_week)
     local said = tostring(text or "")
+    if not (day or office or this_week) and #said <= 100 and said:lower():find("%soff%s+until%s") then
+        local paused = move(said:gsub("%s+[iI]s%s+([oO]ff%s+[uU]ntil%s)", " %1", 1):gsub("%s+[oO]ff%s+[uU]ntil%s", " paused until ", 1), env)
+        if paused and paused.op then return paused end
+    end
     if not (inside or day or office or this_week) and #said <= 100 and not said:find("[\n%?]") then
         inside = true
         local fine, there = pcall(function() return new_rhythm(said, env) or ends(said, env) end)

@@ -41,11 +41,13 @@ local function bins_to(what, when, env)
         op = { op = "move", rule = "bin_day " .. round, id = home.id, date = to.date, only = round, span = "once" } }
 end
 
--- "Mira does the bins this week": the round of that week is hers.
+-- "Mira does the bins this week": the round of that week is hers, and of what comes every day all of them.
 local function gives_once(text, env)
     local bare, which = text:match("^(.-%S)%s+([tTnN]%a+)%s+[wW]eek$")
     if not which or which:lower() ~= "this" and which:lower() ~= "next" then return nil end
     local first, stop = week_of(which, env)
+    local days = K.gives_days(bare, first, stop, env)
+    if days then return days end
     for i = 0, D.diff(first, stop) - 1 do
         local given = K.gives(bare, env, D.add(first, i))
         if given and given.op then return { kind = "move", title = bare, op = given.op, says = given.label .. ", only this time" } end

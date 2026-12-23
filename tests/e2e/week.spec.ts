@@ -2341,7 +2341,7 @@ test('who takes Theo goes in turns, one day of a daily chore is skipped, and the
   await own.getByLabel('Change: Judo').click();
   await ask.locator('summary', { hasText: 'Change the turns' }).click();
   await expect(ask.getByLabel(/^On Wed/)).toHaveValue('Mira');
-  await ask.getByRole('group', { name: 'Give this one to' }).getByRole('button', { name: 'Helga' }).click();
+  await ask.getByRole('group', { name: 'This time with' }).getByRole('button', { name: 'Helga' }).click();
   await expect(status()).toContainText('Judo: this time on');
   await page.goto(`${WEEK}?week=${at(7)}`);
   await expect(judo.filter({ hasText: 'with Jonas, in turns with Mira' })).toHaveCount(1);
@@ -3403,5 +3403,47 @@ test('another hour for what is there every week is one press, and the panel keep
   expect(errors).toEqual([]);
   for (const [route, what] of [['/v1/groups', 'group'], ['/v1/notes', 'note']]) {
     for (const row of await listAll(hub.admin, route)) if (/trampoline|doormats/i.test(row.Name)) await hub.admin.postForm(`/v1/${what}/delete?Id=${row.ID}`, {});
+  }
+});
+
+test('somebody else drives this once, a whole week of dishes changes hands, and the holidays say what is skipped', async () => {
+  const at = (n: number) => addDays(monday, 364 + n);
+  const made = [
+    await createGroup(hub.admin, { name: 'Bouldering', categoryId: tax!.groups.event, ownerId: ids.theo, meta: { date: at(1), time: '16:00', repeats: 'weekly', with: 'Jonas' } }),
+    await createGroup(hub.admin, { name: 'School holidays', categoryId: tax!.groups.event, meta: { date: at(7), ends_on: at(13) } }),
+  ];
+  const pots = await createNote(hub.admin, { name: 'Scour the pots', noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', due: today, repeats: 'daily' } });
+  const sweep = await createNote(hub.admin, { name: 'Sweep the porch', noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', due: today, repeats: 'daily' } });
+  await page.goto(`${WEEK}?week=${at(0)}`);
+  await openPop('Change: Bouldering');
+  const pop = page.locator('.fh-pop[open]');
+  await pop.getByRole('group', { name: 'This time with' }).getByRole('button', { name: 'Mira' }).click();
+  await expect(status()).toContainText('with Mira');
+  await undo();
+
+  await page.goto(HUB_PATH);
+  await page.locator('#fh-capture-text').fill('Jonas scours the pots next week');
+  await expect(page.locator('.fh-capture__read')).toContainText('Give “Scour the pots” to Jonas');
+  await page.locator('#fh-capture-text').press('Enter');
+  await expect(status()).toContainText('Jonas has it Mon');
+  await page.goto(`${WEEK}?week=${monday}`);
+  await expect(page.locator('.fh-week__daily li', { hasText: 'Scour the pots' })).toContainText('Jonas');
+
+  await page.goto(`${WEEK}?week=${at(7)}`);
+  const list = page.locator('.fh-away', { hasText: 'School holidays' });
+  await list.getByText('Skip what repeats on these days').click();
+  for (const name of ['Scour the pots', 'Sweep the porch']) await list.locator('li', { hasText: name }).getByRole('checkbox').check();
+  await list.getByRole('button', { name: 'Skip what is ticked' }).click();
+  await expect(status()).toContainText('Skipped from');
+  await expect(list.locator('summary').first()).toContainText(/^Skipped: \d+(, \d+ goe?s? on)?, change$/);
+  const fold = page.locator('#week-off');
+  await expect(fold.getByRole('button', { name: /^Put back/ }).first()).toBeHidden();
+  await fold.locator('summary').click();
+  await expect(fold.locator('li')).toContainText(['Scour the pots', 'Sweep the porch']);
+  expect((await new AxeBuilder({ page }).include('#week').analyze()).violations).toEqual([]);
+  expect(errors).toEqual([]);
+  for (const id of made) await hub.admin.postForm(`/v1/group/delete?Id=${id}`, {});
+  for (const row of await listAll(hub.admin, '/v1/notes')) {
+    if (row.ID === pots || row.ID === sweep || /Scour the pots/.test(row.Name)) await hub.admin.postForm(`/v1/note/delete?Id=${row.ID}`, {});
   }
 });

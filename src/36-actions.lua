@@ -1718,6 +1718,13 @@ A.op("book", function(args, env)
     }
 end)
 
+-- The form has a field for the third and one for the fourth who takes turns: both as one.
+function A.third(args)
+    local fourth = A.text(args.fourth, 100)
+    if fourth ~= "" then args.third = (args.third or "") ~= "" and args.third .. ", " .. fourth or fourth end
+    args.fourth = nil
+end
+
 -- Bin day becomes a chore: a weekly to-do for each day the bins go out, for one person or
 -- everybody, and from then on it stands where bin day stood. args.date with args.done
 -- ticks that round off at once, with args.skip leaves it out, and args.change is what the
@@ -1733,6 +1740,7 @@ A.op("bins", function(args, env)
         return { message = "Bins out: " .. (home.name or "") .. " is no longer on " .. D.long(args.date):match("^%S+") .. ".", undo = A.set_meta("group", home, { trash_days = #left > 0 and left or A.NONE }) }
     end
     local turns = tostring(args.with):find(FH.rules.TURNS, 1, true) == 1
+    A.third(args)
     if turns and (args.third or "") ~= "" then args.with = args.with .. ", " .. A.text(args.third, 100) end
     local head = FH.rules.entity_clause("todo", env.tax)
     local taken = head and mah.db.mrql_query(head .. " AND meta.bins_of = " .. U.int(home.id) .. " AND " .. FH.rules.TODO_OPEN, { limit = 1, scope = "global" })
@@ -2422,7 +2430,8 @@ local function moved(rule, kind, row, args, env)
     local takes = rule.carrier == "event" and args.with and args.takes and A.text(args.takes, 100) or nil
     if takes then args.with = FH.rules.TURNS .. takes .. ", " .. (args.with:gsub("^" .. FH.rules.TURNS, "")) end
     args.takes = nil
-    -- Three can take turns as well.
+    -- Three or four can take turns as well.
+    A.third(args)
     if (args.third or "") ~= "" then args.with = (args.with or "") .. ", " .. A.text(args.third, 100) end
     args.third = nil
     -- Nobody goes along with himself: better a question than one of the two gone.
