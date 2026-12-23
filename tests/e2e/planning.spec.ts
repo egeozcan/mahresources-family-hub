@@ -1448,3 +1448,34 @@ test('who picks a child up every week cannot once, and a second weekday joins wh
   const lifts = (await (await hub.admin.get('/v1/groups', { name: 'Pick up Theo' })).json()) as { ID: number; Name: string; Meta: { time?: string } }[];
   for (const one of [...all, ...lifts.filter((it) => it.Meta.time === '06:10')]) await hub.admin.postForm(`/v1/group/delete?Id=${one.ID}`, {});
 });
+
+test('a pick-up that is somebody\'s chore is off when the child is ill, and a lesson called off on the wrong day is asked about', async () => {
+  // A day in a week that no other test looks at.
+  const on = addDays(seeded!.today, 200);
+  const lift = await createNote(hub.admin, { name: 'Fetch Theo', noteTypeId: tax!.notes.todo, ownerId: seeded!.ids.jonas, meta: { status: 'open', due: on, repeats: 'weekly' } });
+  await page.goto(HUB_PATH);
+  await box().fill(`Theo sick ${on}`);
+  await page.keyboard.press('Enter');
+  await expect(status()).toContainText('“Theo sick” added');
+  await page.goto(`/plugins/family-hub/week?week=${on}`);
+  await expect(page.locator(`#day-${on} li`, { hasText: 'Fetch Theo' }).first()).toContainText('Theo sick that day');
+  const list = page.locator('.fh-away', { hasText: 'Theo sick' });
+  await list.locator('summary').first().click();
+  await expect(list.getByRole('checkbox', { name: /^Fetch Theo/ })).toBeChecked();
+  const ill = (await (await hub.admin.get('/v1/groups', { name: 'Theo sick' })).json()) as { ID: number; Meta: { date?: string } }[];
+  for (const one of ill.filter((it) => it.Meta.date === on)) await hub.admin.postForm(`/v1/group/delete?Id=${one.ID}`, {});
+  await hub.admin.postForm(`/v1/note/delete?Id=${lift}`, {});
+
+  await page.goto(HUB_PATH);
+  await box().fill('Lena quidditch every week from tomorrow 06:20');
+  await page.keyboard.press('Enter');
+  await expect(status()).toContainText('added for Lena');
+  await box().fill(`no quidditch on ${addDays(seeded!.today, 3)}`);
+  await expect(says()).toContainText('Which one is off?');
+  await page.locator('#fh-capture').getByRole('button', { name: /^Skip it on / }).first().click();
+  await expect(status()).toContainText('quidditch: not on');
+  const lessons = (await (await hub.admin.get('/v1/groups', { name: 'quidditch' })).json()) as { ID: number; Meta: { skips?: string } }[];
+  expect(lessons).toHaveLength(1);
+  expect(lessons[0].Meta.skips).toBe(addDays(seeded!.today, 1));
+  await hub.admin.postForm(`/v1/group/delete?Id=${lessons[0].ID}`, {});
+});

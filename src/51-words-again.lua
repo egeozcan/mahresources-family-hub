@@ -135,6 +135,36 @@ local function without(line, env)
     return { kind = "move", title = item.title, says = A.brief(item.title) .. ", " .. D.short(item.date, env.today) .. (item.time and " " .. item.time or "") .. ", without " .. who.short .. ": who does it then?", asks = "Tap who does it:", choices = choices }
 end
 
+-- "Swimming is on Wednesday instead next week", "Lena hoovers this Saturday instead of Jonas", "swap hoover Saturday to
+-- Mira": in the words that are read already, or nil.
+local function otherwise(line, env)
+    local what, day, behind = line:match("^(.-)%s+is%s+on%s+(%a+)%s+instead(.*)$")
+    if what and R.WEEKDAYS[day:lower()] and (behind == "" or behind:find("^%s+this%s+week$") or behind:find("^%s+next%s+week$")) then return what .. " moves to " .. day .. behind end
+    local head, who = line:match("^(.-)%s+instead%s+of%s+(%a+)$")
+    if head and C.person_named(env.people, who:lower()) and C.person_named(env.people, (head:match("^%a+") or ""):lower()) then return head end
+    head, who = line:match("^[sS]wap%s+(.-)%s+to%s+(%a+)$")
+    if head and C.person_named(env.people, who:lower()) then return who .. " does " .. head end
+    -- "No bins on 31 December, bins on 30 December".
+    local off, from, again, to = line:match("^[nN]o%s+(%a+)%s+on%s+([^,]+),%s*(%a+)%s+on%s+(.+)$")
+    if off and off:lower() == again:lower() and from ~= to then return off .. " moved from " .. from .. " to " .. to, off .. " moved to " .. to end
+    return nil
+end
+
+-- "Lena does the litter box today", "Lena hoovers this Saturday": whose chore it is that comes round on that day.
+local function this_day(line, env)
+    local bare, day = line:match("^(%a+%s+.-)%s+(%a+)$")
+    if not bare or not C.person_named(env.people, bare:match("^%a+"):lower()) then return nil end
+    local date, key = nil, day:lower()
+    if key == "today" or key == "tonight" then date = env.today elseif key == "tomorrow" then date = D.add(env.today, 1)
+    elseif R.WEEKDAYS[key] then date = D.add(env.today, (R.WEEKDAYS[key] - D.weekday(env.today) + 7) % 7) end
+    if not date then return nil end
+    bare = bare:gsub("%s+this$", ""):gsub("%s+on$", "")
+    local who, verb = bare:match("^(%a+)%s+(%a+)$")
+    if verb then bare = who .. " does " .. verb:gsub("s$", "") end
+    local given = K.gives(bare, env, date)
+    return given and given.op and { kind = "move", title = bare, op = given.op, says = given.label .. ", only this time" } or nil
+end
+
 local move = K.move
 function K.move(text, env, day, office, this_week)
     local said = U.trim(tostring(text or "")):gsub("[%.!]+$", ""):gsub("\226\128\153", "'")
@@ -144,9 +174,50 @@ function K.move(text, env, day, office, this_week)
     there = without(said, env)
     if there then return there end
     local line = whose_job(said, env)
-    there = line and move(line, env) or nil
-    if there and (there.op or there.choices) then return there end
-    return move(text, env, day, office, this_week)
+    local other, plain = otherwise(said, env)
+    for _, words in ipairs({ line or other or "", plain or "" }) do
+        there = words ~= "" and move(words, env) or nil
+        if not there and words ~= "" then there = this_day(words, env) end
+        if there and (there.op or there.choices) then return there end
+    end
+    there = move(text, env, day, office, this_week)
+    if there then return there end
+    if not line and not other then there = this_day(said, env) end
+    return there
+end
+
+-- ---------------------------------------------------------------------------
+-- Off, on a day on which there is none
+-- ---------------------------------------------------------------------------
+
+-- "No climbing Friday", and it is on Thursdays: which one is off is asked, and nothing is written.
+local cancelled = K.cancelled
+function K.cancelled(read, env, text)
+    local out = cancelled(read, env, text)
+    if out or not read.date or read.date < env.today or read.also or read.repeats or read.ends_on or read.more or read.kind ~= "todo" and read.kind ~= "event" then return out end
+    if not read.title:lower():find("^no%s") and not K.is_off_nothing(read, env) then return nil end
+    local words = K.off_words(read.title, env.people)
+    if not words or #words == 0 then return nil end
+    local from = D.add(read.date, -6)
+    if from < env.today then from = env.today end
+    local found, theirs = K.find(words, C.all_mentioned(read.title, env.people), env, from, D.add(read.date, 7), true, true)
+    if not theirs or #found == 0 or #found > 2 then return nil end
+    local days, name = {}, found[1].item.title
+    for _, one in ipairs(found) do
+        if one.item.rule ~= "event_date" or (one.item.repeats or "") == "" or one.item.title:lower() ~= name:lower() then return nil end
+        for _, item in ipairs(one.rounds) do days[#days + 1] = item end
+    end
+    -- The one before and the one after: the closer one first.
+    table.sort(days, function(a, b)
+        local x, y = math.abs(D.diff(read.date, a.date)), math.abs(D.diff(read.date, b.date))
+        if x == y then return a.date < b.date end
+        return x < y
+    end)
+    local choices = {}
+    for i = 1, math.min(2, #days) do
+        choices[i] = { label = "Skip it on " .. D.short(days[i].date, env.today), op = { op = "skip", rule = "event_date", id = days[i].id, date = days[i].date }, clears = true }
+    end
+    return { kind = "move", title = read.title, says = A.brief(name) .. " is not on " .. D.short(read.date, env.today) .. ". Which one is off?", choices = choices, asks = "Tap the one that is off:" }
 end
 
 -- ---------------------------------------------------------------------------
@@ -154,6 +225,26 @@ end
 -- ---------------------------------------------------------------------------
 
 local VERBS = { picks = "Pick", collects = "Collect", fetches = "Fetch", drops = "Drop", drives = "Drive", brings = "Bring", walks = "Walk", takes = "Take" }
+-- "Theo to football every Tuesday Jonas", "Theo packed lunch every school day Mira": who stands at the end, behind the
+-- rhythm or the hour, goes along or does it.
+local VERB_BEFORE = { ["for"] = true, with = true, ["and"] = true, to = true, from = true, of = true, at = true, call = true, ring = true, visit = true, see = true, meet = true, help = true, ask = true, tell = true, remind = true }
+local function at_the_end(read, line, opts)
+    if read.kind ~= "event" and read.kind ~= "todo" or read.with or read.more or read.turns or not opts.people then return end
+    local before, last = read.title:match("^(.*%S)%s+(%a+)$")
+    local p = last and C.person_named(opts.people, last:lower())
+    if not p or not line:lower():find("%s" .. last:lower() .. "%p*$") or VERB_BEFORE[before:lower():match("(%S+)$")] then return end
+    -- "Every Tuesday lunch with Jonas" has the name behind its own words.
+    if (" " .. line:lower()):find(" " .. (before:match("(%S+)$") .. " " .. last):lower(), 1, true) then return end
+    if read.kind == "event" and read.person_id and read.person_id ~= p.id then read.title, read.with = before, FH.ui.first_name(p.name)
+        return
+    end
+    -- "Swimming kit Tuesday Theo" is about him, and whose job it is gets asked.
+    local small = p.birthday and D.age_on(p.birthday, opts.today, false) < FH.hub.IS_GROWN and #C.all_mentioned(before, opts.people) == 0
+    if not read.person_id and (read.kind == "event" or before:find("%s") and not small) then
+        read.title, read.person_id, read.person_name = before, p.id, p.name
+    end
+end
+
 local parse = C.parse
 C.parse = function(text, opts)
     if type(text) ~= "string" then return parse(text, opts) end
@@ -165,7 +256,11 @@ C.parse = function(text, opts)
         local before, one, two, behind = line:match("^(.-%s)(%a+)%s+and%s+(%a+)(.*)$")
         if one and R.WEEKDAYS[one:lower()] and R.WEEKDAYS[two:lower()] then line = before .. "every " .. one .. " and " .. two .. behind end
     end
+    -- "Jonas Lena alternate" are two.
+    local x, y = line:match("%s(%a+)%s+(%a+)%s+alternate$")
+    if x and C.person_named(opts.people or {}, x:lower()) and C.person_named(opts.people or {}, y:lower()) then line = line:gsub("%s%a+%s+%a+%s+alternate$", "") .. " " .. x .. " and " .. y .. " take turns" end
     local read = parse(line, opts)
+    if read then at_the_end(read, line, opts) end
     if not read or opts.kind or read.kind ~= "event" or not read.repeats then return read end
     -- "Reading practice every day" is to do, and so it is "from 28 December". So is lunch money.
     if not (read.time or read.with or read.ends_on or read.more or read.items) then

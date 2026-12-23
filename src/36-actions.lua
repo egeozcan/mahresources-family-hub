@@ -1231,6 +1231,12 @@ function A.remember_stopped(id, text, undo, env)
     for i = #ops, 1, -1 do if ops[i].op == "restore" then back = ops[i] end end
     if back then remember_removed(id, text, back, undo, env, true) end
 end
+-- Its end was changed since, so that line offers nothing any more.
+function A.not_stopped(id, env)
+    local list, left = A.removed(env.today), {}
+    for _, one in ipairs(list) do if not (one.stopped and tostring(one.key):match("^(%d+)%-") == U.int(id)) then left[#left + 1] = one end end
+    if #left < #list then keep_removed(left) end
+end
 local function came_back(key, env)
     if type(key) ~= "string" then return end
     local list, left = A.removed(env.today), {}
@@ -2888,6 +2894,7 @@ A.op("move", function(args, env)
     local stop = args.stop and D.parse(args.repeats_until) and args.repeats_until or nil
     args.all, args.stop = nil, nil
     local row = A.entry(kind, args.id, rule.carrier, env.tax)
+    if args.repeats_until ~= nil and args.repeats_until ~= (row.meta.repeats_until or "") then A.not_stopped(row.id, env) end
     local now, from, old = {}, row.meta[rule.field], row.meta
     for k, v in pairs(args) do now[k] = v end
     local before = { name = row.name, owner = row.ownerId, repeats = row.meta.repeats, time = row.meta.time, with = row.meta.with, date = row.meta[rule.field], meta = row.meta }

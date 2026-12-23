@@ -191,6 +191,7 @@ For something that repeats there are two buttons. The first changes this one tim
 - `Helga picks up Theo every Wednesday 13:00` is "Pick up Theo", with Helga. `Helga can't pick up Theo next Wednesday` then asks who does it this once, and `Jonas picks up Theo on Wednesday` offers it instead of a second entry.
 - `Climbing every Tuesday and Thursday`, where Lena goes on Thursdays already, offers "Add only Tuesday for Lena".
 - `Stop football`, or `football is over`, ends it after the next time, also where it is on two weekdays. "Stop now" in the message leaves out that one, too.
+- `No climbing Friday`, where it is on Thursdays, asks which one is off. `Swimming is on Wednesday instead next week` and `Lena hoovers this Saturday instead of Jonas` are for one time.
 - Holidays are known by the name they have on the calendar: `no climbing during the Easter holidays`, `piano every Monday until the summer holidays`.
 
 ## Whose job it is
@@ -228,6 +229,7 @@ Seven days side by side, one row per person, with every appointment and to-do on
 "Skip what repeats while we are away" stands with the trip on Today, in Coming up and above its week. It lists the chores and events that come back in those days, a line each, and what is ticked is skipped with one Undo. Pets, plants, the garden and the bins are not ticked: they need somebody, whoever is away.
 
 - What comes every day, such as feeding the cat, is not ticked at first, and neither is what comes once a month or less, such as the rent. Bin day goes on.
+- `Pick up Theo` is off when Theo is ill or away, whoever does it, and when there is no school. It is ticked in the list, and its row says why.
 - "Meanwhile" beside a chore gives it to somebody who stays at home, or lives elsewhere, for these days. They have it as a chore of their own that ends with the trip: when you are home again, nobody asks any more whether it was done. Bin day that is nobody's stands in the list as well: whoever has it meanwhile makes it a chore, and after the trip it is nobody's again. "Still open" there is no answer yet, and the button above the week counts it: "4 skipped, 2 to decide". "Nobody, skip it" is one.
 - `Lena sick until Friday`, `Theo at grandma's Thursday to Saturday`, `Lena class trip tomorrow` and `Jonas in hospital until Monday` do the same, for a single day as well: the message, Today and the week offer "Skip or give away what Lena has then", when she has something that repeats in those days. Two hours at Emma's, with a time, are no absence.
 - When only some of you go, such as `Jonas away 11 to 13 January`, the list has only what is theirs, and of what goes in turns only their turns. Their own appointments are ticked. Their chores are not: "Meanwhile" has the next one in the turns, or nobody yet; whoever takes turns with them comes first in it, also a small child. Where one of them takes a child, it asks "Who takes Theo?", and the lesson takes place.

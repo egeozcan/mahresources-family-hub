@@ -2314,7 +2314,7 @@ do
   end
   eq(parse("climbing off Wednesday").ask.choices[1].label, "Skip Climbing on Wed 23 Dec", "it may be a job, too")
   eq(parse("no climbing until 11 January").says, "Pause Climbing until Mon 11 Jan: Wed 23 Dec, Wed 30 Dec and Wed 6 Jan", "every time before that day")
-  eq(parse("no climbing Thursday").ask, nil, "nothing is there on Thursday")
+  eq(parse("no climbing Thursday").ask.choices[1].label, "Skip it on Wed 23 Dec", "nothing is there on Thursday: which one, then?")
   eq(parse("no judo Wednesday").ask, nil, "and nothing else is meant")
   r = send({ op = "capture", text = "climbing off Wednesday" })
   local todo = r.undo.id
@@ -5062,6 +5062,49 @@ do
   eq(tostring(none.error or none.message), "Pick up Theo, Wed 23 Dec 13:00, without Mira: who does it then?", "sent without an answer")
   eq(parse("Lena picks up Theo tomorrow").ask.choices[1].label, "Lena does “Pick up Theo”, Wed 23 Dec 13:00, instead of Mira, this time", "in other words")
   for id, row in pairs(lib.group) do if row.name == "Pick up Theo" then lib.group[id] = nil end end
+
+  -- A chore that is about somebody who is not there: Lena fetches him, and he is ill, or on a journey without her.
+  local fetching = add("note", "todo", "Pick up Theo", { status = "open", due = "2027-01-06", repeats = "weekly" }, lena)
+  local unwell = add("group", "event", "Theo sick", { date = "2027-01-06" }, theo)
+  local far = add("group", "event", "Theo away", { date = "2027-01-12", ends_on = "2027-01-14" }, theo)
+  local closed = add("group", "event", "School closed", { date = "2027-01-20" })
+  calendar()
+  for _, one in ipairs({ { unwell, "2027-01-06" }, { far, "2027-01-13" }, { closed, "2027-01-20" } }) do
+    local lift = nil
+    for _, entry in ipairs(FH.away.list(env(), lib.group[one[1]]).rows) do if entry.row.id == fetching then lift = entry end end
+    eq(lift and tostring(lift.on) .. table.concat(lift.rounds, " "), "true" .. one[2], lib.group[one[1]].name)
+  end
+  local people = env().people
+  eq(FH.away.fetches_nobody("Pick up Theo", { theo }, lena, people), true, "he is away")
+  eq(FH.away.fetches_nobody("Pick up Theo", { lena }, lena, people), false, "she is")
+  eq(FH.away.fetches_nobody("Pick up Theo and Mira", { theo }, lena, people), false, "one of them is there")
+  eq(FH.away.fetches_nobody("Pick up parcel", { theo }, lena, people), false, "a parcel")
+  lib.note[fetching], lib.group[unwell], lib.group[far], lib.group[closed] = nil, nil, nil, nil
+
+  -- Off on a day on which there is none, and other words for one time.
+  send({ op = "capture", text = "Lena rowing every Thursday 17:00" })
+  local off = parse("no rowing on Friday")
+  eq(off.says .. " " .. off.ask.choices[1].label .. " / " .. off.ask.choices[2].label, "rowing is not on Fri 25 Dec. Which one is off? Skip it on Thu 24 Dec / Skip it on Thu 31 Dec", "asked")
+  eq(parse("rowing cancelled on 6 January").ask.choices[1].label, "Skip it on Thu 7 Jan", "the closer one first")
+  eq(parse("no rowing on Thursday").says, "Skip rowing, Thu 24 Dec 17:00, only this time", "on its day as before")
+  eq(parse("no meat on Friday").kind, "todo", "nothing of the hub's")
+  eq(parse("rowing is on Friday instead next week").says, parse("rowing moves to Friday next week").says, "instead")
+  eq(parse("rowing is on Friday instead next week").kind or "", parse("rowing moves to Friday next week").kind or "", "is a move")
+
+  -- Stopped, and then it goes on after all: Today does not say any more that it has stopped.
+  local weekly_row = named("group", "rowing")
+  send({ op = "stop_series", rule = "event_date", id = weekly_row.id })
+  eq(#FH.actions.removed(TODAY) > 0 and FH.actions.removed(TODAY)[1].stopped, true, "offered")
+  send({ op = "move", rule = "event_date", id = weekly_row.id, repeats_until = "" })
+  local still = 0
+  for _, one in ipairs(FH.actions.removed(TODAY)) do if one.stopped and one.text:find("rowing", 1, true) then still = still + 1 end end
+  eq(still, 0, "and not any more")
+  clear("rowing")
+  local sweep = add("note", "todo", "Sweep the porch", { status = "open", due = "2026-12-26", repeats = "weekly" }, mira)
+  for _, words in ipairs({ "Lena sweeps the porch this Saturday instead of Mira", "swap sweep the porch Saturday to Lena", "Lena sweeps the porch on Saturday" }) do
+    eq(tostring(parse(words).says), "Give “Sweep the porch” on Sat 26 Dec to Lena, only this time", words)
+  end
+  lib.note[sweep] = nil
 
   -- A second weekday of what is there.
   send({ op = "capture", text = "Lena rowing every Thursday 17:00" })

@@ -242,6 +242,38 @@ function Y.travels(env, going, owner_id, with)
     return false
 end
 
+-- "Pick up Theo", as a chore of Helga's: nobody has to when he is away or ill himself. True where everybody it is about is
+-- (`going`, or with nil the whole household).
+function Y.fetches_nobody(title, going, owner_id, people)
+    if not H.is_lift(title) then return false end
+    local n = 0
+    for _, p in ipairs(FH.capture.all_mentioned(tostring(title), people)) do
+        if p.id ~= owner_id then
+            local home = p.home
+            for _, q in ipairs(home == nil and people or {}) do if q.id == p.id then home = q.home or not q.role end end
+            if going and not FH.util.contains(going, p.id) or not going and not home then return false end
+            n = n + 1
+        end
+    end
+    return n > 0
+end
+
+-- "Pick up Theo", and no word of where: from school, as long as he is young, and it is not his brother's that is closed.
+local FETCH = { "^pick%s+up%s+(.+)$", "^collect%s+(.+)$", "^fetch%s+(.+)$" }
+function Y.from_school(env, trip, row)
+    for _, words in ipairs(FETCH) do
+        local whom = tostring(row.name):lower():match(words)
+        if whom then
+            local from = whom:match("%sfrom%s+(.+)$")
+            whom = whom:gsub("%s+from%s.*$", ""):gsub("%s+and%s+", " ")
+            local all = FH.capture.all_mentioned(whom, env.people)
+            for _, p in ipairs(all) do if not H.is_young(env, p.id) then return false end end
+            return #all > 0 and select(2, whom:gsub("%S+", "")) == #all and (not from or Y.about_school(from) == "school") and Y.frees(env, trip, nil, row.name)
+        end
+    end
+    return false
+end
+
 -- What of a trip goes on, as a set of lower-case names.
 local function goes_on(meta)
     local out = {}
@@ -420,6 +452,8 @@ function Y.list(env, trip, plans, homes, data)
     if not from or not data then return nil end
     local out = { from = from, to = to, rows = {}, off = {}, given = {}, apart = {}, all = {}, others = {}, err = data.events.err or data.todos.err }
     local given_on = {}
+    -- Of the trip, and no lesson that stops.
+    local function idle_lift(kind, row) return kind == "note" and out.away and Y.fetches_nobody(row.name, out.going, row.ownerId, env.people) end
     local stays, seen, ours, school, some, going = goes_on(trip.meta), {}, concerned(env, trip)
     -- "Cello holiday", where there is a Cello every week, is no journey either.
     local sort = day(trip.meta.starts_on) and "away" or sort_of(env, trip)
@@ -432,7 +466,7 @@ function Y.list(env, trip, plans, homes, data)
     -- somebody may do the chores in between.
     local ill = sort == "ill"
     if ill then sort = "away" end
-    out.school, out.some, out.away = school, some, sort == "away" and not out.one
+    out.school, out.some, out.away, out.going = school, some, sort == "away" and not out.one, going
     local function away(id) return FH.util.contains(going or {}, id) end
     -- Who could feed the cat meanwhile: whoever does not come along, wherever they live.
     for _, p in ipairs((some or sort == "away" and not out.one) and env.people or {}) do
@@ -463,16 +497,16 @@ function Y.list(env, trip, plans, homes, data)
                     out.apart[#out.apart + 1] = (row.name or "") .. " on " .. D.short(on_day, env.today) .. (who and " (" .. who .. ")" or "")
                 end
             -- What is only somebody's who stays behind goes on, and is nothing to ask about.
-            elseif #rounds > 0 and (some or sort ~= "away" or out.one or not owner and #with == 0 or Y.travels(env, going, row.ownerId, with)) then
+            elseif #rounds > 0 and (some or sort ~= "away" or out.one or not owner and #with == 0 or Y.travels(env, going, row.ownerId, with) or idle_lift(kind, row)) then
                 local one = { kind = kind, row = row, freq = freq, daily = kind == "note" and Y.daily(freq) }
                 local turns = tostring(meta.with):find(FH.rules.TURNS, 1, true) == 1
-                local theirs = {}
+                local theirs, idle = {}, idle_lift(kind, row)
                 for _, iso in ipairs(some and rounds or {}) do
                     local has = who_has(kind, row, iso, env)
                     -- Of an event of somebody at home only when nobody is left to go along.
                     local own = kind == "group" and (away(row.ownerId) or not owner and #has == 0)
-                    local mine = own or #has > 0
-                    for _, id in ipairs(own and {} or has) do if not away(id) then mine = false end end
+                    local mine = own or idle or #has > 0
+                    for _, id in ipairs((own or idle) and {} or has) do if not away(id) then mine = false end end
                     if mine then theirs[#theirs + 1] = iso end
                 end
                 if some then one.turns, rounds = turns and #theirs < #rounds, theirs end
@@ -508,6 +542,8 @@ function Y.list(env, trip, plans, homes, data)
                 -- The bins are there, whoever is not.
                 one.on = ours(kind, row) and (Y.routine(freq) or school and Y.on_school_days(row.meta)) and not (kind == "note" and Y.daily(freq) and not school and not (sort == "away" and not out.one and not some and Y.needs_them(row.name)))
                     and not (kind == "note" and not school and not out.one and Y.house_needs(row.name)) and not meta.bins_of and not (ill and kind == "note") and not stays[(row.name or ""):lower()] or false
+                -- Nobody has to be picked up, whoever does it. Nor from school, when there is none.
+                if (idle or school and kind == "note" and Y.from_school(env, trip, row)) and not stays[(row.name or ""):lower()] then one.on = true end
                 if #rounds > 0 then out.rows[#out.rows + 1] = one end
             end
         end
@@ -557,7 +593,7 @@ function Y.list(env, trip, plans, homes, data)
     local function about(off)
         local kind, row = off.rule == "todo_due" and "note" or "group", off.row
         if out.one then return ours(kind, row) end
-        if sort ~= "away" then return true end
+        if sort ~= "away" or idle_lift(kind, row) then return true end
         local has = kind == "note" and { off.who } or who_has(kind, row, off.date, env)
         if not some then return not row.ownerId and #has == 0 or Y.travels(env, going, row.ownerId, has) end
         for _, id in ipairs(has) do if away(id) then return true end end
@@ -1099,7 +1135,10 @@ A.op("away", function(args, env)
             if id == "0" then wanted[key] = true elseif not wanted[key] then gives[key] = A.person(id, env) end
         end
     end
-    if not next(wanted) and not next(gives) then A.fail(#list.others > 0 and "Tick what to skip, or say who does it." or "Tick what to skip.") end
+    if not next(wanted) and not next(gives) then
+        if type(args.meanwhile) == "table" and #args.meanwhile > 0 then return { message = "Nothing was changed. It is all still open." } end
+        A.fail(#list.others > 0 and "Tick what to skip, or say who does it." or "Tick what to skip.")
+    end
     for name in tostring(trip.meta.goes_on or ""):gmatch("[^;]+") do stay[#stay + 1] = FH.util.trim(name) end
     for _, one in ipairs(list.rows) do
         local name, other = one.row.name or "", one.ask and gives[Y.key(one)] or nil

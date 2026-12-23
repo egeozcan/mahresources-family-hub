@@ -899,7 +899,8 @@ local function mark_clashes(rows, by_id, people)
             local going = H.travels(trip, people)
             -- Helga does not come along, and her appointment takes place.
             local home = not at.id and not job or at.id and (by_id[at.id].home or not by_id[at.id].role)
-            if trip.date == at.item.date and at.item.owner_id ~= trip.id and (at.item.carrier ~= trip.carrier or at.item.id ~= trip.id) and (not going and home or going and at.id and FH.util.contains(going, at.id)) then
+            if trip.date == at.item.date and at.item.owner_id ~= trip.id and (at.item.carrier ~= trip.carrier or at.item.id ~= trip.id)
+                and (not going and home or going and at.id and FH.util.contains(going, at.id) or job and FH.away.fetches_nobody(at.item.title, going, at.id, people)) then
                 local key = at.item.carrier .. int(at.item.id) .. " " .. at.item.date
                 marked[key] = marked[key] or {}
                 local said = false
