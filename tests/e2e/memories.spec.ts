@@ -1183,19 +1183,27 @@ test('both columns of a month end at about the same height', async () => {
     await createNote(hub.admin, { name: `Leaf ${i}`, noteTypeId: tax.notes.memory, ownerId: person, meta: { date: `2008-10-${28 - i * 2}` }, resources: shot ? [shot] : [] });
   }
   await page.setViewportSize({ width: 1280, height: 900 });
-  // The photos arrive after the cards were placed.
-  await page.route(/\/v1\/resource\/(preview|view)/, async (route) => { await new Promise((done) => setTimeout(done, 400)); await route.continue(); });
+  // Some photos are there before the cards are placed, and some after it.
+  let asked = 0;
+  await page.route(/\/v1\/resource\/(preview|view)/, async (route) => {
+    const late = asked++ < 2 ? 0 : 500;
+    const response = await route.fetch();
+    await new Promise((done) => setTimeout(done, late));
+    await route.fulfill({ response });
+  });
   await page.goto(`${PATH}?person=${person}&year=2008`);
-  await page.unroute(/\/v1\/resource\/(preview|view)/);
   const ends = () => page.locator('#album .fh-memories').evaluate((el) => {
     const boxes = [...el.children].map((e) => e.getBoundingClientRect());
     const sides = [...new Set(boxes.map((b) => Math.round(b.left)))].map((left) => Math.max(...boxes.filter((b) => Math.round(b.left) === left).map((b) => b.bottom)));
     return sides.length === 2 ? Math.abs(sides[0] - sides[1]) : 9999;
   });
+  const missing = () => page.locator('#album .fh-memories .fh-pic > img').evaluateAll((all) => all.filter((img) => !(img as HTMLImageElement).naturalWidth).length);
+  await expect.poll(async () => { await page.mouse.wheel(0, 700); return missing(); }).toBe(0);
   await expect.poll(ends).toBeLessThan(300);
   // The newest is still the first of all.
   const first = (await page.locator('#album .fh-memory').first().boundingBox())!;
   for (const box of await page.locator('#album .fh-memory').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().top + scrollY))) expect(box).toBeGreaterThanOrEqual(first.y - 1);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('a loose photo stands beside the story of its day', async () => {

@@ -2225,8 +2225,8 @@ test('dinners without a recipe are one line each, and go on the list together', 
   const bare = page.locator('#week-bare');
   await expect(bare).toContainText('2 dinners without a recipe');
   await expect(bare.getByRole('listitem')).toHaveCount(2);
-  // One button for each, and the rest behind the dots.
-  await expect(bare.getByRole('listitem').getByRole('button')).toHaveCount(2);
+  // Two buttons for each, and the way to write it down behind the dots.
+  await expect(bare.getByRole('listitem').getByRole('button')).toHaveCount(4);
   await bare.getByLabel('More for: Kohlrabi schnitzel').click();
   await expect(bare.getByRole('link', { name: 'Write it down: Kohlrabi schnitzel' })).toBeVisible();
   await expect(bare.getByRole('button', { name: 'Needs nothing: Kohlrabi schnitzel' })).toBeVisible();

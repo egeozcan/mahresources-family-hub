@@ -2498,10 +2498,17 @@
     }
     rest.forEach((card, i) => sides.set(card, { side: best.way >> i & 1, of: cards.length }));
   }
-  function placeCards(list, afresh = document.readyState !== 'complete') {
+  const awaited = new WeakMap();
+  function placeCards(list) {
     const cards = [...list.children];
-    // Once the page has its photos and a card its side, it stays there when one of them is unfolded.
-    if (twoColumns.matches && cards.length > 1 && (afresh || cards.some((card) => sides.get(card)?.of !== cards.length))) chooseSides(cards);
+    const coming = [...list.querySelectorAll('.fh-pic > img')].filter((img) => !img.complete).length;
+    // Once chosen, a card stays on its side when one of them is unfolded. A photo that arrives
+    // makes its card higher, so then the sides are chosen again.
+    const arrived = coming < awaited.get(list);
+    if (twoColumns.matches && cards.length > 1 && (arrived || cards.some((card) => sides.get(card)?.of !== cards.length))) {
+      chooseSides(cards);
+      awaited.set(list, coming);
+    }
     const ends = [1, 1];
     for (const card of cards) {
       const high = Math.ceil(card.offsetHeight) + 12;
@@ -2523,7 +2530,6 @@
   twoColumns.addEventListener('change', stackCards);
   document.addEventListener('fh:refreshed', stackCards);
   stackCards();
-  window.addEventListener('load', () => live().querySelectorAll('.fh-memories--stacked').forEach((list) => placeCards(list, true)));
 
   // A link to something that is folded away opens it.
   function openHash() {
