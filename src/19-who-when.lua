@@ -118,8 +118,16 @@ local function begins_behind(text)
         text = text:gsub("(%s)" .. says .. "(%s+%a+)", function(gap, month) return R.MONTHS[month:lower():match("%a+")] and gap .. "from" .. month or nil end)
     end
     text = text:gsub("%s[sS]ince(%s+%d)", " starting%1")
-    -- "From March to June" has both ends.
+    -- "From March to June" has both ends, and so has "every Tuesday March to June".
+    text = text:gsub("(%S+%s+)(%a+)(%s+to%s+)(%a+)", function(lead, one, to, other)
+        local months = #one > 2 and #other > 2 and R.MONTHS[one:lower()] and R.MONTHS[other:lower()]
+        return months and not lead:find("^%d") and not lead:lower():find("^from%s") and not lead:lower():find("^in%s") and lead .. "from " .. one .. to .. other or nil
+    end)
     text = text:gsub("(%s[fF]rom%s+)(%a+)%s+to%s+(%a+)", function(from, one, other) return R.MONTHS[one:lower()] and R.MONTHS[other:lower()] and from .. one .. " until " .. other or nil end)
+    local thing, one, other, rest = text:match("^(.-%S)%s+[fF]rom%s+(%a+)%s+until%s+(%a+),?%s+(%a.*)$")
+    if one and #one > 2 and #other > 2 and R.MONTHS[one:lower()] and R.MONTHS[other:lower()] and is_often(words_of(rest)) then
+        return thing .. " " .. rest:gsub("[%.!]+$", "") .. " from " .. one .. " until " .. other
+    end
     local what, month, behind = text:match("^(.-%S)%s+[fF]rom%s+(%a+)%s+(%a.*)$")
     if month and #month > 2 and R.MONTHS[month:lower()] and is_often(words_of(behind)) and not behind:lower():find("^to%s") and not behind:lower():find("^until%s") then
         return what .. " " .. behind:gsub("[%.!]+$", "") .. " from " .. month

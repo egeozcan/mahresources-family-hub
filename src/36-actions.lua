@@ -314,7 +314,7 @@ local function reading(args, env)
     -- "Swimming every Tuesday 16:00", written on a Tuesday at 18:00: that begins next week. The
     -- time of day is hers, and the page sends it; the server may be somewhere else.
     local clock_day, now = tostring(args.clock):match("^(%d%d%d%d%-%d%d%-%d%d) (%d%d:%d%d)$")
-    if clock_day == env.today and (read.repeats == "weekly" or read.repeats == "biweekly") and read.date == env.today and read.time and (read.time_to or read.time) <= now
+    if clock_day == env.today and (read.repeats == "weekly" or read.repeats == "biweekly" or read.repeats == "daily" or read.repeats == "weekdays") and read.date == env.today and read.time and (read.time_to or read.time) <= now
         and (read.time_to or read.time) >= read.time and not (opts.day or touched.date) and not (" " .. text:lower() .. " "):find("%Wtoday%W") then
         opts.today = D.add(env.today, 1)
         local later = FH.capture.parse(text, opts)
@@ -323,10 +323,14 @@ local function reading(args, env)
         if later.repeats == read.repeats and later.date and D.diff(env.today, later.date) <= 7 then
             -- "For 8 weeks" ends a week later as well.
             read.date, read.also, read.until_day, read.skips = later.date, later.also, later.until_day, later.skips
+            read.no_day = nil
         end
     end
     -- "Jonas home at 9", written at ten in the morning: the evening is still to come.
-    if read.no_day and clock_day == env.today and not touched.time and read.time and not read.time_to and read.time <= now and read.time < "12:00" and (" " .. text:lower() .. " "):find("%sat%s+%d%d?%s") then
+    -- Not where she says "am" or "in the morning", nor of what is every day: seven is seven then.
+    local line = " " .. text:lower() .. " "
+    local said_morning = read.repeats or line:find("%Wmornings?%W") or line:find("%d%s*a%.?m%W")
+    if read.no_day and not said_morning and clock_day == env.today and not touched.time and read.time and not read.time_to and read.time <= now and read.time < "12:00" and (" " .. text:lower() .. " "):find("%sat%s+%d%d?%s") then
         local evening = string.format("%02d", tonumber(read.time:sub(1, 2)) + 12) .. read.time:sub(3)
         if evening > now then read.time = evening end
     end
@@ -334,7 +338,8 @@ local function reading(args, env)
     local off = not (moves or kind or opts.photos) and FH.asks.cancelled(read, env, text)
     if off then return off end
     if not (moves or kind or opts.photos or read.hint) and read.kind == "todo" and FH.asks.is_off_nothing(read, env) then
-        read.hint = "Nothing called that was found on the calendar."
+        local gone = FH.asks.off_already(read, env, tostring(text):lower():find("%sweek%W") and 7 or 1)
+        read.hint = gone and A.brief(gone.row.name) .. " is off on " .. D.short(gone.date, env.today) .. " already." or "Nothing called that was found on the calendar."
     end
     local done = not (moves or kind or opts.photos or opts.day) and FH.asks.done(read, env, text)
     if done then return done end
@@ -2610,7 +2615,7 @@ local function follow(out, rule, kind, row, before, now, env)
     local shift = now.span == "every" and D.parse(now.date) and D.diff(now.only or before.date, now.date) or 0
     local renamed = now.name ~= nil and A.text(now.name) ~= before.name
     if (before.repeats or "") == "" or not (renamed or D.parse(now.repeats_until) or now.span == "every") then return end
-    local undo, gone, stay, along = out.undo.op == "undo_all" and out.undo.ops or { out.undo }, {}, {}, {}
+    local undo, gone, stay, along, timed = out.undo.op == "undo_all" and out.undo.ops or { out.undo }, {}, {}, {}, {}
     local mine = #undo
     for _, one in ipairs(A.stand_ins(rule.carrier, kind, { id = row.id, meta = { repeats = before.repeats } }, env)) do
         if D.parse(now.repeats_until) and tostring(one.meta.round) > now.repeats_until then
@@ -2636,7 +2641,12 @@ local function follow(out, rule, kind, row, before, now, env)
                         if is ~= was then owner = is or A.nobody() or 0 end
                     end
                 end
-                if not FH.util.contains(along, one) then stay[#stay + 1] = one end
+                -- Grandma feeds the cat this week, at the hour it is fed: that one is hers, too.
+                if now.time ~= nil and now.date == nil and kind == "note" and one.meta.repeats and one.meta.time == before.meta.time and row.meta.time ~= before.meta.time and FH.hub.person_in(env, one.ownerId) then
+                    changes.time = row.meta.time or A.NONE
+                    timed[#timed + 1] = one
+                end
+                if not FH.util.contains(along, one) and not FH.util.contains(timed, one) then stay[#stay + 1] = one end
                 local usual = D.short(round):match("^%a+") .. (row.meta.time and (" " .. row.meta.time) or "")
                 if usual ~= one.meta.usual or shift ~= 0 then
                     changes.round = round
@@ -2661,6 +2671,9 @@ local function follow(out, rule, kind, row, before, now, env)
     if #along > 0 then
         local days, one = A.days_of(along, env), #along == 1
         out.message = out.message .. ((now.time ~= nil or now.date ~= nil) and " " .. days .. (one and " keeps its" or " keep their") .. " day and time." or " Also on " .. days .. (one and ", which was moved." or ", which were moved."))
+    end
+    for _, one in ipairs(timed) do
+        out.message = out.message .. " The same for " .. FH.hub.person_in(env, one.ownerId).short .. ", " .. (A.span_of(one, env) or D.short(one.meta.due, env.today)) .. "."
     end
     -- Grandma has the cat for a week: that is not one day that stays as it is.
     for i = #stay, 1, -1 do

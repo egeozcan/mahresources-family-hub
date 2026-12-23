@@ -1925,6 +1925,17 @@ do
   local r = post({ op = "move", rule = "todo_due", id = litter, span = "every", person_id = tostring(jonas) })
   eq(r.message, "Litter box: given to Jonas, from now on. Helga keeps 6 to 15 Jan.", "a week of hers is not one day")
   post(r.undo)
+  r = post({ op = "move", rule = "todo_due", id = litter, span = "every", time = "07:00" })
+  local hers
+  for _, row in pairs(lib.note) do if row.meta.round_of == litter then hers = row end end
+  eq(hers.meta.time, "07:00", "another hour is hers as well: " .. r.message)
+  truthy(r.message:find("The same for Helga, 6 to 15 Jan.", 1, true), "and said: " .. r.message)
+  post(r.undo)
+  eq(hers.meta.time, nil, "undone for both")
+  env.away_rows = { lib.group[trip] }
+  eq(FH.week.is_away(env, { owner_id = helga, date = "2027-01-08" }), false, "Helga stays at home with the cat")
+  eq(FH.week.is_away(env, { owner_id = mira, date = "2027-01-08" }), true, "Mira does not")
+  env.away_rows = nil
   eq(week("2027-01-04"):find("was deleted", 1, true), nil, "while it is there, nothing is offered")
   lib.group[trip] = nil
   local html = week("2027-01-04")
@@ -1966,6 +1977,20 @@ do
   eq(r.message .. " " .. tostring(lib.group[club].meta.repeats_until), "Chess club: the last one was " .. FH.dates.short(FH.dates.add(TODAY, -7), TODAY) .. ". " .. FH.dates.add(TODAY, -7), "stopped before today's")
   post(r.undo)
   eq(lib.group[club].meta.repeats_until, nil, "and back")
+  -- A lesson that had another hour was one as well, and stays.
+  local d = function(days) return FH.dates.add(TODAY, days) end
+  lib.breaks = true
+  club = add("group", "event", "Pottery", { date = d(7), time = "15:00", repeats = "weekly", skips = d(14) }, mira)
+  local moved = add("group", "event", "Pottery", { date = d(15), time = "18:00", round_of = club, round = d(14) }, mira)
+  r = post({ op = "stop_series", rule = "event_date", id = club, date = d(21) })
+  eq(r.message, "Pottery: the last one is " .. FH.dates.short(d(15), TODAY) .. ".", "the moved one is the last")
+  eq(tostring(lib.group[moved] ~= nil) .. " " .. lib.group[club].meta.repeats_until, "true " .. d(14), "and still there")
+  post(r.undo)
+  lib.group[club].meta.date, lib.group[club].meta.skips = d(14), d(14)
+  r = post({ op = "stop_series", rule = "event_date", id = club, date = d(21) })
+  eq(r.message, "Pottery: the last one is " .. FH.dates.short(d(15), TODAY) .. ".", "also where it was the very first")
+  lib.breaks = nil
+  lib.group[moved] = nil
   lib.note[vacuum].meta = { status = "open", due = TODAY, repeats = "weekly", done_on = FH.dates.add(TODAY, -7) }
   r = post({ op = "stop_series", rule = "todo_due", id = vacuum, date = TODAY })
   eq(r.message .. " " .. lib.note[vacuum].meta.status, "Vacuum: the last one was " .. FH.dates.short(FH.dates.add(TODAY, -7), TODAY) .. ". done", "a chore as well")
@@ -2244,6 +2269,10 @@ do
   r = send({ op = "capture", text = "climbing cancelled Wednesday" })
   local off = parse("lenas climbing cancelled Wednesday").ask
   eq(off.text .. " " .. off.choices[1].label, "Climbing is off on Wed 23 Dec already. Don't add it again", "typed by the other one as well")
+  eq(parse("climbing this week cancelled").hint, "Climbing is off on Wed 23 Dec already.", "with its week")
+  eq(parse("polo this week cancelled").hint, "Nothing called that was found on the calendar.", "and what there is none of")
+  ask = parse("feed the cat every day at 7").ask
+  eq(ask and ask.text .. " " .. ask.choices[1].label, "07:00 or 19:00? Make it 19:00", "every day at seven may be either")
   eq(send(off.choices[1].op).message, "“Climbing” stays as it is. Nothing was added.", "and nothing is")
   send(r.undo)
   eq(parse("Lena climbing cancelled Wednesday").says, "Skip Climbing, Wed 23 Dec 17:00, only this time", "what is on that day")
@@ -2898,6 +2927,14 @@ do
   eq(parse("Theo swimming every Tuesday 16:00", early).date, "2026-12-22", "still to come")
   eq(parse("Theo swimming every Tuesday 16:00").date, "2026-12-22", "without a clock as before")
   eq(parse("Theo swimming every Tuesday 17:00-19:00", late).date, "2026-12-22", "it is on right now")
+  -- Seven in the morning stays that, also of what is written at six in the evening.
+  for _, line in ipairs({ "every morning at 7 feed the cat", "feed the cat every day at 7 am", "feed the cat every day at 7am", "feed the cat every day at 7" }) do
+    local fed = parse(line, late)
+    eq(fed.date .. " " .. fed.time, "2026-12-23 07:00", line)
+    eq(fed.says:find("today", 1, true), nil, "and it is tomorrow: " .. line)
+  end
+  eq(parse("Mira home at 7 am", late).time, "07:00", "am is am")
+  eq(parse("Mira home at 7", late).time, "19:00", "without it the one to come")
   -- Eight weeks are eight evenings, also when the first one is next week.
   for _, at in ipairs({ early, late }) do
     local choir = parse("choir every Tuesday 19:00 for 8 weeks", { clock = at.clock:gsub("18:05", "19:30") })

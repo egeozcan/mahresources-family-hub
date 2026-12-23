@@ -585,9 +585,17 @@ A.op("stop_series", function(args, env)
     for _, id in ipairs(ids) do
         local row = A.entry(kind, id, rule.carrier, env.tax)
         local last, undo = last_round(rule, row, A.date(args.date), env), nil
+        -- A lesson that was put on another day or hour is one as well: the last one may be that.
+        local shown = last
+        for _, one in ipairs(args.date and A.stand_ins(rule.carrier, kind, row, env) or {}) do
+            local round = tostring(one.meta.round)
+            if D.parse(round) and round < args.date and one.meta[rule.field] < args.date and (not last or round > last) then
+                last, shown = round, one.meta[rule.field]:sub(1, 10)
+            end
+        end
         if last then
             undo = A.OPS.move({ op = "move", rule = rule.id, id = id, repeats_until = last }, env).undo
-            days[#days + 1] = last
+            days[#days + 1] = shown
         elseif kind == "note" and row.meta.done_on and (#ids > 1 or args.date) then
             -- Of two weekdays one has had its last time: it was ticked, and there is none before that day any more.
             undo = A.set_meta(kind, row, { status = "done", repeats_until = D.add(row.meta.due, -1) })
@@ -1432,19 +1440,24 @@ function K.taken(read, env)
 end
 
 -- "Climbing cancelled tomorrow", and that one was skipped already: the row of the series, or nil.
-local function off_already(read, env)
-    local title = FH.capture.owners(read.title, env.people)
-    local words = read.date and (read.kind == "event" or read.kind == "todo") and K.off_words(title, env.people)
-    local query = words and FH.hub.events_query(env.tax, read.date, { ahead = 1, grid_from = read.date, grid_to = D.add(read.date, 1) })
+local function off_already(read, env, days)
+    local title = FH.capture.owners(read.title, env.people):gsub("%s+[tT]his%s+[wW]eek", "")
+    local from = read.date or days and env.today
+    local words = from and (read.kind == "event" or read.kind == "todo") and K.off_words(title, env.people)
+    local query = words and FH.hub.events_query(env.tax, from, { ahead = days or 1, grid_from = from, grid_to = D.add(from, days or 1) })
     if not query then return nil end
     local named = FH.capture.all_mentioned(title, env.people)
-    for _, off in ipairs(FH.hub.called_off(FH.hub.fetch({ { key = "events", query = query, complete = true } }), read.date, D.add(read.date, 1))) do
+    for _, off in ipairs(FH.hub.called_off(FH.hub.fetch({ { key = "events", query = query, complete = true } }), from, D.add(from, days or 1))) do
         local fits = #named == 0 or not off.row.ownerId
         for _, p in ipairs(named) do fits = fits or p.id == off.row.ownerId end
         for _, word in ipairs(words) do fits = fits and (" " .. off.row.name:lower()):find("[^%w\128-\255]" .. word) ~= nil or false end
-        if fits then return off.row end
+        if fits then return off.row, off end
     end
     return nil
+end
+function K.off_already(read, env, days)
+    local _, off = off_already(read, env, days)
+    return off
 end
 
 -- ---------------------------------------------------------------------------

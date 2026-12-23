@@ -23,6 +23,9 @@ end
 local OFTEN = { { "twice", "every 6 months" }, { "two%s+times", "every 6 months" }, { "2%s+times", "every 6 months" }, { "2x", "every 6 months" }, { "four%s+times", "every 3 months" }, { "4%s+times", "every 3 months" }, { "4x", "every 3 months" } }
 local function said(text)
     local line = " " .. text .. " "
+    line = line:gsub("(%s[iI]n)%s+turn([%s,;%.])", "%1 turns%2")
+    -- "Every 6 weeks after the last time"
+    line = line:gsub("%s[eE]very(%s+%d+%s+%a+%s+after%s+the%s+last%s)", "%1")
     for _, one in ipairs(OFTEN) do line = line:gsub("(%s)" .. one[1] .. "%s+[ap]e?r?%s+year([%s,;%.])", "%1" .. one[2] .. "%2") end
     if rhythm_at(words_of(line)) then
         for _, lead in ipairs({ "only%s+in", "only%s+during", "in", "during" }) do line = line:gsub("%s" .. lead .. "%s+term%s*%-?time([%s,;%.])", " except school holidays%1") end

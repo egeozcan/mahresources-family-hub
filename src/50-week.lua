@@ -2341,7 +2341,9 @@ end
 function W.is_away(env, item)
     if not item.owner_id or item.date < env.today then return false end
     local gone, whole = FH.away.gone(env, item.date)
-    return whole or gone[item.owner_id] or false
+    -- Helga feeds the cat meanwhile: she does not come along.
+    local p = whole and H.person_in(env, item.owner_id)
+    return whole and not (p and not p.home) or gone[item.owner_id] or false
 end
 
 -- ", away" behind somebody who is away on all of `n` days, ", away Tue, Thu" or ", away Mon to Fri" on some of them.
