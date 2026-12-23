@@ -2890,7 +2890,7 @@ test('a cake goes on the shopping list without a day, and Shopping knows the rec
   await page.locator('#recipes-list').getByRole('button', { name: 'Onto the list: the ingredients of Quince cake' }).click();
   await expect(status()).toContainText('to the shopping list');
   await page.locator('#fh-toast').getByRole('button', { name: /^Undo/ }).click();
-  await expect(status()).toContainText('Removed again');
+  await expect(status()).toContainText('Undone');
 
   await page.goto('/plugins/family-hub/shopping');
   const field = page.locator('form[data-fh-form="shop_add"] [name="text"]').first();
@@ -2910,7 +2910,7 @@ test('a cake goes on the shopping list without a day, and Shopping knows the rec
     await page.setViewportSize({ width, height: 844 });
     await page.goto(`${WEEK}?week=${week}`);
     const dots = (await page.locator('summary[aria-label^="Change dinner: Monday"]').boundingBox())!;
-    const next = (await page.locator('.fh-week__dinner', { hasText: 'Omelette' }).boundingBox())!;
+    const next = (await page.locator('.fh-week__dinner .fh-dinner__dish').filter({ hasText: 'Omelette' }).boundingBox())!;
     expect(dots.x + dots.width).toBeLessThanOrEqual(next.x);
   }
 });
