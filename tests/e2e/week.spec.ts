@@ -2952,7 +2952,7 @@ test('a recipe half changed is still so when she comes back, and can be discarde
   const id = await createNote(hub.admin, { name: 'Marrow bake', noteTypeId: tax!.notes.recipe, description: '## Ingredients\n\n- 1 marrow\n\n## How to make it\n\nBake it.' });
   await page.goto(`${WEEK}?change=${id}`);
   const steps = page.getByLabel('How to make it (optional)');
-  await expect(page.locator('.fh-draft').first()).toBeHidden();
+  await expect(page.locator('#change .fh-draft')).toBeHidden();
   await steps.fill('Bake it for 40 minutes.');
   await page.getByRole('link', { name: 'Back to the recipe' }).click();
   await expect(page).toHaveURL(/\/note\?id=/);
