@@ -3075,13 +3075,6 @@ function C.parse(text, opts)
                     break
                 end
             end
-            -- "except 24 December" is no day to begin on.
-            local iso, n
-            if not but and w[i].key == "except" then iso, n = date_at(w, i + 1, opts.day or today) end
-            if iso then
-                but = D.short(iso, today) .. " is not left out by itself. Skip it on that day."
-                for _ = 0, n do table.remove(w, i) end
-            end
             break
         end
     end

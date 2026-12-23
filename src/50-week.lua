@@ -422,7 +422,7 @@ function W.rounds(read, env)
     for _, start in ipairs({ first, unpack(read.also or {}) }) do
         local iso = start
         while iso <= stop do
-            out[#out + 1] = iso
+            if not FH.util.contains(read.left_out or {}, iso) then out[#out + 1] = iso end
             iso = D.add(iso, step)
         end
     end
@@ -2412,7 +2412,7 @@ local function grid_html(view)
         end
     end
     -- Called off, and not forgotten: what comes every day in one line above, like its rounds.
-    local daily_off = {}
+    local daily_off, paused = {}, {}
     for _, off in ipairs(H.called_off(view.data, view.monday, D.add(view.monday, 7), env.people)) do
         local g, name = groups[off.who] or everyone, off.row.name or ""
         local here = shown(groups[off.who] and off.who)
@@ -2428,9 +2428,21 @@ local function grid_html(view)
         local cell = off.date .. g.key
         cells[cell] = cells[cell] or {}
         local until_text, back = W.pause_html(off, off.date, off.date >= env.today and { off.date } or {}, env, view.data)
-        cells[cell][#cells[cell] + 1] = '<li class="fh-item fh-item--off"><span class="fh-item__main"><s>' .. esc(name) .. '</s></span><span class="fh-item__meta"><span>'
+        local html = '<li class="fh-item fh-item--off"><span class="fh-item__main"><s>' .. esc(name) .. '</s></span><span class="fh-item__meta"><span>'
             .. esc(until_text or "not this time") .. "</span>" .. back .. "</span></li>"
+        if until_text then
+            if not paused[cell] then
+                paused[cell] = { cell = cell, id = "paused-" .. off.date .. "-" .. g.key, names = {}, rows = {} }
+                paused[#paused + 1] = paused[cell]
+            end
+            table.insert(paused[cell].names, name)
+            table.insert(paused[cell].rows, html)
+        else cells[cell][#cells[cell] + 1] = html end
         end
+    end
+    -- What is paused for weeks is one quiet line for each day of a person, and says more on a tap.
+    for _, one in ipairs(paused) do
+        table.insert(cells[one.cell], '<li class="fh-paused"><details class="fh-reveal" id="' .. one.id .. '"><summary>Paused: ' .. esc(table.concat(one.names, ", ")) .. '</summary><ul role="list">' .. table.concat(one.rows) .. "</ul></details></li>")
     end
     -- What is done stays where it was, ticked: otherwise the week looks as if nobody did
     -- anything. What comes every day is said once above, with the days and whose they were.

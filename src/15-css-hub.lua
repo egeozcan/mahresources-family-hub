@@ -46,6 +46,8 @@ local PAGE = { [[
 .fh-tick--ahead{visibility:hidden}
 .fh-hub .fh-tick--later:hover span,.fh-hub .fh-tick--later:active span,.fh-hub .fh-tick--later.fh-busy span{background:none;border-color:#57534e}.fh-hub .fh-tick--later span{border-style:dashed;border-width:1.5px;opacity:.6}
 .fh-item--off s{color:var(--fh-muted)}
+.fh-hub .fh-paused{list-style:none}.fh-hub .fh-paused summary{padding:.8rem 0;min-height:2.75rem;box-sizing:border-box;color:var(--fh-muted);font-size:.875rem;cursor:pointer;overflow-wrap:anywhere}.fh-hub .fh-paused ul{list-style:none;margin:0;padding:0}
+.fh-first{align-items:start}
 .fh-removed{list-style:none;margin:.5rem 0 0;padding:0}
 .fh-week .fh-item--ticked .fh-item__main a{color:var(--fh-muted)}
 @media (max-width:40rem){.fh-pop__body .fh-save{position:sticky;bottom:0;z-index:1;margin:0;padding:.5rem 0;background:var(--fh-surface);border-top:1px solid var(--fh-line)}}
@@ -62,9 +64,9 @@ local PAGE = { [[
 .fh-pair>.fh-field:has([id$="-with"] option[value^="in turns"]){grid-column:1/-1}
 .fh-pop__body .fh-kinds{margin:0}.fh-pop__foot{border-top:1px solid var(--fh-line);padding-top:.6rem}
 .fh-hub .fh-pop__body .fh-pop__foot{margin:.6rem 0 0}
-.fh-about{border-top:1px solid var(--fh-line);padding-top:.25rem}
-.fh-every>:first-child{grid-column:1/-1}@media (max-width:40rem){.fh-pop__body:has(>.fh-change[open])>:is(.fh-actions,.fh-about,form){display:none}}.fh-pause[open]{flex:1 0 100%}.fh-hub .fh-pause form{display:flex;flex-wrap:wrap;align-items:end;gap:.5rem;margin:.5rem 0}.fh-hub .fh-change{margin:0}.fh-change[open]>summary{display:none}
-.fh-hub .fh-about>summary{display:flex;align-items:center;color:var(--fh-link);cursor:pointer}
+.fh-about,.fh-more{border-top:1px solid var(--fh-line);padding-top:.25rem}
+.fh-every>:first-child{grid-column:1/-1}@media (max-width:40rem){.fh-pop__body:has(>.fh-change[open])>:is(.fh-actions,.fh-about,.fh-more,form){display:none}}.fh-pause[open]{flex:1 0 100%}.fh-hub .fh-pause form{display:flex;flex-wrap:wrap;align-items:end;gap:.5rem;margin:.5rem 0}.fh-hub .fh-change{margin:0}.fh-change[open]>summary{display:none}
+.fh-hub :is(.fh-about,.fh-more)>summary{display:flex;align-items:center;color:var(--fh-link);cursor:pointer}
 .fh-hub .fh-item__meta .fh-pop summary.fh-due{min-height:2.75rem;display:inline-flex;align-items:center;cursor:pointer;text-align:left}
 .fh-hub .fh-pop__body p{margin:0}
 @media (min-width:40rem){.fh-days .fh-item__main:has(.fh-clock){display:flex;flex-wrap:wrap;gap:0 .4rem;align-items:baseline}}

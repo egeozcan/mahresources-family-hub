@@ -596,7 +596,7 @@ function H.pair_days(items, data, today)
                 if carrier == "todo" then at = select(2, FH.rules.todo_series(meta)) or at end
                 local name = carrier .. ":" .. (row.name or "") .. ":" .. tostring(row.ownerId)
                 groups[name] = groups[name] or {}
-                local one = { id = row.id, day = D.weekday(at), series = meta.series, till = iso_day(meta.repeats_until) }
+                local one = { id = row.id, day = D.weekday(at), series = meta.series, from = begins, till = iso_day(meta.repeats_until) }
                 table.insert(groups[name], one)
                 mine[carrier .. ":" .. int(row.id)] = { group = groups[name], one = one, series = meta.series }
             end
@@ -613,19 +613,27 @@ function H.pair_days(items, data, today)
             -- ended by the time this one comes is no day of it any more.
             local ended = other.till and D.parse(item.date) and D.add(item.date, (other.day - D.weekday(item.date)) % 7) > other.till
             if other.day ~= own.one.day and not ended and not (other.series and other.series == own.one.series) then
-                item.also_days = item.also_days or {}
+                item.also_days, item.also_of = item.also_days or {}, item.also_of or {}
                 item.also_days[other.day] = true
+                -- Of a day that changed on the way the first part stands for all of it.
+                if not item.also_of[other.day] or other.from < item.also_of[other.day].from then item.also_of[other.day] = other end
+                item.also_open = item.also_open or not other.till or false
+                item.also_till = other.till and (not item.also_till or other.till > item.also_till) and other.till or item.also_till or nil
             end
         end
     end
 end
 
--- "every Mon and Thu", with a day of the item's own.
-local function weekdays_text(item)
-    local own, out = D.weekday(item.round or item.date), {}
-    for i = 1, 7 do if i % 7 == own or item.also_days[i % 7] then out[#out + 1] = D.short(D.add("2024-01-07", i)):match("^%a+") end end
-    return "every " .. FH.shopping.names(out)
+-- "Mon and Thu", with a day of the item's own, and the ids of the entries of the other days.
+function H.weekdays_of(item)
+    local own, out, ids = D.weekday(item.round or item.date), {}, {}
+    for i = 1, 7 do
+        if i % 7 == own or item.also_days[i % 7] then out[#out + 1] = D.short(D.add("2024-01-07", i)):match("^%a+") end
+        if item.also_of and item.also_of[i % 7] then ids[#ids + 1] = item.also_of[i % 7].id end
+    end
+    return FH.shopping.names(out), ids
 end
+local function weekdays_text(item) return "every " .. H.weekdays_of(item) end
 
 -- Every dated thing in [from, to), one item per day it touches: each occurrence of
 -- a repeating event or to-do, each day of a trip or of an event of several days,
@@ -1416,8 +1424,14 @@ end
 
 -- "until Thu 7 Jan", of what was stopped and ends soon; an end next summer is no news. nil otherwise.
 function H.stops(item, today)
+    if item.also_days and D.parse(item.until_day) and not item.also_open and item.also_till > item.until_day then
+        local all = {}
+        for k, v in pairs(item) do all[k] = v end
+        all.also_days, all.until_day = nil, item.also_till
+        return H.stops(all, today)
+    end
     if not today or item.goes_on or (item.repeats or "") == "" or not D.parse(item.until_day) or D.diff(today, item.until_day) > 60 then return nil end
-    return "until " .. D.short(item.until_day, today)
+    return (item.also_days and item.also_open and D.short(item.round or item.date):match("^%a+") .. " " or "") .. "until " .. D.short(item.until_day, today)
 end
 
 local function move_form(item, id, env)
@@ -1426,10 +1440,13 @@ local function move_form(item, id, env)
     local only = item.repeats and item.repeats ~= "" and round or nil
     -- One night of three shifts can be swapped by itself.
     local night = event and not only and item.part and item.date or nil
+    -- Somebody else has it for some days: the series is hers, and so are its rhythm and its end.
+    local stand = only and item.stands_for and not item.usual or false
     if night then round = night end
     -- A round of a chore that was moved goes back to where it was.
     local usual = only and item.due and D.parse(item.round) and item.round ~= item.due and D.diff(env.today, item.round) >= 0 and item.round or nil
-    local days = { usual and U.action("Back to " .. D.short(usual, env.today), { op = "move", rule = item.rule, id = item.id, date = usual, only = only }, { name = item.title }) }
+    -- What is done with this one before it is put anywhere: skipped, given back, paused.
+    local days, first = {}, { usual and U.action("Back to " .. D.short(usual, env.today), { op = "move", rule = item.rule, id = item.id, date = usual, only = only }, { name = item.title }) }
     local saturday = D.next_repeat(D.add(D.week_start(env.today), 5), "weekly", D.add(env.today, 2))
     local daily = only and (item.repeats == "daily" or item.repeats == "weekdays")
     local offered = env.move_days or { { "Today", env.today }, { "Tomorrow", D.add(env.today, 1) }, { "Saturday", saturday },
@@ -1491,52 +1508,61 @@ local function move_form(item, id, env)
     local save = '<button type="submit" class="fh-btn fh-btn--main">Save</button>'
     if only then
         save = '<div class="fh-actions fh-save" role="group" aria-label="Save"><button type="submit" class="fh-btn fh-btn--main" name="span" value="once">Save this time</button>'
-            .. '<button type="submit" class="fh-btn" name="span" value="every">' .. "Save from now on" .. '</button></div>'
+            .. (stand and H.is_last(item) and "" or '<button type="submit" class="fh-btn" name="span" value="every">' .. (stand and "Save all " .. (H.stops(item, env.today) or "of them") or "Save from now on") .. "</button>") .. "</div>"
     elseif night then
         save = '<div class="fh-actions fh-save" role="group" aria-label="Save"><button type="submit" class="fh-btn fh-btn--main" name="span" value="once">Save this day</button>'
             .. '<button type="submit" class="fh-btn" name="span" value="every">Save all ' .. item.length .. " days</button></div>"
     end
-    local foot = {}
-    if item.usual and item.usual_day then
-        table.insert(days, 1, U.action("Back to " .. (item.usual_day ~= item.date and D.short(item.usual_day, env.today) or "how it usually is"), { op = "usual", rule = item.rule, id = item.id }, { name = item.title }))
+    -- `more` is what hardly anybody wants of what repeats: folded away behind one word.
+    local foot, more = {}, {}
+    if item.usual and item.usual_day or stand and item.date >= env.today then
+        local moved = item.usual_day and item.usual_day ~= item.date and D.short(item.usual_day, env.today) or nil
+        table.insert(first, 1, U.action("Back to " .. (item.instead and item.instead .. (moved and ", " .. moved or "") or moved or "how it usually is"), { op = "usual", rule = item.rule, id = item.id }, { name = item.title }))
     end
     if item.missed then
-        days[#days + 1] = U.action("It was done " .. (D.diff(item.missed, env.today) == 1 and "yesterday" or "on " .. D.short(item.missed)), { op = "done", rule = item.rule, id = item.id, due = item.missed, on = item.missed }, { name = item.title })
+        first[#first + 1] = U.action("It was done " .. (D.diff(item.missed, env.today) == 1 and "yesterday" or "on " .. D.short(item.missed)), { op = "done", rule = item.rule, id = item.id, due = item.missed, on = item.missed }, { name = item.title })
     end
     if only and not item.days_ahead then
-        -- The commonest exception stands with the days.
-        days[#days + 1] = U.action(daily and ("Skip " .. D.short(round)) or "Skip it this time", { op = "skip", rule = item.rule, id = item.id, date = round }, { name = item.title })
+        -- The commonest exception stands in front of everything.
+        table.insert(first, 1, U.action(daily and ("Skip " .. D.short(round)) or "Skip it this time", { op = "skip", rule = item.rule, id = item.id, date = round }, { name = item.title }))
     end
     -- For longer than once: until a day she chooses. From a round that was moved it is the same series.
     local series, starts = only and item.id or item.round_of, only and round or item.date
-    local pause = series and starts and not item.bins and '<details class="fh-pause"><summary class="fh-btn" aria-label="' .. esc("Pause until …: " .. item.title) .. '">Pause until …</summary>'
+    -- "Swimming every Mon and Wed": both of them, or the one she looks at.
+    local names, ids, own = nil, {}, ""
+    if only and item.also_days then names, ids = H.weekdays_of(item) end
+    if #ids == 0 then names = nil else own = D.short(item.round or item.date):match("^%a+") end
+    for i, other in ipairs(ids) do ids[i] = U.int(other) end
+    local pause = series and starts and not (item.bins or stand) and '<details class="fh-pause"><summary class="fh-btn" aria-label="' .. esc("Pause until …: " .. item.title) .. '">Pause until …</summary>'
         .. U.form(id .. "-pause", "skip_until", { rule = item.rule, id = series, from = starts }) .. U.field(id .. "-pause-day", "It goes on from", U.input(id .. "-pause-day", "date", "date", "", 'required min="' .. D.add(starts > env.today and starts or env.today, 1) .. '"'))
-        .. '<button type="submit" class="fh-btn fh-btn--main">Pause it</button></form></details>' or ""
-    if #days > 0 then
-        days[#days + 1] = pause
-        pause = ""
-    end
+        .. (names and '<button type="submit" class="fh-btn fh-btn--main" name="days" value="' .. table.concat(ids, " ") .. '">Pause ' .. esc(names) .. '</button><button type="submit" class="fh-btn">Pause only ' .. own .. "</button>"
+            or '<button type="submit" class="fh-btn fh-btn--main">Pause it</button>') .. "</form></details>" or ""
+    first[#first + 1] = pause ~= "" and pause or nil
     if night then
         foot[1] = U.action("Take out this day", { op = "skip", rule = item.rule, id = item.id, date = night }, { name = item.title })
     end
     local about, rhythm, other = "", "", {}
     if item.carrier == "todo" or event then
-        rhythm = item.usual and "" or '<div class="fh-pair fh-every">' .. U.field(id .. "-repeats", "Repeats", U.select(id .. "-repeats", "repeats", H.repeat_options(item.repeats, item.round or round)))
+        rhythm = (item.usual or stand) and "" or '<div class="fh-pair fh-every">' .. U.field(id .. "-repeats", "Repeats", U.select(id .. "-repeats", "repeats", H.repeat_options(item.repeats, item.round or round)))
             .. U.field(id .. "-until-day", "Until", U.input(id .. "-until-day", "repeats_until", "date", item.until_day)) .. also_on(item, id, round or env.today) .. "</div>"
         about = '<details class="fh-about"><summary>Name, ' .. (event and "place" or "") .. (only and (event and "" or "with whom") or (event and "" or "with whom")) .. (event and not only and ", last day" or "") .. (item.repeats and " (every time)" or night and " (all days)" or "") .. '</summary>'
             .. U.field(id .. "-name", "Name", U.input(id .. "-name", "name", "text", item.title, 'required maxlength="1000"'))
             .. (company or "") .. (event and U.field(id .. "-where", "Where", U.input(id .. "-where", "location", "text", item.location, 'maxlength="200"')) or "")
             .. (event and not only and U.field(id .. "-ends-on", "Last day, if it takes several", U.input(id .. "-ends-on", "ends_on", "date", item.last)) or "")
             .. (item.usual and '<p class="fh-muted">Once in place of ' .. esc(item.usual) .. ". How often it comes is changed on another of its days.</p>" or "") .. "</details>"
-        if only and H.is_last(item) then
-            foot[#foot + 1] = U.action("Keep going after this one", { op = "move", rule = item.rule, id = item.id, repeats_until = "" }, { name = item.title })
-        elseif only then foot[#foot + 1] = U.action("Stop after this one", { op = "move", rule = item.rule, id = item.id, repeats_until = round }, { name = item.title }) end
+        if stand then more = {}
+        elseif only and H.is_last(item) then
+            more[#more + 1] = U.action(names and "Keep going on " .. own or "Keep going after this one", { op = "move", rule = item.rule, id = item.id, repeats_until = "" }, { name = item.title })
+        elseif only then
+            if names then more[#more + 1] = U.action("Stop " .. names .. " after this one", { op = "stop_series", rule = item.rule, id = item.id, also = ids, date = D.add(round, 1) }, { name = item.title }) end
+            more[#more + 1] = U.action(names and "Stop only " .. own .. " after this one" or "Stop after this one", { op = "move", rule = item.rule, id = item.id, repeats_until = round }, { name = item.title })
+        end
         if item.usual then foot[#foot + 1] = U.action("Like this from now on", { op = "from_now_on", rule = item.rule, id = item.id }, { name = item.title }) end
         if night and not item.shift then foot[#foot + 1] = link(FH.away.url(item.id, item.date > env.today and item.date or env.today), FH.away.event_label(env, item.title, item.owner_id, item), "fh-btn") end
         -- What stands on the calendar may want a tick, and what waits for one may only take place.
-        if round and not item.usual and not item.last and not item.turns and not (item.with or ""):find(FH.rules.TURNS, 1, true) and not (item.carrier == "todo" and item.title:find("^Bins out: ")) then
+        if round and not item.usual and not stand and not item.last and not item.turns and not (item.with or ""):find(FH.rules.TURNS, 1, true) and not (item.carrier == "todo" and item.title:find("^Bins out: ")) then
             local turn = U.action(event and "Make it a to-do" or "Make it an event", { op = "turn_into", carrier = item.carrier, id = item.id }, { name = item.title })
-            if event or item.repeats then foot[#foot + 1] = turn else other[1] = turn end
+            if only then more[#more + 1] = turn elseif event or item.repeats then foot[#foot + 1] = turn else other[1] = turn end
         end
         -- What was taken for a to-do. A chore that comes back is no moment, and nothing to buy.
         if item.carrier == "todo" and not item.repeats then
@@ -1547,8 +1573,16 @@ local function move_form(item, id, env)
         end
         -- Today's climbing is one, also when it is every Tuesday.
         if event and not item.shift and not item.undated and item.date and D.diff(item.date, env.today) >= 0 then foot[#foot + 1] = FH.memories.event_link(env, item) end
-        foot[#foot + 1] = item.bins and U.action("Remove every one of them", { op = "bins", id = item.id, date = item.date, stop = true }, { name = item.title }) or U.action(only and "Remove every one of them" or night and "Remove all days" or item.usual and "Skip it this time" or "Remove", { op = "delete", carrier = item.carrier, id = item.id, once = item.usual and true or nil }, { name = item.title })
-        if item.usual and item.round_of then foot[#foot + 1] = U.action("Remove every one of them", { op = "delete", carrier = item.carrier, id = item.round_of }, { name = item.title }) end
+        if item.bins then more[#more + 1] = U.action("Remove every one of them", { op = "bins", id = item.id, date = item.date, stop = true }, { name = item.title })
+        elseif stand then
+            -- Late, and so no more to go back to: whoever has it may take it off.
+            if item.date < env.today then foot[#foot + 1] = U.action("Remove", { op = "delete", carrier = item.carrier, id = item.id, once = true }, { name = item.title }) end
+        elseif only then
+            if names then more[#more + 1] = U.action("Remove " .. names, { op = "remove_days", carrier = item.carrier, id = item.id, also = ids }, { name = item.title }) end
+            more[#more + 1] = U.action(names and "Remove every " .. own or "Remove every one of them", { op = "delete", carrier = item.carrier, id = item.id }, { name = item.title })
+        elseif item.usual then table.insert(first, 1, U.action("Skip it this time", { op = "delete", carrier = item.carrier, id = item.id, once = true }, { name = item.title }))
+        else foot[#foot + 1] = U.action(night and "Remove all days" or "Remove", { op = "delete", carrier = item.carrier, id = item.id }, { name = item.title }) end
+        if item.usual and item.round_of then more[#more + 1] = U.action("Remove every one of them", { op = "delete", carrier = item.carrier, id = item.round_of }, { name = item.title }) end
     end
     -- "Jonas can't, you do it tonight." Whose nobody's is asks that on its row (H.whose_html).
     local give = {}
@@ -1571,7 +1605,7 @@ local function move_form(item, id, env)
             table.insert(give, FH.util.contains(H.turn_order(item, env), p) and 1 or #give + 1, button)
         end
     end
-    local rota = event and only and (item.turns or #(item.company or {}) > 0 or H.is_young(env, item.owner_id)) or #able > 0 and only and (item.owner_id or item.with)
+    local rota = not stand and (event and only and (item.turns or #(item.company or {}) > 0 or H.is_young(env, item.owner_id)) or #able > 0 and only and (item.owner_id or item.with))
     local picks = item.days_ahead and one_day(item, id, env, able) or ""
     for _, p in ipairs(picks == "" and able or {}) do
         if p.id ~= item.owner_id then
@@ -1583,12 +1617,13 @@ local function move_form(item, id, env)
     local also_was = item.also_days and {} or nil
     for i = 0, also_was and 6 or -1 do if item.also_days[i] then also_was[#also_was + 1] = i end end
     local fold, stop = only and '<details class="fh-change"><summary class="fh-btn">Time, who or how often</summary>' or "", only and "</details>" or ""
-    return picks .. (pause ~= "" and '<div class="fh-actions">' .. pause .. "</div>" or "") .. (#days > 0 and '<div class="fh-actions" role="group" aria-label="' .. (daily and "This time" or only and "Move this one to" or "Move to") .. '">' or "") .. (only and #days > 0 and '<span class="fh-muted fh-this-time">' .. (#offered > 0 and "This time, move it to:" or "This time:") .. "</span>" or "") .. table.concat(days) .. (#days > 0 and "</div>" or "")
+    return picks .. (#first > 0 and '<div class="fh-actions fh-first">' .. table.concat(first) .. "</div>" or "") .. (#days > 0 and '<div class="fh-actions" role="group" aria-label="' .. (only and "Move this one to" or "Move to") .. '">' or "") .. (only and #days > 0 and '<span class="fh-muted fh-this-time">' .. "This time, move it to:" .. "</span>" or "") .. table.concat(days) .. (#days > 0 and "</div>" or "")
         .. (#give > 0 and ('<div class="fh-actions" role="group" aria-label="' .. (only and "Give this one to" or "Give it to") .. '"><span class="fh-muted fh-this-time">' .. (only and "Give this one to:" or "Give it to:") .. "</span>" .. table.concat(give) .. "</div>") or "")
         .. (rota and ('<details class="fh-about"><summary>' .. ((item.turns or H.in_turns(item)) and "Change the turns" or "Take turns from now on") .. "</summary>" .. H.turns_html(item, env, id) .. "</details>") or "")
         .. fold .. U.form(id .. "-move", "move", { rule = item.rule, id = item.id, only = only, day = night, also_was = also_was }):gsub(">$", " data-fh-partial>")
         .. '<div class="fh-pair">' .. table.concat(fields) .. "</div>" .. rhythm .. about .. save .. "</form>" .. stop
         .. (#foot > 0 and ('<div class="fh-actions fh-pop__foot">' .. table.concat(foot) .. "</div>") or "")
+        .. (#more > 0 and ('<details class="fh-more"><summary>Stop or remove</summary><div class="fh-actions">' .. table.concat(more) .. "</div></details>") or "")
 end
 
 H.move_form = move_form
@@ -1850,7 +1885,8 @@ function H.item_html(item, env, scope)
     if again and item.rule == "todo_due" and item.due and item.round and not H.DAILY[item.repeats] and item.due ~= item.round then
         again = item.repeats == "weekly" and "usually " .. again or again .. ", this time not " .. D.short(item.round, today)
     end
-    if again and H.is_last(item) then again = again .. ", for the last time" end
+    -- Monday goes on, or has its last one another day.
+    if again and H.is_last(item) and not item.stands_for then again = again .. (item.also_days and ", the last " .. D.short(item.round or item.date):match("^%a+") or ", for the last time") end
     if again and not H.is_last(item) and H.stops(item, today) then again = again .. ", " .. H.stops(item, today) end
     -- The round before a change says what comes next.
     if again and item.goes_on and not D.next_round(item.round or item.date, item.repeats, D.add(item.date, 1), nil, item.until_day) then
@@ -2115,7 +2151,6 @@ function H.done_rounds(rows, owners, monday)
     return out
 end
 
--- Today and tomorrow, by person, with tonight's dinner on top.
 -- "Removed: Swimming, every Tue · Put it back", under Today and the week until the next day is over.
 function H.removed_html(env)
     local p, out = type(env.ctx) == "table" and type(env.ctx.principal) == "table" and env.ctx.principal or {}, {}
@@ -2127,6 +2162,20 @@ function H.removed_html(env)
     return #out > 0 and '<ul class="fh-removed fh-muted" role="list">' .. table.concat(out) .. "</ul>" or ""
 end
 
+-- What was skipped today and may take place after all, folded away like what is done: "Skipped today (1)".
+function H.skipped_html(m, data, env)
+    local out = {}
+    for _, off in ipairs(H.called_off(data, m.today, D.add(m.today, 1), env.people)) do
+        if not m.person or off.who == m.person or H.concerns(off.who, m.person, m.owners) then
+            local whose, name = off.who and H.person_in(env, off.who), off.row.name or ""
+            out[#out + 1] = '<li class="fh-item fh-item--off"><span class="fh-item__main"><s>' .. esc(name) .. '</s></span><span class="fh-item__meta">' .. (whose and "<span>" .. esc(whose.short) .. "</span>" or "")
+                .. (env.can_write and U.action("Put back", { op = "put_back", rule = off.rule, id = off.row.id, date = off.date }, { name = name, class = "fh-link" }) or "") .. "</span></li>"
+        end
+    end
+    return #out > 0 and '<details class="fh-reveal" id="skipped-today"><summary class="fh-link">Skipped today (' .. #out .. ")</summary>" .. list(out) .. "</details>" or ""
+end
+
+-- Today and tomorrow, by person, with tonight's dinner on top.
 function H.today_html(m, data, env)
     local err = section_error(data, { "persons", "events", "todos", "trips", "residences" }) or ""
     local cols = {}
@@ -2161,7 +2210,7 @@ function H.today_html(m, data, env)
         cols[#cols + 1] = '<div data-day="' .. day[1] .. '">' .. subheading(day[2] .. D.long(date)) .. (#mine > 3 and jump or "") .. dinner
             .. (list_html ~= "" and list_html or '<p class="fh-muted">Nothing planned.</p>')
             .. (done and ('<details class="fh-reveal" id="done-today"><summary class="fh-link">Done today (' .. count .. ")</summary>" .. done .. "</details>") or "")
-            .. back .. "</div>"
+            .. (i == 1 and H.skipped_html(m, data, env) or "") .. back .. "</div>"
     end
     local ask = ""
     if not env.me_known and env.can_write and not m.person and #env.people > 0 then
