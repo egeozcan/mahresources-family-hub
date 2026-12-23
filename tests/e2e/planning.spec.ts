@@ -236,7 +236,7 @@ test('the box says in words what it will save', async () => {
   const says = page.locator('#fh-capture-says');
   await box().fill('Lena climbing competition Sat 10:00 with Jonas');
   await expect(says).toHaveText(/^Event: climbing competition · Sat \d+ \w+ 10:00 · Lena, with Jonas$/);
-  await box().fill('change the water filter every 5 days');
+  await box().fill('change the water filter every 9 days');
   await expect(page.locator('#fh-capture-note')).toContainText('cannot repeat');
   await box().fill('pay rent every month on the 1st');
   await expect(says).toContainText('every month');

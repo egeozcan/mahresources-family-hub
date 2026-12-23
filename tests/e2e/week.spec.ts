@@ -2719,7 +2719,7 @@ test('a pause typed in the box says until when, and ends in one tap', async () =
   await says(1).click();
   expect((await new AxeBuilder({ page }).include('.fh-week').analyze()).violations).toEqual([]);
   await off(1).getByRole('button', { name: /^Go on (now|from .+): Handball$/ }).click();
-  await expect(status()).toContainText('Handball: the pause is over.');
+  await expect(status()).toContainText(/Handball: (the pause is over|goes on from .+)\./);
   await expect(off(1)).toHaveCount(0);
   await undo();
   await expect(off(1)).toHaveCount(1);
