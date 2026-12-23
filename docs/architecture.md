@@ -27,6 +27,7 @@ notice, so `compat_test.lua` looks for it.
 | 17-letters | C | `FH.capture.message`: greetings, sign-offs and what to bring in a pasted message |
 | 17-simpler | C | `FH.capture.simpler`: a line said the way the rest reads it ("swapped shifts, now late on Friday") |
 | 18-apart | C | `FH.capture.apart`: several entries in one line. Also "the kids", shifts "until Sunday", birthdays, and what is to buy "for Saturday" |
+| 18-plain | C | Wraps `FH.capture.parse` once more: short everyday lines that say nothing of what they are. "Fish fingers for dinner", where a key is, tips and ideas, a child's saying, who has a temperature. `read.dish` and `read.books` are the kinds it may be besides |
 | 19-rounds | C | Wraps `FH.capture.parse` and `apart`: who takes a child in turns (`C.goes_in_turns`), blocks of days and weekends that come again, two weekdays with an hour each |
 | 35-ui | C | `FH.ui`: the page frame, sections, buttons, panels, form fields, the capture box |
 | 36-actions | C | `FH.actions`: the ops behind the buttons, each with its undo |
