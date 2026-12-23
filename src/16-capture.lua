@@ -1909,14 +1909,16 @@ end
 -- shift and "Jonas swimming 5:30" may as well be in the morning, and that is said.
 C.FETCHES = set_of("pick picks collect collects fetch fetches")
 function C.afternoon(text, people, today)
-    local child, grown, does = false, false, false
+    local child, grown, does, fetched = false, false, false, false
     for _, word in ipairs(words_of(text)) do
         if C.BY_DAY[word.key] or C.TRAVELS[word.key] or word.key == "morning" or word.key == "early" or word.key == "am" then return false end
         local p = person_named(people, (word.key:gsub("['\226].*$", "")))
-        if p and p.birthday and FH.dates.age_on(p.birthday, today, false) < 16 then child = true elseif p then grown = true end
-        does = does or C.FETCHES[word.key] or C.is_event(word.key) or false
+        local old = p and (p.birthday and FH.dates.age_on(p.birthday, today, false) >= 16 or not p.birthday and p.role and p.role ~= "child")
+        if p and not old then child = true elseif p then grown = true end
+        fetched = fetched or C.FETCHES[word.key] or false
+        does = does or C.is_event(word.key) or false
     end
-    return does and (child or not grown)
+    return fetched and (child or grown) or does and (child or not grown)
 end
 C.TRAVELS = set_of("fly plane ferry bus boat coach leave leaving departure departs alarm shift jog jogging holiday sunrise ward")
 
@@ -2566,6 +2568,8 @@ function C.fact(text, people)
     -- A table and no locals: the host's VM loses what is assigned to them between the matches.
     local p, fact = mentioned(w, people), {}
     local to = lower:match("allergic%s+to%s+(.+)$") or p and lower:match("^%S+%s+allergic%s+(%S+)%p*$")
+    -- "Lena's friend Emma is allergic to nuts" is about Emma.
+    if to and p and (lower:find("%sfriend%s") or lower:find("%sfriends%s") or lower:find("%scousin%s") or lower:find("%sclassmate%s")) then to = false end
     if to then fact.place = { field = "allergies", value = C.allergen(to) } end
     -- A number that is dialled. "Helga 0176 5551234", and not "Theo's doctor 0176 5551234".
     local number = C.dialled(text, lower)
@@ -2613,6 +2617,7 @@ function C.fact(text, people)
     local timed = false
     for i = 2, C.dated(w) and not fact.place and #w or 0 do timed = timed or time_at(w, i) ~= nil or w[i].key:find("^%d%d?[:%.]?%d*%-%d%d?[:%.]?%d*[ap]m$") ~= nil end
     if timed then return nil end
+    if to == false then return { kind = "note", title = text, person_id = p.id, person_name = p.name, guess = true } end
     if not (fact.place or fact.number or named or secret and (lower:find("%sis%s") or text:find("[:%d]"))) then return nil end
     if fact.place then fact.place.person_id = p and p.id end
     return { kind = "note", title = text, person_id = p and p.id, person_name = p and p.name, guess = true, place = p and fact.place or nil, hint = secret and C.READ_BY_ALL or nil }

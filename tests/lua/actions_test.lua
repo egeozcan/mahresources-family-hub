@@ -3234,6 +3234,64 @@ do
   eq(post({ op = "done", rule = "todo_due", id = first, due = "2026-12-22" }).message, "Done: Litter box. Next time Wed 30 Dec.", "no last time")
 end
 
+-- One night of several, and what a day off leaves standing -----------------------------------------
+do
+  reset()
+  local lena = add("group", "person", "Lena Example", { role = "child", birthday = "2015-05-03" })
+  local jonas = add("group", "person", "Jonas Example", { role = "parent" })
+  add("group", "person", "Mira Example", { role = "parent" })
+  local nights = add("group", "event", "Night shifts", { date = "2026-12-26", ends_on = "2026-12-28", time = "21:00" }, jonas)
+  local late = add("group", "event", "Late shift", { date = TODAY, time = "13:30" }, jonas)
+  local climbing = add("group", "event", "Climbing", { date = "2026-12-23", time = "17:00", repeats = "weekly" }, lena)
+  local function at_nights() local m = lib.group[nights] and lib.group[nights].meta return m and m.date .. ">" .. tostring(m.ends_on) or "gone" end
+  local r = post({ op = "capture", text = "Jonas night shift Saturday cancelled" })
+  eq(r.message .. " " .. at_nights(), "Night shifts: not on Sat 26 Dec. The other days stay. 2026-12-27>2026-12-28", "only that one")
+  post(r.undo)
+  eq(at_nights(), "2026-12-26>2026-12-28", "and back")
+  for _, text in ipairs({ "Jonas night shift Sunday cancelled", "Jonas nights Sunday cancelled" }) do
+    r = post({ op = "capture", text = text })
+    eq(r.message, "Night shifts: not on Sun 27 Dec. The other days stay.", text)
+    post(r.undo)
+  end
+  r = post({ op = "capture", text = "Jonas nights cancelled" })
+  eq(r.message .. " " .. at_nights(), "Removed Night shifts, Sat 26 Dec to Mon 28 Dec. gone", "all of them, and it says which")
+  post(r.undo)
+  for text, says in pairs({ ["Jonas off today"] = "Jonas off", ["Jonas sick today"] = "Jonas sick", ["Jonas not working today after all"] = "Jonas off" }) do
+    r = post({ op = "capture", text = text })
+    truthy(r.message:find("“" .. says .. "”", 1, true) and r.message:find("Late shift 13:30 is still there.", 1, true), text .. ": " .. r.message)
+    eq(r.offer.label, "Take off Late shift 13:30", "one tap")
+    local off = post(r.offer.op)
+    eq(lib.group[late], nil, "it is gone: " .. off.message)
+    eq(post(off.undo).message, "Back again.", "and one Undo")
+    post(r.undo)
+    for id, row in pairs(lib.group) do if row.name == "Late shift" then lib.group[id] = nil end end
+    late = add("group", "event", "Late shift", { date = TODAY, time = "13:30" }, jonas)
+    lib.calendar = lib.group
+  end
+  -- What an action writes it cannot read back on the host.
+  lib.calendar = {}
+  for id, row in pairs(lib.group) do lib.calendar[id] = row end
+
+  -- What stands on that day is said, also of one part of a line.
+  r = post({ op = "capture", text = "Lena climbing tomorrow" })
+  eq(r.message:match("“Climbing”.*$") .. " " .. r.offer.label, "“Climbing” is there at 17:00 already. Remove the new one", "typed again without its time")
+  post(r.undo)
+  r = post({ op = "capture", text = "Lena climbing tomorrow, Mira picks her up 18:30" })
+  truthy(r.message:find("“Mira picks up Lena” added for Lena, with Mira, Wed 23 Dec 18:30. “Climbing” is there at 17:00 already.", 1, true), "both parts on one day: " .. r.message)
+  post(r.undo)
+
+  -- Half past five is in the afternoon, near where it was.
+  r = post({ op = "capture", text = "climbing starts at 5:30 from now on" })
+  eq(lib.group[climbing].meta.time, "17:30", r.message)
+  post(r.undo)
+  eq(post({ op = "capture", text = "climbing moved to 6 tomorrow" }).message, "Climbing: this time on Wed 23 Dec 18:00.", "at six")
+  local clinic = add("group", "event", "Eye clinic", { date = "2026-12-29", time = "10:00" })
+  lib.calendar[clinic] = lib.group[clinic]
+  local out = select(1, post({ op = "capture", text = "eye clinic postponed to January" }))
+  eq(out.error, "Eye clinic, Tue 29 Dec 10:00: which day in January?", "a month is no day")
+  truthy(post({ op = "capture", text = "wifi password is kitten42" }).message:find("Search finds it", 1, true), "where a note goes")
+end
+
 -- One shift in place of another, and what is off this week ------------------------------------------
 do
   reset()

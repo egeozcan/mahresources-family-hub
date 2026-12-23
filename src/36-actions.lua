@@ -638,6 +638,7 @@ local function save(read, args, env, alone)
         entity, row, message = CREATE[read.kind](read, args, env)
         undo[#undo + 1] = read.undo or { op = "remove", kind = entity, id = row.id, carrier = read.kind }
         made[#made + 1] = row.id
+        read.saved_as = #days == 1 and row.id or nil
     end
     -- "Early instead of late": the late shift goes, and one Undo brings it back.
     local was = read.shift_there
@@ -735,7 +736,7 @@ local function save(read, args, env, alone)
             .. (when ~= "" and (", " .. when) or read.kind == "todo" and #days == 1 and " under “To do, no date yet”" or "") .. (with and with.text or "") .. "." .. (with and with.after or "")
             .. (read.hint and read.hint ~= "" and (" " .. read.hint) or "")
             .. ((read.kind == "event" or read.kind == "todo") and FH.hub.clash_text(env, read) or "")
-            .. (twice or "") .. asks, drop = read.drop,
+            .. (twice or "") .. asks .. (read.kind == "note" and asks == "" and " Search finds it, and it stands under “Recently added”." or ""), drop = read.drop,
         undo = #undo == 1 and undo[1] or { op = "undo_all", ops = undo },
         offer = offer,
         memory = read.kind == "memory" and row.id or nil,
@@ -890,9 +891,17 @@ A.op("capture", function(args, env)
     local read = reading(args, env)
     if not read.more then return save(read, args, env, true) end
     local dinners, others = parts_of(read, env)
-    for _, part in ipairs(others) do part.typed = args.text end
+    for _, part in ipairs(others) do
+        part.typed = args.text
+        part.there = entered_already(part, env) ~= false
+    end
     local out, undo, said = save_all(dinners, others, env)
-    return { message = table.concat(said, " "), undo = undo, offer = #others == 0 and out.offer or nil }
+    local offer = #others == 0 and out.offer or nil
+    for _, part in ipairs(others) do
+        local ask = not offer and part.saved_as and FH.asks.already(part, env, part.saved_as) or nil
+        if ask then said[#said + 1], offer = FH.util.trim(ask.text), ask.offer end
+    end
+    return { message = FH.util.trim(table.concat(said, " ")), undo = undo, offer = offer }
 end)
 
 -- A to-do that was something to buy.
@@ -1069,7 +1078,7 @@ A.op("delete", function(args, env)
     end
     if #memories > 0 then stay = (#memories == 1 and " Its memory stays" or " Its memories stay") .. " in the album." .. stay end
     return {
-        message = (args.once and (A.brief(row.name) .. ": not on " .. D.short(row.meta.date or row.meta.due, env.today)) or ("Removed " .. (row.name or "") .. (args.dated and ", " .. D.short(row.meta.date, env.today) .. (row.meta.time and " " .. row.meta.time or "") or "") .. ((also or "") ~= "" and " on " .. D.long(row.meta.date or row.meta.due):match("^%a+") or "") .. with)) .. "." .. (also or "") .. (back_on and back_on.said or "") .. stay, offer = offer,
+        message = (args.once and (A.brief(row.name) .. ": not on " .. D.short(row.meta.date or row.meta.due, env.today)) or ("Removed " .. (row.name or "") .. (args.dated and D.parse(row.meta.ends_on) and ", " .. D.short(row.meta.date, env.today) .. " to " .. D.short(row.meta.ends_on, env.today) or args.dated and ", " .. D.short(row.meta.date, env.today) .. (row.meta.time and " " .. row.meta.time or "") or "") .. ((also or "") ~= "" and " on " .. D.long(row.meta.date or row.meta.due):match("^%a+") or "") .. with)) .. "." .. (also or "") .. (back_on and back_on.said or "") .. stay, offer = offer,
         undo = #parts > 1 and { op = "undo_all", ops = parts } or back,
     }
 end)
@@ -2750,7 +2759,10 @@ function A.parse(ctx)
         local lines = U.positive_int(args.photos) == nil and (args.day or "") == "" and lines_of(args, env)
         if lines then return { kind = "lines", title = "", hint = table.concat(lines.hints, " "), rows = lines.rows, apart = lines.apart }, lines.head .. "." end
         local r = reading(args, env)
+        -- `says` takes the parts apart.
+        local more = r.more
         local line = says(r, env)
+        r.more = more
         local ask, weekly = FH.asks.preview(r, args, env), A.each_week(r, args)
         if weekly and not ask then ask = { text = "These are " .. (#r.also + 1) .. " single days.", choices = { { label = weekly, set = { repeats = "weekly" } } } } end
         -- Asked already, with a button.

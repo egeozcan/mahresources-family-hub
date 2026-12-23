@@ -344,7 +344,9 @@ test('the ingredients of the planned recipes go to the shopping list', async () 
   await page.goto(`${WEEK}?week=${monday}`);
   await page.locator('#week-shop > summary').click();
   const shop = page.locator('#week-shop-form');
-  await expect(shop.getByRole('checkbox')).toHaveCount(7);
+  // Seven ingredients, and the dinner without a recipe by its name.
+  await expect(shop.getByRole('checkbox')).toHaveCount(8);
+  await shop.getByLabel(/^Fish fingers/).uncheck();
   await expect(shop.getByLabel('2 onions for Lentil soup and Potato pancakes')).toBeChecked();
   await shop.getByLabel('2 eggs for Potato pancakes').uncheck();
   const sent = page.waitForRequest((r) => r.url().endsWith('/api/do'));
@@ -360,7 +362,8 @@ test('the ingredients of the planned recipes go to the shopping list', async () 
   // They are on the list now; what she left out is at home.
   await page.reload();
   await page.locator('#week-shop > summary').click();
-  await expect(shop.getByRole('checkbox', { checked: true })).toHaveCount(0);
+  await expect(shop.getByRole('checkbox', { checked: true })).toHaveCount(1);
+  await expect(shop.getByLabel(/^Fish fingers/)).toBeChecked();
   await expect(shop.getByLabel(/2 eggs left out/)).not.toBeChecked();
   await expect(shop.getByLabel(/2 onions already on the list/)).not.toBeChecked();
   // What the list cannot speak for has a line of its own, and is bought in one tap.

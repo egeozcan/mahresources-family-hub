@@ -1588,6 +1588,29 @@ do
     ["First snow today, built a snowman"] = "memory First snow today, built a snowman 2026-12-22",
     ["The Christmas play was wonderful"] = "memory The Christmas play was wonderful 2026-12-22", ["party at Christmas"] = "event party 2026-12-25",
   }) do eq(read(text), want, text) end
+  -- The way home is on the day of the climbing, a shift is his and the job behind it is mine.
+  for text, want in pairs({
+    ["Lena climbing tomorrow, Mira picks her up 18:30"] = "event Lena climbing 2026-12-23 / Mira picks up Lena 18:30 tomorrow",
+    ["Theo has judo Friday 16:00, pick him up 17:30"] = "event Theo has judo 2026-12-25 16:00 / pick up Theo 17:30 Friday",
+    ["Jonas early tomorrow, I pick up Theo"] = "event Jonas early 2026-12-23 / I pick up Theo tomorrow", ["Jonas late tomorrow so I pick up Theo"] = "event Jonas late 2026-12-23 / I pick up Theo tomorrow",
+    ["Theo judo tomorrow 16:00, Lena choir 17:30"] = "event Theo judo 2026-12-23 16:00 / Lena choir 17:30 tomorrow",
+    ["Jonas not working tomorrow after all"] = "event Jonas off 2026-12-23",
+    -- What children do is in the afternoon.
+    ["Theo piano 5:15 Tuesday"] = "event Theo piano 2026-12-29 17:15", ["collect Lena at 5:30 tomorrow"] = "todo collect Lena 2026-12-23 17:30", ["climbing Monday 5:15"] = "event climbing 2026-12-28 17:15",
+    ["train to Berlin 6:15 Tuesday"] = "event train to Berlin 2026-12-29 06:15", ["run 6:30 tomorrow"] = "event run 2026-12-23 06:30", ["Theo flight 5:30 Tuesday"] = "event Theo flight 2026-12-29 05:30",
+    ["Theo piano 05:15 am Tuesday"] = "event Theo piano 2026-12-29 05:15",
+    -- What the shop has, with what it is for.
+    ["rice, onions, the cheese Lena likes"] = "shopping rice, onions, the cheese Lena likes nil", ["coffee filters"] = "shopping coffee filters nil",
+    ["baking soda and icing sugar for the birthday cake"] = "shopping baking soda, icing sugar for the birthday cake nil", ["printer paper from Staples"] = "shopping printer paper from Staples nil",
+    ["sun cream, plasters and wipes for the trip"] = "shopping sun cream, plasters, wipes for the trip nil",
+    ["cake for the school party"] = "todo cake for the school party nil",
+    ["haircut Theo next week"] = "todo haircut next week nil", ["holiday next week"] = "event holiday 2026-12-28>2027-01-03",
+    ["School starts again 7 January"] = "event School starts again 2027-01-07", ["Helga eye clinic 14.1. 10:30 needs a lift"] = "event Helga eye clinic needs a lift 2027-01-14 10:30",
+    ["Helga rang, she can't make Wednesday"] = "note Helga rang, she can't make Wednesday nil", ["Anna and Tom coming for dinner Saturday"] = "event Anna and Tom coming for dinner 2026-12-26",
+  }) do eq(read(text), want, text) end
+  local grown = { { id = 6, name = "Jonas Example", short = "Jonas", role = "parent" } }
+  eq(FH.capture.parse("Jonas swimming 5:30 Tuesday", { today = "2026-12-22", people = grown }).time, "05:30", "he may swim before work")
+  eq(FH.capture.parse("Jonas swimming 4:30 Tuesday", { today = "2026-12-22", people = grown }).time, "16:30", "but not at night")
   eq(table.concat(FH.capture.apart("Emma's birthday party Sunday 3pm, buy a present", { today = "2026-12-22", people = PEOPLE, me = PEOPLE[1] }), " | "),
     "Emma's birthday party Sunday 3pm | buy a present (Emma's birthday party) by 26.12.", "for whom, and in time")
 end

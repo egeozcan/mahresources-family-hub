@@ -257,11 +257,13 @@ function C.fetched(text, opts)
     local whom, fetch = b[at + 1], GETS[b[at].key]
     if fetch and whom and WHOM[whom.key] and (not b[at + 2] or AFTER_WHOM[b[at + 2].key] or b[at + 2].key:find("^%d")) then
         local from = b[at + 2] and b[at + 2].key == "up" and at + 3 or at + 2
-        two = (doer and b[1].raw .. " " or "") .. fetch .. " " .. first.short .. (b[from] and " " .. join(b, from) or "")
+        two = (doer and b[1].raw .. " " or "") .. fetch .. " " .. (first.short or first.name:match("^%S+")) .. (b[from] and " " .. join(b, from) or "")
     else
         local rest = trim(one:sub(#a[1].raw + 1))
         local shift = a_shift(rest, opts.today) or a[2] and OFF_WORK[a[2].key]
         if not shift or not DOES[b[at].key] and not fetch or not b[at + 1] then return nil end
+        -- Nobody knows who "I" is on a device without a name.
+        if b[1].key == "i" and not opts.me then two = join(b, 2) end
     end
     if not day_words(two, opts.today) then two = two .. " " .. on end
     return { trim(one), trim(two) }
@@ -281,7 +283,11 @@ function C.simpler(text, opts)
         return untold
     end
     -- "Jonas nights cancelled", and they are his "Night shifts".
-    if who and #w == 3 and KINDS[w[2].key] and w[2].key:find("s$") and (w[3].key == "cancelled" or w[3].key == "canceled" or w[3].key == "off") then text = who .. " " .. KINDS[w[2].key] .. " " .. w[3].raw end
+    local last = w[#w].key
+    if who and #w < 7 and KINDS[w[2].key] and w[2].key:find("s$") and (last == "cancelled" or last == "canceled" or last == "off" and #w == 3) then
+        text = who .. " " .. KINDS[w[2].key] .. " " .. join(w, 3)
+        w = words_of(text)
+    end
     local without = who and left_out(w)
     if without then return without end
     if who then
