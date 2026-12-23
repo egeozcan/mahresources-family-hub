@@ -2987,7 +2987,7 @@ test('what is there for several days is known when it is typed again, and "delet
   await expect(ask).toContainText('is there already');
   await expect(ask.getByRole('button', { name: "Don't add it again" })).toBeVisible();
   await line.fill('');
-  await line.fill(`Zither recital ${addDays(from, 7)} 16:00`);
+  await line.fill(`Zither recital ${addDays(monday, 12)} 16:00`);
   await line.press('Enter');
   await expect(status()).toContainText('Zither recital');
   await line.fill('zither recital at 15:00 not 16:00');

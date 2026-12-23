@@ -270,7 +270,7 @@ Each day on the Week page is saved as you type it, from your recipes or in any w
 - When "Raclette" was put on the list by its name and its recipe is written down, the name leaves the list and the ingredients are offered.
 - A dinner that was planned before its recipe was written follows the recipe, also when that gets another name.
 - What you have begun is there again when you come back to the page, until you save or discard it; photos have to be added again. Once it is saved, "Plan it" asks for the day.
-- "Change this recipe" on the page of a recipe opens the same form, filled in, on a page of its own with the way back and "Delete this recipe" (which has an Undo). What you leave half changed is there when you come back, on this device; so do the names of the recipes under "Check ingredients". What else the recipe says stays as it is, and a change that somebody else made meanwhile is never overwritten unseen.
+- "Change this recipe" on the page of a recipe opens the same form, filled in, on a page of its own with the way back and "Delete this recipe" (which has an Undo); so do the names of the recipes under "Check ingredients". What you leave half changed there is still so when you come back, on this device. What else the recipe says stays as it is, and a change that somebody else made meanwhile is never overwritten unseen.
 - A whole recipe can be pasted into "Ingredients". What comes under "Method", "Directions", "Instructions", "Preparation" or "Steps" moves to "How to make it", and so do the times; "Serves 4", "Ingredients for 4 people" and "Zutaten für 4 Personen" become "For how many". The message says what was understood.
 
 **Changes**
