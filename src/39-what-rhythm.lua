@@ -174,9 +174,17 @@ local function changed(one, read, env, day, from)
         end
     end
     if not label then return nil end
-    if #ops == 0 then return { there = true } end
     -- With an hour it is for all that stay.
     local time = read.time and (read.either and K.near(read.time, { time = first.row.meta.time }) or read.time) or nil
+    if #ops == 0 then
+        -- "Swimming Mondays 17:30 from February", and it is every Mon at 17:00.
+        for _, at in ipairs(time and one.rows or {}) do
+            if at.row.meta.time ~= time then ops[#ops + 1] = { op = "move", rule = rule, id = at.row.id, only = at.round, time = time, time_to = read.time_to, span = "every" } end
+        end
+        if #ops == 0 then return { there = true } end
+        local says = "at " .. time
+        return { label = says .. " instead of " .. (first.row.meta.time or "no time"), says = says, starts = ops[1].only, op = { op = "new_rhythm", ops = ops, says = says } }
+    end
     for _, op in ipairs(time and ops or {}) do if op.op == "move" then op.time, op.time_to = time, read.time_to end end
     if time then label = label .. " at " .. time end
     return { label = label .. " instead of " .. days_text(one), says = label, starts = starts, op = { op = "new_rhythm", ops = ops, says = label } }
@@ -321,7 +329,52 @@ function K.move(text, env, day, office, this_week)
         if not fine then error(there, 0) end
         if there then return there end
     end
+    -- "No swimming on Monday" once more: nothing to add.
+    if not (day or office or this_week) and #said <= 100 and said:lower():find("^%s*no%s+%a") and not said:find("[\n%?]") then
+        local read = C.parse(said, opts_of(env))
+        local off = read.kind == "todo" and read.date and not (read.repeats or read.more or read.time) and K.off_already(read, env) or nil
+        if off then return { kind = "move", title = off.row.name, says = A.brief(off.row.name) .. " is off on " .. D.short(read.date, env.today) .. " already." } end
+    end
     return move(text, env, day, office, this_week)
+end
+
+-- "Swimming Mondays 17:30" while "Swimming" is every Mon at 17:00, "pay rent on the 3rd of every month" while it is on the
+-- 1st: the same series with another hour, day of the month or first day, { one, text, label, op }.
+local function another_time(read, args, env, but)
+    local text, monthly = A.text(args.text, A.LINE_MAX), read.repeats == "monthly"
+    if not (monthly or WEEKS[read.repeats]) or read.also or tostring(read.with):find(FH.rules.TURNS, 1, true) == 1 then return nil end
+    local named = read.person_id and { { id = read.person_id, name = read.person_name or "" } } or {}
+    -- "From February": what comes before that stays.
+    local later = text:lower():find("%sfrom%s") and read.date > env.today
+    local from = later and (monthly and read.date:sub(1, 8) .. "01" or read.date) or env.today
+    local one, at = nil, nil
+    for _, series in ipairs(series_named(read.title, named, env, from, but)) do
+        for _, entry in ipairs(series.whole and series.rows or {}) do
+            if entry.row.meta.repeats == read.repeats and (monthly or D.weekday(entry.round) == D.weekday(read.date)) then
+                if one then return nil end
+                one, at = series, entry
+            end
+        end
+    end
+    if not one then return nil end
+    local has, time = at.row.meta.time or "", nil
+    -- An hour for what never had one is no other hour.
+    if read.time and has ~= "" then time = read.either and K.near(read.time, { time = has }) or read.time end
+    if time == has then time = nil end
+    local date, to = nil, time
+    -- "Pay rent every month" names no day.
+    local names_day = monthly and text:gsub("%d%d?[:%.]%d%d", " "):gsub("%d+%s?[ap]m", " "):find("%d")
+    if names_day and read.date:sub(9) ~= at.round:sub(9) then
+        -- The rent of January stays in January.
+        date = at.round:sub(1, 8) .. read.date:sub(9)
+        if not D.parse(date) or date < env.today then date = read.date end
+        to = "the " .. D.ordinal(read.date:sub(9)) .. (time and " at " .. time or "")
+    end
+    if not to then return nil end
+    local as_it_is = days_text(one) .. (has ~= "" and " at " .. has or "") .. (date and " on the " .. D.ordinal(at.round:sub(9)) or "")
+    local op = { op = "move", rule = one.rule, id = at.row.id, only = at.round, date = date, time = time, time_to = time and read.time_to or nil, span = "every" }
+    return { one = one, op = op, clock = true, label = "Change " .. (#one.rows > 1 and D.short(at.round):match("^%a+") or "it") .. " to " .. to .. (later and " from " .. D.short(date or at.round, env.today) or ""),
+        text = "“" .. A.brief(one.title) .. "” is there already, " .. as_it_is .. ".", twice = " It was there already, " .. as_it_is .. ", so now it is there twice." }
 end
 
 -- "Bedding every 3 weeks", and it is there every 2 weeks: that one, and what it would be.
@@ -330,6 +383,8 @@ local function there_already(read, args, env, but)
     if tostring(args.touched or ""):find("kind", 1, true) or #(read.title or "") < 3 or K.bin_day(read, env) then return nil end
     local all = series_named(read.title, read.person_id and { { id = read.person_id, name = read.person_name or "" } } or {}, env, env.today, but)
     for i = #all, 1, -1 do if not (all[i].whole or all[i].job) then table.remove(all, i) end end
+    local another = another_time(read, args, env, but)
+    if another then return another end
     if #all ~= 1 then return nil end
     local text = A.text(args.text, A.LINE_MAX)
     -- "Descale kettle every 2 weeks", and "Descale the kettle" comes every 2 weeks.
@@ -368,6 +423,6 @@ function K.saved(read, args, env, id)
     local there = there_already(read, args, env, id)
     -- Mondays and Thursdays are two entries on purpose.
     if there and not there.op then return { text = " " .. there.text, double = true } end
-    if there and not (read.repeats == "weekly" and there.one.rows[1].row.meta.repeats == "weekly") then return { text = there.twice or " " .. there.text, double = true, offer = { label = there.label, op = K.instead(read.kind, id, there.op) } } end
+    if there and (there.clock or not (read.repeats == "weekly" and there.one.rows[1].row.meta.repeats == "weekly")) then return { text = there.twice or " " .. there.text, double = true, offer = { label = there.label, op = K.instead(read.kind, id, there.op) } } end
     return saved(read, args, env, id)
 end

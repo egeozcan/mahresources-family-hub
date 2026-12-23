@@ -737,7 +737,19 @@ local function save(read, args, env, alone)
             days[i] = read.date
             if not begins or read.date < begins then begins = read.date end
         end
+        -- Tuesdays and Fridays in turns: both of a week are the same person's, also when it begins on a Friday.
+        local whose, along = read.person_id, read.with
+        if #days > 1 and iso and read.repeats == "weekly" then
+            local k = 0
+            for _, day in ipairs(days) do k = math.max(k, math.floor(D.diff(D.week_start(day), D.week_start(iso)) / 7)) end
+            local next_one, others = nil, nil
+            if k > 0 and read.kind == "todo" then next_one, others = FH.rules.turn(along, whose, env.people, k)
+            elseif k > 0 then next_one, others = FH.rules.turned(along, k) end
+            if others then read.with = others end
+            if others and read.kind == "todo" then read.person_id = next_one end
+        end
         entity, row, message = CREATE[read.kind](read, args, env)
+        read.person_id, read.with = whose, along
         undo[#undo + 1] = read.undo or { op = "remove", kind = entity, id = row.id, carrier = read.kind }
         made[#made + 1] = row.id
         read.saved_as = #days == 1 and row.id or nil

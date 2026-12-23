@@ -413,9 +413,27 @@ end
 -- Rhythms in other words: "Wednesday evenings", "monthly on the first", "every autumn", "every school night", "every
 -- Saturday, one week Lena, next week Theo", "weekly" beside a weekday that says it as well.
 local SEASONS = { spring = "March", summer = "June", autumn = "September", fall = "September", winter = "December" }
+local NTH = { first = true, second = true, third = true, fourth = true, last = true, ["1st"] = true, ["2nd"] = true, ["3rd"] = true, ["4th"] = true }
+local TERM = { "only%s+in%s+term%s*%-?time", "only%s+during%s+term%s*%-?time", "in%s+term%s*%-?time%s+only", "during%s+term%s*%-?time%s+only", "in%s+term%s*%-?time", "during%s+term%s*%-?time",
+    "only%s+during%s+the%s+term", "only%s+during%s+term", "during%s+the%s+term", "during%s+term", "term%s*%-?time%s+only", "term%s*%-?time" }
+-- "In term time" leaves the school holidays out ("during term break" is another thing).
+local function in_term(line)
+    if line:lower():find("holiday", 1, true) or line:lower():find("%sterm%s+[bh][ro][el]") then return line end
+    for _, words in ipairs(TERM) do
+        local from, to = line:lower():find("[%s,%(]+" .. words .. "[%s,;%.%)]")
+        if from then return line:sub(1, from - 1) .. " except school holidays" .. line:sub(to):gsub("^%)", " ") end
+    end
+    return line
+end
 local function plainly(text, people)
     local line = " " .. text .. " "
     line = line:gsub("(%s)[mM]onthly%s+on%s+the%s+[fF]irst([%s,%.])", "%1every month on the 1st%2")
+    -- "Every month on the last Sunday", as the list under Repeats has it.
+    for _, often in ipairs({ "[eE]very%s+month", "[eE]ach%s+month", "[mM]onthly" }) do
+        line = line:gsub("(%s)" .. often .. "%s+on%s+the%s+(%w+)%s+(%a+)([%s,%.])", function(gap, which, day, rest)
+            return NTH[which:lower()] and #day > 2 and FH.when.WEEKDAYS[day:lower()] and gap .. "every " .. which:lower() .. " " .. day .. " of the month" .. rest or nil
+        end)
+    end
     line = line:gsub("(%s[eE]very%s+school)%s+night([%s,%.])", "%1 day%2")
     line = line:gsub("(%s[eE]very)%s+(%a+)([%s,%.])", function(every, season, rest) return SEASONS[season:lower()] and every .. " year in " .. SEASONS[season:lower()] .. rest or nil end)
     line = line:gsub("(%s)(%S+)(%s+)(%a+)%s+(%a+)s([%s,%.])", function(gap, lead, space, day, part, rest)
@@ -426,6 +444,7 @@ local function plainly(text, people)
     end)
     local often = line:lower():find("%severy%s+%a+day[%s,%.]") or line:lower():find("%a%a%a+days[%s,%.]")
     if often then line = line:gsub("%s[wW]eekly([%s,%.])", "%1") end
+    if often or line:lower():find("%severy%s") or line:lower():find("%sdaily[%s,]") or line:lower():find("%sweekly[%s,]") then line = in_term(line) end
     if line:lower():find("%severy%s") then
         local before, one, other = line:match("^(.-)[%s,;]+[oO]ne%s+week%s+(%a+)[%s,;]+[%a%s]-(%a+)[%s%.]*$")
         local middle = before and line:lower():match("one%s+week%s+%a+[%s,;]+(.-)%s*%a+[%s%.]*$")

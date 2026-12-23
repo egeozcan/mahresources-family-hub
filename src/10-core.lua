@@ -433,6 +433,13 @@ local MONTH_NAMES = { "January", "February", "March", "April", "May", "June", "J
     "September", "October", "November", "December" }
 D.MONTH_NAMES = MONTH_NAMES
 
+-- "3rd", of a day of the month.
+function D.ordinal(day)
+    local n = tonumber(day) or 0
+    local ends = (n < 11 or n > 13) and ({ "st", "nd", "rd" })[n % 10] or "th"
+    return n .. ends
+end
+
 -- "Fri 25 Dec", with the year once the date is far enough away to need it.
 function D.short(iso, today_iso)
     local y, m, d = D.parse(iso)

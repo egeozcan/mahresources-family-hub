@@ -4321,6 +4321,8 @@ do
   eq(r.message:find("judo.*judo"), nil, "which are no clash")
   send(r.undo)
   read = parse("Theo judo every Tuesday 15:00 except school holidays")
+  eq(read.ask.text .. " " .. read.ask.choices[1].label, "“judo” is there already, every Tue and Thu at 17:00. Change Tue to 15:00", "another hour on one of its weekdays")
+  read = parse("Theo canoeing every Tuesday 15:00 in term time")
   eq(tostring(read.ask) .. " " .. tostring(read.hint), "nil Off while there is no school: until Wed 6 Jan.", "they are on the calendar")
   r = send({ op = "capture", text = "Theo judo every Tuesday 15:00 except school holidays" })
   truthy(r.message:find("Tue 12 Jan 15:00, every week in term time. Off while there is no school: until Wed 6 Jan.", 1, true), "left out: " .. r.message)
@@ -4814,6 +4816,48 @@ do
   local trip = lib.group[add("group", "event", "Theo class trip", { date = "2027-03-01", ends_on = "2027-03-03" }, theo)]
   for _, one in ipairs(FH.away.list(env(), trip).rows) do if one.row.id == kit.id then eq(tostring(one.on) .. " " .. table.concat(one.rounds, " "), "true 2027-03-02", "ticked at once") end end
   lib.group[judo2.id], lib.note[kit.id], lib.group[trip.id] = nil, nil, nil
+
+  -- Another hour, or another day of the month, of what is there: asked, and one press changes that one.
+  send({ op = "capture", text = "Theo kayaking Mondays 17:00" })
+  local function kayak() local list = {} for _, row in pairs(lib.group) do if tostring(row.name):lower() == "kayaking" then list[#list + 1] = row.meta.date .. " " .. row.meta.time .. (row.meta.repeats_until and " to " .. row.meta.repeats_until or "") end end table.sort(list) return table.concat(list, ", ") end
+  eq(kayak(), "2026-12-28 17:00", "one")
+  local boat = parse("kayaking Mondays 17:30").ask
+  eq(boat.text .. " " .. boat.choices[1].label, "“kayaking” is there already, every Mon at 17:00. Change it to 17:30", "asked")
+  r = send(boat.choices[1].op)
+  eq(kayak(), "2026-12-28 17:30", r.message)
+  send(r.undo)
+  r = send({ op = "capture", text = "kayaking Mondays 17:30" })
+  eq(r.offer.label, "Change it to 17:30", r.message)
+  r = send(r.offer.op)
+  eq(kayak(), "2026-12-28 17:30", "and not there twice: " .. r.message)
+  clear("kayaking")
+  send({ op = "capture", text = "Theo kayaking Mondays 17:00" })
+  eq(parse("kayaking Mondays 17:30 from February").says, "kayaking: at 17:30 instead of 17:00, from Mon 1 Feb", "from a day on")
+  r = send({ op = "capture", text = "kayaking Mondays 17:30 from February" })
+  eq(kayak(), "2026-12-28 17:00 to 2027-01-31, 2027-02-01 17:30", r.message)
+  send(r.undo)
+  eq((parse("Lena kayaking Mondays 17:30").ask or {}).text, "School holidays until Sun 10 Jan.", "hers is another one")
+  clear("kayaking")
+  send({ op = "capture", text = "pay the piper on the 1st of every month" })
+  local rent = parse("pay the piper on the 3rd of every month").ask
+  eq(rent.text .. " " .. rent.choices[1].label, "“pay the piper” is there already, every month on the 1st. Change it to the 3rd", "another day of the month")
+  send(rent.choices[1].op)
+  eq(rounds("pay the piper"), "2027-01-03 monthly", "that one")
+  clear("pay the piper")
+
+  -- On two weekdays in turns: Friday is this week's, and both of the next week are the other one's.
+  send({ op = "capture", text = "Beat the rugs Tuesdays and Fridays Mira and Theo take turns" })
+  local rugs = {}
+  for _, row in pairs(lib.note) do if row.name == "Beat the rugs" then rugs[#rugs + 1] = row.meta.due .. " " .. (row.ownerId == mira and "Mira" or "Theo") .. " " .. row.meta.with end end
+  table.sort(rugs)
+  eq(table.concat(rugs, ", "), "2026-12-22 Mira in turns with Theo, 2026-12-25 Mira in turns with Theo", "both in one week")
+  clear("Beat the rugs")
+  send({ op = "capture", text = "Beat the rugs Mondays and Fridays Mira and Theo take turns" })
+  rugs = {}
+  for _, row in pairs(lib.note) do if row.name == "Beat the rugs" then rugs[#rugs + 1] = row.meta.due .. " " .. (row.ownerId == mira and "Mira" or "Theo") .. " " .. row.meta.with end end
+  table.sort(rugs)
+  eq(table.concat(rugs, ", "), "2026-12-25 Mira in turns with Theo, 2026-12-28 Theo in turns with Mira", "and in two")
+  clear("Beat the rugs")
 
   -- Helga had it for a week, and it is removed.
   local litter = add("note", "todo", "Clean the litter box", { status = "open", due = TODAY, repeats = "daily" }, lena)

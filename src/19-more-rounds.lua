@@ -19,7 +19,7 @@ local function with(opts, more)
     return out
 end
 
--- "Twice a year" is every 6 months, and "in term time" leaves the school holidays out.
+-- "Twice a year" is every 6 months.
 local OFTEN = { { "twice", "every 6 months" }, { "two%s+times", "every 6 months" }, { "2%s+times", "every 6 months" }, { "2x", "every 6 months" }, { "four%s+times", "every 3 months" }, { "4%s+times", "every 3 months" }, { "4x", "every 3 months" } }
 local function said(text)
     local line = " " .. text .. " "
@@ -27,11 +27,6 @@ local function said(text)
     -- "Every 6 weeks after the last time"
     line = line:gsub("%s[eE]very(%s+%d+%s+%a+%s+after%s+the%s+last%s)", "%1")
     for _, one in ipairs(OFTEN) do line = line:gsub("(%s)" .. one[1] .. "%s+[ap]e?r?%s+year([%s,;%.])", "%1" .. one[2] .. "%2") end
-    if rhythm_at(words_of(line)) then
-        for _, lead in ipairs({ "only%s+in", "only%s+during", "in", "during" }) do line = line:gsub("%s" .. lead .. "%s+term%s*%-?time([%s,;%.])", " except school holidays%1") end
-        if not line:lower():find("%sterm%s+[bh][ro][el]") then line = line:gsub("%s[dD]uring%s+[tT]erm([%s,;%.])", " except school holidays%1") end
-        line = line:gsub("[%s,]+term%s*%-?time%s+only([%s,;%.])", " except school holidays%1")
-    end
     return FH.util.trim(line)
 end
 

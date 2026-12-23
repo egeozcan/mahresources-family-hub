@@ -1584,7 +1584,8 @@ local function move_form(item, id, env)
         if not known then names[#names + 1] = U.option(with, item.turns and "in turns: " .. with:sub(#FH.rules.TURNS + 1) or item.usually and with:find(FH.rules.TURNS, 1, true) == 1 and "in turns, as usual" or with, true) end
         company = U.field(id .. "-with", "With", U.select(id .. "-with", "with", table.concat(names)))
         -- Few jobs are done by two: asked for further down, unless this is one.
-        if event or with then
+        -- And whose turn it is has "Give this one to" and "Change the turns" of its own.
+        if (event or with) and not (only and (item.turns or H.in_turns(item))) then
             fields[#fields + 1] = company
             company = nil
         end
@@ -1646,13 +1647,20 @@ local function move_form(item, id, env)
     end
     local about, rhythm, other = "", "", {}
     if item.carrier == "todo" or event then
-        rhythm = (item.usual or stand) and "" or '<div class="fh-pair fh-every">' .. U.field(id .. "-repeats", "Repeats", U.select(id .. "-repeats", "repeats", H.repeat_options(item.school_days and item.repeats == "weekdays" and FH.actions.SCHOOL_DAYS or item.repeats, item.round or round)))
-            .. U.field(id .. "-until-day", "Until", U.input(id .. "-until-day", "repeats_until", "date", item.until_day)) .. also_on(item, id, round or env.today)
+        rhythm = (item.usual or stand) and "" or '<div class="fh-pair fh-every">' .. U.field(id .. "-repeats", "Repeats", U.select(id .. "-repeats", "repeats", H.repeat_options(item.school_days and item.repeats == "weekdays" and FH.actions.SCHOOL_DAYS or item.repeats, item.round or round))) .. "</div>"
+        -- What is about the series and seldom asked for stands with its name, folded.
+        local seldom, weekdays = "", ""
+        if rhythm ~= "" then
+            weekdays = also_on(item, id, round or env.today)
+            seldom = '<div class="fh-pair fh-every">' .. U.field(id .. "-until-day", "Until", U.input(id .. "-until-day", "repeats_until", "date", item.until_day)) .. weekdays
             -- What a child goes to is off in the holidays, for good.
             .. (only and item.repeats ~= "daily" and item.repeats ~= "weekdays" and not item.bins and (item.school_days or H.is_young(env, item.owner_id) or H.about_child(item.title, env.people)) and '<label class="fh-check"><input type="checkbox" name="term" id="' .. id .. '-term" value="1"' .. (item.school_days and " checked" or "") .. "> Not in the school holidays</label>" or "")
             .. (only and item.carrier == "todo" and not item.bins and not H.DAILY[item.repeats] and not FH.actions.EVERY_N[item.repeats] and '<label class="fh-check"><input type="checkbox" name="let_go" id="' .. id .. '-let-go" value="1"' .. (item.let_go and " checked" or "") .. "> If it is missed, let it go after a day</label>" or "") .. "</div>"
-        about = '<details class="fh-about"><summary>Name, ' .. (event and "place" or "") .. (only and (event and "" or "with whom") or (event and "" or "with whom")) .. (event and not only and not starts_on and ", last day" or "") .. (item.repeats and " (every time)" or night and " (all days)" or "") .. '</summary>'
-            .. U.field(id .. "-name", "Name", U.input(id .. "-name", "name", "text", item.title, 'required maxlength="1000"'))
+        end
+        -- What does not repeat yet has its last day beside the rhythm.
+        if not only then rhythm, seldom = rhythm .. seldom, "" end
+        about = '<details class="fh-about"><summary>' .. (seldom ~= "" and (weekdays ~= "" and item.repeats == "weekly" and "Other weekdays, last day, name, " or "Last day, name, ") or "Name, ") .. (event and "place" or "") .. (only and (event and "" or "with whom") or (event and "" or "with whom")) .. (event and not only and not starts_on and ", last day" or "") .. (item.repeats and " (every time)" or night and " (all days)" or "") .. '</summary>'
+            .. seldom .. U.field(id .. "-name", "Name", U.input(id .. "-name", "name", "text", item.title, 'required maxlength="1000"'))
             .. (company or "") .. (event and U.field(id .. "-where", "Where", U.input(id .. "-where", "location", "text", item.location, 'maxlength="200"')) or "")
             .. (event and not only and not starts_on and U.field(id .. "-ends-on", "Last day, if it takes several", U.input(id .. "-ends-on", "ends_on", "date", item.last)) or "")
             .. (item.usual and '<p class="fh-muted">Once in place of ' .. esc(item.usual) .. ". How often it comes is changed on another of its days.</p>" or "") .. "</details>"

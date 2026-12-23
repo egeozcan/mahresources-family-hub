@@ -486,6 +486,13 @@ local MONTH_NAMES = { "January", "February", "March", "April", "May", "June", "J
     "September", "October", "November", "December" }
 D.MONTH_NAMES = MONTH_NAMES
 
+-- "3rd", of a day of the month.
+function D.ordinal(day)
+    local n = tonumber(day) or 0
+    local ends = (n < 11 or n > 13) and ({ "st", "nd", "rd" })[n % 10] or "th"
+    return n .. ends
+end
+
 -- "Fri 25 Dec", with the year once the date is far enough away to need it.
 function D.short(iso, today_iso)
     local y, m, d = D.parse(iso)
@@ -9661,7 +9668,7 @@ local function with(opts, more)
     return out
 end
 
--- "Twice a year" is every 6 months, and "in term time" leaves the school holidays out.
+-- "Twice a year" is every 6 months.
 local OFTEN = { { "twice", "every 6 months" }, { "two%s+times", "every 6 months" }, { "2%s+times", "every 6 months" }, { "2x", "every 6 months" }, { "four%s+times", "every 3 months" }, { "4%s+times", "every 3 months" }, { "4x", "every 3 months" } }
 local function said(text)
     local line = " " .. text .. " "
@@ -9669,11 +9676,6 @@ local function said(text)
     -- "Every 6 weeks after the last time"
     line = line:gsub("%s[eE]very(%s+%d+%s+%a+%s+after%s+the%s+last%s)", "%1")
     for _, one in ipairs(OFTEN) do line = line:gsub("(%s)" .. one[1] .. "%s+[ap]e?r?%s+year([%s,;%.])", "%1" .. one[2] .. "%2") end
-    if rhythm_at(words_of(line)) then
-        for _, lead in ipairs({ "only%s+in", "only%s+during", "in", "during" }) do line = line:gsub("%s" .. lead .. "%s+term%s*%-?time([%s,;%.])", " except school holidays%1") end
-        if not line:lower():find("%sterm%s+[bh][ro][el]") then line = line:gsub("%s[dD]uring%s+[tT]erm([%s,;%.])", " except school holidays%1") end
-        line = line:gsub("[%s,]+term%s*%-?time%s+only([%s,;%.])", " except school holidays%1")
-    end
     return FH.util.trim(line)
 end
 
@@ -14344,7 +14346,19 @@ local function save(read, args, env, alone)
             days[i] = read.date
             if not begins or read.date < begins then begins = read.date end
         end
+        -- Tuesdays and Fridays in turns: both of a week are the same person's, also when it begins on a Friday.
+        local whose, along = read.person_id, read.with
+        if #days > 1 and iso and read.repeats == "weekly" then
+            local k = 0
+            for _, day in ipairs(days) do k = math.max(k, math.floor(D.diff(D.week_start(day), D.week_start(iso)) / 7)) end
+            local next_one, others = nil, nil
+            if k > 0 and read.kind == "todo" then next_one, others = FH.rules.turn(along, whose, env.people, k)
+            elseif k > 0 then next_one, others = FH.rules.turned(along, k) end
+            if others then read.with = others end
+            if others and read.kind == "todo" then read.person_id = next_one end
+        end
         entity, row, message = CREATE[read.kind](read, args, env)
+        read.person_id, read.with = whose, along
         undo[#undo + 1] = read.undo or { op = "remove", kind = entity, id = row.id, carrier = read.kind }
         made[#made + 1] = row.id
         read.saved_as = #days == 1 and row.id or nil
@@ -20009,9 +20023,17 @@ local function changed(one, read, env, day, from)
         end
     end
     if not label then return nil end
-    if #ops == 0 then return { there = true } end
     -- With an hour it is for all that stay.
     local time = read.time and (read.either and K.near(read.time, { time = first.row.meta.time }) or read.time) or nil
+    if #ops == 0 then
+        -- "Swimming Mondays 17:30 from February", and it is every Mon at 17:00.
+        for _, at in ipairs(time and one.rows or {}) do
+            if at.row.meta.time ~= time then ops[#ops + 1] = { op = "move", rule = rule, id = at.row.id, only = at.round, time = time, time_to = read.time_to, span = "every" } end
+        end
+        if #ops == 0 then return { there = true } end
+        local says = "at " .. time
+        return { label = says .. " instead of " .. (first.row.meta.time or "no time"), says = says, starts = ops[1].only, op = { op = "new_rhythm", ops = ops, says = says } }
+    end
     for _, op in ipairs(time and ops or {}) do if op.op == "move" then op.time, op.time_to = time, read.time_to end end
     if time then label = label .. " at " .. time end
     return { label = label .. " instead of " .. days_text(one), says = label, starts = starts, op = { op = "new_rhythm", ops = ops, says = label } }
@@ -20156,7 +20178,52 @@ function K.move(text, env, day, office, this_week)
         if not fine then error(there, 0) end
         if there then return there end
     end
+    -- "No swimming on Monday" once more: nothing to add.
+    if not (day or office or this_week) and #said <= 100 and said:lower():find("^%s*no%s+%a") and not said:find("[\n%?]") then
+        local read = C.parse(said, opts_of(env))
+        local off = read.kind == "todo" and read.date and not (read.repeats or read.more or read.time) and K.off_already(read, env) or nil
+        if off then return { kind = "move", title = off.row.name, says = A.brief(off.row.name) .. " is off on " .. D.short(read.date, env.today) .. " already." } end
+    end
     return move(text, env, day, office, this_week)
+end
+
+-- "Swimming Mondays 17:30" while "Swimming" is every Mon at 17:00, "pay rent on the 3rd of every month" while it is on the
+-- 1st: the same series with another hour, day of the month or first day, { one, text, label, op }.
+local function another_time(read, args, env, but)
+    local text, monthly = A.text(args.text, A.LINE_MAX), read.repeats == "monthly"
+    if not (monthly or WEEKS[read.repeats]) or read.also or tostring(read.with):find(FH.rules.TURNS, 1, true) == 1 then return nil end
+    local named = read.person_id and { { id = read.person_id, name = read.person_name or "" } } or {}
+    -- "From February": what comes before that stays.
+    local later = text:lower():find("%sfrom%s") and read.date > env.today
+    local from = later and (monthly and read.date:sub(1, 8) .. "01" or read.date) or env.today
+    local one, at = nil, nil
+    for _, series in ipairs(series_named(read.title, named, env, from, but)) do
+        for _, entry in ipairs(series.whole and series.rows or {}) do
+            if entry.row.meta.repeats == read.repeats and (monthly or D.weekday(entry.round) == D.weekday(read.date)) then
+                if one then return nil end
+                one, at = series, entry
+            end
+        end
+    end
+    if not one then return nil end
+    local has, time = at.row.meta.time or "", nil
+    -- An hour for what never had one is no other hour.
+    if read.time and has ~= "" then time = read.either and K.near(read.time, { time = has }) or read.time end
+    if time == has then time = nil end
+    local date, to = nil, time
+    -- "Pay rent every month" names no day.
+    local names_day = monthly and text:gsub("%d%d?[:%.]%d%d", " "):gsub("%d+%s?[ap]m", " "):find("%d")
+    if names_day and read.date:sub(9) ~= at.round:sub(9) then
+        -- The rent of January stays in January.
+        date = at.round:sub(1, 8) .. read.date:sub(9)
+        if not D.parse(date) or date < env.today then date = read.date end
+        to = "the " .. D.ordinal(read.date:sub(9)) .. (time and " at " .. time or "")
+    end
+    if not to then return nil end
+    local as_it_is = days_text(one) .. (has ~= "" and " at " .. has or "") .. (date and " on the " .. D.ordinal(at.round:sub(9)) or "")
+    local op = { op = "move", rule = one.rule, id = at.row.id, only = at.round, date = date, time = time, time_to = time and read.time_to or nil, span = "every" }
+    return { one = one, op = op, clock = true, label = "Change " .. (#one.rows > 1 and D.short(at.round):match("^%a+") or "it") .. " to " .. to .. (later and " from " .. D.short(date or at.round, env.today) or ""),
+        text = "“" .. A.brief(one.title) .. "” is there already, " .. as_it_is .. ".", twice = " It was there already, " .. as_it_is .. ", so now it is there twice." }
 end
 
 -- "Bedding every 3 weeks", and it is there every 2 weeks: that one, and what it would be.
@@ -20165,6 +20232,8 @@ local function there_already(read, args, env, but)
     if tostring(args.touched or ""):find("kind", 1, true) or #(read.title or "") < 3 or K.bin_day(read, env) then return nil end
     local all = series_named(read.title, read.person_id and { { id = read.person_id, name = read.person_name or "" } } or {}, env, env.today, but)
     for i = #all, 1, -1 do if not (all[i].whole or all[i].job) then table.remove(all, i) end end
+    local another = another_time(read, args, env, but)
+    if another then return another end
     if #all ~= 1 then return nil end
     local text = A.text(args.text, A.LINE_MAX)
     -- "Descale kettle every 2 weeks", and "Descale the kettle" comes every 2 weeks.
@@ -20203,7 +20272,7 @@ function K.saved(read, args, env, id)
     local there = there_already(read, args, env, id)
     -- Mondays and Thursdays are two entries on purpose.
     if there and not there.op then return { text = " " .. there.text, double = true } end
-    if there and not (read.repeats == "weekly" and there.one.rows[1].row.meta.repeats == "weekly") then return { text = there.twice or " " .. there.text, double = true, offer = { label = there.label, op = K.instead(read.kind, id, there.op) } } end
+    if there and (there.clock or not (read.repeats == "weekly" and there.one.rows[1].row.meta.repeats == "weekly")) then return { text = there.twice or " " .. there.text, double = true, offer = { label = there.label, op = K.instead(read.kind, id, there.op) } } end
     return saved(read, args, env, id)
 end
 end
@@ -21796,7 +21865,8 @@ local function move_form(item, id, env)
         if not known then names[#names + 1] = U.option(with, item.turns and "in turns: " .. with:sub(#FH.rules.TURNS + 1) or item.usually and with:find(FH.rules.TURNS, 1, true) == 1 and "in turns, as usual" or with, true) end
         company = U.field(id .. "-with", "With", U.select(id .. "-with", "with", table.concat(names)))
         -- Few jobs are done by two: asked for further down, unless this is one.
-        if event or with then
+        -- And whose turn it is has "Give this one to" and "Change the turns" of its own.
+        if (event or with) and not (only and (item.turns or H.in_turns(item))) then
             fields[#fields + 1] = company
             company = nil
         end
@@ -21858,13 +21928,20 @@ local function move_form(item, id, env)
     end
     local about, rhythm, other = "", "", {}
     if item.carrier == "todo" or event then
-        rhythm = (item.usual or stand) and "" or '<div class="fh-pair fh-every">' .. U.field(id .. "-repeats", "Repeats", U.select(id .. "-repeats", "repeats", H.repeat_options(item.school_days and item.repeats == "weekdays" and FH.actions.SCHOOL_DAYS or item.repeats, item.round or round)))
-            .. U.field(id .. "-until-day", "Until", U.input(id .. "-until-day", "repeats_until", "date", item.until_day)) .. also_on(item, id, round or env.today)
+        rhythm = (item.usual or stand) and "" or '<div class="fh-pair fh-every">' .. U.field(id .. "-repeats", "Repeats", U.select(id .. "-repeats", "repeats", H.repeat_options(item.school_days and item.repeats == "weekdays" and FH.actions.SCHOOL_DAYS or item.repeats, item.round or round))) .. "</div>"
+        -- What is about the series and seldom asked for stands with its name, folded.
+        local seldom, weekdays = "", ""
+        if rhythm ~= "" then
+            weekdays = also_on(item, id, round or env.today)
+            seldom = '<div class="fh-pair fh-every">' .. U.field(id .. "-until-day", "Until", U.input(id .. "-until-day", "repeats_until", "date", item.until_day)) .. weekdays
             -- What a child goes to is off in the holidays, for good.
             .. (only and item.repeats ~= "daily" and item.repeats ~= "weekdays" and not item.bins and (item.school_days or H.is_young(env, item.owner_id) or H.about_child(item.title, env.people)) and '<label class="fh-check"><input type="checkbox" name="term" id="' .. id .. '-term" value="1"' .. (item.school_days and " checked" or "") .. "> Not in the school holidays</label>" or "")
             .. (only and item.carrier == "todo" and not item.bins and not H.DAILY[item.repeats] and not FH.actions.EVERY_N[item.repeats] and '<label class="fh-check"><input type="checkbox" name="let_go" id="' .. id .. '-let-go" value="1"' .. (item.let_go and " checked" or "") .. "> If it is missed, let it go after a day</label>" or "") .. "</div>"
-        about = '<details class="fh-about"><summary>Name, ' .. (event and "place" or "") .. (only and (event and "" or "with whom") or (event and "" or "with whom")) .. (event and not only and not starts_on and ", last day" or "") .. (item.repeats and " (every time)" or night and " (all days)" or "") .. '</summary>'
-            .. U.field(id .. "-name", "Name", U.input(id .. "-name", "name", "text", item.title, 'required maxlength="1000"'))
+        end
+        -- What does not repeat yet has its last day beside the rhythm.
+        if not only then rhythm, seldom = rhythm .. seldom, "" end
+        about = '<details class="fh-about"><summary>' .. (seldom ~= "" and (weekdays ~= "" and item.repeats == "weekly" and "Other weekdays, last day, name, " or "Last day, name, ") or "Name, ") .. (event and "place" or "") .. (only and (event and "" or "with whom") or (event and "" or "with whom")) .. (event and not only and not starts_on and ", last day" or "") .. (item.repeats and " (every time)" or night and " (all days)" or "") .. '</summary>'
+            .. seldom .. U.field(id .. "-name", "Name", U.input(id .. "-name", "name", "text", item.title, 'required maxlength="1000"'))
             .. (company or "") .. (event and U.field(id .. "-where", "Where", U.input(id .. "-where", "location", "text", item.location, 'maxlength="200"')) or "")
             .. (event and not only and not starts_on and U.field(id .. "-ends-on", "Last day, if it takes several", U.input(id .. "-ends-on", "ends_on", "date", item.last)) or "")
             .. (item.usual and '<p class="fh-muted">Once in place of ' .. esc(item.usual) .. ". How often it comes is changed on another of its days.</p>" or "") .. "</details>"
@@ -30080,7 +30157,7 @@ function Y.form_html(trip, list)
     return U.form(id .. "-form", "away", { id = trip.id, carrier = not day(trip.meta.starts_on) and "event" or nil, starts = first, ends = day(trip.meta.ends_on) or first })
         .. '<p id="' .. id .. '-says">' .. (list.school and "Ticked is what the children go to, and what is for school. Untick what goes on."
             or asks and (ticked and "Ticked is what is skipped. For the rest, say" or "Say") .. " who does it meanwhile, or tick what nobody has to do."
-            or daily and "Ticked is what is skipped. Who feeds the cat meanwhile? Tick only what nobody has to do." or "Untick what goes on.") .. "</p>"
+            or daily and "Ticked is what is skipped. Who feeds the cat meanwhile? Tick only what nobody has to do." or ticked and "Untick what goes on." or "Nothing is skipped so far. Tick what is.") .. "</p>"
         .. '<ul role="list" class="fh-away__list" aria-describedby="' .. id .. '-says">' .. table.concat(rows) .. "</ul>"
         .. '<button type="submit" class="fh-btn fh-btn--main">' .. (asks and "Save" or "Skip what is ticked") .. '</button></form>'
 end
@@ -31262,9 +31339,27 @@ end
 -- Rhythms in other words: "Wednesday evenings", "monthly on the first", "every autumn", "every school night", "every
 -- Saturday, one week Lena, next week Theo", "weekly" beside a weekday that says it as well.
 local SEASONS = { spring = "March", summer = "June", autumn = "September", fall = "September", winter = "December" }
+local NTH = { first = true, second = true, third = true, fourth = true, last = true, ["1st"] = true, ["2nd"] = true, ["3rd"] = true, ["4th"] = true }
+local TERM = { "only%s+in%s+term%s*%-?time", "only%s+during%s+term%s*%-?time", "in%s+term%s*%-?time%s+only", "during%s+term%s*%-?time%s+only", "in%s+term%s*%-?time", "during%s+term%s*%-?time",
+    "only%s+during%s+the%s+term", "only%s+during%s+term", "during%s+the%s+term", "during%s+term", "term%s*%-?time%s+only", "term%s*%-?time" }
+-- "In term time" leaves the school holidays out ("during term break" is another thing).
+local function in_term(line)
+    if line:lower():find("holiday", 1, true) or line:lower():find("%sterm%s+[bh][ro][el]") then return line end
+    for _, words in ipairs(TERM) do
+        local from, to = line:lower():find("[%s,%(]+" .. words .. "[%s,;%.%)]")
+        if from then return line:sub(1, from - 1) .. " except school holidays" .. line:sub(to):gsub("^%)", " ") end
+    end
+    return line
+end
 local function plainly(text, people)
     local line = " " .. text .. " "
     line = line:gsub("(%s)[mM]onthly%s+on%s+the%s+[fF]irst([%s,%.])", "%1every month on the 1st%2")
+    -- "Every month on the last Sunday", as the list under Repeats has it.
+    for _, often in ipairs({ "[eE]very%s+month", "[eE]ach%s+month", "[mM]onthly" }) do
+        line = line:gsub("(%s)" .. often .. "%s+on%s+the%s+(%w+)%s+(%a+)([%s,%.])", function(gap, which, day, rest)
+            return NTH[which:lower()] and #day > 2 and FH.when.WEEKDAYS[day:lower()] and gap .. "every " .. which:lower() .. " " .. day .. " of the month" .. rest or nil
+        end)
+    end
     line = line:gsub("(%s[eE]very%s+school)%s+night([%s,%.])", "%1 day%2")
     line = line:gsub("(%s[eE]very)%s+(%a+)([%s,%.])", function(every, season, rest) return SEASONS[season:lower()] and every .. " year in " .. SEASONS[season:lower()] .. rest or nil end)
     line = line:gsub("(%s)(%S+)(%s+)(%a+)%s+(%a+)s([%s,%.])", function(gap, lead, space, day, part, rest)
@@ -31275,6 +31370,7 @@ local function plainly(text, people)
     end)
     local often = line:lower():find("%severy%s+%a+day[%s,%.]") or line:lower():find("%a%a%a+days[%s,%.]")
     if often then line = line:gsub("%s[wW]eekly([%s,%.])", "%1") end
+    if often or line:lower():find("%severy%s") or line:lower():find("%sdaily[%s,]") or line:lower():find("%sweekly[%s,]") then line = in_term(line) end
     if line:lower():find("%severy%s") then
         local before, one, other = line:match("^(.-)[%s,;]+[oO]ne%s+week%s+(%a+)[%s,;]+[%a%s]-(%a+)[%s%.]*$")
         local middle = before and line:lower():match("one%s+week%s+%a+[%s,;]+(.-)%s*%a+[%s%.]*$")

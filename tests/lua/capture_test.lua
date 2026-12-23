@@ -1902,7 +1902,8 @@ do -- What somebody says: "we need to buy milk", two people on one day, medicine
   end
   -- They change by the week.
   for line, want in pairs({ ["Set the table every day, one week Lena, one week Jonas"] = "Set the table daily week", ["Set the table every day Lena and Jonas alternate weeks"] = "Set the table daily week",
-    ["Dishes daily, Lena one week, Jonas the next"] = "Dishes daily week", ["Unload the dishwasher every day alternating weekly between Lena and Jonas"] = "Unload the dishwasher daily week",
+    ["Dishes daily, Lena one week, Jonas the next"] = "Dishes daily week",
+    ["Unload the dishwasher every day alternating weekly between Lena and Jonas"] = "Unload the dishwasher daily week",
     ["Dishes every day, Lena one week and Jonas the next, from 4 January"] = "Dishes daily week", ["Dishes every evening, Lena and Jonas in turns, a week each"] = "Dishes (evening) daily week",
     ["Vacuum, Lena and Jonas take turns every week"] = "Vacuum weekly nil", ["Vacuum every Saturday, Lena and Jonas alternate weeks"] = "Vacuum weekly nil", ["Dishes every day, Lena and Jonas take turns"] = "Dishes daily nil" }) do
     local read = parse(line)
@@ -1910,6 +1911,16 @@ do -- What somebody says: "we need to buy milk", two people on one day, medicine
     eq(read.with, "in turns with Jonas", line .. ": in turns")
   end
   eq(parse("Bins alternate weeks").repeats, "biweekly", "alternate weeks, of nobody")
+  -- In the order that the list under Repeats has.
+  for line, want in pairs({ ["Tidy room Lena every month on the first Saturday"] = "Tidy room month_weekday 2027-01-02", ["Cut claws monthly on the last Sunday"] = "Cut claws month_last 2026-12-27" }) do
+    local read = parse(line)
+    eq(read.title .. " " .. tostring(read.repeats) .. " " .. tostring(read.date), want, line)
+  end
+  for _, words in ipairs({ "in term time", "during term", "term time only", "only during term time" }) do
+    local read = parse("Tidy desk Lena every Friday " .. words)
+    eq(read.title .. " " .. tostring(read.school_days) .. " " .. tostring(read.hint), "Tidy desk true nil", words)
+  end
+  eq(parse("Tidy desk Lena every Friday during term break").school_days, nil, "that is another thing")
   truthy(tostring(parse("feed the rabbits every day while we are at the lake").hint):find("No end is set", 1, true), "an end nobody knows is asked for")
   eq(many(parse("Theo cough syrup every day until 30 december Mira")):match("^(.-) 2026") .. " " .. tostring(parse("Theo cough syrup every day until 30 december Mira").person_name), "todo Theo cough syrup Mira Example", "the last name does it")
 end
