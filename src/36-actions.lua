@@ -304,7 +304,7 @@ local function reading(args, env)
         -- Not where the line names the date itself.
         if later.repeats == read.repeats and later.date and D.diff(env.today, later.date) <= 7 then
             -- "For 8 weeks" ends a week later as well.
-            read.date, read.also, read.until_day = later.date, later.also, later.until_day
+            read.date, read.also, read.until_day, read.skips = later.date, later.also, later.until_day, later.skips
         end
     end
     -- "Theo dentist cancelled", and there is only one: it goes, and nothing is written.
@@ -381,6 +381,7 @@ local function reading(args, env)
     -- What could not be read was filled in by hand.
     if read.unread and touched[read.unread] then read.hint = nil end
     if touched.until_day and read.repeats then read.until_day = A.date(args.until_day) end
+    if read.left_out and (touched.date or touched.repeats or touched.until_day) then FH.capture.leave_out(read) end
     if touched.person_id then
         local all = args.person_id == "all"
         local person = not all and A.person(args.person_id, env) or nil
@@ -441,6 +442,7 @@ local function when_text(read, env)
     if read.time then out = out .. " " .. read.time .. (read.time_to and ("–" .. read.time_to .. (read.time_to <= read.time and " the next day" or "")) or "") end
     local again = read.repeats and FH.hub.repeats_label(read.repeats, read.repeats:find("^month_") and read.date)
     if again then out = out .. ", " .. again .. (read.until_day and (" until " .. D.short(read.until_day, env.today)) or "") end
+    if again and read.skips then out = out .. ", " .. FH.capture.skips_text(read, env.today) end
     return out
 end
 
@@ -464,6 +466,14 @@ end
 
 local CREATE = {}
 
+-- The days that a new series leaves out ("except 5 January"), of the rounds of this entry: crossed out in the week like
+-- any that is skipped.
+function A.left_out(read, repeats)
+    local days = {}
+    for _, iso in ipairs(repeats and read.date and read.skips or {}) do if iso > read.date and D.next_round(read.date, repeats, iso, nil, read.until_day) == iso or iso == read.date then days[#days + 1] = iso end end
+    return #days > 0 and table.concat(days, ", ") or nil
+end
+
 function CREATE.note(read, _, env)
     read.date, read.also, read.with = nil, nil, nil
     local name, text = A.name_of(read.title)
@@ -478,9 +488,16 @@ function CREATE.todo(read, _, env)
     if not repeats then read.until_day = nil end
     local name, text = A.name_of(read.title)
     read.ends_on = nil
+    local skips, due, from = A.left_out(read, repeats), read.date, nil
+    -- What is left out is never the one that waits.
+    if skips and skips:find(due, 1, true) then
+        from = due
+        due = D.next_round(from, repeats, from, skips, read.until_day)
+        if not due then A.fail("Nothing is left of it. Check the days.") end
+    end
     return "note", A.create_note(env.tax, "todo", {
         name = name, description = in_full(read, text), owner_id = read.person_id,
-        meta = { status = "open", due = read.date, time = read.time, with = read.with, repeats = repeats, repeats_until = read.until_day },
+        meta = { status = "open", due = due, time = read.time, with = read.with, repeats = repeats, repeats_until = read.until_day, repeat_from = from, skips = skips, called_off = skips },
     }), "To-do added"
 end
 
@@ -489,9 +506,10 @@ function CREATE.event(read, _, env)
     read.time = clock(read.time)
     read.time_to = read.time and clock(read.time_to)
     local name, text = A.name_of(read.title)
+    local skips = A.left_out(read, read.repeats)
     local group = A.create_group(env.tax, "event", {
         name = name, description = in_full(read, text), owner_id = read.person_id,
-        meta = { date = read.date, time = read.time, time_to = read.time_to, ends_on = read.ends_on, with = read.with, location = read.location, repeats_until = read.until_day, repeats = one_of(read.repeats, FH.REPEAT_OPTIONS),
+        meta = { date = read.date, time = read.time, time_to = read.time_to, ends_on = read.ends_on, with = read.with, location = read.location, repeats_until = read.until_day, repeats = one_of(read.repeats, FH.REPEAT_OPTIONS), skips = skips, called_off = skips,
             kind = read.title:lower():find("shift", 1, true) and "shift" or nil },
     })
     return "group", group, "Event added"
@@ -1012,8 +1030,32 @@ function A.move_too(offer, event, round, shift, env)
     return { choices = choices }
 end
 
+-- The parts of the series that `id` is the first of, itself in front.
+function A.parts_from(rule, kind, id, env)
+    local first = A.entry(kind, id, rule.carrier, env.tax)
+    local parts = A.later_parts(rule.carrier, kind, first, env.today, env, true)
+    table.insert(parts, 1, first)
+    return parts
+end
+
+-- "Tomorrow it is Lena again.", behind the last round of a chore that somebody else had for her. nil when it is no
+-- such chore, or hers is up before that.
+function A.whose_again(row, env)
+    local id, nxt = U.positive_int(row.meta.round_of), nil
+    local fine, parts = pcall(A.parts_from, FH.rules.get("todo_due"), "note", id, env)
+    for _, part in ipairs(id and fine and parts or {}) do
+        local due = part.meta.status ~= "done" and (part.meta.repeats or "") ~= "" and D.parse(part.meta.due) and part.meta.due or nil
+        if due and not (nxt and nxt.meta.due <= due) then nxt = part end
+    end
+    if not nxt or nxt.meta.due <= env.today then return nil end
+    local who, on = FH.hub.person_in(env, nxt.ownerId), D.short(nxt.meta.due, env.today)
+    if not who or nxt.ownerId == row.ownerId then return "Next time " .. on .. "." end
+    return (nxt.meta.due == D.add(env.today, 1) and "Tomorrow" or "On " .. on) .. " it is " .. (env.me and env.me.id == who.id and "you" or who.short) .. " again."
+end
+
 -- "That was the last time", unless it goes on in another way (A.later_parts): then when.
 local function last_said(row, said, env)
+    if row.meta.round_of then return A.whose_again(row, env) or "" end
     local nxt = nil
     for _, part in ipairs(row.meta.series and A.later_parts("todo", "note", row, row.meta.due, env) or {}) do if part.meta.status ~= "done" then nxt = nxt or part.meta.due end end
     return nxt and "Next time " .. D.short(nxt, env.today) .. "." or said
@@ -1038,6 +1080,7 @@ local function remember_removed(id, text, back, undo, env)
     while #list > A.REMOVED_KEPT do table.remove(list) end
     keep_removed(list)
 end
+A.remember_removed = remember_removed
 local function came_back(key, env)
     if type(key) ~= "string" then return end
     local list, left = A.removed(env.today), {}
@@ -1382,7 +1425,7 @@ local function tick(row, rule_id, env)
     local changes, message = A.RULES[rule_id].done(row, env.today)
     message = message:gsub("^Done%.", function() return "Done: " .. A.brief(row.name) .. "." end)
     if rule_id ~= "todo_due" then return message, next_round(kind, row, changes, env) end
-    if row.meta.repeats and row.meta.repeats_until and changes.status == "done" then message = message .. " " .. last_said(row, "That was the last time.", env) end
+    if row.meta.repeats and row.meta.repeats_until and changes.status == "done" or row.meta.round_of and changes.status == "done" then message = FH.util.trim(message .. " " .. last_said(row, "That was the last time.", env)) end
     local login = type(env.ctx.principal) == "table" and env.ctx.principal.username or nil
     changes.done_by = env.me and env.me.name or login or row.meta.done_by and A.NONE or nil
     local at = tostring(mah.util.now())
@@ -1708,7 +1751,7 @@ function A.skip_item(rule, kind, row, round, env)
             changes.skips, changes.called_off = with(row.meta.skips), with(row.meta.called_off)
         end
         if not nxt and row.meta.repeats_until then
-            return { message = A.brief(row.name) .. ": skipped. " .. last_said(row, "That was the last one.", env), undo = A.set_meta(kind, row, { status = "done" }) }
+            return { message = FH.util.trim(A.brief(row.name) .. ": skipped. " .. last_said(row, "That was the last one.", env)), undo = A.set_meta(kind, row, { status = "done" }) }
         end
     end
     if not nxt then A.fail("That one was moved or skipped already. Reload the page.") end
@@ -2309,31 +2352,49 @@ A.op("not_yet", function(args, env)
         offer = { label = "Tick " .. D.short(due, env.today), op = { op = "done", rule = rule.id, id = row.id, due = due } } }
 end)
 
--- One time that stands on another day goes back to its usual one.
+-- One time that stands on another day goes back to its usual one, and what somebody has for a while to whoever has it
+-- as a rule: all of its rounds that are still to come.
 A.op("usual", function(args, env)
     local rule, _, kind = rule_of(args, "move")
-    local copy = A.entry(kind, args.id, rule.carrier, env.tax)
-    local round, id = copy.meta.round, U.positive_int(copy.meta.round_of)
-    if not id or not D.parse(round) then A.fail("That one has no usual day. Reload the page.") end
-    -- The series may be in parts by now: the one that has this round.
-    local first, row, left = A.entry(kind, id, rule.carrier, env.tax), nil, nil
-    local parts = A.later_parts(rule.carrier, kind, first, env.today, env, true)
-    table.insert(parts, 1, first)
-    for _, one in ipairs(parts) do
-        local rest, meta = {}, one.meta
-        for iso in tostring(meta.skips or ""):gmatch("%d%d%d%d%-%d%d%-%d%d") do if iso ~= round then rest[#rest + 1] = iso end end
+    local copy, field = A.entry(kind, args.id, rule.carrier, env.tax), rule.field
+    local own, id = copy.meta, U.positive_int(copy.meta.round_of)
+    if not id or not D.parse(own.round) then A.fail("That one has no usual day. Reload the page.") end
+    local rounds = { own.round }
+    if (own.repeats or "") ~= "" then
+        local from = kind == "note" and own.due or own.date
+        rounds = own.status ~= "done" and D.occurrences(from, own.repeats, from > env.today and from or env.today, D.add(own.repeats_until or from, 1), own.skips) or {}
+        if #rounds == 0 then A.fail("That one is over already. Reload the page.") end
+    end
+    -- The series may be in parts by now: the one that has these rounds.
+    local row, days = nil, {}
+    for _, one in ipairs(A.parts_from(rule, kind, id, env)) do
+        local meta, mine, rest = one.meta, {}, {}
+        for iso in tostring(meta.skips or ""):gmatch("%d%d%d%d%-%d%d%-%d%d") do if not FH.util.contains(rounds, iso) then rest[#rest + 1] = iso end end
         local freq, begins = FH.rules.event_repeats(meta), meta.date
         if kind == "note" then freq, begins = meta.repeats, FH.rules.todo_series(meta) end
-        if not row and (freq or "") ~= "" and D.parse(begins) and D.next_round(begins:sub(1, 10), freq, round, table.concat(rest, ", "), meta.repeats_until) == round then row, left = one, rest end
+        for _, iso in ipairs((freq or "") ~= "" and D.parse(begins) and rounds or {}) do
+            local first = begins:sub(1, 10)
+            -- A to-do that has gone on counts from its next round: this one may be before it.
+            if D.next_round(first, freq, iso, table.concat(rest, ", "), meta.repeats_until) == iso or kind == "note" and iso < first and iso >= env.today and tostring(meta.skips):find(iso, 1, true) then mine[#mine + 1] = iso end
+        end
+        if not row and #mine > 0 then row, days = one, mine end
     end
-    if not row then A.fail("It does not come on " .. D.short(round, env.today) .. " any more. Leave this one, move it, or skip it.") end
-    local changes = { skips = #left > 0 and table.concat(left, ", ") or A.NONE }
-    -- The chore may have gone on to a later round meanwhile.
-    if kind == "note" and D.parse(row.meta.due) and round < row.meta.due then A.fail("The one after it is up already. Move this one, or skip it.") end
-    local undo = A.set_meta(kind, row, changes)
-    local gone = A.OPS.delete({ carrier = rule.carrier, id = copy.id }, env)
-    return { message = A.brief(row.name) .. ": back to " .. D.short(round, env.today) .. (row.meta.time and (" " .. row.meta.time) or "") .. ".",
-        undo = { op = "undo_all", ops = { gone.undo, undo } } }
+    if not row then A.fail("It does not come on " .. D.short(rounds[1], env.today) .. " any more. Leave this one, move it, or skip it.") end
+    if kind == "note" and D.parse(row.meta.due) and days[1] < row.meta.due and days[1] < env.today then A.fail("The one after it is up already. Move this one, or skip it.") end
+    local undo = A.bring_back(kind, row, days, env)
+    -- What was done of it stays in the weeks gone by.
+    local kept = (own.repeats or "") ~= "" and (own.rounds or own[field] < env.today)
+    local gone
+    if kept then
+        gone = A.set_meta(kind, copy, { repeats_until = D.add(days[1], -1), status = kind == "note" and "done" or nil })
+    else
+        gone = A.OPS.delete({ carrier = rule.carrier, id = copy.id, once = true, along = true }, env).undo
+    end
+    local whose = FH.hub.person_in(env, kind == "note" and (undo.owner_now or row.ownerId) or nil)
+    local other = whose and whose.id ~= copy.ownerId and whose or nil
+    return { message = A.brief(row.name) .. ": back to " .. (other and (env.me and env.me.id == other.id and "you" or other.short) .. (#days > 1 and " from " or ", ") or "") .. D.short(days[1], env.today)
+            .. (#days > 1 and " on" or "") .. (row.meta.time and (" " .. row.meta.time) or "") .. ".",
+        undo = { op = "undo_all", ops = { gone, undo } } }
 end)
 
 -- "Piano every Monday and Thursday" is two entries. What changed for one of them from now on
@@ -2765,12 +2826,12 @@ function says(read, env)
     local out = { (several > 0 and several + 1 .. (read.kind == "event" and " events" or " to-dos") or KIND_LABEL[read.kind]) .. ": " .. bare_title(read, env) }
     local shown = read
     if read.kind == "todo" then
-        shown = { date = read.date, time = read.time, also = read.also, repeats = read.repeats, until_day = read.until_day, no_day = read.no_day }
+        shown = { date = read.date, time = read.time, also = read.also, repeats = read.repeats, until_day = read.until_day, no_day = read.no_day, skips = read.skips }
     elseif read.kind ~= "event" then
         shown = { date = (read.kind == "memory" or read.kind == "dinner") and read.date or nil }
         if read.kind == "dinner" and read.repeats then
             local rounds = FH.week.rounds(read, env)
-            shown = { date = rounds[1], also = read.also, repeats = read.repeats, until_day = rounds[#rounds] }
+            shown = { date = rounds[1], also = read.also, repeats = read.repeats, until_day = rounds[#rounds], skips = read.skips }
         end
     end
     local day = shown.date and when_text(shown, env) or read.kind == "event" and "No date yet" or nil

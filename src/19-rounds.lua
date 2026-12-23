@@ -214,8 +214,112 @@ local function two_days(text)
     return line(at[3]), line(at[4])
 end
 
+-- ---------------------------------------------------------------------------
+-- But not on 28 December
+-- ---------------------------------------------------------------------------
+
+-- "Except 5 January", "but not on 28 and 29 December", "skip 4-8 January", "but not in January": the days a new series
+-- leaves out. What stands in front of them, as patterns of the words.
+local BUT = { { "except" }, { "excluding" }, { "but", "not" }, { "not" }, { "apart", "from" }, { "skip" }, { "skipping" }, { "without" } }
+local WHOLE_DAYS = set_of("and or on & weekend weekends")
+C.SKIPS_MAX = 60
+
+-- The days in the words from..to of `w`, { iso, ... }, or nil when they are anything else than days.
+local function days_said(w, from, to, today)
+    local bare, months = true, {}
+    for i = from, to do
+        local key = w[i].key
+        if not WHOLE_DAYS[key] and not R.WEEKDAYS[key] and not R.plural_day(key) then bare = false end
+        if #key > 2 and R.MONTHS[key] and not R.WEEKDAYS[key] then months[#months + 1] = R.MONTHS[key]
+        elseif key ~= "in" and key ~= "all" and key ~= "of" and not ANDS[key] then months.other = true end
+    end
+    -- "Every weekday except Wednesday" is another rhythm (FH.capture.parse).
+    if bare or ANDS[w[to].key] then return nil end
+    local out = {}
+    if #months > 0 and not months.other then
+        for _, month in ipairs(months) do
+            local at = D.month_start(today)
+            while tonumber(at:sub(6, 7)) ~= month do at = D.month_start(D.add(at, 31)) end
+            for i = 0, D.diff(at, D.month_end_exclusive(at)) - 1 do out[#out + 1] = D.add(at, i) end
+        end
+        return out
+    end
+    local said = join(w, from, to):gsub("^[oO]n%s+", "")
+    local read = before("x " .. said, { today = today, people = {}, kind = "event", single = true })
+    if FH.util.trim(read.title) ~= "x" or not read.date or read.time or read.repeats or read.more then return nil end
+    for _, iso in ipairs({ read.date, unpack(read.also or {}) }) do out[#out + 1] = iso end
+    for i = 1, math.min(D.diff(read.date, read.ends_on) or 0, C.SKIPS_MAX) do out[#out + 1] = D.add(read.date, i) end
+    return out
+end
+
+-- The line without its exception, the days of it, and the exception as it was said. nil without one.
+local function without_days(text, today)
+    local w = words_of(text)
+    for i = 2, #w - 1 do
+        for _, lead in ipairs(BUT) do
+            local fits = true
+            for k, key in ipairs(lead) do fits = fits and (w[i + k - 1] or {}).key == key or false end
+            local from = i + #lead
+            for to = fits and math.min(#w, from + 12) or 0, from, -1 do
+                local days = days_said(w, from, to, today)
+                if days then return FH.util.trim(join(w, 1, i - 1) .. " " .. join(w, to + 1)), days, join(w, i, to) end
+            end
+            if fits then break end
+        end
+    end
+    return nil
+end
+
+-- Which of `read.left_out` are rounds of it: `read.skips`, each day once. One that would begin on such a day begins
+-- with the round after it.
+function C.leave_out(read)
+    read.skips = nil
+    if not read.left_out or not read.repeats or not read.date then return end
+    local list, seen, starts = table.concat(read.left_out, ", "), {}, {}
+    local out = {}
+    for i, start in ipairs({ read.date, unpack(read.also or {}) }) do
+        for _, iso in ipairs(read.left_out) do
+            if iso >= start and not seen[iso] and #out < C.SKIPS_MAX and D.next_round(start, read.repeats, iso, nil, read.until_day) == iso then
+                seen[iso] = true
+                out[#out + 1] = iso
+            end
+        end
+        -- The 31st stays the 31st: what is counted in months keeps its first day.
+        starts[i] = not D.REPEAT_MONTHS[read.repeats] and read.repeats ~= "yearly" and D.next_round(start, read.repeats, start, list, read.until_day) or start
+    end
+    table.sort(out)
+    table.sort(starts)
+    read.date = table.remove(starts, 1)
+    read.also = read.also and starts
+    read.skips = #out > 0 and out or nil
+end
+
+-- "Not on Mon 28 Dec", as the preview and the message say it.
+function C.skips_text(read, today)
+    local days, said = read.skips, {}
+    if not days then return nil end
+    for i, iso in ipairs(days) do said[i] = D.short(iso, today) end
+    if #days < 5 then return "not on " .. (#days > 1 and table.concat(said, ", ", 1, #days - 1) .. " and " or "") .. said[#days] end
+    return "not on " .. #days .. " days from " .. said[1] .. " to " .. said[#days]
+end
+
+-- "The last day of every month" is what "monthly on the 31st" says. (A February has its last day, too.)
+local LAST_DAY = { "[eE]very%s+[mM]onth,?%s+on%s+the%s+last%s+day", "[mM]onthly,?%s+on%s+the%s+last%s+day", "[eE]ach%s+[mM]onth,?%s+on%s+the%s+last%s+day", "[oO]n%s+the%s+last%s+day%s+of%s+each%s+[mM]onth" }
+
 function C.parse(text, opts)
     text = tostring(text or "")
+    for _, words in ipairs(LAST_DAY) do text = text:gsub(words, "monthly on the 31st") end
+    if opts.people and not opts.photos and #text < 300 and not text:find("\n") then
+        local rest, days, said = without_days(text, opts.day or opts.today)
+        local read = rest and rest ~= "" and C.parse(rest, opts)
+        if read and read.repeats and (read.kind == "event" or read.kind == "todo" or read.kind == "dinner") then
+            read.left_out = days
+            for i, more in ipairs(read.more or {}) do read.more[i] = type(more) == "string" and more .. " " .. said or more end
+            C.leave_out(read)
+            if not read.skips and not read.hint then read.hint = "It does not come on " .. (#days == 1 and D.short(days[1], opts.today) or "those days") .. " anyway." end
+            return read
+        end
+    end
     local first, second = nil, nil
     if opts.people and not (opts.photos or opts.single or opts.kind) then first, second = two_days(text) end
     if second then

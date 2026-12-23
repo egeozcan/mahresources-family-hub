@@ -422,7 +422,7 @@ function W.rounds(read, env)
     for _, start in ipairs({ first, unpack(read.also or {}) }) do
         local iso = start
         while iso <= stop do
-            out[#out + 1] = iso
+            if not FH.util.contains(read.left_out or {}, iso) then out[#out + 1] = iso end
             iso = D.add(iso, step)
         end
     end

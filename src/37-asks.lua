@@ -271,6 +271,11 @@ A.op("skip_until", function(args, env)
     if stop <= env.today or from and stop <= from then A.fail("Choose a later day on which it goes on.") end
     local kind, out = rule.id == "todo_due" and "note" or "group", { days = {}, rounds = {}, ops = {}, stay = {} }
     local row, seen = nil, {}
+    -- The menu sends its other weekdays as "12 15".
+    if type(args.days) == "string" then
+        args.also = {}
+        for id in args.days:gmatch("%d+") do args.also[#args.also + 1] = id end
+    end
     for _, id in ipairs({ args.id, unpack(type(args.also) == "table" and args.also or {}) }) do
         local one = A.entry(kind, id, rule.carrier, env.tax)
         row = row or one
@@ -557,18 +562,43 @@ A.op("stop_series", function(args, env)
     for _, id in ipairs(type(args.also) == "table" and args.also or {}) do ids[#ids + 1] = id end
     for _, id in ipairs(ids) do
         local row = A.entry(kind, id, rule.carrier, env.tax)
-        local last = last_round(rule, row, A.date(args.date), env)
-        if not last then A.fail(A.brief(row.name) .. " has not begun by then. Remove it instead.") end
-        local undo = A.OPS.move({ op = "move", rule = rule.id, id = id, repeats_until = last }, env).undo
-        for _, op in ipairs(undo.op == "undo_all" and undo.ops or { undo }) do ops[#ops + 1] = op end
-        days[#days + 1], name = last, row.name
+        local last, undo = last_round(rule, row, A.date(args.date), env), nil
+        if last then
+            undo = A.OPS.move({ op = "move", rule = rule.id, id = id, repeats_until = last }, env).undo
+            days[#days + 1] = last
+        elseif #ids > 1 and kind == "note" and row.meta.done_on then
+            -- Of two weekdays one has had its last time: it was ticked, and there is none before that day any more.
+            undo = A.set_meta(kind, row, { status = "done", repeats_until = D.add(row.meta.due, -1) })
+        elseif #ids > 1 then undo = A.OPS.delete({ carrier = rule.carrier, id = id, part = true }, env).undo end
+        for _, op in ipairs(undo and (undo.op == "undo_all" and undo.ops or { undo }) or {}) do ops[#ops + 1] = op end
+        name = row.name
     end
+    if #days == 0 then A.fail(A.brief(name) .. " has not begun by then. Remove it instead.") end
     table.sort(days)
     local one = #ids == 1 and days[1]
     local now = not args.date and K.stop_now({ op = "stop_series", rule = rule.id, id = args.id, also = args.also }, env) or nil
-    return { message = A.brief(name) .. ": the last " .. (#days > 1 and "ones are " or one < env.today and "one was " or "one is ") .. K.days_text(days, env) .. ".",
+    return { message = A.brief(name) .. ": the last " .. (#days > 1 and "ones are " or days[1] < env.today and "one was " or "one is ") .. K.days_text(days, env) .. ".",
         undo = #ops == 1 and ops[1] or { op = "undo_all", ops = ops },
         offer = one and one >= env.today and not args.date and { label = "Stop now, without " .. D.short(one, env.today), op = { op = "skip", rule = rule.id, id = args.id, date = one } } or now }
+end)
+
+-- "Remove Mon and Wed": all weekdays of something at once, args.also are the others. One line offers it again.
+A.op("remove_days", function(args, env)
+    if args.carrier ~= "event" and args.carrier ~= "todo" then A.fail("That cannot be done from here.") end
+    local kind = args.carrier == "event" and "group" or "note"
+    local ops, back, days, name = {}, nil, {}, nil
+    for i, id in ipairs({ args.id, unpack(type(args.also) == "table" and args.also or {}) }) do
+        local row = A.entry(kind, id, args.carrier, env.tax)
+        local undo = A.OPS.delete({ carrier = args.carrier, id = id, quiet = true }, env).undo
+        for _, op in ipairs(undo.op == "undo_all" and undo.ops or { undo }) do ops[#ops + 1] = op end
+        local on = kind == "group" and row.meta.date or FH.rules.todo_series(row.meta)
+        back, name, days[i] = back or ops[1], row.name, { at = (D.weekday(on) + 6) % 7, day = D.short(on):match("^%a+") }
+    end
+    table.sort(days, function(a, b) return a.at < b.at end)
+    for i, one in ipairs(days) do days[i] = one.day end
+    local undo, text = { op = "undo_all", ops = ops }, A.brief(name) .. ", every " .. FH.shopping.names(days)
+    A.remember_removed(args.id, text, back, undo, env)
+    return { message = "Removed " .. text .. ".", undo = undo }
 end)
 
 -- The series that a line ends, "stop football", "Theo stops swimming in March", "no more ballet", in the shape of
@@ -1192,7 +1222,7 @@ function K.move(text, env, day, office, this_week)
     for i, one in ipairs(found) do
         local op, says, same, item = move_op(one, to, from, env)
         local owner = op and #found > 1 and FH.hub.person_in(env, item.owner_id)
-        if op and i <= 4 then
+        if op and i <= 7 then
             choices[#choices + 1] = { label = "Move " .. says .. (owner and " · " .. owner.short or ""), op = op, clears = true }
             only = { kind = "move", text = plain, title = item.title, op = not same and op or nil, says = same and A.brief(item.title) .. " is down for " .. D.short(item.date, env.today) .. (item.time and (" " .. item.time) or "") .. " already." or "Move " .. says .. (owner and " · " .. owner.short or "") }
         end
