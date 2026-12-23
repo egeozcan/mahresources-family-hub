@@ -1183,7 +1183,10 @@ test('both columns of a month end at about the same height', async () => {
     await createNote(hub.admin, { name: `Leaf ${i}`, noteTypeId: tax.notes.memory, ownerId: person, meta: { date: `2008-10-${28 - i * 2}` }, resources: shot ? [shot] : [] });
   }
   await page.setViewportSize({ width: 1280, height: 900 });
+  // The photos arrive after the cards were placed.
+  await page.route(/\/v1\/resource\/(preview|view)/, async (route) => { await new Promise((done) => setTimeout(done, 400)); await route.continue(); });
   await page.goto(`${PATH}?person=${person}&year=2008`);
+  await page.unroute(/\/v1\/resource\/(preview|view)/);
   const ends = () => page.locator('#album .fh-memories').evaluate((el) => {
     const boxes = [...el.children].map((e) => e.getBoundingClientRect());
     const sides = [...new Set(boxes.map((b) => Math.round(b.left)))].map((left) => Math.max(...boxes.filter((b) => Math.round(b.left) === left).map((b) => b.bottom)));

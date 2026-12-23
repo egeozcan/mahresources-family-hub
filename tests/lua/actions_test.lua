@@ -2568,6 +2568,10 @@ do
   eq(parse("can't make climbing tomorrow").says, "Skip Climbing, Wed 23 Dec 17:00, only this time", "off")
   eq(parse("we can\226\128\153t make it to the eye clinic").says, "Remove Eye clinic, Thu 24 Dec 10:00", "too")
   eq(parse("can't make pancakes tomorrow").kind, "todo", "and what is made")
+  for _, text in ipairs({ "climbing is at 6 this week", "climbing is at 18:00", "climbing this week at 6pm", "climbing 6pm this week", "climbing at 6 this week" }) do
+    eq(parse(text).says, "Move Climbing: Wed 23 Dec 17:00 \226\134\146 Wed 23 Dec 18:00, only this time", text)
+  end
+  eq(parse("judo at 6 this week").kind, "event", "nothing to move")
   eq(parse("climbing 18:00 instead of wednesday", { day = "2026-12-26" }).says, "Move Climbing: Wed 23 Dec 17:00 \226\134\146 Sat 26 Dec 18:00, only this time", "under the Add of a Saturday it is that week's, and goes there")
   eq(parse("climbing instead of wednesday", { day = "2026-12-26" }).says, "Move Climbing: Wed 23 Dec 17:00 \226\134\146 Sat 26 Dec 17:00, only this time", "without a time, too")
   post({ op = "capture", text = "climbing moved to thursday 17:30" })

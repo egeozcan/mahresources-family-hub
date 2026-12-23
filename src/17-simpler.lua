@@ -302,6 +302,8 @@ function C.simpler(text, opts)
         -- "Monday til Thursday"
         text = text:gsub("(%s)[tT]il(%s+)(%a+)", function(front, gap, word) return R.WEEKDAYS[word:lower()] and front .. "till" .. gap .. word or nil end)
         text = dotted(text, words_of(text), opts)
+        -- "Judo is at 6"
+        text = text:gsub("^(%S+)%s+is%s+(at%s+%d%S*)$", "%1 %2")
         w = words_of(text)
     end
     if #w < 3 then return text end

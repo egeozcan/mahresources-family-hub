@@ -7685,6 +7685,8 @@ function C.simpler(text, opts)
         -- "Monday til Thursday"
         text = text:gsub("(%s)[tT]il(%s+)(%a+)", function(front, gap, word) return R.WEEKDAYS[word:lower()] and front .. "till" .. gap .. word or nil end)
         text = dotted(text, words_of(text), opts)
+        -- "Judo is at 6"
+        text = text:gsub("^(%S+)%s+is%s+(at%s+%d%S*)$", "%1 %2")
         w = words_of(text)
     end
     if #w < 3 then return text end
@@ -14902,6 +14904,15 @@ function K.move(text, env, day, office, this_week)
     text = FH.capture.owners(text, env.people)
     -- "Piano moved to Wednesday 17:00 this week"
     local short = text:match("^(.-%S)%s+[tT]his%s+[wW]eek%p*$")
+    -- "Climbing this week at 6", "climbing 6pm this week", "climbing is at 6"
+    local HOUR = "(%d%d?[:%.]?%d?%d?[ap]?m?)"
+    local called, clock = text:match("^(.-%S)%s+[tT]his%s+[wW]eek,?%s+i?s?%s*at%s+" .. HOUR .. "%p*$")
+    if called then short = called .. " is at " .. clock .. " now" end
+    if short and not called then
+        called, clock = short:match("^(.-%S)%s+a?t?%s*" .. HOUR .. "$")
+        if called and not says_day(called, env.today) and not called:lower():find("%Wstarts$") and not called:find("%d$") then short = called:gsub("%s+[iI]s$", "") .. " is at " .. clock .. " now" end
+    end
+    if not short then text = text:gsub("(%s[iI]s%s+at%s+%d%d?[:%.]?%d?%d?[ap]?m?)%p*$", "%1 now") end
     if short then
         local there = K.move(short, env, day, office, true)
         return there and there.op and there or nil

@@ -2498,10 +2498,10 @@
     }
     rest.forEach((card, i) => sides.set(card, { side: best.way >> i & 1, of: cards.length }));
   }
-  function placeCards(list) {
+  function placeCards(list, afresh = document.readyState !== 'complete') {
     const cards = [...list.children];
-    // Once chosen, a card stays on its side when one of them is unfolded.
-    if (twoColumns.matches && cards.length > 1 && cards.some((card) => sides.get(card)?.of !== cards.length)) chooseSides(cards);
+    // Once the page has its photos and a card its side, it stays there when one of them is unfolded.
+    if (twoColumns.matches && cards.length > 1 && (afresh || cards.some((card) => sides.get(card)?.of !== cards.length))) chooseSides(cards);
     const ends = [1, 1];
     for (const card of cards) {
       const high = Math.ceil(card.offsetHeight) + 12;
@@ -2523,6 +2523,7 @@
   twoColumns.addEventListener('change', stackCards);
   document.addEventListener('fh:refreshed', stackCards);
   stackCards();
+  window.addEventListener('load', () => live().querySelectorAll('.fh-memories--stacked').forEach((list) => placeCards(list, true)));
 
   // A link to something that is folded away opens it.
   function openHash() {

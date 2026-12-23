@@ -1609,7 +1609,7 @@ do
     ["Lena has a stomach bug until Thursday"] = "event Lena has a stomach bug 2026-12-22>2026-12-24", ["I am sick today"] = "event sick 2026-12-22",
     ["a week on Friday school play 6pm"] = "event school play 2027-01-01 18:00", ["Friday week dentist 10:00"] = "event dentist 2027-01-01 10:00", ["dentist Friday week 10:00"] = "event dentist 2027-01-01 10:00",
     ["Jonas nights from Monday til Thursday"] = "event Jonas nights 2026-12-28>2026-12-31",
-    ["pick up Theo 15.30"] = "todo pick up Theo 2026-12-22 15:30", ["soccer 5.30"] = "event soccer 2026-12-22 17:30", ["dentist Fri 15.30h"] = "event dentist 2026-12-25 15:30", ["milk 1.50"] = "todo milk 1.50 nil",
+    ["pick up Theo 15.30"] = "todo pick up Theo 2026-12-22 15:30", ["judo is at 6"] = "event judo 2026-12-22 18:00", ["soccer 5.30"] = "event soccer 2026-12-22 17:30", ["dentist Fri 15.30h"] = "event dentist 2026-12-25 15:30", ["milk 1.50"] = "todo milk 1.50 nil",
     ["Jonas late today, I do bedtime"] = "event Jonas late 2026-12-22 / I do bedtime today", ["school trip Lena 20 Jan 7:45 needs packed lunch"] = "event school trip Lena needs packed lunch 2027-01-20 07:45",
     ["pancakes for breakfast Saturday"] = "event pancakes for breakfast 2026-12-26", ["lentil soup Monday and Tuesday"] = "dinner lentil soup 2026-12-28 / lentil soup Tue 29 Dec",
     ["Theo packed lunch Friday"] = "event Theo packed lunch 2026-12-25",
