@@ -2724,7 +2724,7 @@ test('a series is removed by its name, stays offered under Today and the week, a
 });
 
 test('the holidays are said once above the week, and who is away in the line of every day', async () => {
-  const from = addDays(monday, 351);
+  const from = addDays(monday, 357);
   await createGroup(hub.admin, { name: 'School holidays', categoryId: tax!.groups.event, meta: { date: from, ends_on: addDays(from, 4) } });
   await createGroup(hub.admin, { name: 'Lena class trip', categoryId: tax!.groups.event, ownerId: ids.lena, meta: { date: from, ends_on: addDays(from, 6) } });
   await createNote(hub.admin, { name: 'Fold the napkins', noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', due: from, repeats: 'daily', with: 'in turns with Theo' } });
