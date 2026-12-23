@@ -898,8 +898,46 @@ local STARTS = { " starts again$", " starts$", " begins$", " begins again$", " i
 local TERM = set_of("school kita term nursery kindergarten holidays")
 local RANG = set_of("rang called phoned texted wrote emailed")
 
+C.US = set_of("the my our kids children boys girls both and & i we am is are will be all of us")
+C.NO_VISIT = set_of("home school work kita nursery door table desk lunch dinner")
+-- "Theo is at grandma's until Sunday", "Jonas in Berlin tomorrow", "I am sick today": how it is with somebody,
+-- and nothing to tick off.
+function C.whereabouts(title, opts)
+    local w, i, who = words_of(title), 1, false
+    while w[i] and (C.US[w[i].key] or C.person_named(opts.people, w[i].key)) do
+        who = who or C.person_named(opts.people, w[i].key) ~= nil or w[i].key == "i" or w[i].key == "we" or w[i].key == "kids" or w[i].key == "children" or false
+        i = i + 1
+    end
+    if not who or not w[i] then return false end
+    local rest = join(w, i, #w):lower():gsub("\226\128\153", "'"):gsub("%p+$", "")
+    if rest == "sick" or rest == "ill" or rest == "unwell" or rest == "poorly" then return true end
+    local has = rest:match("^has%s+(.+)$") or rest:match("^have%s+(.+)$") or rest:match("^got%s+(.+)$")
+    if has then
+        has = has:gsub("^an?%s+", ""):gsub("^the%s+", "")
+        return has == "stomach bug" or has == "fever" or has == "flu" or has == "covid" or has == "chickenpox" or has == "cold" or has == "bug" or has == "high fever" or has == "tonsillitis"
+    end
+    -- One or two words behind it: "at grandma's", "in Berlin", "with Aunt Helga".
+    if #w - i < 1 or #w - i > 2 or C.NO_VISIT[w[i + 1].key] then return false end
+    if w[i].key == "in" then return w[i + 1].raw:find("^%u") ~= nil or w[i + 1].key == "hospital" end
+    return (w[i].key == "at" or w[i].key == "with") and (C.person_named(opts.people, w[#w].key) ~= nil or w[#w].raw:find("['\128-\255]s%p*$") ~= nil or w[#w].key:find("^gran") ~= nil or w[#w].key:find("^nan") ~= nil) or false
+end
+
+-- "Pizza Friday, Theo swimming at 4": the dinner of Friday, and what is on that day.
+function C.dish_and(text, opts)
+    local first, rest = text:match("^([^,]+),%s*(.+)$")
+    if not first or rest:find(",") or not C.names_day(first, opts.today) or C.names_day(rest, opts.today) or not C.says_time(rest) then return nil end
+    local dinner = C.parse(first, opts)
+    if dinner.kind ~= "dinner" or not dinner.date then return nil end
+    dinner.more = { rest .. " " .. (C.day_words(first, opts.today) or D.short(dinner.date)) }
+    return dinner
+end
+
 local whole = C.parse
 function C.parse(text, opts)
+    if not opts.kind and not opts.photos and not opts.day and opts.people and not opts.single then
+        local two = C.dish_and(tostring(text or ""), opts)
+        if two then return two end
+    end
     local read = whole(text, opts)
     if opts.kind or opts.photos or not opts.people or not read.title or read.explicit then return read end
     text = tostring(text or "")
@@ -916,6 +954,15 @@ function C.parse(text, opts)
     if read.kind == "todo" and not opts.day and not (read.date or read.time or read.person_id) then
         local items = to_buy(text, opts)
         if items then return { kind = "shopping", items = items, title = table.concat(items, ", ") } end
+    end
+    -- "Boiler pressure should be 1.5" is no first of May.
+    if read.kind == "todo" and read.date and not read.person_id and w[#w].raw:find("^%d%d?[%.,]%d%d?$") and (w[#w - 1].key == "be" or w[#w - 1].key == "is" or w[#w - 1].key == "to") and title:find("%s%a+$") then return as("note", text, opts) end
+    if read.kind == "todo" and read.date and not read.time and C.whereabouts(read.title, opts) then
+        local seen = as("event", text, opts)
+        -- Until Sunday is from today.
+        if not seen.ends_on and seen.date and seen.date > opts.today and (text:lower():find("%suntil%s") or text:lower():find("%still?%s")) then seen.date, seen.ends_on = opts.today, seen.date end
+        if not seen.person_id and w[1].key == "i" and opts.me then seen.person_id, seen.person_name = opts.me.id, opts.me.name end
+        return seen
     end
     if read.kind == "todo" and read.date then
         local happens = has_the_kids(read.title, opts)
