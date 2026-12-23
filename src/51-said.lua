@@ -573,7 +573,7 @@ function W.as_recipe(read, text)
 end
 
 -- "Friday dinner at Helga's", and there is pizza every Friday: the way to call that off, or nil.
-local MOVES_TO, GOING = 14, { " dinner at ", " dinner in ", " dinner with ", " dinner out ", " restaurant ", " eat out ", " eating out ", " eat at ", " invited to dinner " }
+local MOVES_TO, GOING = 14, { " dinner at ", " dinner in ", " dinner with ", " dinner out ", " restaurant ", " eat out ", " eating out ", " eating at ", " eat at ", " invited to dinner " }
 function W.eaten_out(env, read)
     if read.kind ~= "event" or not read.date or read.date < env.today or read.repeats or read.also or read.ends_on or not W.plans_query(env.tax, read.date, read.date) then return nil end
     local title = " " .. read.title:lower():gsub("[^%w]+", " ") .. " "
@@ -583,8 +583,14 @@ function W.eaten_out(env, read)
     local monday = D.week_start(read.date)
     local dinners = W.dinners(W.plans_of(env, monday, D.add(monday, MOVES_TO)))
     local dish = dinners[read.date]
-    if not dish or W.no_dish((W.for_people(dish))) then return nil end
     local key, choices = W.day_key(read.date), {}
+    -- Nothing is planned: then that is the dinner, and the plan does not ask for one.
+    if not dish then
+        if read.time and read.time < "16:00" then return nil end
+        local at = read.title:match("%sat%s+(.+)$")
+        return { choices = { { label = "Also " .. D.long(read.date):match("^%a+") .. "'s dinner", op = { op = "dinners", week = monday, [key] = at and "Eating at " .. at or "Eating out", ["was_" .. key] = "" } } } }, ""
+    end
+    if W.no_dish((W.for_people(dish))) then return nil end
     choices[1] = { label = "No " .. FH.actions.brief(dish) .. " on " .. D.short(read.date, env.today), op = { op = "dinners", week = monday, [key] = "", ["was_" .. key] = dish } }
     for i = 1, 6 do
         local to = D.add(read.date, i)

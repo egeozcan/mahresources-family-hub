@@ -941,10 +941,22 @@ function H.clash_text(env, event)
     return (#out > 0 and (" At that time " .. table.concat(out, ", and ") .. ".") or "") .. away
 end
 
+-- The child whom a to-do of nobody is about, "Theo gym bag": he does not do it, and whoever looks after him
+-- looks for it under his name. nil for a present for him, and for what names two.
+function H.about_child(title, people)
+    local child = nil
+    for _, p in ipairs(FH.capture.all_mentioned(title or "", people)) do
+        if child or p.role ~= "child" then return nil end
+        child = p
+    end
+    return child and not FH.capture.present(FH.when.words_of(title)) and child or nil
+end
+
 -- The items of a day with whose they are: { { item, id } }, `id` nil for "Everyone",
 -- which holds what belongs to nobody in particular, to the flat or to the car. An
--- event somebody comes along to is listed with both; the second time it says with whom.
-function H.spread(items, people)
+-- event somebody comes along to is listed with both; the second time it says with whom. With `person`, what
+-- is about another child is everyone's.
+function H.spread(items, people, person)
     local by_id, out = {}, {}
     for _, p in ipairs(people) do by_id[p.id] = p end
     for _, item in ipairs(items) do
@@ -966,6 +978,10 @@ function H.spread(items, people)
         end
     end
     mark_clashes(out, by_id, people)
+    for _, at in ipairs(out) do
+        local child = not at.id and at.item.rule == "todo_due" and #(at.item.company or {}) == 0 and at.item.with ~= FH.rules.ALL_OF_US and H.about_child(at.item.title, people)
+        if child and (not person or person == child.id) then at.id = child.id end
+    end
     return out
 end
 
@@ -979,7 +995,7 @@ function H.by_person(items, people, person, me)
         table.insert(groups, p.id == me and 1 or #groups + 1, g)
         by_id[p.id] = g
     end
-    for _, at in ipairs(H.spread(items, people)) do
+    for _, at in ipairs(H.spread(items, people, person)) do
         local g = at.id and by_id[at.id] or everyone
         g.items[#g.items + 1] = at.item
     end

@@ -2661,7 +2661,8 @@
       Object.assign(panel.style, { margin: '', right: '', left: '', top: '' });
       if (form.elements.text.value.trim()) return;
       form.reset();
-      form.elements.cell.value = '';
+      // With one person chosen above, the day is about that one.
+      form.elements.cell.value = form.dataset.who ?? '';
       delete form.dataset.touched;
     });
   });

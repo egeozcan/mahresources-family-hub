@@ -235,7 +235,8 @@ local function on_the_day(text, read, opts)
     if not opts.day or read.time or read.unread == "time" or read.repeats or read.also or read.date ~= opts.day or read.kind ~= "todo" and read.kind ~= "event" then return nil end
     for before, hour, behind in text:gmatch("()(%d%d?)()") do
         local alone = (before == 1 or text:sub(before - 1, before - 1) == " ") and (behind > #text or text:sub(behind, behind) == " ") and tonumber(hour) < 24
-        if alone then
+        -- "Homework chapter 3" is no three o'clock.
+        if alone and not FH.capture.COUNTED[(text:sub(1, before - 1):lower():match("(%a+)%s+$")) or ""] then
             local there = { day = false, today = D.add(opts.day, -1) }
             for k, v in pairs(opts) do if there[k] == nil then there[k] = v end end
             there.day = nil
@@ -702,6 +703,8 @@ local function save(read, args, env, alone)
     end
     -- An appointment of a small child, or of nobody.
     local asks = whose and " Whose job is it?" or ""
+    local kid = whose and read.date and FH.hub.about_child(read.title, env.people)
+    if kid then asks = " It stands under " .. kid.short .. "." .. asks end
     local ask = alone and #days == 1 and not with and FH.asks.saved(read, args, env, row.id) or nil
     if ask then
         other, asks = ask.offer, ask.text
@@ -2739,7 +2742,8 @@ function says(read, env)
     if read.kind == "dinner" then return table.concat(out, " · ") end
     local who = who_text(read, env)
     local with = read.with and FH.hub.with_text(read.with)
-    if read.with == FH.rules.ALL_OF_US then out[#out + 1] = with else out[#out + 1] = (who ~= "" and who or read.kind == "memory" and #env.people > 0 and "about all of you" or "nobody yet") .. (with and (", " .. with) or "") end
+    local child = who == "" and not with and read.kind == "todo" and FH.hub.about_child(read.title, env.people)
+    if read.with == FH.rules.ALL_OF_US then out[#out + 1] = with else out[#out + 1] = (who ~= "" and who or read.kind == "memory" and #env.people > 0 and "about all of you" or child and "for " .. child.short .. ", nobody’s job yet" or "nobody yet") .. (with and (", " .. with) or "") end
     if read.kind == "event" and read.location then out[#out + 1] = read.location end
     if read.bring then out[#out + 1] = "to bring: " .. table.concat(read.bring, ", ", 2) end
     if read.event then out[#out + 1] = FH.memories.event_text(read.event) end

@@ -1076,7 +1076,16 @@ do
   eq(cooks.offer and cooks.offer.label, "Also Thursday's dinner", "her job, and the dinner")
   take(cooks.offer.op)
   eq(on("thursday"):lower(), "lentil soup", "in one tap")
-  eq((box("Lena cooks pasta Thursday").offer or {}).label, nil, "of a known recipe only")
+  take({ op = "dinners", week = THIS, thursday = "", was_thursday = "lentil soup" })
+  eq((box("Lena cooks pasta Thursday").offer or {}).label, "Also Thursday's dinner", "without a recipe, too")
+  local create = mah.db.create_group
+  mah.db.create_group = function(o) return { id = 9001, name = o.name } end
+  local eaten = box("we eat at Helga's on Sunday")
+  mah.db.create_group = create
+  eq((eaten.offer.choices or { eaten.offer })[1].label, "Also Sunday's dinner", "nor does the plan ask for Sunday")
+  take((eaten.offer.choices or { eaten.offer })[1].op)
+  eq(on("sunday"), "Eating at Helga's", "in one tap")
+  take({ op = "dinners", week = THIS, sunday = "", was_sunday = "Eating at Helga's" })
   FH.core.taxonomy, FH.ui.people = taxonomy, people
 end
 

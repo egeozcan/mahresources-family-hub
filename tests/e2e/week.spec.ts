@@ -2698,3 +2698,25 @@ test('somebody who is ill leaves the chores to the others, for a single day as w
   await expect(list.getByLabel(/^Meanwhile, Polish the taps/)).toBeVisible();
   await expect(list).not.toContainText('Clean the litter box');
 });
+
+test('what is about Theo stands in his row, and with him chosen the day adds for him', async () => {
+  const day = addDays(monday, 340);
+  await page.goto(`${WEEK}?week=${day}&person=${ids.theo}`);
+  await page.locator(`#add-${day} > summary`).click();
+  const form = page.locator(`#add-${day}-form`);
+  await expect(form.getByLabel('Who')).toHaveValue(String(ids.theo));
+  await form.getByLabel(/^What happens/).fill('origami homework chapter 3');
+  await page.keyboard.press('Enter');
+  // The number stays in the name.
+  await expect(status()).toContainText('origami homework chapter 3');
+  await expect(status()).not.toContainText('15:00');
+  await page.goto(`${WEEK}?week=${day}`);
+  await page.locator(`#add-${day} > summary`).click();
+  await form.getByLabel(/^What happens/).fill('Theo flippers');
+  await expect(form.locator('[data-says]')).toContainText('for Theo, nobody’s job yet');
+  await page.keyboard.press('Enter');
+  await expect(status()).toContainText('It stands under Theo.');
+  // Under the name of whoever does not do it, it still asks who does.
+  await page.goto(`${WEEK}?week=${day}&person=${ids.theo}`);
+  await expect(page.locator('.fh-week .fh-item', { hasText: 'Theo flippers' }).first()).toContainText('whose job?');
+});

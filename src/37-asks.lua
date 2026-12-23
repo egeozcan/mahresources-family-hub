@@ -851,15 +851,18 @@ function K.untimed(read, env, id)
     local words, named = K.words_for(read.title, env.people), FH.capture.all_mentioned(read.title, env.people)
     local whose = FH.hub.person_in(env, read.person_id)
     if #named == 0 and whose then named[1] = whose end
-    if #words == 0 then return nil end
-    local all, theirs = K.find(words, named, env, read.date, D.add(read.date, 1))
+    -- "Jonas late" is his "Late shift", also in the middle of a run of nights.
+    local shift = whose and K.shift_kind(read.title, env.people)
+    if #words == 0 and not shift then return nil end
+    local all, theirs = K.find(shift and { "" } or words, named, env, read.date, D.add(read.date, 1), nil, shift ~= nil)
     for _, one in ipairs(theirs and all or {}) do
         local item, title = one.item, K.words_for(one.item.title, env.people)
-        if item.rule == "event_date" and item.time and item.id ~= id and item.id ~= env.gone and table.concat(title, " ") == table.concat(words, " ") then return item end
+        local same = table.concat(title, " ") == table.concat(words, " ") or shift and item.owner_id == whose.id and K.shift_kind(item.title, env.people) == shift
+        if same and item.rule == "event_date" and (item.time or shift) and item.id ~= id and item.id ~= env.gone then return item end
     end
     return nil
 end
-function K.untimed_text(item) return "“" .. A.brief(item.title) .. "” is there at " .. item.time .. " already." end
+function K.untimed_text(item) return "“" .. A.brief(item.title) .. "” is there " .. (item.time and "at " .. item.time .. " " or "") .. "already." end
 
 -- "Jonas takes Theo to the dentist", and the dentist is on the calendar: Jonas goes along, or nil.
 local function goes_along(read, env, text)
@@ -1149,6 +1152,13 @@ function K.move(text, env, day, office, this_week)
         for _, one in ipairs(found) do if (one.item.repeats or "") ~= "" and not one.item.stands_for and not later[one.item.id] then again[#again + 1] = one end end
         if #again > 0 then found = again end
     end
+    -- "Lena dentist moved", and only Theo has one: his stays where it is.
+    local named = FH.capture.all_mentioned(what, env.people)
+    if #named > 0 and not theirs then
+        local nobodys = {}
+        for _, one in ipairs(found) do if not FH.hub.person_in(env, one.item.owner_id) then nobodys[#nobodys + 1] = one end end
+        found = nobodys
+    end
     if #found == 0 then
         return how.said and #K.words_for(what, env.people) > 0 and { text = name .. " " .. said, hint = "Nothing called “" .. name .. "” was found, so this is a new entry." } or nil
     end
@@ -1160,7 +1170,7 @@ function K.move(text, env, day, office, this_week)
         local owner = op and #found > 1 and FH.hub.person_in(env, item.owner_id)
         if op and i <= 4 then
             choices[#choices + 1] = { label = "Move " .. says .. (owner and " · " .. owner.short or ""), op = op, clears = true }
-            only = { kind = "move", text = plain, title = item.title, op = not same and op or nil, says = same and A.brief(item.title) .. " is down for " .. D.short(item.date, env.today) .. (item.time and (" " .. item.time) or "") .. " already." or "Move " .. says }
+            only = { kind = "move", text = plain, title = item.title, op = not same and op or nil, says = same and A.brief(item.title) .. " is down for " .. D.short(item.date, env.today) .. (item.time and (" " .. item.time) or "") .. " already." or "Move " .. says .. (owner and " · " .. owner.short or "") }
         end
     end
     if #choices == 1 and #found == 1 and theirs then return only end
@@ -1524,6 +1534,7 @@ local function shift_kind(title, people)
     for _, word in ipairs(w) do kind = kind or word.key:match("^(late)") or word.key:match("^(earl)") or word.key:match("^(night)") end
     return kind
 end
+K.shift_kind = shift_kind
 function K.shift_hours(read, env, id)
     if read.kind ~= "event" or not (read.date and read.person_id) or read.date < env.today or read.time or read.repeats or read.also or read.more or read.ends_on then return nil end
     local kind, head = shift_kind(read.title, env.people), FH.rules.entity_clause("event", env.tax)
@@ -1666,7 +1677,7 @@ function K.saved(read, args, env, id)
     -- "Lena cooks lentil soup Thursday": her job, and what there is to eat.
     local dish = read.kind == "todo" and read.date and read.date >= env.today and not (read.repeats or read.also) and (read.title:match("%scooks%s+(.+)$") or read.title:match("%sis%s+cooking%s+(.+)$"))
     local recipe = dish and FH.week.recipes_named(env.tax, { dish })[(FH.week.for_people(dish)):lower()]
-    if recipe then
+    if recipe or dish and not dish:lower():find("^dinner") and not dish:lower():find("^lunch") and not dish:lower():find("^breakfast") and not dish:lower():find("^for%s") and not dish:lower():find("^with%s") and not dish:lower():find("^food") then
         return { text = "", offer = { label = "Also " .. D.long(read.date):match("^%a+") .. "'s dinner", op = { op = "capture", text = dish .. " on " .. read.date, touched = "kind", kind = "dinner" } } }
     end
     local skip = skips(read, env, text)

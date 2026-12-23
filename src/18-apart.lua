@@ -949,8 +949,19 @@ function C.parse(text, opts)
         end
         return read
     end
+    -- "Lentil soup Monday and Tuesday" is two dinners.
+    if read.also and read.kind == "todo" and not (read.repeats or read.time or read.person_id or read.with or opts.day) and #read.also < 7 and D.parse(read.date) then
+        local dinner = whole(read.title .. " " .. D.short(read.date), opts)
+        if dinner.kind == "dinner" and dinner.date == read.date then
+            dinner.more = {}
+            for i, iso in ipairs(read.also) do dinner.more[i] = dinner.title .. " " .. D.short(iso) end
+            return dinner
+        end
+    end
     if read.also or read.more or read.repeats then return read end
     local title = read.title:lower():gsub("%p+$", "")
+    -- What is for breakfast is no dinner.
+    if read.kind == "dinner" and (title:find("%sfor%s+breakfast$") or title:find("%sfor%s+lunch$") or title:find("%sfor%s+brunch$")) then return as("event", text, opts) end
     if read.kind == "todo" and not opts.day and not (read.date or read.time or read.person_id) then
         local items = to_buy(text, opts)
         if items then return { kind = "shopping", items = items, title = table.concat(items, ", ") } end
@@ -968,11 +979,13 @@ function C.parse(text, opts)
         local happens = has_the_kids(read.title, opts)
         for _, ending in ipairs(TERM[title:match("^%S+") or ""] and STARTS or {}) do happens = happens or title:find(ending:gsub(" ", "%%s")) ~= nil end
         -- "Helga eye clinic 14.1. 10:30 needs a lift"
-        if read.time and title:find("%sneeds%s") and not C.begins_job(w) then for _, word in ipairs(words_of(title:match("^(.-)%sneeds%s"))) do happens = happens or C.OPEN_BY_DAY[word.key] or C.is_event(word.key) or false end end
+        if read.time and title:find("%sneeds%s") and not C.begins_job(w) then for _, word in ipairs(words_of(title:match("^(.-)%sneeds%s"))) do happens = happens or C.OPEN_BY_DAY[word.key] or C.is_event(word.key) or word.key == "trip" or false end end
         if happens then
             local seen = as("event", text, opts)
             -- Whom Helga has is no company of hers.
             seen.title, seen.person_id, seen.person_name, seen.with = read.title, read.person_id, read.person_name, read.with
+            local one = C.all_mentioned(read.title, opts.people)
+            if not seen.person_id and #one == 1 and not one[2] then seen.person_id, seen.person_name = one[1].id, one[1].name end
             return seen
         end
     end

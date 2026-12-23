@@ -242,6 +242,7 @@ local GETS = { pick = "pick up", picks = "picks up", collect = "collect", collec
 local WHOM = set_of("him her them")
 local AFTER_WHOM = set_of("up at from after around by today tomorrow")
 local OFF_WORK = set_of("off free sick ill")
+C.AT_HOME_DOES = set_of("do does cook cooks make makes put puts stay stays read reads")
 function C.fetched(text, opts)
     local one, two = text:match("^([^,;]+)[,;]%s*([^,;]+)$")
     if not one then one, two = text:match("^(.-%S)%s+[sS]o%s+(.+)$") end
@@ -261,7 +262,7 @@ function C.fetched(text, opts)
     else
         local rest = trim(one:sub(#a[1].raw + 1))
         local shift = a_shift(rest, opts.today) or a[2] and OFF_WORK[a[2].key]
-        if not shift or not DOES[b[at].key] and not fetch or not b[at + 1] then return nil end
+        if not shift or not DOES[b[at].key] and not C.AT_HOME_DOES[b[at].key] and not fetch or not b[at + 1] then return nil end
         -- Nobody knows who "I" is on a device without a name.
         if b[1].key == "i" and not opts.me then two = join(b, 2) end
     end
@@ -269,9 +270,40 @@ function C.fetched(text, opts)
     return { trim(one), trim(two) }
 end
 
+-- "A week on Friday", "Friday week": the Friday after the next one, by its date.
+local function week_on(w, today)
+    for i = 1, #w do
+        local lead = w[i].key == "a" and w[i + 1] and w[i + 1].key == "week" and w[i + 2] and (w[i + 2].key == "on" or w[i + 2].key == "from") and w[i + 3]
+        local at = lead and i + 3 or w[i + 1] and w[i + 1].key == "week" and not (w[i + 2] and (w[i + 2].key:find("^%d%d?$") or w[i + 2].key == "after" or w[i + 2].key == "before")) and i
+        if at and R.WEEKDAYS[w[at].key] then
+            local on = date_at(w, at, today)
+            if on then return trim(join({ unpack(w, 1, i - 1) }, 1) .. " " .. D.short(D.add(on, 7)) .. " " .. join(w, at + (lead and 1 or 2))) end
+        end
+    end
+    return nil
+end
+
+-- "Pick up Theo 15.30", "soccer 5.30": a time with a dot, where something takes place then.
+local function dotted(text, w, opts)
+    local plain = (text .. " "):gsub("(%s[012]?%d)%.([0-5]%d)h(%s)", "%1:%2%3")
+    if #plain ~= #text + 1 then return trim(plain) end
+    local hour, minutes = w[#w].key:match("^([012]?%d)%.([0-5][05])$")
+    if not hour or tonumber(hour) > 23 or w[1].key == "pay" or w[1].key == "buy" or days_in(text, opts.today) > 0 then return text end
+    local happens = false
+    for i = 1, #w - 1 do happens = happens or C.is_event(w[i].key) or C.FETCHES[w[i].key] or C.OPEN_BY_DAY[w[i].key] or false end
+    return happens and (text:gsub("%d+%.%d+%p*%s*$", hour .. ":" .. minutes)) or text
+end
+
 function C.simpler(text, opts)
     if not opts.people or #text > 200 or text:find("\n") then return text end
     local w = words_of(text)
+    if #w > 1 then
+        text = week_on(w, opts.today) or text
+        -- "Monday til Thursday"
+        text = text:gsub("(%s)[tT]il(%s+)(%a+)", function(front, gap, word) return R.WEEKDAYS[word:lower()] and front .. "till" .. gap .. word or nil end)
+        text = dotted(text, words_of(text), opts)
+        w = words_of(text)
+    end
     if #w < 3 then return text end
     local who = C.person_named(opts.people, w[1].key) and w[1].raw
     local other = other_shift(who and who:gsub("'s$", ""):gsub("\226\128\153s$", "") or "", who and trim(text:sub(#who + 1)) or text, opts)

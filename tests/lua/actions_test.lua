@@ -2587,9 +2587,11 @@ do
   eq(parse("eye clinic starts at 11:00").says, "Move Eye clinic: Thu 24 Dec 10:00 → Thu 24 Dec 11:00", "a new time for what is there")
   eq(parse("judo starts at 11:00").kind, "event", "and a new entry where nothing is")
   seen = parse("lena dentist moved to 8 jan")
-  eq(seen.kind .. " " .. seen.ask.text .. " " .. seen.ask.choices[1].op.id, "event Do you mean this one? " .. dentist, "Theo's is not moved for Lena without asking")
-  send(send({ op = "capture", text = "lena dentist moved to 8 jan" }).offer.choices[1].op)
-  eq(lib.group[dentist].meta.date .. events(), "2027-01-08" .. count + 1, "one tap, and the new one is gone")
+  eq(seen.kind .. tostring(seen.ask) .. seen.hint, "eventnilNothing called “lena dentist” was found, so this is a new entry.", "Theo's is not moved for Lena, and not offered")
+  local before = events()
+  post(post({ op = "capture", text = "lena dentist moved to 8 jan" }).undo)
+  eq(lib.group[dentist].meta.date .. events() - before, "2026-12-290", "his stays where it is")
+  send({ op = "move", rule = "event_date", id = dentist, date = "2027-01-08" })
   seen = parse("judo moved to friday 16:00")
   eq(seen.kind .. " " .. seen.title .. " " .. seen.hint, "event judo Nothing called “judo” was found, so this is a new entry.", "nothing to move")
   eq(parse("judo moved to friday").kind, "event", "an appointment, also without a time")
@@ -3280,6 +3282,10 @@ do
   truthy(r.message:find("“Mira picks up Lena” added for Lena, with Mira, Wed 23 Dec 18:30. “Climbing” is there at 17:00 already.", 1, true), "both parts on one day: " .. r.message)
   post(r.undo)
 
+  r = post({ op = "capture", text = "Jonas nights Sunday" })
+  eq(r.message:match("“Night shifts”.*$"), "“Night shifts” is there already.", "a shift by its short name")
+  post(r.undo)
+
   -- Half past five is in the afternoon, near where it was.
   r = post({ op = "capture", text = "climbing starts at 5:30 from now on" })
   eq(lib.group[climbing].meta.time, "17:30", r.message)
@@ -3289,6 +3295,13 @@ do
   lib.calendar[clinic] = lib.group[clinic]
   local out = select(1, post({ op = "capture", text = "eye clinic postponed to January" }))
   eq(out.error, "Eye clinic, Tue 29 Dec 10:00: which day in January?", "a month is no day")
+  -- On the Week page the day is given, and a number behind "chapter" is no hour.
+  for text, want in pairs({ ["homework chapter 3"] = "homework chapter 3 nil", ["maths test unit 4"] = "maths test unit 4 nil", ["parents evening room 5"] = "parents evening room 5 nil", ["judo 4"] = "judo 16:00" }) do
+    r = post({ op = "capture", text = text, day = "2026-12-28" })
+    local made = lib.group[r.undo.id] or lib.note[r.undo.id]
+    eq(made.name .. " " .. tostring(made.meta.time), want, text)
+    post(r.undo)
+  end
   truthy(post({ op = "capture", text = "wifi password is kitten42" }).message:find("Search finds it", 1, true), "where a note goes")
 end
 

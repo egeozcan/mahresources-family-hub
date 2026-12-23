@@ -442,6 +442,17 @@ do
   eq(#groups, 2, "two people are concerned")
   eq(groups[2].name .. " with " .. groups[2].items[1].with, "Mira with Theo", "hers says with whom")
   eq(Hub.by_person({ item, { key = "todo:1", title = "Rent", date = "2026-12-22" } }, people, nil, 2)[1].name, "Mira", "whoever looks comes first")
+  -- What nobody has taken yet and is about a child is looked for under his name.
+  do
+    local kids = { { id = 1, name = "Mira Example", short = "Mira", role = "parent" }, { id = 3, name = "Theo Example", short = "Theo", role = "child" }, { id = 4, name = "Lena Example", short = "Lena", role = "child" } }
+    local function under(title, chosen, owner)
+      return Hub.by_person({ { key = "todo:1", rule = "todo_due", title = title, owner_id = owner, date = "2026-12-24" } }, kids, chosen)[1].name
+    end
+    eq(under("Theo gym bag") .. " " .. under("swimming bag for Theo") .. " " .. under("Theo gym bag", 3), "Theo Theo Theo", "his bag")
+    eq(under("Theo gym bag", 1), "Everyone", "with her chosen it is still to be done")
+    eq(under("Theo gym bag", nil, 1) .. " " .. under("Theo and Lena haircut") .. " " .. under("call Mira back"), "Mira Everyone Everyone", "somebody has it, two of them, and no child")
+    eq(under("birthday present for Theo"), "Everyone", "not where he would read it")
+  end
   eq(#Hub.by_person({ item }, people, 2), 1, "under her filter it is hers")
   eq(#Hub.by_person({ item }, people, 3), 0, "and nothing of his")
   eq(table.concat(FH.rules.company("Mira, grandma & jonas", people), " "), "2 3", "names in a free text")

@@ -2139,7 +2139,7 @@ end
 local function add_pop(view, day)
     if not view.env.can_write or day.iso < view.env.today then return "" end
     local id = "add-" .. day.iso
-    local body = '<form id="' .. id .. '-form" data-fh-form="capture" data-fh-reads autocomplete="off">' .. hidden("day", day.iso) .. hidden("cell", "")
+    local body = '<form id="' .. id .. '-form" data-fh-form="capture" data-fh-reads autocomplete="off" data-who="' .. (view.person and U.int(view.person) or "") .. '">' .. hidden("day", day.iso) .. hidden("cell", view.person and U.int(view.person) or "")
         .. U.field(id .. "-text", "What happens on " .. D.long(day.iso) .. "?",
             U.input(id .. "-text", "text", "text", "", 'required maxlength="1000" enterkeyhint="done" data-fh-first aria-describedby="' .. id .. '-hint"'))
         .. '<p class="fh-muted" id="' .. id .. '-hint">For example <em>dentist 15:30</em> or <em>choir every ' .. esc(D.long(day.iso):match("^%S+")) .. " 19:00</em></p>"
@@ -2153,7 +2153,7 @@ local function add_pop(view, day)
         -- Only where the line is for the list, which has none of the fields below.
         .. '<label class="fh-kind" data-shop hidden><input type="radio" name="kind" value="shopping"> <span>Shopping</span></label></fieldset>'
         .. '<div class="fh-fields">'
-        .. U.field(id .. "-who", "Who", U.select(id .. "-who", "person_id", U.people_options(view.env.people, nil, true)))
+        .. U.field(id .. "-who", "Who", U.select(id .. "-who", "person_id", U.people_options(view.env.people, view.person, true)))
         .. U.field(id .. "-time", "Time", U.input(id .. "-time", "time", "time"))
         .. U.field(id .. "-repeats", "Repeats", U.select(id .. "-repeats", "repeats", H.repeat_options(nil, day.iso)))
         .. '</div><button type="submit" class="fh-btn fh-btn--main">Add</button></form>'
@@ -2279,7 +2279,7 @@ local function grid_html(view)
     end
     local cells = {}
     local week_items, daily, daily_days = W.daily_apart(view.items)
-    env.agenda = H.spread(week_items, env.people)
+    env.agenda = H.spread(week_items, env.people, view.person)
     for _, at in ipairs(env.agenda) do
         local item, g = at.item, at.id and groups[at.id] or everyone
         if shown(at.id) then

@@ -505,6 +505,8 @@ for word in ("grandma grandpa granny grandad nana nan mum mom mama dad daddy pap
 local function tells(w, text, people, today)
     -- "fri dentist jonas cancelled" is about the day to come.
     if w[#w] and w[#w].key:find("^cancell?ed%p*$") then return false end
+    -- "Theo packed lunch Friday" is what he needs then.
+    for i = 2, #w - 1 do if w[i].key == "packed" and w[i + 1].key:find("^lunch") then return false end end
     local _, said, past = C.past_day(text, today)
     if not said then return false end
     if past then
@@ -805,7 +807,7 @@ local EVENT_WORDS = {
 }
 -- What a week has every week, when it says that it repeats.
 C.SPORTS = {}
-for word in ("football swimming climbing gymnastics piano guitar violin flute drums karate ballet judo choir yoga dancing tennis hockey handball chess office"):gmatch("%S+") do C.SPORTS[word] = true end
+for word in ("football soccer swimming climbing gymnastics piano guitar violin flute drums karate ballet judo choir yoga dancing tennis hockey handball chess office"):gmatch("%S+") do C.SPORTS[word] = true end
 -- Whether the word alone says what an event is.
 function C.is_event(word) return EVENT_WORDS[word] == true or C.BOOKED[word] == true or C.SPORTS[word] == true end
 -- "cinema sat", "football sat lena", "swimming with the kids sun": where one goes that day. Not
@@ -1570,7 +1572,7 @@ C.MEDICINE = set_of("antibiotics antibiotic medicine drops tablets pills ointmen
 C.FEAST_WITH = set_of("in party dinner lunch brunch breakfast")
 -- How somebody is, from today on.
 -- "Class 9", "size 9"
-C.COUNTED = set_of("class grade year size room platform chapter page level number no nr gate bus line x age aged")
+C.COUNTED = set_of("class grade year size room platform chapter chapters unit units exercise exercises question questions part volume step task group stage door page pages level number no nr gate bus line x age aged")
 C.SICK = set_of("sick ill fever cough coughing vomiting temperature chickenpox lice nits unwell poorly flu conjunctivitis tonsillitis")
 C.GIFTS = {}
 for word in ("present presents gift gifts card cards cake party surprise letter call idea ideas flowers"):gmatch("%S+") do C.GIFTS[word] = true end
