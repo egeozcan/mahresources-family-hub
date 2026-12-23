@@ -45,7 +45,7 @@ local function swapped(w, text, opts)
     before = " " .. before:lower() .. " "
     rest = rest:gsub("^[nN]ow%s+", ""):gsub("^[iI]s%s+", ""):gsub("^[hs]h?e%s+", ""):gsub("^now%s+", "")
     local first = words_of(rest)[1]
-    if not (before:find("%sshifts?%s") or before:find("%sswapped%s+with%s")) or not first or not SHIFT[first.key] or days_in(rest, opts.today) == 0 then return nil end
+    if not (before:find("%sshifts?%s") or before:find("%sswapped%s+with%s") or before:find("%sswapped%s$")) or not first or not SHIFT[first.key] or days_in(rest, opts.today) == 0 then return nil end
     return w[1].raw .. " " .. rest
 end
 

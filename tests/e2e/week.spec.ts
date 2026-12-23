@@ -2972,3 +2972,26 @@ test('a recipe half changed is still so when she comes back, and can be discarde
   await expect(page.locator('#change')).not.toContainText('You had begun');
   await hub.admin.postForm(`/v1/note/delete?Id=${id}`, {});
 });
+
+test('what is there for several days is known when it is typed again, and "delete" takes it away', async () => {
+  const from = addDays(monday, 366);
+  const to = addDays(from, 2);
+  const days = `${from.split('-').reverse().join('.')} to ${to.split('-').reverse().join('.')}`;
+  await page.goto(HUB_PATH);
+  const line = page.locator('#fh-capture-text');
+  await line.fill(`Jonas night shift ${days}`);
+  await line.press('Enter');
+  await expect(status()).toContainText('added for Jonas');
+  await line.fill(`Jonas nights ${days}`);
+  const ask = page.locator('.fh-capture__ask').first();
+  await expect(ask).toContainText('is there already');
+  await expect(ask.getByRole('button', { name: "Don't add it again" })).toBeVisible();
+  await line.fill('');
+  await line.fill(`Zither recital ${addDays(from, 7)} 16:00`);
+  await line.press('Enter');
+  await expect(status()).toContainText('Zither recital');
+  await line.fill('zither recital at 15:00 not 16:00');
+  await expect(page.locator('.fh-capture__read')).toContainText('Move Zither recital');
+  await line.fill('delete zither recital');
+  await expect(page.locator('.fh-capture__read')).toContainText('Remove Zither recital');
+});

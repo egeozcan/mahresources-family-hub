@@ -178,6 +178,55 @@ local function by_name(w)
 end
 local LUNCH = set_of("lunch brunch breakfast coffee cake tea")
 
+-- "Packed lunch for Lena tomorrow", "make Theo's lunch", "lunch boxes for Friday": somebody has to make it, and nobody
+-- is asked to lunch.
+local function lunch_to_make(w)
+    -- "School trip Tuesday, bring a packed lunch" is a trip.
+    for i = 1, math.min(#w, 2) do
+        local word, behind = w[i], w[i + 1] and w[i + 1].key or ""
+        if i == 2 and w[1].key ~= "make" and w[1].key ~= "pack" and w[1].key ~= "prepare" and w[1].key ~= "the" then break end
+        if word.key:find("^lunchbox") or word.key == "lunch" and behind:find("^box") or word.key == "packed" and behind:find("^lunch") then return true end
+    end
+    local meal = #w > 1 and w[1].key == "make" and w[#w].key
+    return meal and (meal == "lunch" or meal == "breakfast" or meal == "sandwiches") or false
+end
+
+-- What was done, by its verb. Not what leaves something to do: "Theo lost his jacket", "Jonas left the light on".
+local DID = set_of("ate saw found made built burnt burned fell won sang swam ran drove slept wrote drew threw caught met took went did stayed danced played watched laughed cooked baked visited climbed "
+    .. "jumped walked hiked skated cuddled giggled spotted discovered rode hid learned learnt tried spent stood sat")
+local GOT = set_of("lost stuck soaked wet caught muddy")
+local BETWEEN = set_of("all both then just finally even almost nearly really actually")
+local WE = set_of("we everyone everybody")
+local MOMENT, GOOD = set_of("day evening afternoon morning night weekend holiday holidays time"), set_of("best worst lovely great wonderful nice perfect funny crazy terrible awful fantastic amazing brilliant cosy magical")
+local ENDS = "[,!%.;:]$"
+-- "We got lost on the way to the lake", "Jonas burnt the pancakes and we ate them anyway", "what a day, everyone ill",
+-- "best day of the holidays so far", "Theo's joke: ...". Only where no day is ahead.
+local function tells_of(text, w, opts)
+    if #w < 3 then return false end
+    for i = 1, #w do
+        local on = date_at(w, i, opts.today)
+        if on and on > opts.today then return false end
+    end
+    local lower = text:lower():gsub("\226\128\153", "'")
+    for _, words in ipairs({ "^funny%s+thing%s", "^joke%s*:", "'s%s+joke%s*:", "'s%s+joke%s+of%s+the%s+day%s*:", "^quote%s*:" }) do if lower:find(words) then return true end end
+    if w[1].key == "what" and w[2].key == "a" and MOMENT[w[3].key] then return true end
+    if GOOD[w[1].key] and MOMENT[w[2].key] and (w[2].raw:find(ENDS) or lower:find("%sso%s+far%p*$") or lower:find("%sever%p*$")) then return true end
+    if lower:find("%?%p*$") then return false end
+    -- "Theo fell, call Helga"
+    for i = 2, #w do
+        if (w[i - 1].raw:find(ENDS) or w[i - 1].key == "and" or w[i - 1].key == "so" or w[i - 1].key == "then") and C.begins_job({ w[i], w[i + 1] }) then return false end
+    end
+    for i = 1, #w do if C.TROUBLE[w[i].key] or w[i].key == "please" or w[i].key == "must" or w[i].key == "need" or w[i].key == "needs" or w[i].key == "should" then return false end end
+    local at = (WE[w[1].key] or C.person_named(opts.people, w[1].key) and w[1].raw:find("%a$")) and 2 or w[1].key == "the" and (w[2].key == "kids" or w[2].key == "children" or w[2].key == "boys" or w[2].key == "girls") and 3 or nil
+    if at and w[at + 1] and w[at].key == "and" and C.person_named(opts.people, w[at + 1].key) then at = at + 2 end
+    while at and w[at] and BETWEEN[w[at].key] do at = at + 1 end
+    if not at or not w[at] or not w[at + 1] then return false end
+    return DID[w[at].key] or w[at].key == "got" and GOT[w[at + 1].key] or false
+end
+
+-- "Feed the neighbours' cat 24 to 30 December" is to be done on each of these days.
+local EACH_DAY = set_of("feed water walk empty air")
+
 local whole = C.parse
 function C.parse(text, opts)
     if opts.photos or not opts.people or not opts.today or opts.single and not opts.kind then return whole(text, opts) end
@@ -195,6 +244,8 @@ function C.parse(text, opts)
     if opts.kind then return whole(text, opts) end
     local several = doses(text, opts)
     if several then return several end
+    -- "The party starts at 15:00 not 16:00" says what "instead of" does.
+    text = C.not_that(text)
     -- "Idea: scooter for Theo's birthday"
     local thing, who = text:gsub("\226\128\153", "'"):match("^%s*[iI]deas?%s*:%s*(.-%S)%s+for%s+(%S+)")
     local p = thing and C.person_named(opts.people, (who:lower():gsub("'s?$", "")))
@@ -208,6 +259,21 @@ function C.parse(text, opts)
     local read = whole(text, opts)
     local two = not (read.more or read.also or read.repeats or read.explicit) and (read.kind == "event" or read.kind == "todo") and same_day(text, opts) or nil
     if two then return two end
+    if (read.kind == "event" or read.kind == "todo") and not (read.explicit or read.more) then
+        local w = words_of(text)
+        if read.kind == "event" and lunch_to_make(words_of(read.title)) then return whole(text, with(opts, { kind = "todo" })) end
+        if read.kind == "event" and read.ends_on and read.date and not (read.time or read.repeats) and EACH_DAY[w[1].key] then
+            local daily = whole(read.title .. " every day from " .. FH.dates.short(read.date, opts.today) .. " until " .. FH.dates.short(read.ends_on, opts.today), opts)
+            if daily.repeats and daily.date == read.date then return daily end
+        end
+        if read.kind == "todo" and not (read.date or read.repeats or opts.day) and tells_of(text, w, opts) then
+            local told = whole(text, with(opts, { kind = "memory" }))
+            told.guess = true
+            return told
+        end
+        -- With whom he swapped, and what for, stands with the entry.
+        if read.kind == "event" and not read.note and w[2] and (w[2].key == "swapped" or w[3] and w[3].key == "swapped") and not read.title:lower():find("swapped", 1, true) then read.note = text end
+    end
     if (read.kind == "todo" or read.kind == "dinner") and not read.explicit then
         local meal = by_name(words_of(text))
         if meal and LUNCH[meal] and read.date then return whole(text, with(opts, { kind = "event" })) end
@@ -235,6 +301,14 @@ function C.parse(text, opts)
         if buyer then read.hint = "The list is for everybody: that " .. (buyer.short or buyer.name:match("^%S+")) .. " buys it is not noted." end
     end
     return read
+end
+
+-- "At 15:00 not 16:00" with the words that everything else knows.
+function C.not_that(text)
+    local out, n = text:gsub("(%d),?%s+not%s+(%d[%d:%.]*%s*%p*)$", "%1 instead of %2")
+    if n == 0 then return text end
+    for _, verb in ipairs({ "is", "starts", "begins" }) do out = out:gsub("%s+" .. verb .. "%s+at%s+(%d)", " at %1"):gsub("%s+" .. verb .. "%s+(%d)", " at %1") end
+    return out
 end
 
 -- Whether all of these are sold in a shop, by what they are called.

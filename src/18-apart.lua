@@ -719,7 +719,7 @@ function C.parse(text, opts)
     end
     read = read or parse(text, opts)
     if not free then return read end
-    local place = read.kind == "todo" and read.date and not (read.repeats or read.more or read.explicit or read.states) and takes_place(read.title, opts)
+    local place = read.kind == "todo" and read.date and not (read.repeats or read.more or read.explicit or read.states) and takes_place(read.title:gsub("%s+%(%a+%)$", "") .. "", opts)
     if place then
         local again, was = {}, read
         for key, value in pairs(opts) do again[key] = value end

@@ -28,12 +28,13 @@ notice, so `compat_test.lua` looks for it.
 | 17-simpler | C | `FH.capture.simpler`: a line said the way the rest reads it ("swapped shifts, now late on Friday") |
 | 18-apart | C | `FH.capture.apart`: several entries in one line. Also "the kids", shifts "until Sunday", birthdays, and what is to buy "for Saturday" |
 | 18-plain | C | Wraps `FH.capture.parse` once more: short everyday lines that say nothing of what they are. "Fish fingers for dinner", where a key is, tips and ideas, a child's saying, who has a temperature. `read.dish` and `read.books` are the kinds it may be besides |
-| 18-spoken | C | Wraps `FH.capture.parse`: whole sentences put as the shorter line that says the same ("we need to buy milk", "there is no bread"), two things on one day, medicine with its times |
+| 18-spoken | C | Wraps `FH.capture.parse`: whole sentences put as the shorter line that says the same ("we need to buy milk", "there is no bread"), two things on one day, medicine with its times, packed lunches, what was rather than what is to be done |
 | 19-rounds | C | Wraps `FH.capture.parse` and `apart`: who takes a child in turns (`C.goes_in_turns`), blocks of days and weekends that come again, two weekdays with an hour each |
 | 35-ui | C | `FH.ui`: the page frame, sections, buttons, panels, form fields, the capture box |
 | 36-actions | C | `FH.actions`: the ops behind the buttons, each with its undo |
 | 37-asks | C | `FH.asks`: what the hub asks about a typed line, and the ops that answer |
 | 38-from-now-on | C | Wraps `K.move`, `cancelled`, `preview` and `saved` of `FH.asks`: "… from now on", "no more … after", whose chore it is, who goes along, and what would begin in the school holidays |
+| 39-same-days | C | Wraps `K.move`, `cancelled`, `untimed` and `bin_day` of `FH.asks`: an event of several days or a trip that is there already, "delete …", "at 15:00 not 16:00" |
 | 40-hub | C | `FH.hub`: the hub's queries, model, agenda and sections, the upcoming page |
 | 47-allergens | C | `FH.week`: the allergies at home and the words, English and German, that name them |
 | 48-dishes | C | `FH.week`: what the words of a dinner mean: recipes, sides, ready made, nothing to cook |

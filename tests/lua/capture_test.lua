@@ -1757,6 +1757,21 @@ do -- What somebody says: "we need to buy milk", two people on one day, medicine
   eq(parse("back to school 11 January").kind, "event", "it happens that day")
   eq(parse("Kellers for lunch Sunday").kind, "event", "guests")
   eq(tostring(parse("Kellers for dinner Saturday").may_be_guests) .. tostring(parse("Burgers for dinner Saturday").may_be_guests), "truenil", "guests, perhaps")
+  -- Somebody has to make it, and nobody is asked to lunch.
+  for text, want in pairs({ ["packed lunch for Lena tomorrow"] = "todo", ["make Lena's lunch tomorrow"] = "todo", ["lunch boxes for tomorrow"] = "todo", ["make packed lunch for Theo Friday"] = "todo",
+      ["lunch with Helga Sunday"] = "event", ["lunch at Helga's Sunday"] = "event", ["School trip Friday, bring a packed lunch"] = "event",
+      -- A part of the day makes no difference.
+      ["babysitter tomorrow night"] = "event", ["Friday afternoon babysitter"] = "event", ["piano tuner Friday afternoon"] = "event", ["clean the kitchen Friday afternoon"] = "todo",
+      -- What was, and what is still to be done.
+      ["funny thing Theo said: are clouds heavy?"] = "memory", ["Theo's joke: why did the chicken cross the road"] = "memory", ["Jonas burnt the pancakes and we ate them anyway"] = "memory",
+      ["what a day, everyone ill and we watched films in bed"] = "memory", ["we got lost on the way to the lake and found a great cafe"] = "memory", ["best day of the holidays so far"] = "memory",
+      ["Lovely evening, we all played cards until ten"] = "memory", ["Theo lost his jacket"] = "todo", ["Theo fell, call Helga"] = "todo", ["we got a letter from the school"] = "todo" }) do eq(parse(text).kind, want, text) end
+  eq(tostring(parse("we got lost on the way to the lake").guess), "true", "with the way back to a to-do")
+  eq(many(parse("feed the neighbours' cat 24 to 30 December")) .. " " .. tostring(parse("feed the neighbours' cat 24 to 30 December").until_day), "todo feed the neighbours' cat 2026-12-24 - daily 2026-12-30", "each of these days")
+  eq(many(parse("Jonas swapped, works Saturday instead of Sunday")), "event Jonas works 2026-12-26 - -", "the day that comes")
+  local swap = parse("Jonas swapped shift with Karin, works Sunday")
+  eq(many(swap) .. " / " .. tostring(swap.note), "event Jonas works 2026-12-27 - - / Jonas swapped shift with Karin, works Sunday", "with whom stands with it")
+  eq(many(parse("eye clinic is at 11:00 not 10:00")), "event eye clinic 2026-12-22 11:00 -", "not is instead of")
 end
 
 H.finish()
