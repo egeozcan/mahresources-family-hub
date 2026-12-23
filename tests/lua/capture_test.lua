@@ -996,6 +996,33 @@ do
     eq(got.kind .. " " .. tostring(got.date) .. " " .. tostring(got.time) .. " " .. got.title, want, text)
   end
   eq(read("fish fingers", { day = "2026-12-25" }).kind, "dinner", "under a day")
+
+  -- Short lines about somebody (src/19-whereto.lua).
+  for text, want in pairs({
+    ["Theo to Ben's after school Monday"] = "event | Theo to Ben's after school | 2026-12-28 | - | Theo", ["Lena to Mia's Friday 15:00-18:00"] = "event | Lena to Mia's | 2026-12-25 | 15:00 | Lena",
+    ["Theo goes to Ben's on Monday"] = "event | Theo goes to Ben's | 2026-12-28 | - | Theo", ["Theo to tidy his room Saturday"] = "todo | tidy his room | 2026-12-26 | - | Theo",
+    ["Theo to bed early"] = "todo | Theo to bed early | - | - | Theo", ["Ben to us on Friday"] = "event | Ben to us | 2026-12-25 | - | -", ["Mia over on Saturday"] = "event | Mia over | 2026-12-26 | - | -",
+    ["Theo's friend Ben is sleeping over Saturday"] = "event | Theo's friend Ben is sleeping over | 2026-12-26 | - | Theo",
+    ["Theo to Ben's Monday, Jonas picks him up 18:00"] = "event | Theo to Ben's | 2026-12-28 | - | Theo + event | Jonas picks up Theo | 2026-12-28 | 18:00 | Theo",
+    ["Lena: head torch for Christmas"] = "gift_idea | head torch for Christmas | - | - | Lena", ["Theo's allergy: peanuts"] = "note | Theo is allergic to peanuts | - | - | Theo",
+    ["Theo allergy test Friday"] = "event | Theo allergy test | 2026-12-25 | - | Theo", ["Lena's phone number 0176 1234567"] = "note | Lena's phone number 0176 1234567 | - | - | Lena",
+    ["Theo's passport number C01X00T47"] = "note | Theo's passport number C01X00T47 | - | - | Theo", ["Theo weighs 21 kilos"] = "note | Theo weighs 21 kilos | - | - | Theo",
+    ["who can take Lena on Thursday"] = "todo | who can take Lena | 2026-12-24 | - | -", ["text Emma's mum re Saturday"] = "todo | text Emma's mum about Saturday | - | - | -",
+    ["Theo dentist fri 330pm"] = "event | Theo dentist | 2026-12-25 | 15:30 | Theo", ["Helga can't on Wednesday"] = "event | Helga can't | 2026-12-23 | - | Helga",
+    ["Jonas N Wed"] = "event | Jonas night shift | 2026-12-23 | - | Jonas", ["Jonas Tuesday 6-14"] = "event | work shift | 2026-12-29 | 06:00 | Jonas",
+    ["New Year's Eve party at the Millers 31 Dec 19:00"] = "event | New Year's Eve party at the Millers | 2026-12-31 | 19:00 | -",
+    ["call the plumber and Theo has a dentist appointment on Friday"] = "todo | call the plumber | - | - | - + event | Theo has a dentist appointment | 2026-12-25 | - | Theo",
+  }) do
+    local got = {}
+    local first = read(text)
+    for _, part in ipairs({ first, unpack(first.more or {}) }) do
+      part = type(part) == "table" and part or read(part, { single = true })
+      got[#got + 1] = table.concat({ part.kind, part.title, part.date or "-", part.time or "-", part.person_name and part.person_name:match("^%S+") or "-" }, " | ")
+    end
+    eq(table.concat(got, " + "), want, text)
+  end
+  local shop = read("we need milk and eggs and Theo needs new gym shoes")
+  eq(table.concat(shop.items, "+") .. " " .. shop.job, "milk+eggs Theo needs new gym shoes", "the second sentence is not sold")
   for text, word in pairs({ ["Theo dentist Friday 25:00"] = "25:00", ["return the parcel tomorrow before 6"] = "before 6", ["Theo dentist Freitag"] = "Freitag" }) do
     truthy((read(text).hint or ""):find(word, 1, true), "what looks like a time or a day is said: " .. text)
   end

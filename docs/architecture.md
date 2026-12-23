@@ -31,6 +31,7 @@ notice, so `compat_test.lua` looks for it.
 | 18-spoken | C | Wraps `FH.capture.parse`: whole sentences put as the shorter line that says the same ("we need to buy milk", "there is no bread"), two things on one day, medicine with its times, packed lunches, what was rather than what is to be done |
 | 19-rounds | C | Wraps `FH.capture.parse` and `apart`: who takes a child in turns (`C.goes_in_turns`), blocks of days and weekends that come again, two weekdays with an hour each |
 | 19-two-things | C | Wraps `FH.capture.parse` once more: a line about two people, an event with a job behind its comma (`read.split`), everybody who is picked up, a week or a month without a day (`read.vague`), days written out in words |
+| 19-whereto | C | Wraps `FH.capture.parse` for short lines about somebody: where a child is ("Theo to Ben's"), who comes, wishes for Christmas, facts (allergy, phone number), two sentences joined by "and"; `C.in_cell` reads a cell of the week as the box reads the name in front |
 | 35-ui | C | `FH.ui`: the page frame, sections, buttons, panels, form fields, the capture box |
 | 36-actions | C | `FH.actions`: the ops behind the buttons, each with its undo |
 | 37-asks | C | `FH.asks`: what the hub asks about a typed line, and the ops that answer |

@@ -260,6 +260,8 @@ local function reading(args, env)
     local opts = { today = env.today, people = env.people, me = cell or env.me, kind = kind, day = A.date(args.day), both = touched.both and args.both ~= "0", one = touched.both and args.both == "0", cell = cell }
     local text = A.text(args.text, A.LINE_MAX)
     if cell and not kind then text = FH.capture.in_row(text, env.today) end
+    -- "6-14" in the row of a grown-up is a shift.
+    if cell and not kind and text:gsub("\226\128\147", "-"):find("^%s*%d%d?[:%.]?%d*%s*%-%s*%d%d?[:%.]?%d*%s*$") and not (cell.birthday and D.age_on(cell.birthday, env.today, false) < FH.hub.IS_GROWN) then text = "work shift " .. text end
     if FH.memories.photo_count(args) > 0 then
         opts.photos, opts.photo_days = true, FH.memories.days_arg(env, args.photo_days)
         -- Photos can go without a word.
@@ -287,6 +289,7 @@ local function reading(args, env)
     local read = FH.capture.parse(moves and moves.text or text, opts)
     if opts.in_place then read = FH.asks.in_place(read, opts, env) end
     read = FH.week.for_many(on_the_day(moves and moves.text or text, read, opts) or read, text, opts, env)
+    if cell and not kind then read = FH.capture.in_cell(read, text, cell, opts) end
     -- "Away until Sunday", under Friday: these days.
     local what, last_day = nil, nil
     if opts.day and not kind and not (read.ends_on or read.also or read.more or read.turns or read.time) then what, last_day = FH.capture.from_the_day(text, opts.day) end
@@ -770,7 +773,7 @@ local function save(read, args, env, alone)
             owner_id = read.person_id, with = read.with, company = FH.rules.company(read.with, env.people), repeats = read.repeats }
         local names, child = FH.hub.who_goes(item, env)
         if names and not tostring(args.touched or ""):find("person_id", 1, true) or child and names then
-            whose, asks = names, child and " Who goes along?" or " Who goes?"
+            whose, asks = names, child and " Who goes along?" or FH.capture.comes_home(read.title) and " Who is at home?" or " Who goes?"
         end
     end
     local weekly = alone and #days > 1 and not other and not with and A.each_week({ kind = read.kind, date = first, also = also, repeats = read.repeats }, args) or nil
@@ -824,7 +827,7 @@ end
 -- them with the reading of it and `lines`, its places in the text.
 A.LINES_MAX = 40
 local COUNTS = { { "shopping", " for shopping", " for shopping" }, { "dinner", " dinner", " dinners" }, { "event", " event", " events" }, { "todo", " to-do", " to-dos" }, { "memory", " memory", " memories" },
-    { "gift_idea", " gift idea", " gift ideas" }, { "note", " note", " notes" }, { "recipe", " recipe", " recipes" }, { "move", " change", " changes" } }
+    { "gift_idea", " gift idea", " gift ideas" }, { "note", " note", " notes" }, { "recipe", " recipe", " recipes" }, { "move", " change", " changes" }, { "there", " is there already", " are there already" } }
 -- The lines of a pasted text that say something, { text, lines, bring }. What a letter begins and
 -- ends with is none of them, nor is what it asks to bring along: that goes with the entry before it.
 local function said_in(text)
@@ -911,7 +914,8 @@ local function lines_of(args, env)
     for _, line in ipairs(lines) do
         local read = reading({ text = line.text, bring = line.bring, one_of = true, week = args.week, clock = args.clock }, env)
         read.typed = line.text
-        count[read.kind] = (count[read.kind] or 0) + 1
+        local one = read.kind == "move" and read.op and read.op.op == "keep_old" and "there" or read.kind
+        count[one] = (count[one] or 0) + 1
         local dinners, others = {}, { read }
         if read.more then dinners, others = parts_of(read, env) end
         if read.dinners then dinners, others = read.dinners, {} end

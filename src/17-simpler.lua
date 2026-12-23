@@ -160,7 +160,7 @@ local BEHIND_SHIFT = set_of("until till til from every and to")
 function C.in_row(text, today)
     local w = words_of(text)
     local says = w[1] and IN_ROW[w[1].key]
-    if not says or w[2] and not (BEHIND_SHIFT[w[2].key] or w[2].key:find("^%d") or date_at(w, w[2].key == "on" and w[3] and 3 or 2, today)) then return text end
+    if not says or w[2] and w[2].key == "from" and w[3] and w[3].key == "home" or w[2] and not (BEHIND_SHIFT[w[2].key] or w[2].key:find("^%d") or date_at(w, w[2].key == "on" and w[3] and 3 or 2, today)) then return text end
     return trim((w[1].raw:find("^%u") and says:gsub("^%l", string.upper) or says) .. " " .. join(w, 2))
 end
 

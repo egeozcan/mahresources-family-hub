@@ -275,8 +275,10 @@ end
 -- "Helga picks up 13:00", "swimming 16:00 Jonas" in the row of a child: the child stays on it, and who is named
 -- goes along. A shift, a trip or an illness of the other one is not the child's.
 local THEIRS = set_of("shift nights night early late shifts away sick ill off holiday vacation leave birthday conference work working")
+local BRINGS = set_of("picks takes drives brings collects fetches")
 function C.goes_with(read, cell, env)
-    if not cell or read.kind ~= "event" or not read.person_id or read.person_id == cell.id or read.with and read.with ~= cell.short or read.turns or read.ends_on then return end
+    local fetched = read.kind == "todo" and BRINGS[read.title:lower():match("^%S+%s+(%a+)") or ""] or false
+    if not cell or read.kind ~= "event" and not fetched or not read.person_id or read.person_id == cell.id or read.with and read.with ~= cell.short or read.turns or read.ends_on then return end
     local function small(p) return p and p.birthday and FH.dates.age_on(p.birthday, env.today, false) < FH.hub.IS_GROWN or false end
     local other = FH.hub.person_in(env, read.person_id)
     if not other or not small(cell) or small(other) then return end
@@ -287,7 +289,7 @@ function C.goes_with(read, cell, env)
     -- "Helga dentist 14:00" is the child's dentist.
     local first, what = read.title:match("^(%S+)%s+(.+)$")
     if first and first:lower() == other.short:lower() and C.is_event(what:lower():match("^%S+")) then read.title = what end
-    read.person_id, read.person_name, read.with = cell.id, cell.name, other.short
+    read.kind, read.person_id, read.person_name, read.with = "event", cell.id, cell.name, other.short
 end
 
 local whole = C.parse

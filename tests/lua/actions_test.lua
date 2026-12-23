@@ -2288,6 +2288,12 @@ do
     ["finish the report until Friday"] = "To-do: finish the report until Friday · Wed 30 Dec · Lena", ["museum until 17:00"] = "Event: museum until 17:00 · Wed 30 Dec · Lena" }) do
     eq(cell(line, lena), want, "in the row of a child: " .. line)
   end
+  for line, want in pairs({ ["Helga picks up"] = "Event: Helga picks up · Wed 30 Dec · Lena, with Helga", ["Ben's after school"] = "Event: Ben's after school · Wed 30 Dec · Lena", ["at Mia's"] = "Event: at Mia's · Wed 30 Dec · Lena",
+    ["sick"] = "Event: sick · Wed 30 Dec · Lena", ["tidy room"] = "To-do: tidy room · Wed 30 Dec · Lena", ["homework"] = "To-do: homework · Wed 30 Dec · Lena" }) do
+    eq(cell(line, lena), want, "where a child is: " .. line)
+  end
+  eq(cell("6-14", helga), "Event: work shift · Wed 30 Dec 06:00–14:00 · Helga", "hours alone are a shift")
+  eq(cell("working from home", helga), "Event: working from home · Wed 30 Dec · Helga", "in her own words")
   truthy(cell("museum 14:00", lena):find("· Lena", 1, true), "and nobody named is hers")
   truthy(cell("Helga drives her to climbing 9:30", lena):find("Lena, with Helga", 1, true), "she goes, and Helga drives: " .. cell("Helga drives her to climbing 9:30", lena))
   -- One entry over a week of school runs, or each day.
