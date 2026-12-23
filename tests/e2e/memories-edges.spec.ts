@@ -169,7 +169,8 @@ test('on paper pictures of any shape stand in full rows, and the bar ends with t
   await page.goto(`${PATH}?year=1994&print=1`);
   await expect(page.locator('.fh-book .fh-pic img')).toHaveCount(24);
   await page.emulateMedia({ media: 'print' });
-  await page.locator('.fh-book .fh-pic img').evaluateAll((all) => Promise.all(all.map((img) => { (img as HTMLImageElement).loading = 'eager'; return (img as HTMLImageElement).decode(); })));
+  await page.locator('.fh-book .fh-pic img').evaluateAll((all) => { for (const img of all) (img as HTMLImageElement).loading = 'eager'; });
+  await expect.poll(() => page.locator('.fh-book .fh-pic img').evaluateAll((all) => all.filter((img) => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0).length)).toBe(24);
   const rows = await page.locator('.fh-book .fh-row').evaluateAll((all) => all.map((row) => {
     const boxes = [...row.querySelectorAll('.fh-pic')].map((el) => el.getBoundingClientRect());
     const inner = row.getBoundingClientRect().right;
