@@ -5063,6 +5063,39 @@ do
   eq(parse("Lena picks up Theo tomorrow").ask.choices[1].label, "Lena does “Pick up Theo”, Wed 23 Dec 13:00, instead of Mira, this time", "in other words")
   for id, row in pairs(lib.group) do if row.name == "Pick up Theo" then lib.group[id] = nil end end
 
+  -- Who fetches him has no debt a day later, and who bakes with her keeps her.
+  r = send({ op = "capture", text = "Pick up Theo every Tuesday Lena" })
+  local fetched = named("note", "Pick up Theo")
+  eq(fetched.meta.let_go, true, r.message)
+  local after = FH.rules.as_of(fetched, "2026-12-23", env().people)
+  eq(after.meta.due .. " " .. tostring(after.lapsed.missed), "2026-12-29 nil", "over with its day")
+  lib.note[fetched.id] = nil
+  for words, want in pairs({ ["Wash PE kit every Friday Lena"] = "nil", ["Pack PE kit every Friday Lena"] = "true", ["Pick up parcel every Friday Lena"] = "nil", ["Drive Theo to football every Tuesday Mira"] = "true" }) do
+    eq(tostring(FH.capture.parse(words, { today = TODAY, people = env().people }).let_go), want, words)
+  end
+  for words, want in pairs({ ["Bake with Lena every Sunday Mira"] = "Bake/Lena", ["Clean the car with Theo on Saturday Lena"] = "Clean the car/Theo", ["Homework with Theo and Lena every day 16:00 Mira"] = "Homework/Mira, Lena", ["Bake with Lena every Sunday"] = "Bake with Lena/nil" }) do
+    local got = FH.capture.parse(words, { today = TODAY, people = env().people })
+    eq(got.title .. "/" .. tostring(got.with), want, words)
+  end
+  -- A season that has begun.
+  eq(FH.capture.parse("Mow the lawn every 2 weeks from December to March", { today = TODAY, people = {} }).date, TODAY, "from now on")
+  -- Italy, and what waits until they are back.
+  local italy = parse("Italy 14 to 24 May").ask
+  eq(italy.text .. " " .. italy.choices[1].label, "Are you all away then? Yes, all of us", "asked")
+  eq((parse("Exams 14 to 24 May").ask or {}).text, nil, "no place")
+  r = send({ op = "capture", text = "Italy 14 to 24 May" })
+  eq(r.message:match("Are you.*$") .. r.offer.label, "Are you all away then?Yes, all of us", "and after")
+  send(r.offer.op)
+  local abroad = named("group", "Italy")
+  eq(abroad.meta.with, FH.rules.ALL_OF_US, "all of us")
+  local rare = add("note", "todo", "Oil the hinges", { status = "open", due = "2027-05-18", repeats = "biweekly" }, mira)
+  local often = add("note", "todo", "Sweep the porch", { status = "open", due = "2027-05-18", repeats = "weekly" }, mira)
+  calendar()
+  local waits = {}
+  for _, entry in ipairs(FH.away.list(env(), abroad).rows) do waits[entry.row.id or 0] = tostring(entry.on) .. tostring(entry.waits) end
+  eq(waits[rare] .. " " .. waits[often], "falsetrue truenil", "every two weeks: when they are back")
+  lib.note[rare], lib.note[often], lib.group[abroad.id] = nil, nil, nil
+
   -- A chore that is about somebody who is not there: Lena fetches him, and he is ill, or on a journey without her.
   local fetching = add("note", "todo", "Pick up Theo", { status = "open", due = "2027-01-06", repeats = "weekly" }, lena)
   local unwell = add("group", "event", "Theo sick", { date = "2027-01-06" }, theo)
@@ -5090,6 +5123,9 @@ do
   eq(parse("no meat on Friday").kind, "todo", "nothing of the hub's")
   eq(parse("rowing is on Friday instead next week").says, parse("rowing moves to Friday next week").says, "instead")
   eq(parse("rowing is on Friday instead next week").kind or "", parse("rowing moves to Friday next week").kind or "", "is a move")
+
+  eq(parse("rowing next week at 18:00").says, "Move rowing: Thu 31 Dec 17:00 → Thu 31 Dec 18:00, only this time", "the one of that week")
+  eq(parse("next week rowing on Friday").says, parse("rowing moves to Friday next week").says, "the week first")
 
   -- Stopped, and then it goes on after all: Today does not say any more that it has stopped.
   local weekly_row = named("group", "rowing")

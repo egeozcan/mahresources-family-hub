@@ -162,7 +162,9 @@ function FH.rules.as_of(row, today, people)
     local over = D.parse(meta.over_after) and meta.over_after:sub(1, 10) < today
     if not over and not FH.rules.passes(meta, row.name) then return row end
     -- The bag of Monday evening may still be packed on Tuesday morning.
-    local from = not FH.rules.EVERY_DAY[meta.repeats or ""] and not over and D.add(today, -1) or today
+    -- Whoever was picked up yesterday is at home, and nobody ticks that off.
+    local lift = meta.let_go == true and FH.hub.is_lift(row.name)
+    local from = not FH.rules.EVERY_DAY[meta.repeats or ""] and not over and not lift and D.add(today, -1) or today
     if meta.due:sub(1, 10) >= from then return row end
     local now, copy, due = {}, {}, meta.due:sub(1, 10)
     for k, v in pairs(meta) do now[k] = v end
@@ -174,7 +176,7 @@ function FH.rules.as_of(row, today, people)
         now.status = "done"
         return copy
     end
-    for i = 1, D.diff(due, today) <= 7 and 7 or 0 do
+    for i = 1, D.diff(due, today) <= 7 and not lift and 7 or 0 do
         local iso = D.add(today, -i)
         if not copy.lapsed.missed and iso >= due and iso < nxt and FH.rules.was_on(meta, iso) then copy.lapsed.missed = iso end
     end

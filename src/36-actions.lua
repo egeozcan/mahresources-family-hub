@@ -3164,7 +3164,7 @@ function says(read, env)
     local child = who == "" and not with and read.kind == "todo" and FH.hub.about_child(read.title, env.people)
     if read.with == FH.rules.ALL_OF_US then out[#out + 1] = with else out[#out + 1] = (who ~= "" and who or read.kind == "memory" and #env.people > 0 and "about all of you" or child and "for " .. child.short .. ", nobody’s job yet" or "nobody yet") .. (with and (", " .. with) or "") end
     if read.kind == "event" and read.location then out[#out + 1] = read.location end
-    if read.let_go and read.repeats then out[#out + 1] = "let go when missed" end
+    if read.let_go and read.repeats then out[#out + 1] = FH.hub.is_lift(read.title) and "over after its day, ticked or not" or "gone after a day if missed" end
     if read.bring then out[#out + 1] = "to bring: " .. table.concat(read.bring, ", ", 2) end
     if read.event then out[#out + 1] = FH.memories.event_text(read.event) end
     return table.concat(out, " · ")

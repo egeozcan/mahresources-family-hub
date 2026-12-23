@@ -3005,6 +3005,8 @@ function C.parse(text, opts)
         if month and (lead == "from" or lead == "starting" or lead == "since" or lead == "in") and not (w[i + 1] and w[i + 1].key:find("^%d")) then
             local y = D.parse(today)
             local start = D.fmt(y, month, 1)
+            -- Said in May, "from May" is from now on.
+            if start:sub(1, 7) == today:sub(1, 7) then start = today end
             if D.diff(today, start) < 0 and lead ~= "since" then start = D.fmt(y + 1, month, 1) end
             if D.diff(today, start) > 0 then
                 local weekly = out.repeats == "weekly" or out.repeats == "biweekly"

@@ -43,6 +43,17 @@ local function is_place(place)
     for _, month in ipairs(D.MONTH_NAMES) do known = known or #word > 2 and month:lower():sub(1, #word) == word or false end
     return not known
 end
+-- One or two words with a capital, and none that is known: "Italy", "Lake Garda". Nor what is celebrated or looked at.
+local NO_PLACE = FH.when.set_of("visit visitors guests party festival fair exhibition sale project birthday christmas easter xmas wedding reunion anniversary fast lent carnival week weekend days open test exam exams work painters builders renovation")
+function Y.just_a_place(name)
+    name = tostring(name)
+    local n = 0
+    for word in name:gmatch("%S+") do
+        n = n + 1
+        if not word:find("^[%u\128-\255]") or NO_PLACE[word:lower()] or FH.capture.is_event(word:lower()) then return false end
+    end
+    return n > 0 and n < 4 and not name:find("%d") and is_place(name)
+end
 local function in_a_place(name, people, owner)
     local who, between, place = tostring(name):match("^(%S+)(.-)%s+in%s+(.+)$")
     for word in (between or ""):lower():gmatch("%S+") do
@@ -115,6 +126,8 @@ function Y.sort_of(name, people, owner, with)
     -- Several days of a course or a conference, of somebody grown: not there in the evening either, as far as anybody knows.
     local at_work = " " .. tostring(name):lower() .. " "
     if owner and not H.is_child(people, owner) and (any("conference,seminar,trade fair,on training,training in,on a course,on course") or at_work:find("%son%s+an?%s+[%a%s]-course%s") or at_work:find("%son%s+an?%s+[%a%s]-training%s")) then return "away" end
+    -- "Italy", for several days and all of us (Y.absence and the lists look at the days).
+    if with == FH.rules.ALL_OF_US and Y.just_a_place(name) then return "away" end
     if in_a_place(name, people, owner) or theirs and stays_at(name, people) then return "away", "place" end
     return nil
 end
@@ -544,6 +557,8 @@ function Y.list(env, trip, plans, homes, data)
                     and not (kind == "note" and not school and not out.one and Y.house_needs(row.name)) and not meta.bins_of and not (ill and kind == "note") and not stays[(row.name or ""):lower()] or false
                 -- Nobody has to be picked up, whoever does it. Nor from school, when there is none.
                 if (idle or school and kind == "note" and Y.from_school(env, trip, row)) and not stays[(row.name or ""):lower()] then one.on = true end
+                -- What comes every two weeks or less often is done when they are back, and not half as often.
+                if one.on and kind == "note" and out.away and not idle and (D.REPEAT_DAYS[freq] or 0) > 13 then one.on, one.waits = false, true end
                 if #rounds > 0 then out.rows[#out.rows + 1] = one end
             end
         end
@@ -1251,7 +1266,7 @@ local function undecided(list)
     local n, seen = 0, {}
     for _, one in ipairs(list.rows) do
         -- And who takes Theo or feeds the cat, until somebody does.
-        if (one.on or one.ask and not one.preset) and not seen[one.row.name or ""] then n, seen[one.row.name or ""] = n + 1, true end
+        if (one.on or one.ask and not one.preset and not one.waits) and not seen[one.row.name or ""] then n, seen[one.row.name or ""] = n + 1, true end
     end
     return n
 end
@@ -1326,7 +1341,7 @@ local function in_lines(list)
         line.on = line.on or one.on
         if one.kind ~= "dinner" and one.kind ~= "bins" then line.days[#line.days + 1] = Y.usual_day(one) end
         for _, iso in ipairs(one.rounds) do
-            line.rounds[#line.rounds + 1] = iso
+            if not FH.util.contains(line.rounds, iso) then line.rounds[#line.rounds + 1] = iso end
             -- A residence may have two bin days in a week.
             local known = one.kind ~= "bins"
             for _, other in ipairs(line.days) do known = known or D.weekday(other) == D.weekday(iso) end
@@ -1349,6 +1364,7 @@ function Y.form_html(trip, list)
         for n, iso in ipairs(line.days) do names[n] = D.short(iso):match("^%a+") end
         said[#said + 1] = one.kind == "dinner" and "dinner" or #names > 1 and "every " .. FH.shopping.names(names) or H.repeats_label(one.freq, line.days[1], one.row.meta.school_days)
         said[#said + 1] = Y.when(line.rounds)
+        if one.waits then said[#said + 1] = "waits until you are back" end
         local name, keys, meanwhile = one.row.name ~= "" and one.row.name or "(unnamed)", table.concat(line.keys, "+"), ""
         if one.ask then
             local owner = one.ask == "child" and one.who:match("^[^,]+")

@@ -1479,3 +1479,21 @@ test('a pick-up that is somebody\'s chore is off when the child is ill, and a le
   expect(lessons[0].Meta.skips).toBe(addDays(seeded!.today, 1));
   await hub.admin.postForm(`/v1/group/delete?Id=${lessons[0].ID}`, {});
 });
+
+test('where all of them are going is asked, and then there is the list of what to skip', async () => {
+  const from = addDays(seeded!.today, 230);
+  const pick = await createNote(hub.admin, { name: 'Collect Theo', noteTypeId: tax!.notes.todo, ownerId: seeded!.ids.helga, meta: { status: 'open', due: addDays(seeded!.today, -1), repeats: 'weekly', let_go: true } });
+  await page.goto(HUB_PATH);
+  // Nobody ticks off that he was picked up yesterday.
+  for (const row of await page.locator('li', { hasText: 'Collect Theo' }).all()) await expect(row).not.toContainText('late');
+  await box().fill(`Portugal ${from} to ${addDays(from, 9)}`);
+  await page.locator('#fh-capture').getByRole('button', { name: 'Yes, all of us' }).click();
+  await expect(says()).toContainText('all of us');
+  await box().press('Enter');
+  await expect(status()).toContainText('“Portugal” added for all of us');
+  await page.locator('#fh-toast').getByText('Skip what repeats then', { exact: true }).click();
+  await expect(page.locator('.fh-away', { hasText: 'Portugal' }).getByRole('checkbox', { name: /^Collect Theo/ })).toBeChecked();
+  const trips = (await (await hub.admin.get('/v1/groups', { name: 'Portugal' })).json()) as { ID: number }[];
+  for (const one of trips) await hub.admin.postForm(`/v1/group/delete?Id=${one.ID}`, {});
+  await hub.admin.postForm(`/v1/note/delete?Id=${pick}`, {});
+});

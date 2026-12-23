@@ -142,6 +142,9 @@ local function otherwise(line, env)
     if what and R.WEEKDAYS[day:lower()] and (behind == "" or behind:find("^%s+this%s+week$") or behind:find("^%s+next%s+week$")) then return what .. " moves to " .. day .. behind end
     local head, who = line:match("^(.-)%s+instead%s+of%s+(%a+)$")
     if head and C.person_named(env.people, who:lower()) and C.person_named(env.people, (head:match("^%a+") or ""):lower()) then return head end
+    -- "This week vacuum on Sunday".
+    local which, thing, sunday = line:match("^([tTnN]%a+%s+week)%s+(.-)%s+on%s+(%a+)$")
+    if which and (which:lower():find("^this%s") or which:lower():find("^next%s")) and R.WEEKDAYS[sunday:lower()] then return thing .. " moves to " .. sunday .. " " .. which:lower() end
     head, who = line:match("^[sS]wap%s+(.-)%s+to%s+(%a+)$")
     if head and C.person_named(env.people, who:lower()) then return who .. " does " .. head end
     -- "No bins on 31 December, bins on 30 December".
@@ -165,6 +168,28 @@ local function this_day(line, env)
     return given and given.op and { kind = "move", title = bare, op = given.op, says = given.label .. ", only this time" } or nil
 end
 
+-- "Climbing next week at 18:00": the one of that week, on its day.
+local function that_week(line, env)
+    local what, which, at = line:match("^(.-)%s+([tTnN]%a+%s+week)%s+at%s+(%d[%d:%.apm]*)$")
+    which = which and which:lower() or nil
+    if which ~= "this week" and which ~= "next week" then return nil end
+    local time = C.parse("x at " .. at, { today = env.today, people = {}, kind = "event" }).time
+    local monday = D.add(D.week_start(env.today), which == "next week" and 7 or 0)
+    local there = nil
+    for _, one in ipairs(time and K.series_named(what, C.all_mentioned(what, env.people), env, monday > env.today and monday or env.today) or {}) do
+        for _, entry in ipairs(one.whole and one.rule == "event_date" and one.rows or {}) do
+            if entry.round < D.add(monday, 7) then
+                if there then return nil end
+                there = entry
+            end
+        end
+    end
+    if not there or there.row.meta.time == time then return nil end
+    local on, has = D.short(there.round, env.today), there.row.meta.time
+    return { kind = "move", title = what, says = "Move " .. A.brief(there.row.name) .. ": " .. (has and on .. " " .. has .. " → " or "") .. on .. " " .. time .. ", only this time",
+        op = { op = "move", rule = "event_date", id = there.row.id, only = there.round, date = there.round, time = time } }
+end
+
 local move = K.move
 function K.move(text, env, day, office, this_week)
     local said = U.trim(tostring(text or "")):gsub("[%.!]+$", ""):gsub("\226\128\153", "'")
@@ -172,6 +197,7 @@ function K.move(text, env, day, office, this_week)
     local there = K.goes_on(said, env)
     if there then return there end
     there = without(said, env)
+    if not there then there = that_week(said, env) end
     if there then return there end
     local line = whose_job(said, env)
     local other, plain = otherwise(said, env)
@@ -229,9 +255,24 @@ local VERBS = { picks = "Pick", collects = "Collect", fetches = "Fetch", drops =
 -- rhythm or the hour, goes along or does it.
 local VERB_BEFORE = { ["for"] = true, with = true, ["and"] = true, to = true, from = true, of = true, at = true, call = true, ring = true, visit = true, see = true, meet = true, help = true, ask = true, tell = true, remind = true }
 local function at_the_end(read, line, opts)
-    if read.kind ~= "event" and read.kind ~= "todo" or read.with or read.more or read.turns or not opts.people then return end
+    if read.kind ~= "event" and read.kind ~= "todo" or read.more or read.turns or not opts.people then return end
+    local low = " " .. line:lower() .. " "
+    -- "Bake with Lena every Sunday Mira": the job of both.
+    local one, two = low:match("%swith%s+(%a+)%s+and%s+(%a+)%s")
+    if not one then one = low:match("%swith%s+(%a+)%s") end
+    local beside, third = one and C.person_named(opts.people, one), two and C.person_named(opts.people, two)
+    if read.kind == "todo" and beside and not read.with and read.person_id and read.person_id ~= beside.id and #C.all_mentioned(read.title, { beside }) == 0 then
+        read.with = FH.ui.first_name(beside.name) .. (third and third.id ~= read.person_id and ", " .. FH.ui.first_name(third.name) or "")
+    end
     local before, last = read.title:match("^(.*%S)%s+(%a+)$")
     local p = last and C.person_named(opts.people, last:lower())
+    -- "Homework with Theo and Lena every day 16:00 Mira" is all three.
+    if read.with and p and read.kind == "event" and read.person_id and read.person_id ~= p.id and read.with ~= FH.rules.ALL_OF_US and tostring(read.with):find(FH.rules.TURNS, 1, true) ~= 1
+        and #C.all_mentioned(read.with, { p }) == 0 and low:find("%s" .. last:lower() .. "%p*%s$") and not VERB_BEFORE[before:lower():match("(%S+)$")] then
+        read.title, read.with = before, FH.ui.first_name(p.name) .. ", " .. read.with
+        return
+    end
+    if read.with then return end
     if not p or not line:lower():find("%s" .. last:lower() .. "%p*$") or VERB_BEFORE[before:lower():match("(%S+)$")] then return end
     -- "Every Tuesday lunch with Jonas" has the name behind its own words.
     if (" " .. line:lower()):find(" " .. (before:match("(%S+)$") .. " " .. last):lower(), 1, true) then return end
@@ -261,6 +302,12 @@ C.parse = function(text, opts)
     if x and C.person_named(opts.people or {}, x:lower()) and C.person_named(opts.people or {}, y:lower()) then line = line:gsub("%s%a+%s+%a+%s+alternate$", "") .. " " .. x .. " and " .. y .. " take turns" end
     local read = parse(line, opts)
     if read then at_the_end(read, line, opts) end
+    -- "Weekend at Helga" is no weekend of hers.
+    if read and read.kind == "event" and read.ends_on and read.person_id and not read.with then
+        local host = read.title:match("^[wW]eekend%s+at%s+(%a+)$")
+        local p = host and C.person_named(opts.people or {}, host:lower())
+        if p and p.id == read.person_id then read.person_id, read.person_name, read.with = nil, nil, FH.rules.ALL_OF_US end
+    end
     if not read or opts.kind or read.kind ~= "event" or not read.repeats then return read end
     -- "Reading practice every day" is to do, and so it is "from 28 December". So is lunch money.
     if not (read.time or read.with or read.ends_on or read.more or read.items) then
@@ -312,7 +359,16 @@ local function half_there(read, args, env, made)
 end
 
 local preview = K.preview
+-- "Italy 14 to 24 May": whether all of them go is not said, and what repeats then waits for the answer.
+local function all_away(read, args)
+    if read.kind ~= "event" or not read.ends_on or read.ends_on == read.date or read.time or read.person_id or read.with or read.repeats or read.also or read.more or tostring(args.touched or ""):find("person_id", 1, true) then return nil end
+    if not Y.just_a_place(read.title) then return nil end
+    return { text = "Are you all away then?", choices = { { label = "Yes, all of us", set = { person_id = "all" } } } }
+end
+
 function K.preview(read, args, env)
+    local asks = read and not read.op and all_away(read, args)
+    if asks then return asks end
     local half = read and not read.op and half_there(read, args, env)
     if not half then return preview(read, args, env) end
     local meta, on = half.at.row.meta, D.long(half.at.begins):match("^%a+")
@@ -325,6 +381,13 @@ function K.preview(read, args, env)
     end
     choices[#choices + 1] = { label = "Don't add it again", op = { op = "keep_old", name = half.one.title }, clears = true }
     return { text = "“" .. A.brief(half.one.title) .. "” is there already, every " .. on .. (meta.time and " at " .. meta.time or "") .. ".", choices = choices }
+end
+
+local saved = K.saved
+function K.saved(read, args, env, id)
+    local out, asks = saved(read, args, env, id), all_away(read, args)
+    if not asks or out and out.offer then return out end
+    return { text = (out and out.text or "") .. " " .. asks.text, double = out and out.double or nil, offer = { label = "Yes, all of us", op = { op = "move", rule = "event_date", id = id, person_id = "all" } } }
 end
 
 -- Where she was faster than the question: the new ones can go, all at once.
