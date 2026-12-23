@@ -1179,9 +1179,11 @@ for (const [width, height] of [[1280, 900], [390, 844]]) {
     await page.goto(`${WEEK}?week=${monday}`);
     for (const summary of await page.locator('.fh-week .fh-pop > summary').all()) {
       await summary.click();
-      const box = (await page.locator('.fh-pop[open] .fh-pop__body').boundingBox())!;
-      expect(box.x).toBeGreaterThanOrEqual(0);
-      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      // It is moved into the window once it has opened, a moment after the tap.
+      await expect.poll(async () => {
+        const box = (await page.locator('.fh-pop[open] .fh-pop__body').boundingBox())!;
+        return box.x >= 0 && box.x + box.width <= width;
+      }).toBe(true);
       await page.keyboard.press('Escape');
     }
   });
