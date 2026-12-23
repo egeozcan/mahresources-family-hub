@@ -86,7 +86,7 @@ for word in ("pizza pasta spaghetti lasagne lasagna tacos taco burritos curry ri
 
 -- What stands on a shopping list when it is typed alone. The list itself knows more.
 local STAPLES = {}
-local PACKS = { pack = true, packs = true, packet = true, packets = true, tin = true, tins = true, bottle = true, bottles = true, bag = true, bags = true, box = true, boxes = true, jar = true, jars = true, loaf = true, loaves = true, bunch = true, roll = true, rolls = true }
+local PACKS = { pint = true, pints = true, litre = true, litres = true, liter = true, liters = true, carton = true, cartons = true, tub = true, tubs = true, punnet = true, punnets = true, slices = true, pack = true, packs = true, packet = true, packets = true, tin = true, tins = true, bottle = true, bottles = true, bag = true, bags = true, box = true, boxes = true, jar = true, jars = true, loaf = true, loaves = true, bunch = true, roll = true, rolls = true }
 for _, name in ipairs({ "milk", "butter", "bread", "eggs", "cheese", "yoghurt", "yogurt", "cream", "flour", "sugar", "salt", "oil", "olive oil",
     "vinegar", "rice", "potatoes", "onions", "garlic", "tomatoes", "carrots", "apples", "bananas", "lemons", "oranges", "cucumber", "coffee",
     "tea", "juice", "orange juice", "beer", "wine", "chocolate", "biscuits", "crisps", "cereal", "honey", "jam", "ketchup", "mustard", "ham",

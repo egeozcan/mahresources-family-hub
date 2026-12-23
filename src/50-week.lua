@@ -3019,7 +3019,7 @@ local function shopping_html(view)
         elseif short > 0 then
             settled = '<ul class="fh-list" role="list">' .. table.concat(rows) .. "</ul>"
         end
-        out[#out + 1] = '<details class="fh-reveal" id="week-shop"><summary id="week-shop-open" class="fh-btn" data-fh-uncovered>'
+        out[#out + 1] = '<details class="fh-reveal' .. (short > 0 and " fh-reveal--short" or "") .. '" id="week-shop"><summary id="week-shop-open" class="fh-btn" data-fh-uncovered>'
             .. (short > 0 and ("Check ingredients (" .. short .. " missing)") or #bare > 0 and "Check ingredients" or "Ingredients: nothing is missing") .. (assumed and short == 0 and esc(" (usually at home: " .. assumed .. ")") or "") .. "</summary>"
             .. W.unsized_html(f) .. '<form id="week-shop-form" data-fh-form="week_shop" data-fh-closes>'
             .. (view.plan and hidden("plan", U.int(view.plan.id)) or "")

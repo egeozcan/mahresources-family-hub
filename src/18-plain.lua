@@ -143,10 +143,101 @@ local function clear_moment(w, people)
     return w[1].key == "we" and (w[2].key:find("%a%aed$") ~= nil or DID[w[2].key] or w[2].key == "saw" or w[2].key == "went" or w[2].key == "had" or w[2].key == "ate") or false
 end
 
+-- "7-10pm" is an evening, "9-5pm" a day at work, and "11-2pm" is around noon: the end says "pm" for
+-- the beginning as well wherever that still comes before it.
+local TO = { ["-"] = true, ["\226\128\147"] = true, to = true, till = true, ["until"] = true }
+local function evening(text)
+    local function clock(h, m, plus) return ("%d:%s"):format(h + plus, m == "" and "00" or m) end
+    local function read(before, h1, m1, between, h2, m2, sign)
+        local a, b = tonumber(h1), tonumber(h2)
+        if not TO[FH.util.trim(between):lower()] or a > 12 or b > 12 or a == 0 or b == 0 or #m1 == 1 or #m2 == 1 then return nil end
+        local till = b == 12 and 12 or b + 12
+        local late = a < 12 and (a + 12) * 60 + (tonumber(m1) or 0) < till * 60 + (tonumber(m2) or 0)
+        return before .. clock(a, m1, late and 12 or 0) .. (#between > 1 and " to " or "-") .. clock(till, m2, 0) .. sign:gsub("^%s*[pP]%.?[mM]%.?", "")
+    end
+    -- "11am-2pm", "7pm to 10pm"
+    local function both(before, h1, m1, s1, between, h2, m2, s2, behind)
+        local a, b = tonumber(h1), tonumber(h2)
+        if not TO[FH.util.trim(between):lower()] or a > 12 or b > 12 or a == 0 or b == 0 or #m1 == 1 or #m2 == 1 then return nil end
+        return before .. clock(a % 12, m1, s1:lower() == "p" and 12 or 0) .. (#between > 1 and " to " or "-") .. clock(b % 12, m2, s2:lower() == "p" and 12 or 0) .. behind
+    end
+    for _, between in ipairs({ "%s*%-%s*", "%s*\226\128\147%s*", "%s+%a+%s+" }) do
+        text = (" " .. text .. " "):gsub("([%s%(])(%d%d?)[:%.]?(%d?%d?)%s*([aApP])[mM](" .. between .. ")(%d%d?)[:%.]?(%d?%d?)%s*([aApP])[mM]([%s%.,;:!%)])", both)
+        text = text:gsub("([%s%(])(%d%d?)[:%.]?(%d?%d?)(" .. between .. ")(%d%d?)[:%.]?(%d?%d?)(%s*[pP]%.?[mM][%s%.,;:!%)])", read)
+        text = FH.util.trim(text)
+    end
+    return text
+end
+
+-- "A loaf of bread" is what "loaf of bread" is.
+local PACKS = set_of("loaf bag pint litre liter bottle box pack packet carton jar tin can bunch bar tub tube roll head crate dozen kilo pound punnet net sack slice piece stick block tray")
+local function no_article(text)
+    return ((" " .. text):gsub("(%s)[aA]n?%s+(%a+)(%s+of%s+%a)", function(space, pack, rest) return PACKS[pack:lower()] and space .. pack .. rest or nil end):gsub("^%s", ""))
+end
+
+-- "Shoping: tomatoes", "Einkaufen: Milch"
+local HEADS = set_of("shoping shoppping shoppin shopping-list shoppinglist shoppingliste einkauf einkaufen einkaufsliste einkaufszettel groceries grocery")
+
+-- "In two weeks Thursday", "Thursday in 2 weeks": that of the week which is then.
+local FEW = { two = 2, three = 3, four = 4, five = 5, six = 6 }
+local function weeks_on(text, today)
+    local w = words_of(text)
+    for i = 1, #w - 2 do
+        local n = w[i].key == "in" and w[i + 2].key:find("^weeks?%p*$") and (FEW[w[i + 1].key] or tonumber((w[i + 1].key:match("^%d$"))))
+        local behind = n and w[i + 3] and w[i + 3].key == "on" and 4 or 3
+        local after, before = n and w[i + behind] and R.WEEKDAYS[w[i + behind].key], n and i > 1 and R.WEEKDAYS[w[i - 1].key]
+        if n and n > 1 and (after or before) then
+            local day = before or after
+            local from, to = before and i - 1 or i, before and i + 2 or i + behind
+            if before and i > 2 and w[i - 2].key == "on" then from = from - 1 end
+            local iso = FH.dates.add(FH.dates.week_start(today), 7 * n + (day + 6) % 7)
+            local out = {}
+            for at, word in ipairs(w) do
+                if at == from then out[#out + 1] = FH.dates.short(iso, today) end
+                if at < from or at > to then out[#out + 1] = word.raw end
+            end
+            return table.concat(out, " ")
+        end
+    end
+    return text
+end
+
+local function tidy(text, today)
+    if #text > 200 or text:find("\n") then return text end
+    local head, rest = text:match("^%s*([%a%-]+)%s*:%s*(%S.*)$")
+    if head and HEADS[head:lower()] then text = "shopping: " .. rest end
+    return weeks_on(evening(text), today)
+end
+
+-- What somebody does at the pharmacy, and nobody buys there.
+local ERRANDS = set_of("collect fetch return exchange ask call drop bring order pick")
+
 local whole = C.parse
 function C.parse(text, opts)
+    if opts.people and opts.today then text = tidy(tostring(text or ""), opts.today) end
     if not (opts.kind or opts.photos) and opts.people then
         text = tostring(text or "")
+        local plain = #text < 200 and no_article(text) or text
+        if plain ~= text then
+            local bought = C.parse(plain, opts)
+            if bought.kind == "shopping" then return bought end
+        end
+        -- "Theo has swimming on Fridays, bring towel": what to bring says nothing about what it is.
+        local lesson, bring = text:match("^([^,\n]+),%s*([bB]ring%s[^,\n]+)$")
+        if lesson then
+            local seen = C.parse(lesson, opts)
+            if seen.kind == "event" and not seen.more then
+                seen.title = seen.title .. ", " .. bring
+                return seen
+            end
+        end
+        -- It takes place from now on anyway.
+        if text:find("%s[fF]rom now on") and #text < 200 then
+            local seen = whole((text:gsub("%s[fF]rom now on", "")), opts)
+            if seen.kind == "event" and seen.repeats then return seen end
+        end
+        local shop, errand = text:match("^%s*%a+:%s*((%a+)%s.*)$")
+        if shop and ERRANDS[errand:lower()] and not shop:find("[,;\n]") and whole(text, opts).kind == "shopping" then return as("todo", text, opts) end
         -- "We have no milk left", "toilet paper asap"
         text = text:gsub("^[wW]e%s+have%s+no%s+(%S.-%s+left)", "no %1"):gsub("[,%s]+[aA][sS][aA][pP](%p*)$", "%1")
         local w = #text < 200 and not text:find("\n") and words_of(text) or {}
@@ -169,6 +260,17 @@ function C.parse(text, opts)
     text = tostring(text or "")
     local w, lower = words_of(text), text:lower():gsub("[%s%.!]+$", "")
     if #w == 0 or lower:find("%?") then return read end
+    if read.kind == "event" and read.time and not (read.person_id or read.with) and (" " .. lower .. " "):find("%sfor the kids%s") then
+        local seen = whole("kids " .. text:gsub("%s[fF]or the [kK]ids", ""), opts)
+        if seen.kind == "event" and seen.person_id then
+            seen.title = read.title
+            return seen
+        end
+    end
+    -- "Vaccination Theo next week" has no day yet.
+    if read.kind == "event" and read.date and not (read.time or read.repeats or read.hint or read.ends_on) and (" " .. lower .. " "):find("%snext week%s") and FH.dates.weekday(read.date) == 1 and not lower:find("mon") then
+        read.hint = "No day is said, so it is on the Monday of that week for now."
+    end
     if (read.kind == "dinner" or read.kind == "todo") and not read.repeats and guests(w, opts) then
         local seen = as("event", text, opts)
         if not seen.title:lower():find("for%s+%a+$") then
@@ -231,6 +333,7 @@ function C.parse(text, opts)
     end
     if read.date then
         local title = read.title:lower():gsub("%p+$", "")
+        if title:find("^swimming pool") or title:find("^ice rink") or title:find("^the pool") or title:find("^pool with ") then return as("event", text, opts) end
         for _, ending in ipairs(HAPPENS) do
             if title:find(ending) then
                 local seen = as("event", text, opts)

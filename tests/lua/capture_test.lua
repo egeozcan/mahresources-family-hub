@@ -1648,6 +1648,22 @@ do
     ["toilet paper asap"] = "shopping toilet paper nil", ["we have no milk left"] = "shopping milk nil", ["a4 paper"] = "shopping a4 paper nil",
     ["Theo lost his jacket"] = "todo Theo lost his jacket nil", ["Jonas called the insurance about the car"] = "todo Jonas called the insurance about the car nil",
   }) do eq((read(text)), want, text) end
+  -- "pm" at the end is meant for the beginning, too, where that makes sense.
+  for text, want in pairs({
+    ["babysitter Friday 7-10pm"] = "19:00-22:00", ["babysitter Friday 9-11pm"] = "21:00-23:00", ["cinema Friday from 7 to 10 pm"] = "19:00-22:00", ["choir Tuesday 7:30-9pm"] = "19:30-21:00",
+    ["yoga Tuesday 7.30-8.30pm"] = "19:30-20:30", ["football Saturday 4-5.30pm"] = "16:00-17:30", ["babysitter 7 to 10 pm on 2 January"] = "19:00-22:00", ["theatre 7pm-10pm"] = "19:00-22:00",
+    ["Jonas works Monday 8-4pm"] = "08:00-16:00", ["market Saturday 11-2pm"] = "11:00-14:00", ["market Saturday 10-1pm"] = "10:00-13:00", ["market Saturday 11am-2pm"] = "11:00-14:00", ["lunch Saturday 12-2pm"] = "12:00-14:00",
+  }) do
+    local _, r = read(text)
+    eq(r.kind .. " " .. tostring(r.time) .. "-" .. tostring(r.time_to) .. (r.title:find("%d") and " " .. r.title or ""), "event " .. want, text)
+  end
+  for text, want in pairs({
+    ["a loaf of bread"] = "shopping loaf of bread nil", ["a pint of milk"] = "shopping pint of milk nil", ["2 kg potatoes and a bag of carrots"] = "shopping 2 kg potatoes, bag of carrots nil",
+    ["a cup of tea with Helga tomorrow"] = "todo a cup of tea with Helga 2026-12-23", ["shoping: tomatos, onions"] = "shopping tomatos, onions nil", ["pharmacy: collect Theo's inhaler"] = "todo pharmacy: collect Theo's inhaler nil",
+    ["swimming pool Sunday with the kids"] = "event swimming pool with the kids 2026-12-27", ["dentist thursday in two weeks"] = "event dentist 2027-01-07", ["dentist in 3 weeks on monday 9:00"] = "event dentist 2027-01-11 09:00",
+    ["Lena has swimming on Fridays from now on, bring towel"] = "event Lena has swimming, bring towel 2026-12-25 weekly",
+  }) do eq((read(text)), want, text) end
+  eq(select(2, read("vaccination Theo next week")).hint, "No day is said, so it is on the Monday of that week for now.", "said, not done in silence")
   local function hints(text)
     local _, r = read(text)
     return tostring(r.dish) .. " " .. tostring(r.books) .. " " .. tostring(r.thing)

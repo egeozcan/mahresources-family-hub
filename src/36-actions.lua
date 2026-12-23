@@ -403,6 +403,13 @@ local function reading(args, env)
         for _, p in ipairs(along) do if p.id ~= cell.id then names[#names + 1] = p.short end end
         read.person_id, read.person_name, read.with = cell.id, cell.name, #names > 0 and table.concat(names, ", ") or nil
     end
+    -- "Jonas drives her to climbing" in her row: she goes, and he with her.
+    if cell and read.kind == "event" and read.person_id and read.person_id ~= cell.id and not read.with and not read.turns then
+        local lower = " " .. text:lower():gsub("[%p]", " ") .. " "
+        if lower:find("%sher%s") or lower:find("%shim%s") or lower:find("%s" .. cell.short:lower():gsub("%p", "%%%0") .. "%s") then
+            read.person_id, read.person_name, read.with = cell.id, cell.name, (FH.hub.person_in(env, read.person_id) or {}).short
+        end
+    end
     if cell and not read.person_id and not read.with then
         read.person_id, read.person_name = cell.id, cell.name
     elseif cell and read.kind == "event" and read.person_id ~= cell.id and not read.with then

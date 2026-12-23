@@ -150,7 +150,7 @@ end
 
 FH.css.add([[
 .fh-bare{margin:0 0 .75rem}
-#week-shop[open]~.fh-bare--ticked{display:none}
+.fh-reveal--short[open]~.fh-bare--ticked{display:none}
 .fh-bare__head{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .75rem;margin:0 0 .25rem}
 .fh-hub .fh-bare__head p{flex:1 1 auto;margin:0;font-weight:600}
 .fh-bare ul{list-style:none;margin:0;padding:0}
