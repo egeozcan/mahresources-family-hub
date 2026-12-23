@@ -1035,8 +1035,25 @@ do
   truthy(list_html:find(">1 cauliflower</span><span class=\"fh-sr-only\">, </span><span class=\"fh-buy__for\">no dinner needs this now<", 1, true), "said below the item")
   truthy(list_html:find("more than the dinners need now", 1, true), "or of a part")
   eq(select(2, list_html:gsub("no dinner needs this", "")), 3, "and of nothing else")
-  truthy(list_html:find('id="shop-leftover-1"', 1, true) and list_html:find("Take them off", 1, true), "and taken off together")
-  run("week_take_off", W.unneeded(env("2026-12-22"))[S.lists(tax)[1].id .. "/" .. S.lists(tax)[1].open[1].id].keep)
+  truthy(list_html:find('id="shop-leftover-1"', 1, true) and list_html:find("Take the ticked ones off", 1, true), "and taken off together, with a tick for each of four")
+  do
+    local offered, open = {}, function() return #S.lists(tax)[1].open end
+    for pick in list_html:gmatch('name="shown%[%]" value="([^"]+)"') do offered[#offered + 1] = pick end
+    local at_first = open()
+    local r = run("week_take_off", { shown = offered, picks = { offered[1] } })
+    truthy(r.message:find("^Off the list: .* The rest stays%.$"), r.message)
+    eq(open(), at_first - 1, "only that one")
+    falsy(S.body_html(env("2026-12-22")):find("shop-leftover-1", 1, true), "and she is not asked again")
+    A.OPS.undo_all(r.undo, env("2026-12-22"))
+    eq(open(), at_first, "undone")
+    eq(select(2, S.body_html(env("2026-12-22")):gsub("no dinner needs this", "")), 3, "and asked again")
+    r = run("week_take_off", { shown = offered })
+    eq(r.message, "They stay on the list.", "nothing ticked")
+    A.OPS[r.undo.op](r.undo, env("2026-12-22"))
+  end
+  local spare = nil
+  for _, item in pairs(W.unneeded(env("2026-12-22"))) do if item[1] == "no dinner needs this now" then spare = item end end
+  run("week_take_off", spare.keep)
   eq(select(2, S.body_html(env("2026-12-22")):gsub("no dinner needs this", "")), 2, "until she keeps it")
   -- A store's own list has nothing to do with the dinners.
   local store = run("shop_list_new", { name = "Drugstore" }).goto_url:match("list=(%d+)")

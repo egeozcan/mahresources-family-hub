@@ -250,7 +250,9 @@ function W.recipe_allergies(ctx)
     local notes = mah.db.query_notes({ mrql = "id = " .. FH.ui.int(id), limit = 1, include_blocks = true })
     local note = notes and notes[1]
     if not note then return "" end
-    local photos = W.recipe_parts(note).at.text:find("%S") and "" or W.recipe_photos(id, note.name or "")
+    -- A photographed card says what is not written down: she cooks from it, so it is on top.
+    local parts = W.recipe_parts(note)
+    local photos = #W.ingredients(note) > 0 and (parts.how or ""):find("%S") and "" or W.recipe_photos(id, note.name or "")
     local html = #at_home(env) == 0 and "" or W.allergy_html(env, W.texts(note.name, (W.ingredients(note)), W.said_in(note)))
     return photos .. W.planned_for(tax, note, mah.util.today()) .. (html ~= "" and ('<p class="fh-actions">' .. html .. ' <span class="fh-muted">Found by comparing words: no guarantee.</span></p>') or "")
 end

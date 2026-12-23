@@ -346,7 +346,7 @@ test('the ingredients of the planned recipes go to the shopping list', async () 
   const shop = page.locator('#week-shop-form');
   // Seven ingredients, and the dinner without a recipe by its name.
   await expect(shop.getByRole('checkbox')).toHaveCount(8);
-  await shop.getByRole('checkbox', { name: /^Fish fingers/ }).uncheck();
+  await expect(shop.getByRole('checkbox', { name: /^Fish fingers/ })).not.toBeChecked();
   await expect(shop.getByLabel('2 onions for Lentil soup and Potato pancakes')).toBeChecked();
   await shop.getByLabel('2 eggs for Potato pancakes').uncheck();
   const sent = page.waitForRequest((r) => r.url().endsWith('/api/do'));
@@ -362,8 +362,7 @@ test('the ingredients of the planned recipes go to the shopping list', async () 
   // They are on the list now; what she left out is at home.
   await page.reload();
   await page.locator('#week-shop > summary').click();
-  await expect(shop.getByRole('checkbox', { checked: true })).toHaveCount(1);
-  await expect(shop.getByRole('checkbox', { name: /^Fish fingers/ })).toBeChecked();
+  await expect(shop.getByRole('checkbox', { checked: true })).toHaveCount(0);
   await expect(shop.getByLabel(/2 eggs left out/)).not.toBeChecked();
   await expect(shop.getByLabel(/2 onions already on the list/)).not.toBeChecked();
   // What the list cannot speak for has a line of its own, and is bought in one tap.
@@ -421,7 +420,7 @@ test('another dish: what only the old one needed can leave the list', async () =
   await expect(page.locator('#week-leftover')).toHaveCount(0);
   await undo();
   await expect(page.locator('#week-leftover')).toBeVisible();
-  await page.locator('#week-leftover').getByRole('button', { name: 'Take them off' }).click();
+  await page.locator('#week-leftover').getByRole('button', { name: 'Take the ticked ones off' }).click();
   await expect(page.locator('#week-leftover')).toHaveCount(0);
   await page.goto(`${HUB_PATH}/shopping`);
   expect(await labels()).toContain('2 carrots');
@@ -2627,7 +2626,7 @@ test('a pasted recipe is sorted, and how many it is for is said beside the plan'
   // The plan stays where it is, and the amounts follow.
   await expect(page.locator('.fh-unsized')).toHaveCount(0);
   await expect(page.locator('#week-shop-form')).toContainText('1 kg salsify');
-  await expect(page.locator('#week-shop-dishes')).toContainText('Pizza rustica');
+  await page.getByRole('checkbox', { name: /^Pizza rustica/ }).check();
   await page.locator('#week-shop-form').getByRole('button', { name: 'Add the ticked ones to the list' }).click();
   await expect(status()).toContainText('to the shopping list');
   await page.goto('/plugins/family-hub/shopping');

@@ -65,11 +65,12 @@ function W.bare_html(env, rows, id)
         local choices = {}
         for n = 1, math.min(#row.near, W.IDEAS) do choices[n] = use(row, row.near[n]) end
         -- Whoever has no such recipe finds the other answer beside it.
-        local beside = buy and #choices > 0 and buy or ""
-        if buy and beside == "" then choices[#choices + 1] = buy end
+        local nothing = U.action("Needs nothing", { op = "dish_nothing", dish = row.dish }, { name = row.dish })
+        local beside = buy and (#choices > 0 and buy or nothing) or ""
+        if beside == nothing then choices[#choices + 1] = buy end
         local label = row.empty and "Add the ingredients" or "Write it down"
         choices[#choices + 1] = '<a class="fh-btn" href="' .. esc(write) .. '" aria-label="' .. label .. ": " .. esc(row.dish) .. '">' .. label .. "</a>"
-        choices[#choices + 1] = U.action("Needs nothing", { op = "dish_nothing", dish = row.dish }, { name = row.dish })
+        if beside ~= nothing then choices[#choices + 1] = nothing end
         local main = table.remove(choices, 1)
         out[i] = (beside ~= "" and '<li class="fh-bare__two">' or "<li>") .. '<span class="fh-bare__dish">' .. esc(row.dish) .. W.allergy_html(env, { row.dish, named = true }) .. " <small>" .. (row.later and "next week, " or "") .. (row.empty and "no ingredients yet" or "no recipe")
             .. (#row.near > 0 and ". Did you mean:" or "") .. "</small></span>" .. main .. beside

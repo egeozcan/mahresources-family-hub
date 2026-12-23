@@ -1531,11 +1531,11 @@ end
 do
   start({ ["Fish pie"] = "- 600 g cod\n- 1 leek" })
   run("dinners", { week = THIS, thursday = "Fish pie", friday = "Pizza", saturday = "Burgers" })
-  truthy(W.body(env()):find('name="dishes[]" value="Pizza" checked', 1, true), "the pizza stands among the ingredients")
+  truthy(W.body(env()):find('name="dishes[]" value="Pizza">', 1, true), "the pizza stands below the ingredients, and nobody has ticked it")
   local r = run("week_shop", { plan = plan(THIS).id, items = { "600 g cod" }, dishes = { "Pizza" }, shown = {} })
   eq(shown(), "600 g cod | Pizza", "one button for both: " .. r.message)
   eq(P.decode(host.stores.note[S.lists(tax)[1].id].meta).ready_made, "Pizza", "remembered as bought by its name")
-  truthy(W.body(env()):find('name="dishes[]" value="Burgers" checked', 1, true) and not W.body(env()):find('name="dishes[]" value="Pizza"', 1, true), "the other one is still asked about")
+  truthy(W.body(env()):find('name="dishes[]" value="Burgers">', 1, true) and not W.body(env()):find('name="dishes[]" value="Pizza"', 1, true), "the other one is still asked about")
   take(r.undo)
   eq(shown(), "", "and one Undo")
 end

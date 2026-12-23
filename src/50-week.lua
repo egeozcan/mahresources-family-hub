@@ -1596,9 +1596,23 @@ end)
 
 -- Takes off the list what the dinners do not need any more, or with `leave` notes that
 -- it stays there. `keys` are the things she was shown.
--- `weeks` are several of these, in one go: the list is written once.
+-- `weeks` are several of these, in one go: the list is written once. From the form with a tick for each
+-- come `shown` and `picks`, "2026-12-21 onion": what is not ticked stays on the list.
 A.op("week_take_off", function(args, env)
-    local mine, back, taken = {}, {}, {}
+    local mine, back, taken, picked, held = {}, {}, {}, {}, 0
+    if type(args.shown) == "table" then
+        local weeks, at = {}, {}
+        for _, pick in ipairs(type(args.picks) == "table" and args.picks or {}) do picked[tostring(pick)] = true end
+        for _, one in ipairs(args.shown) do
+            local week, key = tostring(one):match("^(%d%d%d%d%-%d%d%-%d%d) (.+)$")
+            if week and not at[week] then
+                at[week] = { week = week, keys = {} }
+                weeks[#weeks + 1] = at[week]
+            end
+            if week then table.insert(at[week].keys, key) end
+        end
+        args = { weeks = weeks, ticks = true }
+    end
     for n, one in ipairs(type(args.weeks) == "table" and args.weeks or { args }) do
         if type(one) ~= "table" or n > 12 then break end
         local monday, shown, any = D.week_start(A.need_date(one.week)), {}, false
@@ -1609,8 +1623,10 @@ A.op("week_take_off", function(args, env)
             -- What is left of one line for two weeks is asked about again.
             local line = c.list .. "/" .. c.item
             if shown[c.key] and not taken[line] then
-                mine[#mine + 1], any, taken[line] = c, true, true
-                if args.leave == true then
+                local stays = args.leave == true or args.ticks and not picked[monday .. " " .. c.key]
+                any, taken[line] = true, true
+                if stays and args.ticks then held = held + 1 else mine[#mine + 1] = c end
+                if stays then
                     f.stays[c.key] = f.put[c.key]
                 else
                     f.put[c.key] = keeps(f, c.key)
@@ -1619,12 +1635,12 @@ A.op("week_take_off", function(args, env)
         end
         if any then back[#back + 1] = keep_record(rows[1], f) end
     end
-    if #mine == 0 then A.fail("That is off the list already, or a dinner needs it again.") end
-    if args.leave == true then
-        return { message = #mine == 1 and "It stays on the list." or "They stay on the list.", undo = #back == 1 and back[1] or { op = "undo_all", ops = back } }
+    if #mine + held == 0 then A.fail("That is off the list already, or a dinner needs it again.") end
+    if args.leave == true or #mine == 0 then
+        return { message = #mine + held == 1 and "It stays on the list." or "They stay on the list.", undo = #back == 1 and back[1] or { op = "undo_all", ops = back } }
     end
     for _, op in ipairs(FH.shopping.change(env, mine)) do back[#back + 1] = op end
-    return { message = "Off the list: " .. FH.shopping.names((texts(mine))) .. ".", undo = { op = "undo_all", ops = back } }
+    return { message = "Off the list: " .. FH.shopping.names((texts(mine))) .. "." .. (held > 0 and " The rest stays." or ""), undo = { op = "undo_all", ops = back } }
 end)
 
 -- What was bought is not offered again for the dinners it was meant for, also when she had
@@ -2673,12 +2689,28 @@ function W.lacks_just(f, missing)
     return found and { found } or nil
 end
 
+-- More than three of them have a tick each: "2 limes, juiced, ½ bunch coriander" is no sentence to decide by.
+W.OFF_TICKS = 3
+function W.ticks_off(id, names, picks, soon)
+    local out = {}
+    for i, name in ipairs(names) do
+        out[i] = '<li><label class="fh-check"><input type="checkbox" id="' .. id .. "-" .. picks[i]:gsub("[^%w]", function(c) return string.format("_%x", c:byte()) end) .. '" name="picks[]" value="' .. esc(picks[i]) .. '" checked> '
+            .. esc(name) .. "</label>" .. hidden("shown[]", picks[i]) .. "</li>"
+    end
+    return '<form class="fh-notice" id="' .. id .. '" data-fh-form="week_take_off"><p id="' .. id .. '-says">On the shopping list, but no dinner needs it ' .. (soon and "soon" or "any more") .. '. Untick what stays:</p>'
+        .. '<ul class="fh-list" role="list" aria-labelledby="' .. id .. '-says">' .. table.concat(out) .. '</ul><button type="submit" class="fh-btn">Take the ticked ones off</button></form>'
+end
+
 -- What the old dinners left on the shopping list. It stands here until she decides.
 local function leftover_html(view, f)
     local spare, later = W.leftover(f), false
     local out, keys = texts(spare)
     for _, c in ipairs(spare) do later = later or c.later end
     if #out == 0 then return "" end
+    if #out > W.OFF_TICKS then
+        for i, key in ipairs(keys) do keys[i] = view.monday .. " " .. key end
+        return W.ticks_off("week-leftover", out, keys, later)
+    end
     local op = { op = "week_take_off", week = view.monday, keys = keys }
     local leave = { op = "week_take_off", week = view.monday, keys = keys, leave = true }
     local list = #out > 1 and (table.concat(out, ", ", 1, #out - 1) .. " and " .. out[#out]) or out[1]
@@ -2699,6 +2731,11 @@ function W.leftovers_html(env)
         if #names > 0 then
             off[#off + 1] = { week = monday, keys = keys }
         end
+    end
+    if #off > 1 and #all > W.OFF_TICKS then
+        local picks = {}
+        for _, one in ipairs(off) do for _, key in ipairs(one.keys) do picks[#picks + 1] = one.week .. " " .. key end end
+        return W.ticks_off("shop-leftover-1", all, picks, soon)
     end
     if #off > 1 then
         return '<div class="fh-notice" id="shop-leftover-1"><p>On the shopping list, but no dinner needs it ' .. (soon and "soon" or "any more") .. ": " .. esc(FH.shopping.names(all)) .. ".</p>"
@@ -2814,13 +2851,15 @@ local function shopping_html(view)
             .. W.allergy_html(view.env, { line.text }) .. "</label>"
             .. hidden("shown[]", line.key) .. "</li>"
     end
-    -- The pizza is shopped for in the same go, by its name.
+    -- The pizza is shopped for in the same go, by its name. Not ticked: the button counts what is ticked,
+    -- and "raclette with grandma" is nothing to buy.
     local ready = {}
     for i, row in ipairs(#rows + #rest > 0 and W.by_name_only(view.env, bare) or {}) do
-        ready[i] = '<li><label class="fh-check"><input type="checkbox" id="shop-dish-' .. row.dish:lower():gsub("[^%w]", function(c) return string.format("_%x", c:byte()) end) .. '" name="dishes[]" value="' .. esc(row.dish) .. '" checked> <strong>'
-            .. esc(row.dish) .. '</strong> <span class="fh-muted">a dinner without a recipe, by its name</span>' .. W.allergy_html(view.env, { row.dish, named = true }) .. "</label></li>"
+        ready[i] = '<li><label class="fh-check"><input type="checkbox" id="shop-dish-' .. row.dish:lower():gsub("[^%w]", function(c) return string.format("_%x", c:byte()) end) .. '" name="dishes[]" value="' .. esc(row.dish) .. '"> <strong>'
+            .. esc(row.dish) .. '</strong> <span class="fh-muted">by its name</span>' .. W.allergy_html(view.env, { row.dish, named = true }) .. "</label></li>"
     end
-    ready = #ready > 0 and '<ul class="fh-list" role="list" id="week-shop-dishes">' .. table.concat(ready) .. "</ul>" or ""
+    local named_only = #ready > 0 and '<p id="week-shop-named">' .. (#ready == 1 and "A dinner without a recipe. Tick it to buy it as it is:" or "Dinners without a recipe. Tick what you buy as it is:")
+        .. '</p><ul class="fh-list" role="list" id="week-shop-dishes" aria-labelledby="week-shop-named">' .. table.concat(ready) .. "</ul>" or ""
     local away = {}
     for i, one in ipairs(f.away) do away[i] = D.short(one.iso, view.today) .. " " .. A.brief(one.dish) end
     away = #away > 0 and '<p class="fh-muted" id="week-shop-away">Not counted, because nobody is at home: ' .. esc(FH.shopping.names(away)) .. ".</p>" or ""
@@ -2838,8 +2877,8 @@ local function shopping_html(view)
             .. (short > 0 and ("Check ingredients (" .. short .. " missing)") or #bare > 0 and "Check ingredients" or "Ingredients: nothing is missing") .. (assumed and short == 0 and esc(" (usually at home: " .. assumed .. ")") or "") .. "</summary>"
             .. W.unsized_html(f) .. '<form id="week-shop-form" data-fh-form="week_shop" data-fh-closes>'
             .. (view.plan and hidden("plan", U.int(view.plan.id)) or "")
-            .. ((short > 0 or ready ~= "") and "<p>Untick what you have at home.</p>" or "<p>Tick what you need once more.</p>")
-            .. away .. W.sized_html(view) .. W.no_guarantee(view.env) .. ready .. settled
+            .. (short > 0 and "<p>Untick what you have at home.</p>" or "<p>Tick what you need once more.</p>")
+            .. away .. W.sized_html(view) .. W.no_guarantee(view.env) .. settled .. named_only
             .. '<button type="submit" class="fh-btn fh-btn--main">Add the ticked ones to the list</button></form>'
             .. corrections_html(f) .. "</details>"
     end
@@ -2980,8 +3019,8 @@ function W.recipes_html(env)
             for n, item in ipairs(items) do words[n] = FH.amounts.read(item).plain end
             out[i] = '<li><p class="fh-recipe__name">' .. U.link(FH.core.entity_url("note", U.int(note.id)), note.name) .. (serves and ' <span class="fh-muted">for ' .. U.int(serves) .. "</span>" or "")
                 .. W.allergy_html(env, W.texts(note.name, items, W.said_in(note))) .. '</p><p class="fh-muted">' .. (#words > 0 and esc(table.concat(words, ", ")) or "No ingredients yet") .. "</p>"
-                .. (env.can_write and #items == 0 and U.link(W.change_url(note.id), "Add ingredients", "fh-btn") or "")
-                .. (env.can_write and U.link(W.PATH .. "?recipe=" .. U.int(note.id) .. "#pick", "Plan it", "fh-btn") or "") .. "</li>"
+                .. (env.can_write and '<div class="fh-recipe__do">' .. U.link(W.PATH .. "?recipe=" .. U.int(note.id) .. "#pick", "Plan it", "fh-btn")
+                    .. (#items == 0 and U.link(W.change_url(note.id), "Add ingredients", "fh-btn") or "") .. "</div>" or "") .. "</li>"
         end
     end
     return '<div data-fh-watch data-fh-version="' .. version .. '">' .. U.section("recipes", "Recipes (" .. #all .. ")", '<div class="fh-actions">' .. U.link(W.url(env.today, "dinners"), "Back to the dinners", "fh-btn")
@@ -3108,7 +3147,7 @@ FH.css.add([[
 .fh-hub :is(.fh-ideas,.fh-actions,.fh-correct,.fh-reveal,.fh-pop__body,.fh-toast) .fh-btn{max-width:100%;overflow-wrap:anywhere}
 .fh-hub .fh-btn .fh-day,.fh-ideas .fh-btn>small:not(.fh-swap){white-space:nowrap}
 .fh-recipes{list-style:none;margin:0;padding:0}.fh-recipes li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 .75rem;padding:.5rem 0;border-top:1px solid var(--fh-line)}
-.fh-hub .fh-recipes p{margin:0;grid-column:1;overflow-wrap:anywhere}.fh-recipes .fh-btn{grid-column:2;grid-row:1/3}.fh-recipe__name a{display:inline-block;padding:.35rem 0;font-weight:600}.fh-recipe__name .fh-allergy{margin-left:.4rem}
+.fh-hub .fh-recipes p{margin:0;grid-column:1;overflow-wrap:anywhere}.fh-recipe__do{grid-column:2;grid-row:1/3;display:grid;gap:.35rem}.fh-hub #recipes .fh-reveal{margin-top:.5rem}.fh-recipe__name a{display:inline-block;padding:.35rem 0;font-weight:600}.fh-recipe__name .fh-allergy{margin-left:.4rem}
 .fh-week__labels,.fh-week__plus{display:none}
 #late .fh-count{background:var(--fh-bad-bg);color:var(--fh-bad-ink)}
 .fh-jump{position:sticky;top:2.25rem;z-index:10;background:var(--fh-surface);border-bottom:1px solid var(--fh-line);margin:0 0 .5rem}
@@ -3159,7 +3198,7 @@ FH.css.add([[
 .fh-reveal{margin:0 0 .5rem}
 .fh-reveal .fh-field{margin:0 0 .6rem}
 .fh-reveal .fh-ideas{margin:0 0 .6rem}
-.fh-reveal textarea{display:block;resize:vertical}
+.fh-reveal textarea{display:block;resize:vertical;field-sizing:content;min-height:5.5rem;max-height:70vh}
 .fh-toast:has(#fh-offer:not([hidden])){flex-wrap:wrap}
 @media (max-width:40rem){.fh-toast:is(:has(#fh-offer:not([hidden])),:has(#fh-choices:not([hidden]))){gap:.25rem .35rem;padding:.4rem .75rem;font-size:.9375rem;line-height:1.35}.fh-toast:is(:has(#fh-offer:not([hidden])),:has(#fh-choices:not([hidden]))) p{flex:1 0 100%}.fh-toast .fh-choices:not([hidden]){display:contents}.fh-toast:has(#fh-choices:not([hidden])) p{padding-right:2.25rem}.fh-toast:not(.fh-toast--tucked):has(#fh-choices:not([hidden])) #fh-toast-close{position:absolute;top:.1rem;right:.25rem}.fh-hub .fh-toast .fh-btn{padding-inline:.6rem}}
 .fh-hub:has(#plan-form){padding-bottom:7rem}

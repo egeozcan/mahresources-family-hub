@@ -18,7 +18,7 @@ are cached and charged once.
 | `[lazy]`, `[tab ... lazy="true"]` | 0 at render. The cost moves to a later fetch, made only when the reader opens it. |
 | `[meta]`, `[property]`, `[datetime]`, `[pills]`, `[conditional path=...]`, `[calc]`, `[link]` | 0. They read the entity already in hand. |
 | `[plugin:family-hub:due]` | One serialized plugin VM call, no database query. |
-| `[plugin:family-hub:recipe-allergies]` | One VM call with up to four queries: the people, the recipe, and the dinners of the coming days with the recipes they name; and one for its photos when it has no text. |
+| `[plugin:family-hub:recipe-allergies]` | One VM call with up to four queries: the people, the recipe, and the dinners of the coming days with the recipes they name; and one for its photos when its ingredients or its steps are not written down. |
 | `[plugin:family-hub:album]` | One VM call and one query, on a Person page. |
 | `[plugin:family-hub:who]` | One VM call and three queries, on a Memory page: the note, the people, and who is linked to it. |
 | `[plugin:family-hub:list-overview]` | One VM call, plus one `mah.db.mrql_query` per rule of the carrier. A contract list adds one grouped summary query. |
