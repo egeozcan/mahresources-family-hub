@@ -492,7 +492,11 @@ do
   start()
   local after = "2026-12-28"
   mah.db.create_note({ name = "Pasta", note_type_id = tax.notes.recipe, meta = "{}", description = "## Ingredients\n\n- 500 g pasta\n- basil" })
-  local function week_panel(week, want) return panel(want, week) end
+  -- The button of a result that adds what is missing, alone or beside "Look through them".
+local function adding(result)
+  for _, one in ipairs(result.offer.choices or { result.offer }) do if one.op.op == "week_add" then return one.op end end
+end
+local function week_panel(week, want) return panel(want, week) end
   local function shop_week(week, ...)
     for _, row in ipairs(plan_rows()) do
       if row.meta.week_of == week then return run("week_shop", { plan = row.id, items = { ... } }) end
@@ -524,14 +528,14 @@ do
   start()
   local planned = run("dinners", { week = monday, thursday = "Curry" })
   eq(planned.message, "Dinner on Thu 24 Dec: Curry. 4 ingredients missing.", "the next step is said")
-  eq(planned.url, "/plugins/family-hub/week?week=2026-12-21#week-shop", "and leads to the list of them")
-  eq(planned.offer.label, "Add ingredients", "and offered")
+  eq(planned.offer.choices[1].label .. " / " .. planned.offer.choices[2].label, "Look through them / Add all 4", "first to see what is at home")
+  eq(run("dinner_page", planned.offer.choices[1].op).goto_url, "/plugins/family-hub/week?week=2026-12-21#week-shop", "in the list of them")
   planned = run("dinners", { week = monday, friday = "Soup" })
   eq(planned.message, "Dinner on Fri 25 Dec: Soup. 6 ingredients missing this week.", "for the week together")
   local function line(iso) return said(W.dinner_html(env("2026-12-22"), iso)) end
   eq(line("2026-12-22"), "No dinner planned tonight. Plan dinners", "nothing tonight")
   local e = env("2026-12-24")
-  truthy(W.dinner_html(e, "2026-12-24"):find('href="/plugins/family-hub/week?week=2026-12-24#week-shop">4 ingredients missing</a>', 1, true), "today's dinner says it, and leads to them")
+  truthy(W.dinner_html(e, "2026-12-24"):find('<p>4 ingredients missing</p><div class="fh-actions"><a class="fh-btn" href="/plugins/family-hub/week?week=2026-12-24#week-shop">Look through them', 1, true), "today's dinner says it, and leads to them")
   truthy(W.dinner_html(e, "2026-12-25"):find("<p>Not on the list: 2 carrots, 1 onion and curry paste.</p>", 1, true), "tomorrow's its own, by name")
   local function shop_says(iso) return said(table.concat({ W.shop_html(env(iso)) })) end
   eq(shop_says("2026-12-24"), "Dinner Curry / Tonight: 4 ingredients missing / Friday to Sunday, not on the list: 2 carrots, 1 onion and curry paste.", "the Shopping page says which days it means")
@@ -541,10 +545,10 @@ do
   eq(shown(), "2 carrots | 1 onion | 2 tbsp curry paste", "the button of one day adds what that day lacks")
   run("undo_all", tomorrow.undo)
   eq(shown() .. tostring(plan_rows()[1].meta.on_list), "nil", "with undo")
-  run("week_add", planned.offer.op)
+  run("week_add", adding(planned))
   eq(shown(), "1 cauliflower | 4 carrots | 1 onion | 400 ml coconut milk | rice | 2 tbsp curry paste", "the button of the message adds all of them")
   eq(shop_says("2026-12-24"), "Dinner Curry", "then nothing is said any more")
-  falsy(run("week_add", planned.offer.op), "a second tap is refused")
+  falsy(run("week_add", adding(planned)), "a second tap is refused")
   local e_for = W.for_dinner(env("2026-12-22"))
   eq(table.concat(e_for.carrot, "+") .. "|" .. table.concat(e_for.rice, "+"), "Curry+Soup|Curry", "the list knows which dinner a thing is for")
   clear()
@@ -627,7 +631,7 @@ do
   eq(enough.message, "Added rice to the shopping list. Left out this time: carrots.", "she is told, and asked")
   eq(enough.offer.label, "Usually at home", "with the button")
   eq(shown(), "2 carrots | rice", "nothing is added")
-  eq(panel("carrots"), "[ ] 4 carrots: left out, for Curry and Soup", "and she is not asked again for this week")
+  eq(panel("carrots"), "[ ] 2 carrots: left out, besides the 2 on the list, for Curry and Soup", "and she is not asked again for this week")
   run("undo_all", enough.undo)
   eq(panel("carrots"), "[x] 2 carrots: for Soup, besides the 2 on the list", "undo")
 
@@ -753,7 +757,7 @@ do
   local before = W.plan_dinner(env("2026-12-22"), "2026-12-24", "Curry")
   eq(before.message, "Dinner on Thu 24 Dec: Curry instead of Vegetable curry. 4 ingredients missing.",
     "what it replaces is said at once")
-  eq(before.offer.label, "Add ingredients", "with the same button")
+  eq(before.offer.choices[2].label, "Add all 4", "with the same buttons")
 
   -- A recipe in one line of the capture box.
   start()
@@ -826,7 +830,7 @@ do
     for _, item in ipairs(l.open) do run("shop_set", { list = l.id, item = item.id, checked = true }) end
     return l
   end
-  local function shop_line(iso) return said((W.shop_html(env(iso)))) end
+  local function shop_line(iso) return said(table.concat({ W.shop_html(env(iso)) })) end
   for _, cleared_too in ipairs({ false, true }) do
     start()
     local first_soup = run("dinners", { week = monday, wednesday = "Soup" })
@@ -841,7 +845,7 @@ do
     eq(panel("carrots"), "[x] 2 carrots: for Curry, besides the 2 " .. (cleared_too and "you bought" or "in the basket"), "in the panel" .. how)
     truthy(W.dinner_html(env("2026-12-25"), "2026-12-25"):find("4 ingredients missing", 1, true), "on Today" .. how)
     eq(shop_line("2026-12-23"), "Dinner Soup / Thursday to Sunday: 4 ingredients missing", "on Shopping" .. how)
-    local added = run("week_add", curry.offer.op)
+    local added = run("week_add", adding(curry))
     eq(shown(), "2 carrots | 1 cauliflower | 400 ml coconut milk | rice", "and the button adds them" .. how)
     eq(#S.lists(tax)[1].ticked, cleared_too and 0 or 3, "beside what is in the basket" .. how)
     eq(panel("carrots"), "[ ] 4 carrots: " .. (cleared_too and "partly bought, partly on the list" or "on the list and in the basket") .. ", for Soup and Curry", "then all of it is there" .. how)
@@ -849,7 +853,7 @@ do
     eq(shop_line("2026-12-23"), "Dinner Soup", "nothing is said any more" .. how)
     run("undo_all", added.undo)
     eq(shown(), "", "undo" .. how)
-    run("week_add", curry.offer.op)
+    run("week_add", adding(curry))
     tick_all()
     run("shop_clear", { list = S.lists(tax)[1].id })
     eq(panel("carrots"), "[ ] 4 carrots: bought already, for Soup and Curry", "bought for both" .. how)
@@ -935,7 +939,7 @@ do
   eq(one.offer.label, "Usually at home", "and the other is asked about after that")
   run("at_home", one.offer.op)
   eq(P.decode(host.stores.note[S.lists(tax)[1].id].meta).at_home, "mozzarella; tinned tomatoes", "the tins are at home")
-  eq(panel("tins of tomatoes") .. panel("3 tomatoes"), "[ ] 2 tins of tomatoes: left out, for Sugo[ ] 3 tomatoes: already on the list, for Salad", "the fresh ones are not")
+  eq(panel("tins of tomatoes") .. panel("3 tomatoes"), "[ ] 2 tins of tomatoes: usually at home, for Sugo[ ] 3 tomatoes: already on the list, for Salad", "the fresh ones are not")
 
   -- Dinners without a recipe come back as suggestions.
   start()
@@ -960,8 +964,8 @@ do
   start()
   mah.db.create_note({ name = "Pasta with tomato sauce", note_type_id = tax.notes.recipe, meta = "{}", description = "## Ingredients\n\n- 500 g pasta\n- 1 onion" })
   local side = run("dinners", { week = monday, thursday = "Soup and bread" })
-  eq(side.message .. side.offer.label, "Dinner on Thu 24 Dec: Soup and bread. 4 ingredients missing.Add ingredients", "the recipe, and what goes with it")
-  run("undo_all", run("week_add", side.offer.op).undo)
+  eq(side.message .. side.offer.choices[2].label, "Dinner on Thu 24 Dec: Soup and bread. 4 ingredients missing.Add all 4", "the recipe, and what goes with it")
+  run("undo_all", run("week_add", adding(side)).undo)
   eq(panel("bread"), "[x] bread: for Soup and bread", "bread is an ingredient")
   html = W.body(env("2026-12-22"))
   truthy(html:find('>Soup</a> and bread', 1, true), "her words, with the link on the recipe")

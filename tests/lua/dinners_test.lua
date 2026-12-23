@@ -64,6 +64,10 @@ local function run(name, args, today)
   return nil, type(r) == "table" and r.user or error(r), r
 end
 local function take(op) return run(op.op, op) end
+-- The button of a result that adds what is missing, alone or beside "Look through them".
+local function adding(result)
+  for _, one in ipairs(result.offer.choices or { result.offer }) do if one.op.op == "week_add" then return one.op end end
+end
 
 local function shown()
   local out = {}
@@ -96,11 +100,11 @@ end
 -- Bought for one dinner, and to buy for the next ----------------------------------
 do
   start({ ["Fish pie"] = "- 600 g cod\n- Garlic (2 cloves)\n- handful of parsley\n- bread" })
-  take(run("dinners", { week = THIS, wednesday = "Fish pie" }).offer.op)
+  take(adding(run("dinners", { week = THIS, wednesday = "Fish pie" })))
   tick_all()
   local again = run("dinners", { week = NEXT, saturday = "Fish pie" })
   eq(again.message, "Dinner on Sat 2 Jan: Fish pie. 4 ingredients missing.", "what is in the basket is for Wednesday")
-  take(again.offer.op)
+  take(adding(again))
   eq(panel("cod", THIS) .. "|" .. panel("bread", THIS), "[ ] 600 g cod: in the basket, for Fish pie|[ ] bread: in the basket, for Fish pie", "and stands there, not on the list")
   eq(panel("cod", NEXT) .. "|" .. panel("bread", NEXT), "[ ] 600 g cod: already on the list, for Fish pie|[ ] bread: already on the list, for Fish pie", "where the next one has its own")
   clear()
@@ -123,9 +127,9 @@ do
 
   -- 800 g of cod after all.
   start({ ["Fish pie"] = "- 600 g cod\n- Garlic (2 cloves)\n- handful of parsley\n- bread" })
-  take(run("dinners", { week = THIS, wednesday = "Fish pie" }).offer.op)
+  take(adding(run("dinners", { week = THIS, wednesday = "Fish pie" })))
   tick_all()
-  take(run("dinners", { week = NEXT, saturday = "Fish pie" }).offer.op)
+  take(adding(run("dinners", { week = NEXT, saturday = "Fish pie" })))
   clear()
   for _, n in pairs(host.stores.note) do if n.name == "Fish pie" then n.description = n.description:gsub("600", "800") end end
   eq(panel("cod", THIS), "[x] 200 g cod: for Fish pie, besides the 600 g you bought", "200 g more for Wednesday")
@@ -139,7 +143,7 @@ do
 
   -- Something without an amount in the basket, for a week that has its own on the list.
   start({ Curry = "- rice" })
-  take(run("dinners", { week = NEXT, tuesday = "Curry" }).offer.op)
+  take(adding(run("dinners", { week = NEXT, tuesday = "Curry" })))
   tick_all()
   run("dinners", { week = THIS, thursday = "Curry" })
   eq(panel("rice", NEXT), "[ ] rice: in the basket, for Curry", "it was put there for next week")
@@ -481,7 +485,7 @@ do
   start({ Pizza = "- 1 mozzarella", ["Lentil soup"] = "- 250 g red lentils", Tacos = "- 8 tortillas" })
   run("dinners", { week = "2027-01-04", friday = "Lentil soup" })
   local out = run("dinners", { week = THIS, friday = "Pizza every Friday", was_friday = "" })
-  eq(out.message, "Pizza is the dinner every Friday until 12 March. Fri 8 Jan keeps Lentil soup. Not on the list: 1 mozzarella.", "said as it is")
+  eq(out.message, "Pizza is the dinner every Friday until 12 March (you are asked before it ends). Fri 8 Jan keeps Lentil soup. Not on the list: 1 mozzarella.", "said as it is")
   eq(out.offer.label, "Add ingredients", "and on to this week's ingredients")
   eq(planned(), "12: 01-01 Pizza, 01-08 Lentil soup, 01-15 Pizza, 01-22 Pizza, 01-29 Pizza, 02-05 Pizza, 02-12 Pizza, 02-19 Pizza, 02-26 Pizza, 03-05 Pizza, 03-12 Pizza, 12-25 Pizza", "twelve weeks")
   run("undo_all", out.undo)
@@ -490,13 +494,13 @@ do
   -- Once more, with a dinner in the field: that one goes, and one word changes one day only.
   run("dinners", { week = THIS, friday = "Lentil soup" })
   out = run("dinners", { week = THIS, friday = "Pizza every Friday", was_friday = "Lentil soup" })
-  eq(out.message:match("^(.-) Not on"), "Pizza is the dinner every Friday until 12 March. On Fri 25 Dec it takes the place of Lentil soup. Fri 8 Jan keeps Lentil soup.", "what she wrote over is gone, on that day only")
+  eq(out.message:match("^(.-) Not on"), "Pizza is the dinner every Friday until 12 March (you are asked before it ends). On Fri 25 Dec it takes the place of Lentil soup. Fri 8 Jan keeps Lentil soup.", "what she wrote over is gone, on that day only")
   run("dinners", { week = NEXT, friday = "Lentil soup", was_friday = "Pizza" })
   truthy(planned():find("01-01 Lentil soup, 01-08 Lentil soup, 01-15 Pizza", 1, true), "without \"every\" it is for one day")
   eq(run("dinners", { week = THIS, friday = "Tacos every Friday", was_friday = "Pizza" }).message:match("^.-%. .-%. "),
-    "Tacos is the dinner every Friday until 12 March, in place of Pizza. Fri 1 Jan keeps Lentil soup and Fri 8 Jan Lentil soup. ", "she has changed her mind")
+    "Tacos is the dinner every Friday until 12 March (you are asked before it ends), in place of Pizza. Fri 1 Jan keeps Lentil soup and Fri 8 Jan Lentil soup. ", "she has changed her mind")
   eq(planned():gsub("Tacos", ""), "12: 01-01 Lentil soup, 01-08 Lentil soup, 01-15 , 01-22 , 01-29 , 02-05 , 02-12 , 02-19 , 02-26 , 03-05 , 03-12 , 12-25 ", "in one go")
-  eq(run("dinners", { week = THIS, friday = "Tacos every Friday", was_friday = "Tacos" }).message, "Tacos is the dinner every Friday until 12 March. Fri 1 Jan keeps Lentil soup and Fri 8 Jan Lentil soup. It was planned already.", "nothing new")
+  eq(run("dinners", { week = THIS, friday = "Tacos every Friday", was_friday = "Tacos" }).message, "Tacos is the dinner every Friday until 12 March (you are asked before it ends). Fri 1 Jan keeps Lentil soup and Fri 8 Jan Lentil soup. It was planned already.", "nothing new")
 
   -- In the field of another day, for another rhythm, and until it ends.
   start({ Pizza = "- 1 mozzarella" })
@@ -504,7 +508,7 @@ do
   run("dinners", { week = THIS, thursday = "Pizza every other Saturday until 25 January", was_thursday = "Stew" })
   eq(planned(), "4: 01-09 Pizza, 01-23 Pizza, 12-24 Stew, 12-26 Pizza", "Thursday keeps what it had")
   start({})
-  eq(run("dinners", { week = NEXT, wednesday = "Soup every week", was_wednesday = "" }).message:match("^.-%."), "Soup is the dinner every Wednesday until 17 March.", "the day of the field")
+  eq(run("dinners", { week = NEXT, wednesday = "Soup every week", was_wednesday = "" }).message:match("^.-%."), "Soup is the dinner every Wednesday until 17 March (you are asked before it ends).", "the day of the field")
   eq(run("dinners", { week = NEXT, tuesday = "Soup every Tuesday and Thursday until 8 January", was_tuesday = "" }).message:match("^.-%."), "Soup is the dinner every Tuesday and Thursday until 7 January.", "two days")
   eq(run("dinners", { week = THIS, thursday = "Every day soup" }).message:match("^.-%."), "Dinner on Thu 24 Dec: Every day soup.", "every day is no rhythm by the week")
 
@@ -512,7 +516,7 @@ do
   start({})
   for i = 0, 4 do run("dinners", { week = FH.dates.add(THIS, 7 * i), friday = "Dish " .. i }) end
   out = run("dinners", { week = THIS, friday = "Pizza every Friday", was_friday = "" })
-  eq(out.message:match("^(.-) No recipe"), "Pizza is the dinner every Friday until 12 March. On Fri 25 Dec it takes the place of Dish 0, which somebody just added. "
+  eq(out.message:match("^(.-) No recipe"), "Pizza is the dinner every Friday until 12 March (you are asked before it ends). On Fri 25 Dec it takes the place of Dish 0, which somebody just added. "
     .. "4 days keep their dinner: Fri 1 Jan, Fri 8 Jan, Fri 15 Jan and Fri 22 Jan.", "short")
 
   -- From the box, where no day is written over.
@@ -521,17 +525,17 @@ do
   local read = FH.capture.parse("pizza for dinner every Friday", { today = TODAY, people = env().people })
   eq(FH.asks.taken(read, env()), "Fri 25 Dec keeps Stew.", "said before it is saved")
   out = run("capture", { text = "pizza for dinner every Friday" })
-  eq(out.message, "pizza is the dinner every Friday until 12 March. Fri 25 Dec keeps Stew.", "this Friday keeps its dinner")
+  eq(out.message, "pizza is the dinner every Friday until 12 March (you are asked before it ends). Fri 25 Dec keeps Stew.", "this Friday keeps its dinner")
   run("undo_all", out.undo)
   eq(planned(), "1: 12-25 Stew", "undo")
   run("dinners", { week = THIS, friday = "" })
   out = run("capture", { text = "pizza every Friday" })
-  eq(out.message, "pizza is the dinner every Friday until 12 March. Did you mean Pizza Margherita?", "nearly a recipe")
-  eq(take(out.offer.choices[1].op).message, "Pizza Margherita is the dinner every Friday until 12 March, in place of pizza. Not on the list: 1 mozzarella.", "is put right for all of them")
+  eq(out.message, "pizza is the dinner every Friday until 12 March (you are asked before it ends). Did you mean Pizza Margherita?", "nearly a recipe")
+  eq(take(out.offer.choices[1].op).message, "Pizza Margherita is the dinner every Friday until 12 March (you are asked before it ends), in place of pizza. Not on the list: 1 mozzarella.", "is put right for all of them")
   eq(select(2, planned():gsub("Pizza Margherita", "")), 12, "every one")
   start({ Tacos = "- 8 tortillas" })
   out = run("capture", { text = "tacos every Tuesday and stew for dinner tomorrow" })
-  eq(out.message:match("^.- March%."), "Dinner on Wed 23 Dec: stew. tacos is the dinner every Tuesday until 9 March.", "beside one for a single day")
+  eq(out.message:match("^.- March %b()%."), "Dinner on Wed 23 Dec: stew. tacos is the dinner every Tuesday until 9 March (you are asked before it ends).", "beside one for a single day")
   eq(planned():match("^%d+: .-, .-,"), "13: 01-05 Tacos, 01-12 Tacos,", "in the same plans")
   eq(#mrql("noteType = " .. tax.notes.week_plan).items, 12, "a plan for each week, and no second one")
 
@@ -578,7 +582,7 @@ do
 
   -- What was put on the list for it goes back with the same Undo.
   start({ Pizza = "- 1 mozzarella" })
-  take(run("dinners", { week = THIS, friday = "Pizza every Friday", was_friday = "" }).offer.op)
+  take(adding(run("dinners", { week = THIS, friday = "Pizza every Friday", was_friday = "" })))
   local before = plan(THIS).meta.on_list
   out = take(run("dinners", { week = THIS, friday = "", was_friday = "Pizza" }).offer.choices[1].op)
   run("undo_all", out.undo)
@@ -624,14 +628,14 @@ do
   truthy(W.dinner_html(env("2027-03-05"), "2027-03-05"):find("Go on for 12 more weeks", 1, true), "Today says it with that dinner")
   falsy(W.dinner_html(env("2027-03-04"), "2027-03-05"):find("ends on", 1, true), "and on no other day")
   out = run("dinner_on", { dish = "Pizza", date = "2027-03-12", repeats = "weekly" }, "2027-03-05")
-  eq(out.message:match("^.-%."), "Pizza is the dinner every Friday until 4 June.", "on it goes")
+  eq(out.message:match("^.-%."), "Pizza is the dinner every Friday until 4 June (you are asked before it ends).", "on it goes")
   falsy(page("2027-03-05"):find("ends on", 1, true), "and the line is gone")
 end
 
 -- What is left out is always said ---------------------------------------------------------
 do
   start({ ["Pasta with sauce"] = "- 500 g pasta\n- 1 onion" })
-  take(run("dinners", { week = THIS, wednesday = "Pasta with sauce" }).offer.op)
+  take(adding(run("dinners", { week = THIS, wednesday = "Pasta with sauce" })))
   run("dinners", { week = NEXT, monday = "Pasta with sauce" })
   local out = run("week_shop", { plan = plan(NEXT).id, items = { "500 g pasta" }, shown = { "pasta", "onion" } })
   eq(out.message, "On the shopping list now: 1 kg pasta instead of 500 g pasta. Left out this time: onion.", "also when an amount on the list grows")
@@ -663,8 +667,8 @@ do
   start({ Soup = "- 2 leeks\n- 1 onion", Curry = "- rice\n- 1 cauliflower" })
   eq(run("dinners", { week = NEXT, monday = "Soup" }).offer.label, "Add ingredients", "only what this dish needs")
   local all = run("dinners", { week = NEXT, tuesday = "Curry" })
-  eq(all.offer.label, "Add all 4", "with what the others lack")
-  take(all.offer.op)
+  eq(all.offer.choices[2].label, "Add all 4", "with what the others lack")
+  take(adding(all))
   eq(select(2, shown():gsub("[^|]+", "")), 4, "and that is what it adds")
   run("dinners", { week = NEXT, wednesday = "Pie", thursday = "Soup" })
   eq(run("recipe_add", { name = "Pie", ingredients = "4 apples", week = NEXT }).offer.label, "Add all of this week", "after writing down a recipe as well")
@@ -709,7 +713,7 @@ end
 do
   start({ ["Lentil soup"] = "- 2 carrots", Curry = "- 2 carrots", Pie = "- 4 apples" })
   -- The curry is dropped, and the soup of a later week waits for carrots: who is named is counted.
-  take(run("dinners", { week = THIS, thursday = "Curry" }).offer.op)
+  take(adding(run("dinners", { week = THIS, thursday = "Curry" })))
   run("dinners", { week = "2027-01-04", thursday = "Lentil soup" })
   local function both(what)
     local html = S.body_html(env())
@@ -723,7 +727,7 @@ do
   eq(both("two soups"), "two soups: false, nil", "the first of them")
   -- Also when its recipe was written down after the curry had gone.
   start({ Curry = "- 2 carrots" })
-  take(run("dinners", { week = THIS, thursday = "Curry" }).offer.op)
+  take(adding(run("dinners", { week = THIS, thursday = "Curry" })))
   run("dinners", { week = THIS, thursday = "" })
   eq(both("nobody"), "nobody: false, no dinner needs this now", "as before")
   run("dinners", { week = "2027-01-04", thursday = "Lentil soup" })
@@ -733,7 +737,7 @@ do
   start({ ["Lentil soup"] = "- 2 carrots\n- 1 onion", Curry = "- 2 carrots", Pie = "- 4 apples" })
   run("dinners", { week = "2027-01-04", thursday = "Lentil soup" })
   run("week_shop", { plan = plan("2027-01-04").id, items = { "1 onion" }, shown = { "carrot", "onion" } })
-  take(run("dinners", { week = THIS, thursday = "Curry" }).offer.op)
+  take(adding(run("dinners", { week = THIS, thursday = "Curry" })))
   run("dinners", { week = THIS, thursday = "" })
   eq(both("left out"), "left out: false, no dinner needs this now", "neither named nor counted")
   for i = 0, 5 do run("dinners", { week = FH.dates.add(THIS, i * 7), friday = "Pie" }) end
@@ -1038,7 +1042,7 @@ do
   kitchen()
   local soup = box("lentil soup for 8 on Sunday")
   truthy(soup.message:find("Lentil soup does not say for how many it is, so the amounts stay as written.", 1, true), "said when the recipe has no number")
-  truthy(soup.url_text == "Say for how many" and soup.url:find("change=%d+&week=[%d%-]+#change"), "with the way to its form")
+  truthy(soup.url_text == "Say for how many" and soup.url:find("change=%d+&week=[%d%-]+#recipe%-%d+%-servings$"), "with the way to its form")
   local Q = FH.amounts
   eq(W.servings({ description = "Makes 12", meta = "{}" }), nil, "pieces are no people")
   eq(W.servings({ description = "", meta = '{"servings":6}' }), 6, "the field of the recipe")
@@ -1222,7 +1226,7 @@ end
 -- What is there for two dinners is for the first of them --------------------------------
 do
   start({ ["Lentil soup"] = "- 250 g lentils\n- 2 carrots", ["Vegetable curry"] = "- 2 carrots\n- 1 cauliflower" })
-  take(run("dinners", { week = NEXT, monday = "Lentil soup" }).offer.op)
+  take(adding(run("dinners", { week = NEXT, monday = "Lentil soup" })))
   run("dinners", { week = THIS, saturday = "Vegetable curry" })
   run("dinners", { week = THIS, tuesday = "Lentil soup" })
   eq(row("carrots"), "2 carrots: Lentil soup Mon", "put there for Monday")
@@ -1232,7 +1236,7 @@ do
   for _, item in ipairs(list.open) do if item.label == "4 carrots" then run("shop_rename", { list = list.id, item = item.id, label = "6 carrots" }) end end
   eq(row("carrots"), "6 carrots: 2 for tonight \194\183 Lentil soup tonight and Mon and Vegetable curry Sat", "until there are enough")
   start({ ["Slow roasted peppers with beans and feta"] = "- 2 peppers" })
-  take(run("dinners", { week = NEXT, monday = "Slow roasted peppers with beans and feta" }).offer.op)
+  take(adding(run("dinners", { week = NEXT, monday = "Slow roasted peppers with beans and feta" })))
   truthy(S.body_html(env()):find('<span class="fh-buy__dish" title="Slow roasted peppers with beans and feta">Slow roasted peppers with beans and feta</span> Mon<', 1, true), "a long name is one line, with its day")
 end
 
@@ -1576,6 +1580,45 @@ do
   run("recipe_change", { id = id, servings = "3", was_servings = "" })
   truthy(panel("cod", NEXT):find("1.2 kg", 1, true), "and the amounts follow: " .. tostring(panel("cod", NEXT)))
   truthy(W.body(env(nil, { change = tostring(id), week = NEXT })):find("Back to the dinners of", 1, true), "the way back is to the week she plans")
+end
+
+-- What a reviewer stumbled over: the number in a heading, onions she left out, and the Shopping page
+do
+  start()
+  for head, want in pairs({ ["Ingredients for 4 people:"] = 4, ["Zutaten f\195\188r 4 Personen"] = 4, ["Ingredients (serves 6)"] = 6, ["## Zutaten f\195\188r 2 Personen:"] = 2 }) do
+    local text, _, number = W.pasted(head .. "\n600 g beef\n3 onions")
+    eq(text .. "|" .. tostring(number), "600 g beef\n3 onions|" .. want, head)
+  end
+  eq((W.pasted("ingredients for the dough:\n500 g flour")), "ingredients for the dough:\n500 g flour", "no number, no heading of that kind")
+
+  -- She had 2 onions at home, bought 1 more for the pancakes, and changes her mind.
+  start({ ["Lentil soup"] = "- 1 onion\n- 250 g lentils", Pasta = "- 1 onion\n- 500 g pasta", Pancakes = "- 1 onion\n- 1 kg potatoes" })
+  run("dinners", { week = NEXT, tuesday = "Lentil soup", wednesday = "Pasta" })
+  local shown_keys = { FH.amounts.read("onions").key, FH.amounts.read("lentils").key, FH.amounts.read("pasta").key }
+  run("week_shop", { plan = plan(NEXT).id, items = { "250 g lentils", "500 g pasta" }, shown = shown_keys })
+  take(adding(run("dinners", { week = NEXT, friday = "Pancakes" })))
+  eq(panel("onion", NEXT), "[ ] 2 onions: left out, besides the 1 on the list, for Lentil soup, Pasta and Pancakes", "two of the three are not there")
+  run("week_shop", { plan = plan(NEXT).id, items = { "2 onions" }, shown = shown_keys })
+  truthy((" " .. shown() .. " "):find("3 onions", 1, true), "and so many are on the list then: " .. shown())
+
+  -- In the shop, what is missing for later stands below the list, and what is over is one line.
+  start({ Curry = "- 1 cauliflower\n- 4 carrots\n- rice\n- 400 ml coconut milk", Soup = "- 2 leeks\n- 1 celeriac\n- barley\n- stock" })
+  take(adding(run("dinners", { week = THIS, friday = "Curry" })))
+  run("dinners", { week = THIS, friday = "Soup", was_friday = "Curry" })
+  local page = S.body_html(env())
+  local fold, first, missing = page:find('id="shop-leftover-open">4 things no dinner needs any more<', 1, true), page:find('class="fh-buy"', 1, true), page:find("4 ingredients missing", 1, true)
+  truthy(fold and first and missing and fold < first and first < missing, "one line, the list, and then the rest of the week")
+  truthy(page:find('Look through them<span class="fh-sr-only">, what is missing for Wednesday to Sunday</span>', 1, true), "with the way to the list of them")
+
+  -- Whoever writes "leftover" has it.
+  start()
+  falsy(run("dinners", { week = THIS, thursday = "leftover curry" }).offer, "no recipe is asked for")
+
+  -- The last week of a dinner that comes back offers to go on, and so does the one after it.
+  start()
+  run("dinners", { week = THIS, friday = "Pizza every Friday" })
+  local function goes_on(week) return W.body(env(nil, { week = week })):find("Go on for 12 more weeks", 1, true) ~= nil end
+  eq(table.concat({ tostring(goes_on("2027-03-01")), tostring(goes_on("2027-03-08")), tostring(goes_on("2027-03-15")) }, " "), "false true true", "seen from December")
 end
 
 H.finish()

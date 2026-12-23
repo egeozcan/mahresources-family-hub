@@ -218,7 +218,7 @@ Each day on the Week page is saved as you type it, from your recipes or in any w
 
 **Every week**
 
-- "Pizza every Friday", in the field of a day or in the box, puts pizza on the Fridays of the next 12 weeks, or until the day you name ("until March"). "Every other Friday" and "every Tuesday and Thursday" work as well.
+- "Pizza every Friday", in the field of a day or in the box, puts pizza on the Fridays of the next 12 weeks, or until the day you name ("until March"). Two weeks before the last one, Today and the Week page offer to go on for 12 more; so does the week of the last one, whenever you look at it. "Every other Friday" and "every Tuesday and Thursday" work as well.
 - A day with another dinner keeps it, and the message says which ("Fri 8 Jan keeps Lentil soup"). Only the dinner in the field you write in gives way, and with it the others of a dish that was there every week: "tacos every Friday" over Friday's pizza takes the place of all of these pizzas. One Undo takes everything back.
 - Such a dinner says "every Fri" beside it. When you clear or change one of them, "Later Fridays too" does the same with the others, and one Undo takes all of it back.
 - "No more pizza Fridays", "stop pizza every Friday" and "no dinner every Friday" end it, in the field of a day or in the box.
@@ -227,7 +227,7 @@ Each day on the Week page is saved as you type it, from your recipes or in any w
 
 **What it needs**
 
-- After each dinner the message says which ingredients are not on the shopping list and adds them in one press; so do the dinner lines on Today and Shopping. Up to three are named, and more are a number that leads to the list. "Add all 7" adds what the other dinners of the week lack as well, "Add ingredients" only what this one needs.
+- After each dinner the message says which ingredients are not on the shopping list and adds them in one press; so do the dinner lines on Today and Shopping. Up to three are named. Of more it says how many, and "Look through them" opens the list of the week, where you untick what is at home; "Add all" beside it takes them as they are. "Add all 7" adds what the other dinners of the week lack as well, "Add ingredients" only what this one needs.
 - "potatoes" on the list without an amount becomes "1 kg potatoes" for the dinner. Undo gives your own line back.
 - "Check ingredients" shows first what is missing, and the rest is folded below. Untick what is at home: it is left out that week, and "Usually at home" in the message keeps it unticked from then on. Water, salt, a spoon of oil and a teaspoon of a dried spice count as at home. Below them stand the dinners without a recipe by their names, not ticked: tick what you buy as it is. The number on the button is what is ticked.
 - Dinners on days when everybody is away are not counted, and the list names them.
@@ -254,7 +254,7 @@ Each day on the Week page is saved as you type it, from your recipes or in any w
 - A dinner that was planned before its recipe was written follows the recipe, also when that gets another name.
 - What you have begun is there again when you come back to the page, until you save or discard it; photos have to be added again. Once it is saved, "Plan it" asks for the day.
 - "Change this recipe" on the page of a recipe opens the same form, filled in, on a page of its own with the way back and "Delete this recipe" (which has an Undo); so do the names of the recipes under "Check ingredients". What else the recipe says stays as it is, and a change that somebody else made meanwhile is never overwritten unseen.
-- A whole recipe can be pasted into "Ingredients". What comes under "Method", "Directions", "Instructions", "Preparation" or "Steps" moves to "How to make it", and so do the times; "Serves 4" becomes "For how many". The message says what was understood.
+- A whole recipe can be pasted into "Ingredients". What comes under "Method", "Directions", "Instructions", "Preparation" or "Steps" moves to "How to make it", and so do the times; "Serves 4", "Ingredients for 4 people" and "Zutaten für 4 Personen" become "For how many". The message says what was understood.
 
 **Changes**
 
@@ -279,7 +279,7 @@ One list for the household. Type `milk, bread, eggs` to add three items, tick th
 - When both have an amount, the message asks: `3 carrots` beside 5 carrots offers "Make it 8 carrots". `another 3 carrots` or `3 more carrots` adds them at once.
 - `tomatoes` and `2 tins of tomatoes` are two lines. `eggs 6` is six eggs, while `vitamin b 12` and `7 up` are names.
 - Cooking amounts such as spoons and cloves, and how a thing is cut ("onions, chopped"), are left out; the dots show them.
-- An item for a dinner names the dish and its day, and how much of it is for tonight when the rest is for later ("1 for tonight"). When there is not enough for all of them, the earliest dinners are named. It names this week and the next, then "and later". One whose dinner is gone, or was put off for more than a week, says "no dinner needs this now", and one button above the list takes all of those off. Of more than three each has a tick, and what you untick stays.
+- An item for a dinner names the dish and its day, and how much of it is for tonight when the rest is for later ("1 for tonight"). When there is not enough for all of them, the earliest dinners are named. It names this week and the next, then "and later". One whose dinner is gone, or was put off for more than a week, says "no dinner needs this now", and one line above the list ("4 things no dinner needs any more") opens to take all of those off. Of more than three each has a tick, and what you untick stays. What the later dinners still lack stands below the list.
 - Something that is on two lists is said when you add it, and one tap leaves it on one. The dots change an item or move it to another store's list.
 
 **In the shop**

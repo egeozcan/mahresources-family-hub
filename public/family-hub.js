@@ -37,6 +37,14 @@
   // What the Undo is about, in a few words, for when the message itself has made room.
   let about = '';
   const inShort = (text) => text.split(/\s+/).slice(0, 3).join(' ').replace(/( (is|the|a|on|in|to))+$/, '').replace(/[\s.,:;]+$/, '').slice(0, 30);
+  // On the page already: then only down to it. The same place of another week is another page.
+  function nearest(url) {
+    const [, hash] = url.split('#');
+    const week = new URL(url, location.href).searchParams.get('week');
+    const other = week && week !== JSON.parse(document.getElementById('plan-form')?.dataset.fhArgs ?? '{}').week;
+    return hash && !other && live().querySelector(`#${CSS.escape(hash)}`) ? `#${hash}` : url;
+  }
+
   function say(message, options = {}) {
     const { undoOp = null, what = message, offered = null, url = null, urlText = 'Open', bad = false, brief = false } = options;
     let { stay = false } = options;
@@ -77,12 +85,7 @@
       status.textContent = message;
       if (url && !isHere(url)) {
         const link = document.createElement('a');
-        // On the page already: then only down to it.
-        const [, hash] = url.split('#');
-        // The same place of another week is another page.
-        const week = new URL(url, location.href).searchParams.get('week');
-        const other = week && week !== JSON.parse(document.getElementById('plan-form')?.dataset.fhArgs ?? '{}').week;
-        link.href = hash && !other && live().querySelector(`#${CSS.escape(hash)}`) ? `#${hash}` : url;
+        link.href = nearest(url);
         link.textContent = urlText;
         status.append(' ', link);
       }
@@ -102,8 +105,9 @@
   // She types the next line: the message goes, and only its Undo stays for the time it has
   // left, with a few words of what it takes back. One that waits for an answer stays as it is.
   let keeps = false;
+  let correcting = false;
   function tuckToast() {
-    if (toast.hidden || keeps) return;
+    if (toast.hidden || keeps || correcting) return;
     if (undo) {
       toast.classList.add('fh-toast--tucked');
       undoButton.textContent = about ? `Undo: ${about}` : 'Undo';
@@ -1054,13 +1058,23 @@
         // To what has to be put right, which may be a screen above the button.
         const wrong = error.field && now(source)?.elements?.[error.field];
         if (wrong) {
+          // The hub goes there, not she: what is wrong stays to be read.
+          correcting = true;
           wrong.focus({ preventScroll: true });
+          correcting = false;
           wrong.scrollIntoView({ block: 'center' });
         }
         return false;
       }
       if (answer.goto_url) {
-        location.assign(answer.goto_url);
+        // The ingredients of this very week: only opened, and the message with its Undo stays behind.
+        const near = nearest(answer.goto_url);
+        if (near === '#week-shop') {
+          tuckToast();
+          history.replaceState(null, '', near);
+          openHash();
+          document.getElementById('week-shop-open').focus({ preventScroll: true });
+        } else location.assign(answer.goto_url);
         return true;
       }
       if (source?.matches('form')) delete now(source).dataset.dirty;
@@ -2557,6 +2571,8 @@
   // A link to where the address points already changes nothing in it.
   root.addEventListener('click', (event) => { if (event.target.closest('a')?.hash === location.hash && location.hash) setTimeout(openHash); });
   openHash();
+  // "Say for how many" leads to that field.
+  if (location.hash.endsWith('-servings')) document.getElementById(location.hash.slice(1))?.focus();
   // Somebody came to write down one recipe: its name is there, so on to what is not.
   const started = root.querySelector('[data-fh-start]');
   // After the browser has gone to the form, which takes the focus away.

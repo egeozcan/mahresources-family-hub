@@ -141,7 +141,8 @@ function W.cooked(dish, had)
     local rest = W.rest_of(dish)
     if rest then
         local words = W.stems(rest)
-        if #words == 0 then return false end
+        -- Whoever writes "leftover" has it in the fridge; "from Sunday" may be how it is made.
+        if #words == 0 or dish:lower():find("leftover") then return false end
         for _, other in ipairs(had or {}) do
             local have, all = W.stems(other), true
             for _, word in ipairs(words) do all = all and FH.util.contains(have, word) or false end

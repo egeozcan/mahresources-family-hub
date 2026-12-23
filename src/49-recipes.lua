@@ -374,6 +374,8 @@ function W.pasted(typed)
     for line in (typed .. "\n"):gmatch("(.-)\n") do
         local bare = plain((line:gsub("^%s*#+%s*", ""))):lower()
         local said = bare:gsub("%s*:$", "")
+        -- "Ingredients for 4 people:", "Zutaten für 4 Personen", "Ingredients (serves 4)"
+        for _, head in ipairs({ "ingredients", "zutaten" }) do bare = bare:gsub("^" .. head .. "[,:]?%s*%(?([sf][e\195][r\188].-%d.-)%)?:?$", "%1"):gsub("^" .. head .. "[,:]?%s*%(?(for%s+%d.-)%)?:?$", "%1") end
         local many = not below and (bare:match("^serves:?%s+(%d+)") or bare:match("^servings?:?%s+(%d+)") or bare:match("^makes:?%s+(%d+)%s+servings") or bare:match("^makes:?%s+(%d+)%s+portions")
             or bare:match("^(%d+)[%s%d%-]*%s+servings?$") or bare:match("^(%d+)%s+portion%a*$") or bare:match("^yield:?%s+(%d+)") or bare:match("^for%s+(%d+)[%s%d%-]*%s+people:?$") or bare:match("^f\195\188r%s+(%d+)%s+person%a*:?$"))
         local time = not below and is_time(bare)

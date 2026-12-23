@@ -70,12 +70,15 @@ local function called(one) return one.dish .. " " .. W.every({ date = one.days[1
 
 -- What ends within two weeks, with the button that goes on with it: of all dinners, or only that of
 -- the day `iso`.
-function W.ending_html(env, series, iso)
+-- With `monday`, that of a later week, also of those that have their last day in it or had it in the
+-- one before.
+function W.ending_html(env, series, iso, monday)
     local out, seen = {}, {}
     for _, day in ipairs(env.can_write and FH.util.sorted_keys(series or {}) or {}) do
         local one = series[day]
         local last = one.days[#one.days]
-        if (not iso or iso == day) and not seen[one] and #one.days >= W.IN_A_ROW and last >= env.today and D.diff(env.today, last) < W.LAST_WEEKS then
+        if (not iso or iso == day) and not seen[one] and #one.days >= W.IN_A_ROW and last >= env.today
+            and (D.diff(env.today, last) < W.LAST_WEEKS or monday and last >= D.add(monday, -7) and last < D.add(monday, 7)) then
             seen[one] = true
             out[#out + 1] = '<div class="fh-need"><p>' .. esc(called(one)) .. " ends on " .. D.day_month(last) .. ".</p>"
                 .. U.action("Go on for " .. W.ROUNDS .. " more weeks", { op = "dinner_on", dish = one.dish, date = last, repeats = FREQ[one.step] }, { name = one.dish }) .. "</div>"

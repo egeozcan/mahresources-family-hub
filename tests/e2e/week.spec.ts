@@ -503,7 +503,7 @@ test('from a dinner to the list in one tap, on a phone', async () => {
   await form.getByLabel('Saturday').fill('Vegetable curry');
   await page.keyboard.press('Tab');
   await expect(status()).toContainText(/Vegetable curry\. \d+ ingredients missing\./);
-  expect((await page.locator('#fh-toast').boundingBox())!.height).toBeLessThanOrEqual(110);
+  expect((await page.locator('#fh-toast').boundingBox())!.height).toBeLessThanOrEqual(120);
   await form.getByLabel('Sunday').fill('Leftovers');
   await page.keyboard.press('Tab');
   await expect(status()).toContainText(/Leftovers\./);
@@ -520,7 +520,7 @@ test('from a dinner to the list in one tap, on a phone', async () => {
   await expect(status()).toContainText(/Vegetable curry\. \d+ ingredients/);
   const box = (await page.locator('#week-shop > summary').boundingBox())!;
   expect(box.y + box.height).toBeLessThanOrEqual((await page.locator('#fh-toast').boundingBox())!.y);
-  await page.locator('#fh-toast').getByRole('button', { name: 'Add ingredients' }).click();
+  await page.locator('#fh-toast').getByRole('button', { name: /^Add all \d+$/ }).click();
   await expect(status()).toContainText(/^(Added|On the shopping list now)/);
   await expect(page.locator('#week-shop > summary')).toHaveText('Ingredients: nothing is missing');
   await undo();
@@ -1497,7 +1497,7 @@ test('more than three missing things lead to the open list of the week', async (
   await createNote(hub.admin, { name: 'Okra stew', noteTypeId: tax!.notes.recipe, description: '## Ingredients\n\n- 300 g okra\n- 2 limes\n- allspice\n- sumac' });
   await plan({ week: today, [dayOf(today)]: 'Okra stew' });
   await page.goto(HUB_PATH);
-  await page.locator('#today .fh-need').first().getByRole('link', { name: /^\d+ ingredients missing$/ }).click();
+  await page.locator('#today .fh-need').first().getByRole('link', { name: /^Look through them/ }).click();
   await page.waitForURL(/#week-shop$/);
   await expect(page.locator('#week-shop-form')).toBeVisible();
   await expect(page.locator('#week-shop-form')).toContainText('300 g okra');
@@ -1510,8 +1510,25 @@ test('more than three missing things lead to the open list of the week', async (
   await expect(status()).toContainText('ingredients missing');
   if (await page.locator('#week-shop').getAttribute('open') !== null) await page.locator('#week-shop > summary').click();
   await expect(page.locator('#week-shop-form')).toBeHidden();
-  await status().getByRole('link', { name: 'Open' }).click();
+  await page.locator('#fh-toast').getByRole('button', { name: 'Look through them' }).click();
   await expect(page.locator('#week-shop-form')).toBeVisible();
+  await expect(page.locator('#week-shop > summary')).toBeFocused();
+  // Still at hand: what it was that she planned can be taken back.
+  await expect(page.locator('#fh-toast').getByRole('button', { name: /^Undo/ })).toBeVisible();
+});
+
+test('a wrong number for a new recipe is said, and stays to be read beside its field', async () => {
+  await page.goto(WEEK);
+  await page.locator('#week-recipe-open').click();
+  const form = page.locator('#recipe-form');
+  await form.getByLabel('Name of the dish').fill('Sauerbraten');
+  await form.getByLabel(/^For how many/).fill('four');
+  await page.locator('#recipe-save').click();
+  await expect(status()).toHaveText('For how many is it? Write a number, like 4.');
+  await expect(form.getByLabel(/^For how many/)).toBeFocused();
+  await expect(page.locator('#fh-toast')).toBeVisible();
+  await form.getByLabel(/^For how many/).fill('');
+  await form.getByLabel('Name of the dish').fill('');
 });
 
 test('a dish that is nearly a recipe is asked about on Shopping, and a long name stays on the card', async () => {

@@ -1234,7 +1234,7 @@ function S.body_html(env)
     elseif #ticked > 0 then
         body = "<p>Everything is in the basket." .. (may_write and " Clear the ticked things when you are done.</p>" or "</p>")
     else
-        body = '<p class="fh-muted">' .. (dinner:find("fh-need", 1, true) and "Nothing is on the list yet." or "Nothing to buy.") .. (may_write and " Type what you need above: several things at once, with commas.</p>" or "</p>")
+        body = '<p class="fh-muted">' .. ((dinner .. bare):find("fh-need", 1, true) and "Nothing is on the list yet." or "Nothing to buy.") .. (may_write and " Type what you need above: several things at once, with commas.</p>" or "</p>")
     end
     local main = U.section("to-buy", "To buy" .. count_of(open), (dinner ~= "" and ('<div class="fh-shop__dinner">' .. dinner .. "</div>") or "")
         .. (may_write and more.unneeded and next(more.unneeded) and (not list or list == v.standing) and FH.week.leftovers_html(env) or "") .. body
