@@ -235,7 +235,7 @@ Each day on the Week page is saved as you type it, from your recipes or in any w
 
 **What it needs**
 
-- After each dinner the message says which ingredients are not on the shopping list and adds them in one press; so do the dinner lines on Today and Shopping. Up to three are named. Of more it says how many, and "Look through them" opens the list of the week, where you untick what is at home; "Add all" beside it takes them as they are. "Add all 7" adds what the other dinners of the week lack as well, "Add ingredients" only what this one needs.
+- After each dinner the message says which ingredients are not on the shopping list and adds them in one press; so do the dinner lines on Today and Shopping. Up to three are named. Of more it says how many. "Look through them" on Today and Shopping opens a list of just those, where you untick what is at home; after planning, on the message, it opens the list of the week. "Add all" takes them as they are. "Add all 7" adds what the other dinners of the week lack as well, "Add ingredients" only what this one needs.
 - "potatoes" on the list without an amount becomes "1 kg potatoes" for the dinner. Undo gives your own line back.
 - "Check ingredients" shows first what is missing, and the rest is folded below. Untick what is at home: it is left out that week, and "Usually at home" in the message keeps it unticked from then on. Water, salt, a spoon of oil and a teaspoon of a dried spice count as at home. Below them stand the dinners without a recipe by their names, not ticked: tick what you buy as it is. The number on the button is what is ticked.
 - Dinners on days when everybody is away are not counted, and the list names them.
@@ -257,7 +257,7 @@ Each day on the Week page is saved as you type it, from your recipes or in any w
 - A link typed as the dinner of a day opens the form with it and suggests the name that the address has. Copy the ingredients from the page and paste them, all at once. Then it is planned for that day.
 - A line in the box that begins with "recipe" is one: `recipe goulash`, `recipe ramen https://example.org/ramen`, and `Recipe lasagne` with a photo. `Buy ingredients for vegetable curry` or `add the ingredients for vegetable curry` puts what that recipe needs on the list, also for two dishes at once.
 - A recipe that is only a photo shows it first on its page, and above the field while you type the ingredients.
-- The page of a recipe says what it takes when it is planned for more or fewer people in the next days: "Tonight it is for 8", with the amounts.
+- The page of a recipe says what it takes when it is planned for more or fewer people in the next days: "Tonight it is for 8", with the amounts and the steps right below them.
 - "For how many" takes "4-6" as well: the amounts are then those for 4, and the message says so.
 - A dinner that was planned before its recipe was written follows the recipe, also when that gets another name.
 - What you have begun is there again when you come back to the page, until you save or discard it; photos have to be added again. Once it is saved, "Plan it" asks for the day.

@@ -453,11 +453,11 @@ local function moves(env, text)
     local iso, dish = to.days[1], dish_in(line):gsub("^[tT]he%s+", ""):gsub("%s+[fF]rom$", "")
     local plain = dish:lower() == "dinner"
     local first = line.days[1] or env.today
-    local dinners = iso >= env.today and dish ~= "" and first >= env.today and plans_between(env, env.today, math.max(D.diff(env.today, iso), 13) > 13 and iso or D.add(env.today, 13))
+    local dinners = iso >= env.today and dish ~= "" and first >= env.today and plans_between(env, env.today, D.diff(env.today, iso) > 20 and iso or D.add(env.today, 20))
     if not dinners then return nil end
     if line.days[1] then on_this_day(line, dinners, env.today) end
     local at = nil
-    for i = 0, (line.days[1] or plain) and 0 or 13 do
+    for i = 0, (line.days[1] or plain) and 0 or 20 do
         local day = D.add(line.days[1] or env.today, i)
         if not at and dinners[day] and (plain or called(dish, dinners[day])) then at = day end
     end

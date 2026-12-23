@@ -787,9 +787,14 @@ A.op("recipe_change", function(args, env)
         undo.name = { was = parts.name, now = name }
     end
     local items = W.ingredients({ description = text })
+    -- What is planned with it may lack something now, which the page finds once this is saved.
+    local on, monday = nil, nil
+    if typed or servings then on, monday = W.planned_on(env, note.id) end
     return {
+        offer = on and { label = "Check what is missing", op = { op = "dinner_page", week = monday, shop = true } } or nil,
         message = (undo.name and parts.name .. " is called " .. name .. " now" or name .. " saved") .. (with and with.text or "") .. "."
-            .. (servings and servings ~= A.NONE and " It is for " .. servings .. "." or "") .. (with and with.after or "") .. (typed and " " .. counted(items) or "") .. ((typed or undo.name or args.how) and warned(env, name, items, args.how and A.text(args.how, 15000) or nil) or ""),
+            .. (servings and servings ~= A.NONE and " It is for " .. servings .. "." or "") .. (with and with.after or "") .. (typed and " " .. counted(items) or "") .. ((typed or undo.name or args.how) and warned(env, name, items, args.how and A.text(args.how, 15000) or nil) or "")
+            .. (on and " It is planned for " .. on .. "." or ""),
         url = FH.core.entity_url("note", U.int(note.id)), undo = undo, drop = with and with.drop,
         -- She came from its page to change it.
         url_text = tostring(args.form):find("^recipe%-") and "Back to the recipe" or nil,

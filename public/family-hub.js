@@ -1068,10 +1068,10 @@
         return false;
       }
       if (answer.goto_url) {
-        // The ingredients of this very week: only opened, and the message with its Undo stays behind.
+        // The ingredients of this very week: only opened. The message has led there, and would lie over their button.
         const near = nearest(answer.goto_url);
         if (near === '#week-shop') {
-          tuckToast();
+          toast.hidden = true;
           history.replaceState(null, '', near);
           openHash();
           document.getElementById('week-shop-open').focus({ preventScroll: true });
@@ -1594,7 +1594,13 @@
     event.preventDefault();
     if (event.target.later?.()) return;
     if (event.target.dataset.fhAutosave !== undefined) {
-      if (savesItself(document.activeElement)) saveField(document.activeElement);
+      const field = document.activeElement;
+      if (savesItself(field)) saveField(field);
+      // Return goes on to the next day, as Tab does. On a phone it puts the keyboard away.
+      if (field.matches('#plan-form input') && matchMedia('(hover: hover) and (pointer: fine)').matches) {
+        const days = [...field.form.querySelectorAll('.fh-plan__day input')];
+        days[days.indexOf(field) + 1]?.focus();
+      }
     } else if (event.target.dataset.fhQueue !== undefined) queueForm(event.target);
     else submit(event.target, event.submitter);
   });

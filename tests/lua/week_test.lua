@@ -535,7 +535,7 @@ local function week_panel(week, want) return panel(want, week) end
   local function line(iso) return said(W.dinner_html(env("2026-12-22"), iso)) end
   eq(line("2026-12-22"), "No dinner planned tonight. Plan dinners", "nothing tonight")
   local e = env("2026-12-24")
-  truthy(W.dinner_html(e, "2026-12-24"):find('<p>4 ingredients missing</p><div class="fh-actions"><a class="fh-btn" href="/plugins/family-hub/week?week=2026-12-24#week-shop">Look through them', 1, true), "today's dinner says it, and leads to them")
+  truthy(W.dinner_html(e, "2026-12-24"):find('<p>4 ingredients missing</p><div class="fh-actions"><details class="fh-reveal fh-need__look" id="need-2026-12-24"><summary class="fh-btn" id="need-2026-12-24-open">Look through them', 1, true), "today's dinner says it, and shows them")
   truthy(W.dinner_html(e, "2026-12-25"):find("<p>Not on the list: 2 carrots, 1 onion and curry paste.</p>", 1, true), "tomorrow's its own, by name")
   local function shop_says(iso) return said(table.concat({ W.shop_html(env(iso)) })) end
   eq(shop_says("2026-12-24"), "Dinner Curry / Tonight: 4 ingredients missing / Friday to Sunday, not on the list: 2 carrots, 1 onion and curry paste.", "the Shopping page says which days it means")

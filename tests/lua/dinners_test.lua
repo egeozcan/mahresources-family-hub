@@ -282,7 +282,7 @@ do
   -- One field at a time, and the rest stays word for word.
   local typed = "500 g flour (this one)\n\nFor the top:\n2 onions\nsalt"
   local out = run("recipe_change", { id = cake, was_ingredients = typed, ingredients = "500 g flour (this one)\n1 egg\n\nFor the top:\n3 onions\nsalt" })
-  eq(out.message, "Onion cake saved. 4 ingredients: 500 g flour (this one), 1 egg, 3 onions and salt.", "ingredients")
+  eq(out.message .. " " .. out.offer.label, "Onion cake saved. 4 ingredients: 500 g flour (this one), 1 egg, 3 onions and salt. It is planned for Thu 24 Dec. Check what is missing", "ingredients, and the dinner that may lack one now")
   eq(note().description, (text:gsub("%* 2 onions", "* 3 onions"):gsub("flour%)%)\n", "%0* 1 egg\n")), "her line keeps its link, and the others are written the same way")
   eq(run(out.undo.op, out.undo).message .. note().description, "Undone." .. text, "undo")
   out = run("recipe_change", { id = cake, was_how = "- Knead\n- Bake", how = "Knead it.\r\nBake it.\n" })
@@ -454,7 +454,7 @@ do
   local for_tonight = '{"day":"Tuesday","name":"tuesday","was":"Dumplings"}'
   recipe("Eggs", "- 4 eggs")
   local html = W.body(env())
-  truthy(html:find('<a class="fh-btn" href="#plan-more" data-fh-ideas-for="' .. FH.util.esc(for_tonight) .. '">All recipes</a>', 1, true), "from the panel of a day")
+  truthy(html:find('<a class="fh-btn" href="#plan-more" data-fh-ideas-for="' .. FH.util.esc(for_tonight) .. '">More ideas</a>', 1, true), "from the panel of a day")
   eq(select(2, html:gsub('id="plan%-more"', "")), 1, "one list")
   run("dinners", { week = THIS, wednesday = "A", thursday = "B", friday = "C", saturday = "D", sunday = "E" })
   html = W.body(env())
@@ -1439,6 +1439,7 @@ do
   local whole = mah.db.query_notes({ mrql = "id = " .. soup, limit = 1, include_blocks = true })[1]
   eq(W.planned_for(tax, whole, TODAY), "", "nothing about Monday tonight")
   truthy(W.planned_for(tax, whole, "2026-12-24"):find("Mon 28 Dec", 1, true), "but from tomorrow on")
+  eq(W.steps_html({ description = "## Ingredients\n\n- 2 eggs\n\n## Steps\n\n1. **Whisk** the eggs.\n2. Fry & serve." }):gsub("<[^>]+>", "|"):gsub("|+", "|"), "|How to make it|1. Whisk the eggs.|2. Fry & serve.|", "the steps for below the amounts")
 end
 
 -- Pasted from a page, eaten elsewhere, and what else there is that evening ----------------
@@ -1471,6 +1472,7 @@ do
   run("recipe_change", { id = note.id, was_name = "Old bread", name = "Bread salad" })
   local gone = run("delete", { carrier = "recipe", id = note.id })
   eq(host.stores.note[note.id], nil, "a recipe is deleted: " .. gone.message)
+  truthy(gone.message:find("It was planned for Fri 25 Dec. The dinner stays, without ingredients.", 1, true), "and what becomes of the plan is said: " .. gone.message)
   eq(W.dinners(W.plans_of(env(), THIS))["2026-12-25"], "Bread salad for 6", "its dinner has its last name")
   take(gone.undo)
   local back = mrql("noteType = " .. tax.notes.recipe).items[1]
@@ -1609,6 +1611,26 @@ do
   local fold, first, missing = page:find('id="shop-leftover-open">4 things no dinner needs any more<', 1, true), page:find('class="fh-buy"', 1, true), page:find("4 ingredients missing", 1, true)
   truthy(fold and first and missing and fold < first and first < missing, "one line, the list, and then the rest of the week")
   truthy(page:find('Look through them<span class="fh-sr-only">, what is missing for Wednesday to Sunday</span>', 1, true), "with the way to the list of them")
+
+  -- Tonight's are tonight's: what Friday lacks is in a list of its own.
+  start({ Curry = "- 2 onions\n- 4 carrots\n- rice\n- 400 ml coconut milk", Soup = "- 2 onions\n- 1 celeriac\n- barley\n- stock" })
+  run("dinners", { week = THIS, tuesday = "Curry", friday = "Soup" })
+  page = S.body_html(env())
+  local own = page:match('<form id="need%-2026%-12%-22%-form".-</form>')
+  truthy(own and own:find("2 onions", 1, true) and own:find("coconut milk", 1, true) and not own:find("celeriac", 1, true) and not own:find("4 onions", 1, true), "what tonight needs, and no more")
+  local ticked, all = {}, {}
+  for key in own:gmatch('name="shown%[%]" value="([^"]+)"') do
+    all[#all + 1] = key
+    if key ~= "rice" then ticked[#ticked + 1] = key end
+  end
+  local out = run("week_add", { from = "2026-12-22", to = "2026-12-22", shown = all, keys = ticked })
+  truthy(out.message:find("Left out this time: rice.", 1, true), out.message)
+  eq(out.offer.label, "Usually at home", "and asked whether it always is")
+  local listed = " " .. shown() .. " "
+  truthy(listed:find("2 onions", 1, true) and listed:find("4 carrots", 1, true) and not listed:find("rice", 1, true) and not listed:find("celeriac", 1, true), "only those are on the list: " .. listed)
+  page = S.body_html(env())
+  falsy(page:find('id="need-2026-12-22"', 1, true), "tonight is settled")
+  truthy(page:find("4 ingredients missing", 1, true), "and Friday still lacks its own, the onions among them")
 
   -- Whoever writes "leftover" has it.
   start()

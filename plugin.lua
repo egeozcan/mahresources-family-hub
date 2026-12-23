@@ -12664,7 +12664,11 @@ A.op("delete", function(args, env)
     for _, tag in ipairs(type(full.tags) == "table" and full.tags or {}) do tags[#tags + 1] = tag.id end
     local files = FH.memories.held(kind, row.id)
     local photos, stay, offer = FH.memories.lib.ids_of(files), FH.memories.left_behind(env, kind, row.id, files)
-    if args.carrier == "recipe" then FH.week.untie(env, row.id, row.name) end
+    if args.carrier == "recipe" then
+        local on = FH.week.planned_on(env, row.id)
+        if on then stay = " It was planned for " .. on .. ". The dinner stays, without ingredients." .. stay end
+        FH.week.untie(env, row.id, row.name)
+    end
     A.must(mah.db["delete_" .. kind](row.id))
     -- "For good" is all of it, also the parts before and after some round it was changed from.
     local parts = {}
@@ -20663,9 +20667,14 @@ A.op("recipe_change", function(args, env)
         undo.name = { was = parts.name, now = name }
     end
     local items = W.ingredients({ description = text })
+    -- What is planned with it may lack something now, which the page finds once this is saved.
+    local on, monday = nil, nil
+    if typed or servings then on, monday = W.planned_on(env, note.id) end
     return {
+        offer = on and { label = "Check what is missing", op = { op = "dinner_page", week = monday, shop = true } } or nil,
         message = (undo.name and parts.name .. " is called " .. name .. " now" or name .. " saved") .. (with and with.text or "") .. "."
-            .. (servings and servings ~= A.NONE and " It is for " .. servings .. "." or "") .. (with and with.after or "") .. (typed and " " .. counted(items) or "") .. ((typed or undo.name or args.how) and warned(env, name, items, args.how and A.text(args.how, 15000) or nil) or ""),
+            .. (servings and servings ~= A.NONE and " It is for " .. servings .. "." or "") .. (with and with.after or "") .. (typed and " " .. counted(items) or "") .. ((typed or undo.name or args.how) and warned(env, name, items, args.how and A.text(args.how, 15000) or nil) or "")
+            .. (on and " It is planned for " .. on .. "." or ""),
         url = FH.core.entity_url("note", U.int(note.id)), undo = undo, drop = with and with.drop,
         -- She came from its page to change it.
         url_text = tostring(args.form):find("^recipe%-") and "Back to the recipe" or nil,
@@ -21997,10 +22006,21 @@ function W.planned_for(tax, note, today)
             local head = "<p><strong>" .. when .. " it is " .. (eaters and "for " .. eaters or often .. " times") .. "."
             if eaters and not serves then return '<div style="margin:.75rem 0">' .. head .. "</strong> The recipe does not say for how many it is, so its amounts are as written.</p></div>" end
             return '<div style="margin:.75rem 0">' .. head .. "</strong> " .. (serves and "The recipe below is for " .. U.int(serves) .. ". " or "") .. "It takes:</p>"
-                .. '<ul style="list-style:disc;padding-left:1.25rem">' .. table.concat(rows) .. "</ul></div>"
+                .. '<ul style="list-style:disc;padding-left:1.25rem">' .. table.concat(rows) .. "</ul>" .. W.steps_html(note) .. "</div>"
         end
     end
     return ""
+end
+
+-- The steps right below the amounts she cooks with: else those of the recipe, for another number, stand
+-- between the two.
+function W.steps_html(note)
+    local out = {}
+    for line in ((W.recipe_parts(note).how or "") .. "\n"):gmatch("([^\n]*)\n") do
+        line = FH.util.trim((line:gsub("^%s*#+%s*", ""):gsub("%*%*", "")))
+        if line ~= "" then out[#out + 1] = '<p style="margin:.35rem 0">' .. esc(line) .. "</p>" end
+    end
+    return #out > 0 and '<p style="margin:.75rem 0 0"><strong>How to make it</strong></p>' .. table.concat(out) or ""
 end
 
 -- "Potato pancakes does not say for how many it is, so the amounts stay as written."
@@ -22235,8 +22255,8 @@ function W.buy_offer(env, monday, dish)
 end
 
 -- More of them than the message names are looked through first: some are at home.
-function W.look_through(monday, label, op)
-    return { choices = { { label = "Look through them", op = { op = "dinner_page", week = monday, shop = true } }, { label = label, op = op } } }
+function W.look_through(monday, label, op, all)
+    return { choices = { { label = all or "Look through them", op = { op = "dinner_page", week = monday, shop = true } }, { label = label, op = op } } }
 end
 
 -- After a dinner was planned: what is missing for it can go on the list. After one was
@@ -22309,7 +22329,7 @@ function W.offer_next(result, env, all, w)
     elseif others and #tonight > 0 and FH.shopping.host_ok() then
         local which = named(tonight, nil, " for tonight")
         result.message = result.message .. " " .. (which or lacking(#tonight) .. " for tonight.")
-        result.offer = not which and W.look_through(monday, "Add those for tonight", { op = "week_add", from = env.today, to = env.today }) or { choices = { { label = "Add ingredients", op = { op = "week_add", from = env.today, to = env.today } },
+        result.offer = not which and W.look_through(monday, "Add those for tonight", { op = "week_add", from = env.today, to = env.today }, "Look through the week's") or { choices = { { label = "Add ingredients", op = { op = "week_add", from = env.today, to = env.today } },
             { label = "Add all of this week", op = { op = "week_add", from = from, to = to } } } }
     elseif new and FH.shopping.host_ok() then
         local when = others and " this week" or ""
@@ -22524,11 +22544,28 @@ function W.take_missing(f, from, to, only)
     return labels
 end
 
--- Puts it there. Nil when it is nothing.
-local function add_missing(env, rows, f, from, to)
-    local labels = W.take_missing(f, from, to)
-    if #labels == 0 then return nil end
-    local out = FH.shopping.add(env, labels, { sum = true })
+-- Puts it there. Nil when it is nothing. Looked through, `keys` are what stayed ticked of `shown`:
+-- the others are at home this time, and what was not shown to her stays missing.
+local function add_missing(env, rows, f, from, to, shown, keys)
+    local ticked, at_home, seen = nil, {}, {}
+    if type(shown) == "table" then
+        ticked = {}
+        for _, key in ipairs(type(keys) == "table" and keys or {}) do ticked[tostring(key)] = true end
+        for _, key in ipairs(shown) do seen[tostring(key)] = true end
+        for _, need in ipairs(W.short(f, from, to)) do
+            if seen[need.key] and not ticked[need.key] then
+                f.left[need.key] = FH.amounts.sum(f.left[need.key], need.q)
+                at_home[#at_home + 1] = FH.amounts.read(need.label).plain
+            end
+        end
+    end
+    local labels = W.take_missing(f, from, to, ticked)
+    if #labels + #at_home == 0 then return nil end
+    local out = #labels > 0 and FH.shopping.add(env, labels, { sum = true }) or { message = "Nothing was added." }
+    if #at_home > 0 then
+        out.message = out.message .. " Left out this time: " .. FH.shopping.names(at_home) .. "."
+        out.offer = W.always_offer(at_home)
+    end
     out.undo = { op = "undo_all", ops = { keep_record(rows[1], f), out.undo } }
     return out
 end
@@ -22538,8 +22575,24 @@ A.op("week_add", function(args, env)
     local monday = D.week_start(from)
     local rows = plans_of(env, monday)
     if not rows[1] then A.fail("Those dinners are not planned any more. Reload the page.") end
-    return add_missing(env, rows, W.food(env, rows, monday), from, to) or A.fail("Nothing is missing any more. Somebody was faster.")
+    return add_missing(env, rows, W.food(env, rows, monday), from, to, args.shown, args.keys) or A.fail("Nothing is missing any more. Somebody was faster.")
 end)
+
+-- The days of this week and the next on which a recipe is what is for dinner: "Thu 24 Dec and Tue 29 Dec",
+-- and the Monday of the first. nil without one.
+function W.planned_on(env, id)
+    local days, first = {}, nil
+    for _, monday in ipairs({ D.week_start(env.today), D.add(D.week_start(env.today), 7) }) do
+        local f = food_shown(env, monday)
+        for _, day in ipairs(f and f.days or {}) do
+            for _, recipe in ipairs(not day.gone and f.dishes[day.name:lower()].rows or {}) do
+                if recipe.id == id and days[#days] ~= D.short(day.iso, env.today) then days[#days + 1], first = D.short(day.iso, env.today), first or monday end
+            end
+        end
+    end
+    if #days == 0 then return nil end
+    return FH.shopping.names(days), first
+end
 
 -- Dishes that are bought ready made: from now on each is its own ingredient, this week and
 -- whenever it is planned again. One, or `dishes`, { week, dish }, which go on the list together.
@@ -22760,8 +22813,8 @@ local function hidden(name, value)
 end
 
 -- "Not on the list: 1 onion and milk." with a button that adds them, for the dinners of some
--- days of one week. Of more than three it is the number, which leads to the list of the Week
--- page to look through them. Nothing when all of it is there. `whose` names the dinners, and
+-- days of one week. Of more than three it is the number, and a form that opens right there to look
+-- through these, and no others. Nothing when all of it is there. `whose` names the dinners, and
 -- `days` stands in front where a line speaks of other days than those around it.
 local function need_html(env, from, to, whose, days)
     if not env.can_write or not FH.shopping.host_ok() then return "" end
@@ -22771,8 +22824,15 @@ local function need_html(env, from, to, whose, days)
     local which = named(short, days)
     local add = { op = "week_add", from = from, to = to }
     if which then return '<div class="fh-need"><p>' .. esc(which) .. "</p>" .. U.action("Add", add, { name = "what is missing for " .. whose }) .. "</div>" end
+    local rows, id = {}, "need-" .. from
+    for i, need in ipairs(short) do
+        rows[i] = '<li><label class="fh-check"><input type="checkbox" id="' .. id .. "-" .. need.key:gsub("[^%w]", function(c) return string.format("_%x", c:byte()) end) .. '" name="keys[]" value="' .. esc(need.key) .. '" checked> '
+            .. esc(FH.amounts.uncut(FH.amounts.for_shop(need.label))) .. W.allergy_html(env, { need.label }) .. "</label>" .. hidden("shown[]", need.key) .. "</li>"
+    end
     return '<div class="fh-need"><p>' .. (days and (esc(days) .. ": ") or "") .. lacking(#short) .. '</p><div class="fh-actions">'
-        .. '<a class="fh-btn" href="' .. esc(W.url(from, "week-shop")) .. '">Look through them<span class="fh-sr-only">, what is missing for ' .. esc(whose) .. "</span></a>"
+        .. '<details class="fh-reveal fh-need__look" id="' .. id .. '"><summary class="fh-btn" id="' .. id .. '-open">Look through them<span class="fh-sr-only">, what is missing for ' .. esc(whose) .. "</span></summary>"
+        .. '<form id="' .. id .. '-form" data-fh-form="week_add" data-fh-closes data-fh-args="' .. esc(FH.json.encode({ from = from, to = to })) .. '"><p>Untick what you have at home.</p><ul class="fh-list" role="list">' .. table.concat(rows)
+        .. '</ul><button type="submit" class="fh-btn fh-btn--main">Add the ticked ones to the list</button></form></details>'
         .. U.action("Add all", add, { name = "what is missing for " .. whose }) .. "</div></div>"
 end
 
@@ -23079,7 +23139,7 @@ function W.dinner_pop(view, day)
         for i, idea in ipairs(few) do ideas[i] = W.idea_html(view, idea, day) end
         -- The Week page has all of them once, below the days, and not in each of seven panels.
         if view.plans and #more > 0 then
-            ideas[#ideas + 1] = '<a class="fh-btn" href="#plan-more" data-fh-ideas-for="' .. esc(FH.json.encode({ name = day.key, day = D.long(day.iso):match("^%S+"), was = dish or "" })) .. '">All recipes</a>'
+            ideas[#ideas + 1] = '<a class="fh-btn" href="#plan-more" data-fh-ideas-for="' .. esc(FH.json.encode({ name = day.key, day = D.long(day.iso):match("^%S+"), was = dish or "" })) .. '">More ideas</a>'
         end
         -- The day stays in one piece beside a long dish.
         local function move_label(iso, there)
@@ -24178,6 +24238,7 @@ FH.css.add([[
 .fh-need p{margin:0;min-width:0;overflow-wrap:anywhere}
 .fh-need:has(.fh-actions){flex-wrap:wrap;row-gap:.35rem}.fh-need:has(.fh-actions) p{flex:1 1 100%}.fh-need .fh-actions{margin:0}
 .fh-need .fh-btn{flex:none}
+.fh-need__look[open]{flex:1 0 100%}.fh-need__look form p{flex:none;margin:.5rem 0}
 .fh-hub input[name=servings]{max-width:7rem}
 .fh-correct{display:flex;flex-wrap:wrap;gap:0 .35rem;margin:.75rem 0 0}
 .fh-unsized{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .5rem;margin:.5rem 0}
@@ -26991,11 +27052,11 @@ local function moves(env, text)
     local iso, dish = to.days[1], dish_in(line):gsub("^[tT]he%s+", ""):gsub("%s+[fF]rom$", "")
     local plain = dish:lower() == "dinner"
     local first = line.days[1] or env.today
-    local dinners = iso >= env.today and dish ~= "" and first >= env.today and plans_between(env, env.today, math.max(D.diff(env.today, iso), 13) > 13 and iso or D.add(env.today, 13))
+    local dinners = iso >= env.today and dish ~= "" and first >= env.today and plans_between(env, env.today, D.diff(env.today, iso) > 20 and iso or D.add(env.today, 20))
     if not dinners then return nil end
     if line.days[1] then on_this_day(line, dinners, env.today) end
     local at = nil
-    for i = 0, (line.days[1] or plain) and 0 or 13 do
+    for i = 0, (line.days[1] or plain) and 0 or 20 do
         local day = D.add(line.days[1] or env.today, i)
         if not at and dinners[day] and (plain or called(dish, dinners[day])) then at = day end
     end

@@ -1073,7 +1073,11 @@ A.op("delete", function(args, env)
     for _, tag in ipairs(type(full.tags) == "table" and full.tags or {}) do tags[#tags + 1] = tag.id end
     local files = FH.memories.held(kind, row.id)
     local photos, stay, offer = FH.memories.lib.ids_of(files), FH.memories.left_behind(env, kind, row.id, files)
-    if args.carrier == "recipe" then FH.week.untie(env, row.id, row.name) end
+    if args.carrier == "recipe" then
+        local on = FH.week.planned_on(env, row.id)
+        if on then stay = " It was planned for " .. on .. ". The dinner stays, without ingredients." .. stay end
+        FH.week.untie(env, row.id, row.name)
+    end
     A.must(mah.db["delete_" .. kind](row.id))
     -- "For good" is all of it, also the parts before and after some round it was changed from.
     local parts = {}

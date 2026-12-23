@@ -172,7 +172,7 @@ test('a click into an empty cell adds for that day and that person, beside what 
   await page.keyboard.type('fix the bike');
   await page.keyboard.press('Enter');
   await expect(status()).toContainText(/To-do “[^”]*” added for Jonas/);
-  await expect(day.locator('.fh-who', { hasText: 'Jonas' })).toContainText('fix the bike');
+  await expect(day.locator('.fh-who').filter({ has: page.locator('.fh-who__name', { hasText: 'Jonas' }) })).toContainText('fix the bike');
   await undo();
 });
 
@@ -829,7 +829,7 @@ test('the ideas stay under the thumb, day after day', async () => {
 });
 
 test('the page of a recipe says what it takes for the eight of tonight', async () => {
-  const soup = await createNote(hub.admin, { name: 'Leek soup', noteTypeId: tax!.notes.recipe, description: 'Serves 4\n\n## Ingredients\n\n- 2 leeks\n- 300 g potatoes' });
+  const soup = await createNote(hub.admin, { name: 'Leek soup', noteTypeId: tax!.notes.recipe, description: 'Serves 4\n\n## Ingredients\n\n- 2 leeks\n- 300 g potatoes\n\n## Steps\n\nSweat the leeks.' });
   const key = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'][new Date(`${today}T12:00:00Z`).getUTCDay()];
   await page.goto(WEEK);
   const was = await page.locator(`#plan-${key}`).inputValue();
@@ -837,6 +837,7 @@ test('the page of a recipe says what it takes for the eight of tonight', async (
   await page.goto(`/note?id=${soup}`);
   await expect(page.getByText('Tonight it is for 8.')).toBeVisible();
   await expect(page.getByRole('listitem').filter({ hasText: '600 g potatoes' })).toBeVisible();
+  await expect(page.getByText('Sweat the leeks.').first()).toBeVisible();
   await plan({ week: today, [key]: was });
 });
 
@@ -854,7 +855,7 @@ test('when every recipe is planned they are still suggested, and say why they co
   const pop = page.locator('.fh-pop[open]');
   await page.goto(`${WEEK}?week=${week}`);
   await col(addDays(week, 5)).locator('.fh-pop > summary').filter({ hasText: 'Dinner' }).click();
-  const all = pop.getByRole('link', { name: 'All recipes' });
+  const all = pop.getByRole('link', { name: 'More ideas' });
   expect((await all.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await all.click();
   await expect(page.locator('#plan-more > summary')).toBeFocused();
@@ -1497,12 +1498,18 @@ test('more than three missing things lead to the open list of the week', async (
   await createNote(hub.admin, { name: 'Okra stew', noteTypeId: tax!.notes.recipe, description: '## Ingredients\n\n- 300 g okra\n- 2 limes\n- allspice\n- sumac' });
   await plan({ week: today, [dayOf(today)]: 'Okra stew' });
   await page.goto(HUB_PATH);
-  await page.locator('#today .fh-need').first().getByRole('link', { name: /^Look through them/ }).click();
-  await page.waitForURL(/#week-shop$/);
-  await expect(page.locator('#week-shop-form')).toBeVisible();
-  await expect(page.locator('#week-shop-form')).toContainText('300 g okra');
-  // The message after planning leads there, too, however often.
-  await page.locator('#week-shop > summary').click();
+  // Right here, and only those of tonight.
+  const need = page.locator('#today .fh-need').first();
+  await need.getByText('Look through them').click();
+  await expect(need.locator('form')).toContainText('300 g okra');
+  expect((await new AxeBuilder({ page }).include('#today .fh-need').analyze()).violations).toEqual([]);
+  await need.getByLabel('sumac').uncheck();
+  await need.getByRole('button', { name: 'Add the ticked ones to the list' }).click();
+  await expect(status()).toContainText('Left out this time: sumac.');
+  await expect(page.locator('#today .fh-need', { hasText: 'Look through them' })).toHaveCount(0);
+  await undo();
+  await page.goto(`${WEEK}?week=${today}`);
+  // The message after planning leads to the list of the week, however often.
   await plan({ week: today, [dayOf(today)]: '' });
   await page.reload();
   await page.locator(`#plan-${dayOf(today)}`).fill('Okra stew');
@@ -1513,8 +1520,23 @@ test('more than three missing things lead to the open list of the week', async (
   await page.locator('#fh-toast').getByRole('button', { name: 'Look through them' }).click();
   await expect(page.locator('#week-shop-form')).toBeVisible();
   await expect(page.locator('#week-shop > summary')).toBeFocused();
-  // Still at hand: what it was that she planned can be taken back.
-  await expect(page.locator('#fh-toast').getByRole('button', { name: /^Undo/ })).toBeVisible();
+  // The message would lie over the button of the list.
+  await expect(page.locator('#fh-toast')).toBeHidden();
+});
+
+test('Return goes on to the next day of the plan', async () => {
+  await page.goto(`${WEEK}?week=${addDays(monday, 371)}`);
+  const form = page.locator('#plan-form');
+  await form.getByLabel('Monday').fill('Beetroot soup');
+  await page.keyboard.press('Enter');
+  await expect(form.getByLabel('Tuesday')).toBeFocused();
+  await page.keyboard.type('Celery bake');
+  await page.keyboard.press('Enter');
+  await expect(form.getByLabel('Wednesday')).toBeFocused();
+  await expect(status()).toContainText('Celery bake');
+  await page.reload();
+  await expect(form.getByLabel('Monday')).toHaveValue('Beetroot soup');
+  await expect(form.getByLabel('Tuesday')).toHaveValue('Celery bake');
 });
 
 test('a wrong number for a new recipe is said, and stays to be read beside its field', async () => {
@@ -1893,7 +1915,7 @@ test('two days of one course change together when she says so, and two people ta
   await expect(status()).toContainText('every day');
   await page.goto(`${WEEK}?week=${week}`);
   // The holidays on the lake begin on that weekend.
-  await expect(page.locator('.fh-week__daily li', { hasText: 'feed the hamster' })).toContainText(/\((Jonas|Lena) Mon, Wed, Fri, Sun(, away \w+)? · (Lena|Jonas) Tue, Thu, Sat(, away \w+)?\)/);
+  await expect(page.locator('.fh-week__daily li', { hasText: 'feed the hamster' })).toContainText(/\((Jonas|Lena) Mon, Wed, Fri, Sun(, away [\w ,]+)? · (Lena|Jonas) Tue, Thu, Sat(, away [\w ,]+)?\)/);
   expect(errors).toEqual([]);
 });
 
@@ -2377,7 +2399,7 @@ test('while Jonas is away only what is his waits, and Mira has his turn', async 
   await expect(status()).not.toContainText('Skipped');
   await expect(list).toContainText('Somebody does it meanwhile');
   await expect(col(at(1)).locator('.fh-item--off')).toHaveCount(0);
-  await expect(col(at(1)).locator('.fh-item', { hasText: 'Rowing' }).first()).toContainText('instead of Jonas');
+  await expect(col(at(1)).locator('.fh-item').filter({ has: page.getByRole('link', { name: 'Rowing' }) }).first()).toContainText('instead of Jonas');
   await undo();
   await expect(stairs.locator('option:checked')).toHaveText('Mira');
   await page.setViewportSize({ width: 1280, height: 900 });
