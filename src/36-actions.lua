@@ -740,7 +740,10 @@ local function save(read, args, env, alone)
         end
         -- Tuesdays and Fridays in turns: both of a week are the same person's, also when it begins on a Friday.
         local whose, along = read.person_id, read.with
-        if #days > 1 and iso and read.repeats == "weekly" then
+        local turn = #days > 1 and iso and A.turn_days(read, days, env) or nil
+        if turn then
+            if turn[iso] then read.with, read.person_id = turn[iso].with, turn[iso].person_id end
+        elseif #days > 1 and iso and read.repeats == "weekly" then
             local k = 0
             for _, day in ipairs(days) do k = math.max(k, math.floor(D.diff(D.week_start(day), D.week_start(iso)) / 7)) end
             local next_one, others = nil, nil
@@ -866,7 +869,7 @@ local function save(read, args, env, alone)
     return {
         message = read.message or message .. (who ~= "" and (" for " .. who) or "") .. (read.with and read.kind == "todo" and ((read.with == FH.rules.ALL_OF_US and " for " or who ~= "" and #FH.rules.company(read.with, env.people) > 0 and " and " or ", ") .. read.with .. (read.turns_by and ", a week each" or "")) or "")
             .. (read.with and read.kind == "event" and (read.with == FH.rules.ALL_OF_US and " for all of us" or ", " .. FH.hub.along_text(read.with)) or "")
-            .. (when ~= "" and (", " .. when) or read.kind == "todo" and #days == 1 and " under “To do, no date yet”" or "") .. (with and with.text or "") .. "." .. (with and with.after or "")
+            .. (when ~= "" and (", " .. when) or read.kind == "todo" and #days == 1 and " under “To do, no date yet”" or "") .. (with and with.text or "") .. "." .. (#days > 1 and read.date and (A.turn_days(read, days, env) or {}).said and " In turns: " .. A.turn_days(read, days, env).said .. "." or "") .. (with and with.after or "")
             .. (read.hint and read.hint ~= "" and (" " .. read.hint) or "")
             .. ((read.kind == "event" or read.kind == "todo") and FH.hub.clash_text(env, read) or "")
             .. (twice or "") .. (no_school or "") .. asks .. (read.kind == "note" and asks == "" and " Search finds it, and it stands under “Recently added”." or ""), drop = read.drop,
@@ -1516,7 +1519,7 @@ function A.next_due(meta, today)
     local near, step = nil, D.next_round(anchor, meta.repeats, D.add(nxt, 1), meta.skips, meta.repeats_until)
     local usual = step and D.next_round(anchor, meta.repeats, D.add(nxt, 1))
     local gap = usual and D.diff(nxt, usual) or 0
-    if gap > 13 and gap < 200 and D.diff(round, today) > 0 and D.diff(today, nxt) * 2 < gap then
+    if gap > 9 and gap < 200 and D.diff(round, today) > 0 and D.diff(today, nxt) * 2 < gap then
         near = nxt
     end
     -- The first day of the count is kept only where the due date alone would lose it.
@@ -1673,7 +1676,7 @@ A.op("done", function(args, env)
     -- The freezer is defrosted three months from now, whatever the plan was; the rent is not.
     -- So is the bedding, when it was a week late; the bins that went out a day later are not.
     local off = D.parse(due) and args.rule == "todo_due" and math.abs(D.diff(due, env.today)) or 0
-    local again = off > ((D.REPEAT_MONTHS[repeats] or 0) > 1 and 13 or (D.REPEAT_DAYS[repeats] or 0) > 13 and 4 or 1e6)
+    local again = off > ((D.REPEAT_MONTHS[repeats] or 0) > 1 and 13 or (D.REPEAT_DAYS[repeats] or 0) > 9 and 4 or 1e6)
         and D.next_round(env.today, repeats, D.add(env.today, 1), row.meta.skips, row.meta.repeats_until)
     if again and again ~= nxt then
         local count = { label = "Count from today (" .. D.short(again, env.today) .. ")", op = { op = "count_from", id = row.id, date = again } }
@@ -2996,16 +2999,21 @@ A.op("from_now_on", function(args, env)
     if not id or not D.parse(round) then A.fail("That cannot be done from here.") end
     local series, skips = A.entry(kind, id, rule.carrier, env.tax), {}
     local before = { name = series.name, meta = series.meta }
+    -- What she has just changed in the form goes for all of them.
+    local own, owner = row.meta, args.person_id
+    local date, time = D.parse(args.date) and args.date or own[rule.field], args.time or own.time or ""
+    local stop, with = args.time_to or own.time_to or "", args.with or own.with or ""
+    if args.time and not args.time_to and args.time ~= "" and own.time and own.time_to then stop = FH.hub.shifted(own.time_to, own.time, args.time) or "" end
+    if owner == nil and A.person_named(row.ownerId, env) then owner = row.ownerId or "" end
     for iso in (series.meta.skips or ""):gmatch("%d%d%d%d%-%d%d%-%d%d") do if iso ~= round then skips[#skips + 1] = iso end end
     local back = A.set_meta(kind, series, { skips = #skips > 0 and table.concat(skips, ", ") or A.NONE })
-    local out = moved(rule, kind, series, { rule = rule.id, id = series.id, gone = row.id, only = round, span = "every", date = row.meta[rule.field], time = row.meta.time or "",
-        time_to = event and (row.meta.time_to or "") or nil, with = event and FH.rules.goes_along(series.meta, round) ~= (row.meta.with or "") and (row.meta.with or "") or nil,
-        person_id = A.person_named(row.ownerId, env) and (row.ownerId or "") or nil }, env)
+    local out = moved(rule, kind, series, { rule = rule.id, id = series.id, gone = row.id, only = round, span = "every", date = date, time = time,
+        time_to = event and stop or nil, with = event and FH.rules.goes_along(series.meta, round) ~= with and with or nil, person_id = owner }, env)
     local undo = out.undo.op == "undo_all" and out.undo.ops or { out.undo }
     undo[#undo] = one_undo(back, undo[#undo])
     undo[#undo + 1] = A.OPS.delete({ carrier = rule.carrier, id = row.id }, env).undo
     return { message = out.message, undo = { op = "undo_all", ops = undo }, url = FH.core.entity_url(kind, U.int(series.id)),
-        offer = event and (A.move_too(nil, before, round, D.diff(round, row.meta.date), env) or A.moved_along(series, row, env)) or nil }
+        offer = event and (A.move_too(nil, before, round, D.diff(round, date), env) or A.moved_along(series, row, env)) or nil }
 end)
 
 -- "Who takes Theo?" - nobody needs to: a club at school, or one he walks to with a friend. It is not asked any more.
@@ -3165,7 +3173,9 @@ function says(read, env)
     if read.kind == "dinner" then return table.concat(out, " · ") end
     local who = who_text(read, env)
     local with = read.with and (read.kind == "event" and FH.hub.along_text or FH.hub.with_text)(read.with)
-    if with and read.turns_by then with = with .. ", a week each" end
+    if with and (read.turns_by or read.week_each) then with = with .. ", a week each" end
+    local turn = with and read.also and read.date and A.turn_days(read, { read.date, unpack(read.also) }, env) or nil
+    if turn then with = with .. ": " .. turn.said end
     local child = who == "" and not with and read.kind == "todo" and FH.hub.about_child(read.title, env.people)
     if read.with == FH.rules.ALL_OF_US then out[#out + 1] = with else out[#out + 1] = (who ~= "" and who or read.kind == "memory" and #env.people > 0 and "about all of you" or child and "for " .. child.short .. ", nobody’s job yet" or "nobody yet") .. (with and (", " .. with) or "") end
     if read.kind == "event" and read.location then out[#out + 1] = read.location end

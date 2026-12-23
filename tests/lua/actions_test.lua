@@ -3792,12 +3792,12 @@ do
 
   -- School days: Friday's is over at the weekend, and the next is Monday's.
   setup({ repeats = "weekdays", due = "2026-12-25" })
-  eq(days(toys, "2026-12-27", "2026-12-30"), "28T (not ticked Fri) 29L", "over the weekend")
+  eq(days(toys, "2026-12-27", "2026-12-30"), "28T (not ticked last Fri) 29L", "over the weekend")
   -- Nobody ticks the cat: that is no news after a week. A skipped day was not missed either.
   setup({ due = "2026-12-01" })
   eq(days(), "22T 23L 24T", "nothing is said")
   setup({ skips = "2026-12-21" })
-  eq(days(), "22T (not ticked Sun) 23L 24T", "Sunday was the last one")
+  eq(days(), "22T (not ticked last Sun) 23L 24T", "Sunday was the last one")
 
   -- "Late" stays for the rest.
   setup({ repeats = "weekly", due = "2026-12-20" })
@@ -4922,18 +4922,52 @@ do
   clear("Scrub the pans")
 
   -- On two weekdays in turns: Friday is this week's, and both of the next week are the other one's.
-  send({ op = "capture", text = "Beat the rugs Tuesdays and Fridays Mira and Theo take turns" })
+  send({ op = "capture", text = "Beat the rugs Tuesdays and Fridays Mira and Theo take turns, a week each" })
   local rugs = {}
   for _, row in pairs(lib.note) do if row.name == "Beat the rugs" then rugs[#rugs + 1] = row.meta.due .. " " .. (row.ownerId == mira and "Mira" or "Theo") .. " " .. row.meta.with end end
   table.sort(rugs)
   eq(table.concat(rugs, ", "), "2026-12-22 Mira in turns with Theo, 2026-12-25 Mira in turns with Theo", "both in one week")
   clear("Beat the rugs")
-  send({ op = "capture", text = "Beat the rugs Mondays and Fridays Mira and Theo take turns" })
+  send({ op = "capture", text = "Beat the rugs Mondays and Fridays Mira and Theo take turns, a week each" })
   rugs = {}
   for _, row in pairs(lib.note) do if row.name == "Beat the rugs" then rugs[#rugs + 1] = row.meta.due .. " " .. (row.ownerId == mira and "Mira" or "Theo") .. " " .. row.meta.with end end
   table.sort(rugs)
   eq(table.concat(rugs, ", "), "2026-12-25 Mira in turns with Theo, 2026-12-28 Theo in turns with Mira", "and in two")
   clear("Beat the rugs")
+  -- Without that they go one by one: two of them have a day each, and three days go round.
+  local function whose(text)
+    local listed_as = {}
+    r = send({ op = "capture", text = text })
+    for _, row in pairs(lib.note) do
+      if row.name:find("^Beat the rugs") then listed_as[#listed_as + 1] = row.meta.due .. " " .. FH.hub.person_in(env(), row.ownerId).short .. " " .. tostring(row.meta.with) end
+    end
+    table.sort(listed_as)
+    send(r.undo)
+    return table.concat(listed_as, ", ")
+  end
+  eq(whose("Beat the rugs Tuesdays and Fridays Mira and Theo take turns"), "2026-12-22 Mira nil, 2026-12-25 Theo nil", "a day each")
+  eq(r.message:match("Tue Mira, Fri Theo"), "Tue Mira, Fri Theo", r.message)
+  eq(whose("Beat the rugs Tuesdays, Thursdays and Saturdays Mira and Theo take turns"), "2026-12-22 Mira in turns with Theo, 2026-12-24 Theo in turns with Mira, 2026-12-26 Mira in turns with Theo", "three days")
+  eq(whose("Beat the rugs Tuesdays and Fridays Mira, Theo and Lena take turns"), "2026-12-22 Mira in turns with Lena, Theo, 2026-12-25 Theo in turns with Mira, Lena", "three of them")
+  local drives = FH.actions.turn_days({ kind = "event", repeats = "weekly", with = "in turns with Mira, Lena" }, { "2026-12-25", "2026-12-22" }, env())
+  eq(drives.said .. " " .. drives["2026-12-22"].with .. " " .. drives["2026-12-25"].with, "Tue Mira, Fri Lena Mira Lena", "of an event")
+  eq(parse("Mira and Lena take turns beating the rugs every Tuesday and Friday").ask.choices[1].label, "A week each instead", "or by the week")
+  eq(FH.capture.parse("Mira and Lena take Theo to rowing in turns every Monday 16:00", { today = TODAY, people = env().people }).with, "in turns with Mira, Lena", "the turns are not lost")
+  -- "Like this from now on" is about what the form says.
+  line("Lena rowing every Tuesday 17:00")
+  local rowing = named("group", "rowing")
+  send({ op = "move", rule = "event_date", id = rowing.id, only = "2026-12-29", span = "once", time = "18:00" })
+  local other_hour = nil
+  for _, row in pairs(lib.group) do if row.meta.round_of == rowing.id then other_hour = row end end
+  r = send({ op = "move", rule = "event_date", id = other_hour.id, span = "always", time = "16:30" })
+  eq(rowing.meta.time .. " " .. r.message:match("now at 16:30"), "16:30 now at 16:30", "her last word")
+  for id, row in pairs(lib.group) do if row.name == "rowing" then lib.group[id] = nil end end
+  -- What comes every ten days, and is nine days late.
+  local filter = add("note", "todo", "Rinse the filter", { status = "open", due = "2026-12-13", repeats = "ten_day" }, mira)
+  r = send({ op = "done", rule = "todo_due", id = filter, due = "2026-12-13" })
+  eq(r.offer.choices[1].label .. ", " .. r.offer.choices[2].label, "Leave out Wed 23 Dec, Count from today (Fri 1 Jan)", r.message)
+  lib.note[filter] = nil
+  calendar()
 
   -- Helga had it for a week, and it is removed.
   local litter = add("note", "todo", "Clean the litter box", { status = "open", due = TODAY, repeats = "daily" }, lena)

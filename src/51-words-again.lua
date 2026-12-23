@@ -142,6 +142,11 @@ local function otherwise(line, env)
     if what and R.WEEKDAYS[day:lower()] and (behind == "" or behind:find("^%s+this%s+week$") or behind:find("^%s+next%s+week$")) then return what .. " moves to " .. day .. behind end
     local head, who = line:match("^(.-)%s+instead%s+of%s+(%a+)$")
     if head and C.person_named(env.people, who:lower()) and C.person_named(env.people, (head:match("^%a+") or ""):lower()) then return head end
+    -- "Bins is Friday this week".
+    local item, on_day, week = line:match("^(.-)%s+is%s+(%a+)%s+([tTnN]%a+%s+week)$")
+    if not item then item, on_day, week = line:match("^(.-)%s+are%s+(%a+)%s+([tTnN]%a+%s+week)$") end
+    if not item then item, on_day, week = line:match("^(.-)%s+are%s+on%s+(%a+)%s+([tTnN]%a+%s+week)$") end
+    if item and R.WEEKDAYS[on_day:lower()] and (week:lower():find("^this%s") or week:lower():find("^next%s")) then return item .. " on " .. on_day .. " " .. week:lower() end
     -- "This week vacuum on Sunday".
     local which, thing, sunday = line:match("^([tTnN]%a+%s+week)%s+(.-)%s+on%s+(%a+)$")
     if which and (which:lower():find("^this%s") or which:lower():find("^next%s")) and R.WEEKDAYS[sunday:lower()] then return thing .. " moves to " .. sunday .. " " .. which:lower() end
@@ -309,6 +314,13 @@ local function days_plainly(line, opts)
         if not weekday_of(one:sub(2)) or not weekday_of(two) or not day_of(m, month, opts.today) or tonumber(n) >= tonumber(m) then return nil end
         return one .. gap .. n .. " " .. month .. to .. two .. space .. m .. blank .. month
     end)
+    -- "Take the bins out Thursday evenings" is every Thursday.
+    if not line:lower():find("every", 1, true) then
+        line = line:gsub("^(.*%s)(%a+)%s+(%a+)s$", function(before, day, part)
+            part = part:lower()
+            return weekday_of(day) and #day > 3 and (part == "evening" or part == "morning" or part == "afternoon" or part == "night") and before:gsub("%s[oO]n%s$", " ") .. "every " .. day .. (part == "night" and " evening" or " " .. part) or nil
+        end)
+    end
     -- "Every spring and autumn"
     line = line:gsub("([eE]very)%s+(%a+%s+and%s+%a+)", function(every, two) local from = HALF_YEARS[two:lower():gsub("%s+", " ")] return from and every .. " 6 months from " .. from or nil end)
     -- "Feed Oskar every day, kids in turns", "the kids take turns with the dishwasher"

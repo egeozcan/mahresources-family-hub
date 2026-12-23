@@ -65,7 +65,7 @@ local PAGE = { [[
 .fh-pop__body .fh-kinds{margin:0}.fh-pop__foot{border-top:1px solid var(--fh-line);padding-top:.6rem}
 .fh-hub .fh-pop__body .fh-pop__foot{margin:.6rem 0 0}
 .fh-about,.fh-more{border-top:1px solid var(--fh-line);padding-top:.25rem}
-.fh-every>:first-child{grid-column:1/-1}.fh-every:has([name=repeats] option[value=""]:checked)+.fh-every{display:none}@media (max-width:40rem){.fh-pop__body:has(>.fh-change[open])>:is(.fh-actions,.fh-about,.fh-more,form){display:none}}.fh-pause[open]{flex:1 0 100%}.fh-hub .fh-pause form{display:flex;flex-wrap:wrap;align-items:end;gap:.5rem;margin:.5rem 0}.fh-hub .fh-change{margin:0}.fh-change[open]>summary{display:none}
+.fh-pop__body:has(>.fh-change[open]) .fh-as-is{display:none}.fh-every>:first-child{grid-column:1/-1}.fh-every:has([name=repeats] option[value=""]:checked)+.fh-every{display:none}@media (max-width:40rem){.fh-pop__body:has(>.fh-change[open])>:is(.fh-actions,.fh-about,.fh-more,form){display:none}}.fh-pause[open]{flex:1 0 100%}.fh-hub .fh-pause form{display:flex;flex-wrap:wrap;align-items:end;gap:.5rem;margin:.5rem 0}.fh-hub .fh-change{margin:0}.fh-change[open]>summary{display:none}
 .fh-hub :is(.fh-about,.fh-more)>summary{display:flex;align-items:center;color:var(--fh-link);cursor:pointer}
 .fh-hub .fh-item__meta .fh-pop summary.fh-due{min-height:2.75rem;display:inline-flex;align-items:center;cursor:pointer;text-align:left}
 .fh-hub .fh-pop__body p{margin:0}

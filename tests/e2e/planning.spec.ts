@@ -1533,3 +1533,15 @@ test('one day of a week of shifts that comes again and again is changed or taken
   for (const one of left) await hub.admin.postForm(`/v1/group/delete?Id=${one.ID}`, {});
   expect(left.map((one) => one.ID)).toContain(shift);
 });
+
+test('taking turns on two weekdays says who has which day, and a week each is one tap away', async () => {
+  await page.goto(HUB_PATH);
+  await box().fill('Lena and Theo take turns brushing the rabbit every Monday and Thursday');
+  await expect(says()).toContainText(/(Mon|Thu) Lena, (Mon|Thu) Theo/);
+  await page.locator('#fh-capture').getByRole('button', { name: 'A week each instead' }).click();
+  await expect(status()).toContainText('2 to-dos added');
+  const made = (await (await hub.admin.get('/v1/notes', { name: 'brushing the rabbit' })).json()) as { ID: number; Meta: Record<string, unknown> }[];
+  expect(made.map((one) => String(one.Meta.with)).every((text) => text.startsWith('in turns with'))).toBe(true);
+  expect(made.length).toBe(2);
+  for (const one of made) await hub.admin.postForm(`/v1/note/delete?Id=${one.ID}`, {});
+});

@@ -1626,6 +1626,9 @@ local function move_form(item, id, env)
     local save = '<button type="submit" class="fh-btn fh-btn--main">Save</button>'
     -- Of what comes every day, the buttons name the day that is chosen above them. The page keeps both in step.
     local named = item.days_ahead and D.short(only, env.today) or nil
+    if item.usual and not stand and item.round_of then
+        save = '<div class="fh-actions fh-save" role="group" aria-label="Save"><button type="submit" class="fh-btn fh-btn--main">Save this time</button><button type="submit" class="fh-btn" name="span" value="always">Like this from now on</button></div>'
+    end
     if only then
         save = '<div class="fh-actions fh-save" role="group" aria-label="Save"><button type="submit" class="fh-btn fh-btn--main" name="span" value="once">' .. (named and "Only " .. named or "Save this time") .. "</button>"
             .. (stand and H.is_last(item) and "" or '<button type="submit" class="fh-btn" name="span" value="every">' .. (stand and "Save all " .. (H.stops(item, env.today) or "of them") or "Save from now on") .. "</button>") .. "</div>"
@@ -1709,7 +1712,8 @@ local function move_form(item, id, env)
             if names then more[#more + 1] = U.action("Stop " .. names .. " after this one", { op = "stop_series", rule = item.rule, id = item.id, also = ids, date = D.add(round, 1) }, { name = item.title }) end
             more[#more + 1] = U.action(names and "Stop only " .. own .. " after this one" or "Stop after " .. (named or "this one"), { op = "move", rule = item.rule, id = item.id, repeats_until = round, stop = true }, { name = item.title })
         end
-        if item.usual then foot[#foot + 1] = U.action("Like this from now on", { op = "from_now_on", rule = item.rule, id = item.id }, { name = item.title }) end
+        -- The open form has a button for it that takes along what is typed there.
+        if item.usual then foot[#foot + 1] = '<div class="fh-as-is">' .. U.action("Like this from now on", { op = "from_now_on", rule = item.rule, id = item.id }, { name = item.title }) .. "</div>" end
         if (night or event and not only and item.date and FH.away.absence(item.title, env.people, item.owner_id, item)) and not item.shift then foot[#foot + 1] = FH.away.way(env, item.id, FH.away.url(item.id, item.date > env.today and item.date or env.today), FH.away.event_label(env, item.title, item.owner_id, item)) end
         -- What stands on the calendar may want a tick, and what waits for one may only take place.
         if round and not item.usual and not stand and not item.last and not item.turns and not (item.with or ""):find(FH.rules.TURNS, 1, true) and not (item.carrier == "todo" and item.title:find("^Bins out: ")) then
@@ -1769,10 +1773,11 @@ local function move_form(item, id, env)
     -- once where there is room for it.
     local also_was = item.also_days and {} or nil
     for i = 0, also_was and 6 or -1 do if item.also_days[i] then also_was[#also_was + 1] = i end end
-    local fold, stop = only and '<details class="fh-change"><summary class="fh-btn">Time, who or how often</summary>' or "", only and "</details>" or ""
+    local fold, stop = "", ""
+    if only or item.usual then fold, stop = '<details class="fh-change"><summary class="fh-btn">Time, who or ' .. (only and "how often" or "where") .. "</summary>", "</details>" end
     return picks .. (#first > 0 and '<div class="fh-actions fh-first">' .. table.concat(first) .. "</div>" or "") .. (#days > 0 and '<div class="fh-actions" role="group" aria-label="' .. (only and "Move this one to" or "Move to") .. '">' or "") .. (#days > 0 and '<span class="fh-muted fh-this-time">' .. (only and "This time, move it to:" or starts_on and "All days, begin on:" or night and "Only this day, move it to:" or "Move it to:") .. "</span>" or "") .. table.concat(days) .. (#days > 0 and "</div>" or "")
         .. (#give > 0 and ('<div class="fh-actions" role="group" aria-label="' .. (drives and "This time with" or only and "Give this one to" or "Give it to") .. '"><span class="fh-muted fh-this-time">' .. (drives and "This time with:" or only and "Give this one to:" or "Give it to:") .. "</span>" .. table.concat(give) .. "</div>") or "")
-        .. (rota and ('<details class="fh-about"><summary>' .. ((item.turns or H.in_turns(item)) and "Change the turns" or event and "Take turns going along from now on" or "Take turns from now on") .. "</summary>" .. H.turns_html(item, env, id) .. "</details>") or "")
+        .. (rota and ('<details class="fh-about"><summary>' .. ((item.turns or H.in_turns(item)) and "Change the turns" .. (names and " of " .. own or "") or event and "Take turns going along from now on" or "Take turns from now on") .. "</summary>" .. H.turns_html(item, env, id) .. "</details>") or "")
         .. fold .. U.form(id .. "-move", "move", { rule = item.rule, id = item.id, only = only, day = night or block and item.date or nil, begins = starts_on, also_was = also_was, all = all_of }):gsub(">$", " data-fh-partial>")
         .. '<div class="fh-pair">' .. table.concat(fields) .. "</div>" .. rhythm .. about .. save .. "</form>" .. into .. stop
         .. (#foot > 0 and ('<div class="fh-actions fh-pop__foot">' .. table.concat(foot) .. "</div>") or "")
@@ -2001,7 +2006,7 @@ end
 -- "tomorrow" (a day of its own, so the date is left out) or "week".
 -- "not ticked yesterday", of what comes every day: no more than that, for today's is there by now.
 function H.missed_text(item, today)
-    return "not ticked " .. (D.diff(item.missed, today) == 1 and "yesterday" or D.short(item.missed):match("^%a+"))
+    return "not ticked " .. (D.diff(item.missed, today) == 1 and "yesterday" or "last " .. D.short(item.missed):match("^%a+"))
 end
 
 function H.item_html(item, env, scope)

@@ -3390,7 +3390,7 @@ test('another hour for what is there every week is one press, and the panel keep
   await add('no trampoline on Monday');
   await expect(status()).toContainText(/is off on Mon .* already/);
 
-  await add('Beat the doormats Mondays and Fridays Mira and Theo take turns');
+  await add('Beat the doormats Mondays and Fridays Mira and Theo take turns, a week each');
   await expect(status()).toContainText('in turns with Theo');
   await page.goto(`${WEEK}?week=${at}`);
   const mats = page.locator('#week .fh-week .fh-item', { has: page.getByRole('link', { name: 'Beat the doormats', exact: true }) });

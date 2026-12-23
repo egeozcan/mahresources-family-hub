@@ -68,6 +68,8 @@ end)
 -- The form shows the day she tapped. For all of that week, or from now on, it moves them by as much.
 local move = A.OPS.move
 A.OPS.move = function(args, env)
+    -- "Like this from now on", with what the form of that one time says.
+    if args.span == "always" then return A.OPS.from_now_on(args, env) end
     if args.only and args.day and (args.rule == "event_date") then
         if args.span == "day" then return A.OPS.block_day(args, env) end
         if D.parse(args.date) and D.parse(args.day) and D.parse(args.only) then args.date = D.add(args.only, D.diff(args.day, args.date)) end
