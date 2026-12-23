@@ -1680,6 +1680,7 @@ test('a link typed as a dinner asks for the name, and the recipe is that link an
   await page.goto(`${WEEK}?week=${week}`);
   await page.locator('#week-recipe-open').click();
   await form.getByLabel('Name of the dish').fill('Trap');
+  await page.locator('#recipe-more-open').click();
   await form.getByLabel('Link (optional)').fill('javascript:alert(1)');
   await page.locator('#recipe-save').click();
   await expect(status()).toContainText('That is no web address');
