@@ -69,3 +69,18 @@ function K.untimed_text(item)
     if not item.from then return untimed_text(item) end
     return "“" .. A.brief(item.title) .. "” is there already, " .. D.short(item.from) .. (item.to ~= item.from and " to " .. D.short(item.to) or "") .. "."
 end
+
+-- ---------------------------------------------------------------------------
+-- The same to-do, typed a second time
+-- ---------------------------------------------------------------------------
+
+-- "Return the library books" while just that is open: nothing is added, unless she says so. With a name, a time
+-- or a rhythm of its own it may be another one, and the hub only asks.
+function K.there_already(read, env, text)
+    if read.kind ~= "todo" or read.time or read.repeats or read.person_id or read.with or read.more or read.also or read.hint then return nil end
+    local ask = K.other_day(read, env, true)
+    local op = ask and ask.choices[1].op or nil
+    if not op or op.op ~= "keep_old" then return nil end
+    return { kind = "move", title = read.title, says = ask.text, op = { op = "keep_old", name = op.name, again = text },
+        asks = "Enter adds nothing.", choices = { { label = "Add it anyway", op = { op = "capture", text = text, kind = "todo", touched = "kind" }, clears = true } } }
+end

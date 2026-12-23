@@ -227,6 +227,69 @@ end
 -- "Feed the neighbours' cat 24 to 30 December" is to be done on each of these days.
 local EACH_DAY = set_of("feed water walk empty air")
 
+-- "Chicken and rice Sunday": what is cooked, and what goes with it. "Milk and eggs Friday" is to buy.
+local PLATE = set_of("chicken salmon beef pork lamb fish cod trout tuna prawns sausages sausage steak tofu mince rice potatoes potato noodles couscous vegetables veg veggies spinach lentils beans dumplings gnocchi halloumi")
+local TO_BUY = set_of("milk butter juice water coffee flour sugar yoghurt yogurt cereal bananas apples oats honey jam")
+local function a_plate(title)
+    local plate, n = false, 0
+    local list = title:lower():gsub("%s+with%s+", " and ") .. " and "
+    for item in list:gmatch("(.-)%s+and%s+") do
+        local last = item:match("(%S+)$")
+        if not last or TO_BUY[last] or #words_of(item) > 2 or not (PLATE[last] or C.goods(item)) then return false end
+        plate, n = plate or PLATE[last] or false, n + 1
+    end
+    return plate and n == 2
+end
+
+-- "Put the washing on tonight": the "on" is what is done with it, and not the day's.
+local PUTS = set_of("put turn switch leave keep")
+local function put_on(text)
+    local before, day, behind = text:match("^(%a+%s+%a+%s+%a.-%s+on)%s+(%a+)(.*)$")
+    if not before or not PUTS[before:lower():match("^%a+")] or not ({ tonight = true, tomorrow = true, today = true })[day:lower()] or #words_of(before) > 6 then return nil end
+    return day .. " " .. before .. behind
+end
+
+-- "Jonas swapped to early on Monday" is his early shift on the Monday that comes.
+local TO_SHIFT = { early = "early shift", earlies = "early shift", late = "late shift", lates = "late shift", night = "night shift", nights = "night shift" }
+local function to_shift(text, opts)
+    local w = words_of(text)
+    local at = w[2] and w[2].key == "has" and 3 or 2
+    if #w < at + 2 or not (w[at].key == "swapped" or w[at].key == "changed" or w[at].key == "switched") or not C.person_named(opts.people, w[1].key) then return nil end
+    if w[at + 1].key ~= "to" then return nil end
+    local kind = w[at + 2].key == "an" and at + 3 or w[at + 2].key == "a" and at + 3 or w[at + 2].key == "the" and at + 3 or at + 2
+    local shift = w[kind] and TO_SHIFT[w[kind].key]
+    if not shift then return nil end
+    local next_one = w[kind + 1] and w[kind + 1].key:find("^shifts?$") and kind + 2 or kind + 1
+    return w[1].raw .. " " .. shift .. " " .. raw_of(w, next_one, #w)
+end
+
+local THAWS = set_of("defrost thaw soak marinate")
+-- "Defrost the mince for tomorrow" is for today, and "sign Theo's form for tomorrow" is due then.
+local function for_tomorrow(text, opts)
+    local before = text:match("^(.-%S)%s+for%s+tomorrow[%s%.!]*$")
+    local w = before and words_of(before) or {}
+    if #w < 2 or not C.begins_job(w) and not THAWS[w[1].key] and w[1].key ~= "sign" or opts.day then return nil end
+    return THAWS[w[1].key] and "today" or "tomorrow", before
+end
+
+-- "Helga picks up 13:00", "swimming 16:00 Jonas" in the row of a child: the child stays on it, and who is named
+-- goes along. A shift, a trip or an illness of the other one is not the child's.
+local THEIRS = set_of("shift nights night early late shifts away sick ill off holiday vacation leave birthday conference work working")
+function C.goes_with(read, cell, env)
+    if not cell or read.kind ~= "event" or not read.person_id or read.person_id == cell.id or read.with and read.with ~= cell.short or read.turns or read.ends_on then return end
+    local function small(p) return p and p.birthday and FH.dates.age_on(p.birthday, env.today, false) < FH.hub.IS_GROWN or false end
+    local other = FH.hub.person_in(env, read.person_id)
+    if not other or not small(cell) or small(other) then return end
+    for _, word in ipairs(words_of(read.title)) do if THEIRS[word.key] then return end end
+    -- "Pick up 15:00 Jonas": he does it, and nobody picks him up.
+    local rest, name = read.title:match("^(.-)%s+(%S+)$")
+    if name and (name:lower() == other.short:lower() or C.person_named(env.people, name:lower()) == other) and #words_of(rest) < 4 then read.title = rest end
+    -- "Helga dentist 14:00" is the child's dentist.
+    local first, what = read.title:match("^(%S+)%s+(.+)$")
+    if first and first:lower() == other.short:lower() and C.is_event(what:lower():match("^%S+")) then read.title = what end
+    read.person_id, read.person_name, read.with = cell.id, cell.name, other.short
+end
+
 local whole = C.parse
 function C.parse(text, opts)
     if opts.photos or not opts.people or not opts.today or opts.single and not opts.kind then return whole(text, opts) end
@@ -246,10 +309,22 @@ function C.parse(text, opts)
     if several then return several end
     -- "The party starts at 15:00 not 16:00" says what "instead of" does.
     text = C.not_that(text)
+    text = put_on(text) or to_shift(text, opts) or text:gsub("^(%S+)%s+visits%s+until%s", "%1 is visiting until "):gsub("^(%a+itors)%s+until%s", "%1 here until "):gsub("^([gG]uests)%s+until%s", "%1 here until ")
     -- "Idea: scooter for Theo's birthday"
     local thing, who = text:gsub("\226\128\153", "'"):match("^%s*[iI]deas?%s*:%s*(.-%S)%s+for%s+(%S+)")
     local p = thing and C.person_named(opts.people, (who:lower():gsub("'s?$", "")))
     if p then return whole("gift idea for " .. who:gsub("'s?$", "") .. ": " .. thing, opts) end
+    -- "Present for Theo's friend Max, party Saturday 15:00": the party, and what is to buy for it.
+    local lead, guest, rest = text:gsub("\226\128\153", "'"):match("^%s*(%a+)%s+for%s+([^,]-)%s*,%s*([pP]arty%s+.+)$")
+    if lead and (lead:lower() == "present" or lead:lower() == "gift") and #words_of(guest) < 5 then
+        local whose = C.person_named(opts.people, (guest:lower():match("^(%S-)'s%s+friend") or ""))
+        local party = whole((whose and (whose.short or whose.name) .. " " or "") .. rest, with(opts, { kind = "event" }))
+        if party.date and not party.more then
+            party.title = guest:match("(%S+)$") .. "'s party"
+            party.more = { whole("buy a present for " .. guest, with(opts, { kind = "todo" })) }
+            return party
+        end
+    end
     -- "Phone number plumber 030 1234567"
     if text:lower():find("^%s*phone%s+number%s") and text:find("%d%d%d") or text:lower():find("^%s*phone%s+%a+%s+[%d%+]") then
         local seen = whole(text, with(opts, { kind = "note" }))
@@ -257,8 +332,42 @@ function C.parse(text, opts)
         return seen
     end
     local read = whole(text, opts)
+    local when, job = nil, nil
+    if read.kind == "todo" then when, job = for_tomorrow(text, opts) end
+    if when then
+        local due = whole(job .. " " .. when, opts)
+        if due.kind == "todo" and when == "today" then due.title = due.title .. " for " .. FH.dates.long(FH.dates.add(opts.today, 1)):match("^%a+") end
+        if due.kind == "todo" and due.date then return due end
+    end
     local two = not (read.more or read.also or read.repeats or read.explicit) and (read.kind == "event" or read.kind == "todo") and same_day(text, opts) or nil
     if two then return two end
+    -- "Chicken and rice Sunday"
+    if (read.kind == "todo" and read.date or read.kind == "shopping" and opts.day and not read.explicit) and not (read.explicit or read.more or read.time or read.repeats or read.person_id or read.with)
+        and (read.date or opts.day) >= opts.today and a_plate(read.kind == "todo" and read.title or text) then
+        return whole(text, with(opts, { kind = "dinner" }))
+    end
+    -- "Library opens at 10" is worth knowing, and nobody has to be there.
+    if read.kind == "event" and not read.explicit and read.time and read.date == opts.today and not text:lower():find("today", 1, true) and not read.repeats and #words_of(text) < 7 and (" " .. text:lower()):find("%s[oc][pl][eo][ns]e?s%s+at%s+%d") then
+        local known = whole(text, with(opts, { kind = "note" }))
+        known.guess = true
+        return known
+    end
+    -- "Theo 1.24 m", "Theo is 124 cm tall": how tall that day.
+    if read.kind == "todo" and not read.explicit and text:lower():find("^%S+%s+i?s?%s*%d[%d%.,]*%s?c?m%s*t?a?l?l?[%.!]*$") and C.person_named(opts.people, text:lower():match("^%S+")) then
+        return whole(text, with(opts, { kind = "memory" }))
+    end
+    -- "Bad cold, everyone in bed" is in no shop.
+    if read.kind == "shopping" and not read.explicit and (" " .. text:lower() .. " "):find("%severyone%s") and not C.all_goods(read.items) then
+        local told = whole(text, with(opts, { kind = "memory" }))
+        told.guess = true
+        return told
+    end
+    -- "Jonas swapped his shift on Saturday" is about the one to come.
+    if read.kind == "memory" and not read.explicit and read.date and read.date < opts.today then
+        local w = words_of(text)
+        local ahead = C.person_named(opts.people, w[1].key) and w[2] and (w[2].key == "swapped" or w[2].key == "changed") and text:lower():find("%sshifts?%s") and whole(text, with(opts, { kind = "event" })) or nil
+        if ahead and ahead.date and ahead.date >= opts.today then return ahead end
+    end
     if (read.kind == "event" or read.kind == "todo") and not (read.explicit or read.more) then
         local w = words_of(text)
         if read.kind == "event" and lunch_to_make(words_of(read.title)) then return whole(text, with(opts, { kind = "todo" })) end

@@ -745,7 +745,7 @@ end
 -- What was done, and how the job is called: "paid the rent" was "Pay the rent". Other words lose
 -- their "ed", and the beginning is enough: "call" for "called", "tid" for "tidied".
 local WAS = { bought = "buy", got = "get", paid = "pay", sent = "send", made = "make", rang = "ring", wrote = "write", took = "take", taken = "take", brought = "bring", found = "find", hung = "hang",
-    built = "build", sold = "sell", swept = "sweep", gave = "give", given = "give", done = "", finished = "", sorted = "sort", written = "write" }
+    built = "build", sold = "sell", swept = "sweep", gave = "give", given = "give", done = "", finished = "", sorted = "sort", written = "write", fed = "feed" }
 local function job_word(word)
     if WAS[word] then return WAS[word] end
     local stem = #word > 4 and word:match("^(%a+)ed$")
@@ -768,6 +768,12 @@ function K.done_words(text)
     if not job then return nil end
     for _, word in ipairs({ " has been", " have been", " is", " are", " was", " got" }) do if front:sub(-#word) == word then front = front:sub(1, #front - #word) end end
     return job, front
+end
+
+-- "Fed the cat", where nothing of the kind is open: that is over rather than still to do.
+function K.sounds_done(read, text)
+    local first = read.kind == "todo" and not (read.date or read.repeats or read.person_id or read.more or read.hint) and text:match("^(%l%a+)%s+%S") or text:match("^(%u%l+)%s+%S")
+    return first and read.kind == "todo" and not read.date and job_word(first:lower()) ~= nil or false
 end
 
 -- The open to-do, or what is on a shopping list, which the line says is done: a choice that ticks
@@ -922,7 +928,9 @@ local function is_this(item, env) return "Is this “" .. A.brief(item.title) ..
 
 A.op("keep_old", function(args)
     local name = A.text(args.name, 200)
-    return { message = "“" .. A.brief(name) .. "” stays as it is. Nothing was added." }
+    local again = A.text(args.again, A.LINE_MAX)
+    return { message = "“" .. A.brief(name) .. "” stays as it is. Nothing was added.",
+        offer = again ~= "" and { label = "Add it anyway", op = { op = "capture", text = again, kind = "todo", touched = "kind" } } or nil }
 end)
 
 -- ---------------------------------------------------------------------------
@@ -1534,7 +1542,7 @@ function K.comes_back(row, read, due)
 end
 
 -- "Sort the cellar Saturday" while "Sort the cellar" is open without a day, or for another one.
-function K.other_day(read, env)
+function K.other_day(read, env, twice)
     local todos = read.kind == "todo" and FH.rules.entity_clause("todo", env.tax)
     if not todos or read.also or read.more or read.repeats or #read.title < 4 then return nil end
     -- "Return library books" is "Return the library books".
@@ -1546,7 +1554,7 @@ function K.other_day(read, env)
         if row.meta.repeats and K.comes_back(row, read, due) then
             return { text = "“" .. A.brief(row.name) .. "” is there already, " .. (FH.hub.repeats_label(row.meta.repeats, due) or "again and again") .. ".", choices = { { label = "Don't add it again", op = { op = "keep_old", name = row.name }, clears = true } } }
         end
-        if A.bare_words(row.name) == A.bare_words(read.title) and not (due == read.date and row.name:lower() == read.title:lower()) and not row.meta.repeats and not (row.ownerId and read.person_id and row.ownerId ~= read.person_id) then
+        if A.bare_words(row.name) == A.bare_words(read.title) and (twice or due ~= read.date or row.name:lower() ~= read.title:lower()) and not row.meta.repeats and not (row.ownerId and read.person_id and row.ownerId ~= read.person_id) then
             local text = "“" .. A.brief(row.name) .. "” is there already, " .. (due and "for " .. D.short(due, env.today) or "without a day") .. "."
             if not read.date or due == read.date then return { text = text, choices = { { label = "Don't add it again", op = { op = "keep_old", name = row.name }, clears = true } } } end
             return { text = text, choices = { { label = (due and "Move it to " or "Put it on ") .. D.short(read.date, env.today), op = { op = "move", rule = "todo_due", id = row.id, date = read.date }, clears = true } } }

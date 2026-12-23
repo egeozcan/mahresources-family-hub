@@ -34,7 +34,7 @@ notice, so `compat_test.lua` looks for it.
 | 36-actions | C | `FH.actions`: the ops behind the buttons, each with its undo |
 | 37-asks | C | `FH.asks`: what the hub asks about a typed line, and the ops that answer |
 | 38-from-now-on | C | Wraps `K.move`, `cancelled`, `preview` and `saved` of `FH.asks`: "… from now on", "no more … after", whose chore it is, who goes along, and what would begin in the school holidays |
-| 39-same-days | C | Wraps `K.move`, `cancelled`, `untimed` and `bin_day` of `FH.asks`: an event of several days or a trip that is there already, "delete …", "at 15:00 not 16:00" |
+| 39-same-days | C | Wraps `K.move`, `cancelled`, `untimed` and `bin_day` of `FH.asks`: an event of several days or a trip that is there already, the same to-do typed a second time (`K.there_already`), "delete …", "at 15:00 not 16:00" |
 | 40-hub | C | `FH.hub`: the hub's queries, model, agenda and sections, the upcoming page |
 | 47-allergens | C | `FH.week`: the allergies at home and the words, English and German, that name them |
 | 48-dishes | C | `FH.week`: what the words of a dinner mean: recipes, sides, ready made, nothing to cook |

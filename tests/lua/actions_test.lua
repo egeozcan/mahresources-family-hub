@@ -807,7 +807,7 @@ do
 
   r = post({ op = "capture", text = "water the plants" }, { role = "user", scopeGroupId = 55 })
   eq(lib.note[r.undo.id].ownerId, 55, "an account limited to a group writes into it")
-  r = post({ op = "capture", text = "water the plants" })
+  r = post({ op = "capture", text = "water the herbs" })
   eq(lib.note[r.undo.id].ownerId, nil, "everybody else into the open")
 
   local id = add("note", "todo", "Form", { status = "open", due = "2026-12-22" })
@@ -2276,7 +2276,13 @@ do
   -- In a person's cell of the week.
   local function cell(text, who) return parse(text, { day = "2026-12-30", cell = tostring(who) }).says end
   truthy(cell("museum with Helga 14:00 every month", lena):find("Lena, with Helga", 1, true), "whoever is named after with comes along")
-  truthy(cell("Helga dentist 14:00", lena):find("· Helga", 1, true), "a name in front still wins")
+  for line, want in pairs({ ["Helga dentist 14:00"] = "Event: dentist · Wed 30 Dec 14:00 · Lena, with Helga", ["swimming 16:00 Helga"] = "Event: swimming · Wed 30 Dec 16:00 · Lena, with Helga",
+    ["Helga picks up 13:00"] = "Event: Helga picks up · Wed 30 Dec 13:00 · Lena, with Helga", ["pick up 15:00 Helga"] = "Event: pick up · Wed 30 Dec 15:00 · Lena, with Helga",
+    ["Helga late shift 13:30"] = "Event: Helga late shift · Wed 30 Dec 13:30 · Helga", ["Helga away until 2 January"] = "Event: Helga away · Wed 30 Dec to Sat 2 Jan · Helga",
+    ["away until Sunday"] = "Event: away · Wed 30 Dec to Sun 3 Jan · Lena", ["holiday until 3 January"] = "Event: holiday · Wed 30 Dec to Sun 3 Jan · Lena",
+    ["finish the report until Friday"] = "To-do: finish the report until Friday · Wed 30 Dec · Lena", ["museum until 17:00"] = "Event: museum until 17:00 · Wed 30 Dec · Lena" }) do
+    eq(cell(line, lena), want, "in the row of a child: " .. line)
+  end
   truthy(cell("museum 14:00", lena):find("· Lena", 1, true), "and nobody named is hers")
   truthy(cell("Helga drives her to climbing 9:30", lena):find("Lena, with Helga", 1, true), "she goes, and Helga drives: " .. cell("Helga drives her to climbing 9:30", lena))
   -- One entry over a week of school runs, or each day.
@@ -2441,7 +2447,13 @@ do
 
   -- A job that is there already.
   local vet = add("note", "todo", "Call the vet", { status = "open" })
-  eq(parse("call the vet").ask.text .. " " .. labels(parse("call the vet").ask), "“Call the vet” is there already. Don't add it again", "asked before it is there twice")
+  eq(parse("call the vet").says .. " " .. labels(parse("call the vet").ask), "“Call the vet” is there already, without a day. Add it anyway", "said before it is there twice")
+  r = send({ op = "capture", text = "call the vet" })
+  eq(r.message .. " " .. r.offer.label .. " " .. tostring(r.undo), "“Call the vet” stays as it is. Nothing was added. Add it anyway nil", "and Enter adds none")
+  r = send(r.offer.op)
+  truthy(r.message:find("To-do “call the vet” added", 1, true), "but a tap does: " .. r.message)
+  send(r.undo)
+  eq(parse("fed the parrot").other, "memory", "done, and nothing like it was to do")
   eq((parse("call the vet about Theo").ask or {}).text, nil, "another job")
   lib.note[vet] = nil
 
@@ -2870,16 +2882,16 @@ do
   seen = parse("sort the cellar saturday").ask
   eq(seen.text .. " " .. seen.choices[1].label, "“Sort the cellar” is there already, without a day. Put it on Sat 26 Dec", "she has only settled when")
   eq(seen.choices[1].op.id .. " " .. seen.choices[1].op.date, cellar .. " 2026-12-26", "that one")
-  eq(parse("fix the shelf").ask.text, "“Fix the shelf” is there already, for Mon 28 Dec.", "and typed a second time")
+  eq(parse("fix the shelf").says, "“Fix the shelf” is there already, for Mon 28 Dec.", "and typed a second time")
   eq(parse("fix the shelf tomorrow").ask.choices[1].label, "Move it to Wed 23 Dec", "or for another day")
-  eq(parse("fix shelf").ask.text, "“Fix the shelf” is there already, for Mon 28 Dec.", "without the small words, too")
+  eq(parse("fix shelf").says, "“Fix the shelf” is there already, for Mon 28 Dec.", "without the small words, too")
   lib.note[cellar], lib.note[shelf] = nil, nil
   -- One that comes back is there already on each of its days.
   local bins = add("note", "todo", "Bins out: Our Flat", { due = "2026-12-24", repeats = "weekly" })
   local litter = add("note", "todo", "Clean the litter box", { due = "2026-12-22", repeats = "daily" })
-  eq(parse("bins out thursday").ask.text, "“Bins out: Our Flat” is there already, every Thu.", "by what stands before the colon")
+  eq(parse("bins out thursday").says, "“Bins out: Our Flat” is there already, every Thu.", "by what stands before the colon")
   eq(parse("bins out saturday").ask, nil, "not on another day")
-  eq(parse("clean the litter box").ask.choices[1].label, "Don't add it again", "nor one without a day")
+  eq(parse("clean the litter box").ask.choices[1].label, "Add it anyway", "nor one without a day")
   lib.note[bins], lib.note[litter] = nil, nil
   -- The name of today.
   seen = parse("yoga class tuesday 18:00").ask

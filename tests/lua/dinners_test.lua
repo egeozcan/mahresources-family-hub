@@ -1773,7 +1773,7 @@ end
 -- Three letters of the only recipe that begins so --------------------------------------------------
 do
   local all = { { name = "Pasta with tomato sauce" }, { name = "Lentil soup" }, { name = "Lemon chicken" } }
-  local function near(dish) local out = {} for i, row in ipairs(W.near(dish, all)) do out[i] = row.name end return table.concat(out, ", ") end
+  local function near(dish) local out = {} for i, one in ipairs(W.near(dish, all)) do out[i] = one.name end return table.concat(out, ", ") end
   eq(near("pas") .. " / " .. near("le") .. " / " .. near("lem") .. " / " .. near("zit"), "Pasta with tomato sauce /  / Lemon chicken / ", "and nothing where it is anybody's guess")
 end
 

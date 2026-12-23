@@ -287,6 +287,16 @@ local function reading(args, env)
     local read = FH.capture.parse(moves and moves.text or text, opts)
     if opts.in_place then read = FH.asks.in_place(read, opts, env) end
     read = FH.week.for_many(on_the_day(moves and moves.text or text, read, opts) or read, text, opts, env)
+    -- "Away until Sunday", under Friday: these days.
+    local what, last_day = nil, nil
+    if opts.day and not kind and not (read.ends_on or read.also or read.more or read.turns or read.time) then what, last_day = FH.capture.from_the_day(text, opts.day) end
+    if what then
+        local these = {}
+        for k, v in pairs(opts) do these[k] = v end
+        these.kind = "event"
+        read = FH.capture.parse(what, these)
+        read.date, read.ends_on = opts.day, last_day
+    end
     -- "Theo fell off his bike", under today: what happened is a memory there, too.
     if opts.day and opts.day <= env.today and not kind and read.kind == "todo" and not (opts.photos or read.also or read.more or read.time) then
         local told = FH.capture.parse(text, { today = opts.day, people = env.people, me = opts.me })
@@ -315,6 +325,9 @@ local function reading(args, env)
     end
     local done = not (moves or kind or opts.photos or opts.day) and FH.asks.done(read, env, text)
     if done then return done end
+    local there = not (moves or kind or opts.photos or opts.day or args.touched and args.touched ~= "") and FH.asks.there_already(read, env, text)
+    if there then return there end
+    if not (kind or opts.photos or opts.day) and FH.asks.sounds_done(read, text) then read.may_be_past = true end
     if moves and not read.hint then read.hint = moves.hint end
     if opts.day and read.kind == "memory" and opts.day > env.today then
         opts.kind = "todo"
@@ -412,6 +425,7 @@ local function reading(args, env)
             read.person_id, read.person_name, read.with = cell.id, cell.name, (FH.hub.person_in(env, read.person_id) or {}).short
         end
     end
+    FH.capture.goes_with(read, cell, env)
     if cell and not read.person_id and not read.with then
         read.person_id, read.person_name = cell.id, cell.name
     elseif cell and read.kind == "event" and read.person_id ~= cell.id and not read.with then

@@ -3057,3 +3057,31 @@ test('from now on in any order, one round to another Friday, and a menu that ope
   await expect(towels).toContainText(/Theo Mon, Tue, Wed · Lena Thu, Fri, Sat, Sun/);
   expect((await new AxeBuilder({ page }).include('#week-every').analyze()).violations).toEqual([]);
 });
+
+test('in the row of a child the child stays on it, "until" begins on that day, and nothing is added twice', async () => {
+  const iso = addDays(monday, 9);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`${WEEK}?week=${iso}`);
+  const write = async (who: number, line: string) => {
+    await col(iso).locator(`.fh-week__plus[data-who="${who}"]`).click();
+    const box = page.locator('.fh-pop[open]').getByRole('textbox').first();
+    await expect(box).toBeFocused();
+    await box.fill(line);
+    await box.press('Enter');
+  };
+  await write(ids.theo, 'underwater rugby 16:00 Jonas');
+  await expect(status()).toContainText('added for Theo');
+  await write(ids.jonas, 'gone fishing away until Sunday');
+  await expect(status()).toContainText(/to Sun \d/);
+  await page.goto(HUB_PATH);
+  const line = page.locator('#fh-capture-text');
+  await line.fill('sharpen the ice skates');
+  await line.press('Enter');
+  await expect(status()).toContainText('added');
+  await line.fill('sharpen ice skates');
+  await expect(page.locator('.fh-capture__read')).toContainText('is there already');
+  await line.press('Enter');
+  await expect(status()).toContainText('Nothing was added.');
+  await page.locator('#fh-toast').getByRole('button', { name: 'Add it anyway' }).click();
+  await expect(status()).toContainText('To-do “sharpen ice skates” added');
+});

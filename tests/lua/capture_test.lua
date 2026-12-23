@@ -855,6 +855,12 @@ do
     ["service boiler every year in October"] = "todo | service boiler | - | 2027-10-01 | yearly | -", ["Theo's birthday every 3 March"] = "event | Theo's birthday | Theo | 2027-03-03 | yearly | -",
     ["feed Oskar every morning and evening"] = "todo | feed Oskar (morning and evening) | - | 2026-12-22 | daily | -", ["homework every school day"] = "todo | homework | - | 2026-12-22 | weekdays | -",
     ["buy cat food every 3 weeks"] = "todo | buy cat food | - | 2026-12-22 | three_weekly | -", ["choir every Thursday 19:00 Mira"] = "event | choir | Mira | 2026-12-24 | weekly | -",
+    ["chicken and rice Sunday"] = "dinner | chicken and rice | - | 2026-12-27 | - | -", ["milk and eggs Friday"] = "todo | milk and eggs | - | 2026-12-25 | - | -",
+    ["Jonas swapped to early on Monday"] = "event | Jonas early shift | Jonas | 2026-12-28 | - | -", ["Jonas swapped his shift on Saturday"] = "event | Jonas swapped his shift | Jonas | 2026-12-26 | - | -",
+    ["put the washing on tonight"] = "todo | put the washing on | - | 2026-12-22 | - | -", ["turn the heating on tomorrow"] = "todo | turn the heating on | - | 2026-12-23 | - | -",
+    ["defrost the mince for tomorrow"] = "todo | defrost the mince for Wednesday | - | 2026-12-22 | - | -", ["sign Theo's form for tomorrow"] = "todo | sign Theo's form | - | 2026-12-23 | - | -",
+    ["bad cold, everyone in bed"] = "memory | bad cold, everyone in bed | - | 2026-12-22 | - | -", ["library opens at 10"] = "note | library opens at 10 | - | - | - | -",
+    ["Theo 1.24 m"] = "memory | Theo 1.24 m | Theo | 2026-12-22 | - | -", ["present for Theo's friend Max, party Saturday 15:00"] = "event | Max's party | Theo | 2026-12-26 | - | -",
     ["Lena or Jonas call the bank"] = "todo | Lena or Jonas call the bank | - | - | - | -",
     ["Funny: Theo called the vacuum a noise dragon"] = "memory | Theo called the vacuum a noise dragon | Theo | 2026-12-22 | - | -",
   }) do eq(line(text), want, text) end

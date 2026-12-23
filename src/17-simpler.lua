@@ -164,6 +164,26 @@ function C.in_row(text, today)
     return trim((w[1].raw:find("^%u") and says:gsub("^%l", string.upper) or says) .. " " .. join(w, 2))
 end
 
+-- "Away until Sunday", "holiday until 3 January" under a day of the week: from that day to the other. "Finish the
+-- report until Sunday" is a job with its last day, and "until 17:00" is no day.
+-- What it is, and that day; nil otherwise.
+function C.from_the_day(text, day)
+    local w = words_of(text)
+    if not day or not w[1] or C.begins_job(w) then return nil end
+    for i = 2, #w - 1 do
+        if w[i].key == "every" or w[i].key == "daily" or w[i].key == "weekly" then return nil end
+        if w[i].key == "until" or w[i].key == "till" or w[i].key == "til" then
+            local iso, n = date_at(w, w[i + 1].key == "the" and w[i + 2] and i + 2 or i + 1, day)
+            if not iso or iso <= day or i + (w[i + 1].key == "the" and 1 or 0) + (n or 1) < #w then return nil end
+            for k = 1, i - 1 do if date_at(w, k, day) then return nil end end
+            local what = w[1].raw
+            for k = 2, i - 1 do what = what .. " " .. w[k].raw end
+            return what, iso
+        end
+    end
+    return nil
+end
+
 function C.gives_medicine(w)
     for _, word in ipairs(w) do if C.MEDICINE[word.key] or C.DOSES[word.key] then return true end end
     return false
