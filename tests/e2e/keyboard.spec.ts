@@ -42,11 +42,8 @@ test('hub to an upcoming item and back, then a quick-add, by keyboard only', asy
   const { ids, tax } = seeded!;
   await page.goto(HUB_PATH);
 
-  // 1. The jump link to Coming up, then the section's first reachable link.
-  await tabTo(page, 'the "Coming up" jump link',
-    `(el) => el && el.tagName === 'A' && el.textContent.trim() === 'Coming up' && !!el.closest('nav[aria-label="Jump to a section"]')`);
-  await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(/#coming-up$/);
+  // 1. The capture box is reached before anything that is listed.
+  await tabTo(page, 'the capture box', `(el) => el && el.id === 'fh-capture-text'`);
 
   // 2. An upcoming item by name; its link opens the detail page.
   await tabTo(page, 'the Garden Party link',
@@ -63,7 +60,10 @@ test('hub to an upcoming item and back, then a quick-add, by keyboard only', asy
   await expect(page).toHaveURL(new RegExp(`${HUB_PATH}$`));
   await expect(page.locator('#coming-up')).toBeVisible();
 
-  // 4. Quick add: the Contract form opens with its category in the URL.
+  // 4. The folded links to the full forms open with Enter; the Contract form has
+  // its category in the URL.
+  await tabTo(page, 'the "Add with all details" fold', `(el) => el && el.tagName === 'SUMMARY' && !!el.closest('#quick-add')`);
+  await page.keyboard.press('Enter');
   await tabTo(page, 'the "Add contract" quick-add link',
     `(el) => el && el.tagName === 'A' && el.textContent.trim() === 'Add contract'`);
   await page.keyboard.press('Enter');
@@ -75,8 +75,8 @@ test('the person chips and month links are reachable and activate with Enter', a
   test.skip(!seeded, 'this binary lacks the host APIs the hub needs');
   const { ids } = seeded!;
   await page.goto(HUB_PATH);
-  await tabTo(page, 'the Alex Example chip',
-    `(el) => el && el.tagName === 'A' && el.textContent.trim() === 'Alex Example' && !!el.closest('nav[aria-label="Filter by person"]')`);
+  await tabTo(page, 'the Alex chip',
+    `(el) => el && el.tagName === 'A' && el.textContent.trim() === 'Alex' && !!el.closest('nav[aria-label="Filter by person"]')`);
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(new RegExp(`person=${ids.alex}`));
   await tabTo(page, 'the Next month link', `(el) => el && el.tagName === 'A' && el.textContent.trim() === 'Next month'`);

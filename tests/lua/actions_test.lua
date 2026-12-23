@@ -1,0 +1,2887 @@
+-- Unit tests for the ops behind the hub's buttons, on a small in-memory library.
+-- tests/e2e/planning.spec.ts presses the same buttons on a real server.
+local H = dofile("tests/lua/harness.lua")
+H.load_plugin()
+local P = dofile("tests/lua/jsonparse.lua")
+
+local eq, truthy = H.eq, H.truthy
+local A = FH.actions
+local TODAY = "2026-12-22" -- a Tuesday
+
+local tax = { groups = {}, notes = {}, resources = {}, tags = { to_file = 7 } }
+do
+  local id = 100
+  for _, spec in ipairs(FH.carriers) do
+    tax[FH.core.KIND_BUCKET[spec.kind]][spec.key] = id
+    id = id + 1
+  end
+end
+
+-- Tables, not locals: the host's Lua loses what is assigned to an outer local after an error.
+local lib, ids = {}, {}
+local function reset()
+  lib.note, lib.group, lib.resource, ids.next = {}, {}, {}, 1
+  local db = { query_notes = function() return {} end }
+  function db.mrql_query(q)
+    local kind, id = q:match("^type = (%a+) AND id = (%d+)$")
+    if kind then return { items = { lib[kind][tonumber(id)] } } end
+    local items = {}
+    for _, row in pairs(lib.note) do
+      if q:find("meta.bins_of = " .. tostring(row.meta.bins_of) .. " ", 1, true) then items[#items + 1] = row end
+    end
+    local series = q:match('AND meta.series = "([^"]*)"$')
+    for _, rows in ipairs(series and { q:find("noteType", 1, true) and lib.note or lib.group } or {}) do
+      for _, row in pairs(rows) do if row.meta.series == series then items[#items + 1] = row end end
+    end
+    -- The rounds that were put on another day, and what comes every week.
+    local whole = q:match(" AND meta.round_of = (%d+)$")
+    local weekly = q:find('meta.repeats = "weekly" ORDER', 1, true)
+    for _, row in pairs((whole or weekly) and (q:find("noteType", 1, true) and lib.note or lib.group) or {}) do
+      if whole and row.meta.round_of == tonumber(whole) or weekly and row.meta.repeats == "weekly" then items[#items + 1] = row end
+    end
+    -- What is open by that name or nearly.
+    local like = q:match('AND name ~ "([^"]*)"$')
+    for _, row in pairs(like and lib.note or {}) do if row.noteTypeId == tax.notes.todo and row.meta.status ~= "done" and row.name:lower():find(like:lower(), 1, true) then items[#items + 1] = row end end
+    -- The other weekday of something: by its name.
+    local name = q:match('AND name = "([^"]*)"$')
+    for _, row in pairs(name and (q:find("noteType", 1, true) and lib.note or lib.group) or {}) do if row.name:lower() == name:lower() then items[#items + 1] = row end end
+    -- What repeats, and the trips: the two that src/51-away.lua and the clashes ask for.
+    for _, row in pairs(lib.note) do
+      if row.noteTypeId == tax.notes.todo and (row.meta.repeats or row.meta.round_of and q:find("meta.round_of > 0", 1, true)) and row.meta.status ~= "done" and (q:find('meta.repeats != "" AND', 1, true) or q:find('(meta.repeats != "" OR meta.round_of > 0) AND', 1, true)) then items[#items + 1] = row end
+    end
+    for _, row in pairs(lib.group) do
+      if row.categoryId == tax.groups.event and (row.meta.repeats or row.meta.round_of) and q:find('(meta.repeats != "" OR meta.yearly = true OR meta.round_of > 0) ORDER', 1, true)
+        or row.categoryId == tax.groups.trip and q:find("category = " .. tax.groups.trip .. " ", 1, true) then items[#items + 1] = row end
+      if q:find("category = " .. tax.groups.person .. " ", 1, true) and row.categoryId == tax.groups.person then items[#items + 1] = row end
+    end
+    for _, row in pairs(lib.breaks and q:find("meta.ends_on >= ", 1, true) and lib.group or {}) do
+      if row.categoryId == tax.groups.event and row.meta.ends_on then items[#items + 1] = row end
+    end
+    -- Every open to-do, and the documents.
+    local all = q:find("ORDER BY id ASC$") and (lib.ask_all and q:find("noteType = " .. tax.notes.todo .. " ", 1, true) and lib.note or q:find("type = resource", 1, true) and lib.resource)
+    for _, row in pairs(all or {}) do
+      local due = q:match('AND meta%.due = "([^"]*)" ORDER')
+      if row.meta.status ~= "done" and (not due or row.meta.due == due) and (not q:find('meta.due != ""', 1, true) or row.meta.due) and (row.noteTypeId == tax.notes.todo or all == lib.resource) then items[#items + 1] = row end
+    end
+    -- The events around a day, where a test asks for them. A deleted one is still found, as on
+    -- the host, until the transaction is through.
+    local again = lib.due_that_day and q:match('AND meta%.due = ("[^"]*") AND')
+    for _, row in pairs(again and lib.note or {}) do if '"' .. tostring(row.meta.due) .. '"' == again then items[#items + 1] = row end end
+    for _, row in pairs(q:find('(meta.due IS NULL OR meta.due = "")', 1, true) and lib.note or {}) do if row.noteTypeId == tax.notes.todo and not row.meta.due and row.meta.status ~= "done" then items[#items + 1] = row end end
+    if lib.homes and q:find("category = " .. tax.groups.residence .. " ", 1, true) then items[1] = lib.group[lib.homes] end
+    if lib.calendar and q:find('meta.yearly = true OR (meta.date >=', 1, true) then
+      for key, row in pairs(lib.calendar) do
+        if row.categoryId == tax.groups.event then items[#items + 1] = lib.group[key] or row end
+      end
+    end
+    table.sort(items, function(a, b) return a.name < b.name end)
+    return { items = items }
+  end
+  for _, kind in ipairs({ "note", "group", "resource" }) do
+    db["create_" .. kind] = function(o)
+      local row = { id = ids.next, name = o.name, description = o.description, entity_type = kind, ownerId = o.owner_id, meta = P.decode(o.meta),
+        categoryId = o.category_id, noteTypeId = o.note_type_id, resources = o.resources, tags = {} }
+      lib[kind][ids.next] = row
+      ids.next = ids.next + 1
+      return { id = row.id, name = row.name }
+    end
+    db["patch_" .. kind] = function(id, o)
+      local row = lib[kind][id]
+      if o.name then row.name = o.name end
+      if o.meta then row.meta = P.decode(o.meta) end
+      if o.owner_id then row.ownerId = o.owner_id ~= 0 and o.owner_id or nil end
+      return { id = id }
+    end
+    db["delete_" .. kind] = function(id) lib[kind][id] = nil return true end
+  end
+  for _, kind in ipairs({ "note", "group" }) do
+    db["get_" .. kind] = function(id)
+      local row, tags = lib[kind][id], {}
+      if not row then return nil end
+      for t in pairs(row.tags) do tags[#tags + 1] = { id = t } end
+      return { id = id, name = row.name, description = row.description, tags = tags, resources = row.resources or {} }
+    end
+  end
+  -- Like the host: a refusal inside takes back what was written.
+  function db.transaction(fn)
+    local before = P.decode(FH.json.encode({ note = {}, group = {} }))
+    for _, kind in ipairs({ "note", "group" }) do
+      for id, row in pairs(lib[kind]) do
+        local copy = {}
+        for k, v in pairs(row) do copy[k] = v end
+        before[kind][id] = copy
+      end
+    end
+    local ok, err = pcall(fn)
+    if ok then return true end
+    lib.note, lib.group = before.note, before.group
+    return nil, tostring(err)
+  end
+  function db.add_tags(kind, id, tags) for _, t in ipairs(tags) do lib[kind][id].tags[t] = true end return true end
+  function db.remove_tags(kind, id, tags) for _, t in ipairs(tags) do lib[kind][id].tags[t] = nil end return true end
+  _G.mah = {
+    db = db, kv = { get = function(key) if key == A.ANSWERS then return lib.answers end if key:find("^me:") or key:find("^calls:") or key:find("^away:") then return lib[key] end return tax end, delete = function(key) lib[key] = nil end,
+      set = function(key, value) if key == A.ANSWERS then lib.answers = value else lib[key] = value end end }, log = function() end,
+    util = { today = function() return TODAY end, now = function() return 1766000000.5 end },
+    json = { encode = FH.json.encode, decode = P.decode, array = function(t) return FH.json.array(t) end },
+  }
+end
+
+-- Posts an op the way the browser does. Returns the answer and its status.
+local function post(op, principal)
+  -- A table: the host's VM forgets what a callback assigned to a local after an error.
+  local out = { status = 200 }
+  A.run({ body = FH.json.encode(op), principal = principal, status = function(s) out.status = s end, json = function(b) out.body = b end })
+  return out.body, out.status
+end
+local function add(kind, carrier, name, meta, owner)
+  local key = kind == "note" and "note_type_id" or "category_id"
+  local o = { name = name, owner_id = owner, meta = A.encode_meta(meta or {}) }
+  o[key] = FH.core.carrier_id(tax, carrier)
+  return mah.db["create_" .. kind](o).id
+end
+
+-- Capture ----------------------------------------------------------------------
+do
+  reset()
+  local jonas = add("group", "person", "Jonas Example")
+  local r = post({ op = "capture", text = "Jonas: buy cat litter by Friday" })
+  eq(r.message, "To-do “buy cat litter” added for Jonas, Fri 25 Dec.", "a line becomes a to-do")
+  local note = lib.note[r.undo.id]
+  eq(note.ownerId, jonas, "it belongs to whoever does it")
+  eq(note.meta.due, "2026-12-25", "with its date")
+  eq(note.meta.status, "open", "and is open")
+  eq(post(r.undo).message, "Removed again.", "undo takes it back")
+  eq(lib.note[note.id], nil, "and it is gone")
+
+  r = post({ op = "capture", text = "climbing every Wednesday 17:00" })
+  local group = lib.group[r.undo.id]
+  eq(group.meta.repeats, "weekly", "an event repeats")
+  eq(group.meta.time, "17:00", "at its time")
+
+  -- What the box showed wins over the line.
+  r = post({ op = "capture", text = "dentist Friday 15:30", touched = "kind date time repeats person_id", kind = "event", date = "2026-12-29", time = "08:00",
+    repeats = "", person_id = tostring(jonas) })
+  group = lib.group[r.undo.id]
+  eq(group.meta.date, "2026-12-29", "the date she corrected")
+  eq(group.meta.time, "08:00", "the time she corrected")
+  eq(group.ownerId, jonas, "the person she chose")
+  r = post({ op = "capture", text = "dentist Friday", touched = "kind date person_id", kind = "todo", date = "", person_id = "" })
+  eq(lib.note[r.undo.id].meta.due, nil, "a date she cleared stays cleared")
+
+  local answer, status, _ = post({ op = "capture", text = "dentist", touched = "kind date person_id", kind = "event", date = "" })
+  eq(status, 400, "an event needs a date")
+  eq(answer.error, "When is it? Choose a date.", "and says so")
+  answer, status = post({ op = "capture", text = "   " })
+  eq(status, 400, "an empty line is refused")
+  truthy(answer.error:find("few words", 1, true), "in plain words")
+  _, status = post({ op = "capture", text = "x", touched = "kind date person_id", kind = "event", date = "2026-13-01" })
+  eq(status, 400, "a broken date is refused")
+  _, status = post({ op = "capture", text = "x", touched = "kind date person_id", kind = "nonsense" })
+  eq(status, 400, "an unknown kind is refused")
+  _, status = post({ op = "capture", text = "x", touched = "kind date person_id", kind = "todo", person_id = "999" })
+  eq(status, 400, "a person who is not in the hub is refused")
+end
+
+-- Done, again, and undo -----------------------------------------------------------
+do
+  reset()
+  local once = add("note", "todo", "Sign the form", { status = "open", due = "2026-12-20" })
+  local r = post({ op = "done", rule = "todo_due", id = once, due = "2026-12-20" })
+  eq(lib.note[once].meta.status, "done", "a single job is done")
+  eq(lib.note[once].meta.done_on, TODAY, "with the day")
+  local again, status, _ = post({ op = "done", rule = "todo_due", id = once, due = "2026-12-20" })
+  eq(status, 200, "a second tick finds it done")
+  eq(again.message, "Sign the form was ticked off already.", "says so")
+  eq(again.undo, nil, "and has nothing to undo")
+  post(r.undo)
+  eq(lib.note[once].meta.status, "open", "undo opens it again")
+  eq(lib.note[once].meta.done_on, nil, "and forgets the day")
+
+  local weekly = add("note", "todo", "Bedding", { status = "open", due = "2026-12-01", repeats = "biweekly" })
+  r = post({ op = "done", rule = "todo_due", id = weekly, due = "2026-12-01" })
+  eq(lib.note[weekly].meta.due, "2026-12-29", "a late repeating job moves to its next round after today")
+  eq(lib.note[weekly].meta.status, "open", "and stays open")
+  eq(r.message, "Done: Bedding. Next time Tue 29 Dec.", "and says when")
+  post({ op = "done", rule = "todo_due", id = weekly, due = "2026-12-01" })
+  eq(lib.note[weekly].meta.due, "2026-12-29", "a double tap does not skip a round")
+  post(r.undo)
+  eq(lib.note[weekly].meta.due, "2026-12-01", "undo puts the date back")
+
+  local early = add("note", "todo", "Plants", { due = "2026-12-24", repeats = "weekly" })
+  post({ op = "done", rule = "todo_due", id = early, due = "2026-12-24" })
+  eq(lib.note[early].meta.due, "2026-12-31", "done early, the next round is the one after")
+
+  local visit = add("note", "visit_log", "Dentist", { kind = "dentist", follow_up = "2026-12-20" })
+  post({ op = "done", rule = "visit_follow_up", id = visit })
+  eq(lib.note[visit].meta.follow_up, nil, "a follow-up is cleared")
+  eq(lib.note[visit].meta.followed_up_on, TODAY, "and its day kept")
+  eq(lib.note[visit].meta.kind, "dentist", "the other fields stay")
+end
+
+-- Renewing and moving ----------------------------------------------------------------
+do
+  reset()
+  local c = add("group", "contract", "Gym", { cancel_by = "2026-10-01", renews_on = "2026-11-01", status = "active" })
+  eq(A.renewal_date("contract_cancel_by", "2026-10-01", TODAY), "2027-10-01", "the usual date a year on")
+  eq(A.renewal_date("contract_cancel_by", "2020-02-29", TODAY), "2027-02-28", "never one that has passed, or no date at all")
+  local r = post({ op = "renew", rule = "contract_cancel_by", id = c, date = "2027-10-01" })
+  eq(lib.group[c].meta.cancel_by, "2027-10-01", "the cancel-by date rolls on")
+  eq(lib.group[c].meta.renews_on, "2027-11-01", "and the renewal keeps its distance")
+  post(r.undo)
+  eq(lib.group[c].meta.renews_on, "2026-11-01", "undo restores both")
+  local _, status = post({ op = "renew", rule = "contract_cancel_by", id = c, date = "2020-01-01" })
+  eq(status, 400, "a date in the past is refused")
+  post({ op = "contract_cancelled", id = c })
+  eq(lib.group[c].meta.status, "cancelled", "a contract can be marked cancelled")
+
+  local sam, kim = add("group", "person", "Sam Example"), add("group", "person", "Kim Example")
+  local t = add("note", "todo", "Call the bank", { due = "2026-12-22" }, sam)
+  r = post({ op = "move", rule = "todo_due", id = t, date = "2026-12-26", person_id = tostring(kim) })
+  eq(r.message, "Call the bank: moved to Sat 26 Dec, given to Kim.", "a move says what changed")
+  eq(lib.note[t].ownerId, kim, "another person")
+  post(r.undo)
+  eq(lib.note[t].ownerId, sam, "undo gives it back")
+  eq(lib.note[t].meta.due, "2026-12-22", "with its date")
+  post({ op = "move", rule = "todo_due", id = t, date = "2026-12-23" })
+  eq(lib.note[t].ownerId, sam, "a move without a person keeps the person")
+  _, status = post({ op = "move", rule = "todo_due", id = t, date = "2026-12-23" })
+  eq(status, 400, "a move that changes nothing says so")
+
+  local e = add("group", "event", "Shifts", { date = "2026-12-24", ends_on = "2026-12-26" })
+  post({ op = "move", rule = "event_date", id = e, date = "2026-12-30" })
+  eq(lib.group[e].meta.ends_on, "2027-01-01", "an event of three days stays three days long")
+end
+
+-- One round of something that repeats -----------------------------------------------------
+do
+  reset()
+  local lena = add("group", "person", "Lena Example")
+  local climb = add("group", "event", "Climbing", { date = "2026-12-02", time = "17:00", repeats = "weekly" }, lena)
+  local r = post({ op = "skip", rule = "event_date", id = climb, date = "2026-12-23" })
+  eq(r.message, "Climbing: not on Wed 23 Dec.", "one round is left out")
+  eq(FH.dates.next_round("2026-12-02", "weekly", TODAY, lib.group[climb].meta.skips), "2026-12-30", "the next one stays")
+  local _, status = post({ op = "skip", rule = "event_date", id = climb, date = "2026-12-23" })
+  eq(status, 400, "a second tap is refused")
+  post(r.undo)
+  eq(lib.group[climb].meta.skips, nil, "undo puts it back")
+
+  r = post({ op = "move", rule = "event_date", id = climb, date = "2026-12-24", only = "2026-12-23", person_id = tostring(lena) })
+  eq(r.message, "Climbing: this time on Thu 24 Dec 17:00.", "one round moves")
+  local copy
+  for id, row in pairs(lib.group) do if row.name == "Climbing" and id ~= climb then copy = row end end
+  eq(copy.meta.date .. " " .. copy.meta.time, "2026-12-24 17:00", "as an event of its own")
+  eq(copy.meta.repeats, nil, "that does not repeat")
+  eq(copy.ownerId, lena, "and is still hers")
+  eq(lib.group[climb].meta.date, "2026-12-02", "the series stays")
+  post(r.undo)
+  eq(lib.group[copy.id], nil, "undo removes the copy")
+  eq(lib.group[climb].meta.skips, nil, "and puts the round back")
+
+  local bins = add("note", "todo", "Bedding", { due = "2026-12-22", repeats = "weekly", done_on = "2026-12-15" })
+  post({ op = "skip", rule = "todo_due", id = bins, date = "2026-12-22" })
+  eq(lib.note[bins].meta.due, "2026-12-29", "a job skips to its next round")
+  eq(lib.note[bins].meta.done_on, "2026-12-15", "without counting as done")
+  _, status = post({ op = "skip", rule = "todo_due", id = bins, date = "2026-12-22" })
+  eq(status, 400, "a second tap skips no more")
+end
+
+-- What a break of several days, a skipped turn and an event with a tick lead to --------------
+do
+  reset()
+  local lena = add("group", "person", "Lena Example", { birthday = "2014-03-01" })
+  local jonas = add("group", "person", "Jonas Example", { birthday = "1980-03-01" })
+  local climbing = add("group", "event", "Climbing", { date = "2026-12-02", time = "17:00", repeats = "weekly" }, lena)
+  add("group", "event", "Choir", { date = "2026-12-03", time = "19:00", repeats = "weekly" }, jonas)
+  add("note", "todo", "Pack the climbing kit", { status = "open", due = "2026-12-23", repeats = "weekly" }, lena)
+  local bath = add("note", "todo", "Clean the bathroom", { status = "open", due = "2026-12-26", repeats = "weekly", with = "in turns with Jonas" }, lena)
+  local r = post({ op = "capture", text = "School holidays 23 December to 6 January" })
+  eq(r.offer and r.offer.label, "Skip what repeats then", "a break offers to pause what repeats")
+  local page = post(r.offer.op)
+  local id = tonumber(page.goto_url:match("#away%-(%d+)$"))
+  eq(page.goto_url, "/plugins/family-hub/week?week=2026-12-21&skip=" .. id .. "#away-" .. id, "on the Week page")
+  local FH_, env = FH, { tax = FH.core.taxonomy(), today = "2026-12-22", people = FH.ui.people(FH.core.taxonomy()), can_write = true }
+  local list, ticked = FH_.away.list(env, lib.group[id]), {}
+  for _, one in ipairs(list.rows) do if one.on then ticked[#ticked + 1] = one.row.name end end
+  table.sort(ticked)
+  eq(table.concat(ticked, ", "), "Climbing, Pack the climbing kit", "the lessons of a child and what is packed for them, no chores and no choir of a grown-up")
+  for _, one in ipairs(list.rows) do if one.row.id == bath then eq(one.who, "Lena in turns with Jonas", "who begins, of several rounds") end end
+  r = post({ op = "away", carrier = "event", id = id, starts = "2026-12-23", ends = "2027-01-06", items = { "group:" .. climbing } })
+  eq(r.message, "Skipped from Wed 23 Dec to Wed 6 Jan: Climbing.", "said with its days")
+  eq(lib.group[climbing].meta.skips, "2026-12-23, 2026-12-30, 2027-01-06", "every round of these days")
+  eq(lib.group[id].meta.goes_on, "Pack the climbing kit", "what goes on is remembered")
+  post(r.undo)
+  eq(lib.group[climbing].meta.skips, nil, "undone in one go")
+  r = post({ op = "capture", text = "Theatre camp 2 to 5 February" })
+  eq(r.offer, nil, "a camp is no break")
+  for name, sort in pairs({ ["Winter holidays"] = "school", ["Half-term"] = "school", ["Kita closed"] = "school", ["Holiday in Denmark"] = "away", ["We are away"] = "away", ["Weihnachtsferien"] = "nil", ["Ferien"] = "school", ["Jonas on earlies"] = "nil", ["Lunch break"] = "nil" }) do
+    eq(tostring(FH.away.sort_of(name)), sort, "what kind of break: " .. name)
+  end
+
+  r = post({ op = "skip", rule = "event_date", id = climbing, date = "2026-12-23" })
+  eq(r.offer and r.offer.label, "Skip Pack the climbing kit too", "its bag is not packed either")
+  eq(post(r.offer.op).message, "Pack the climbing kit: skipped. Next time Wed 30 Dec.", "in one tap")
+
+  r = post({ op = "skip", rule = "todo_due", id = bath, date = "2026-12-26" })
+  eq(r.message .. " " .. r.offer.label, "Clean the bathroom: skipped. Next time Sat 2 Jan, Jonas's turn. Lena does that one", "whose the next one is")
+  post(r.offer.op)
+  eq(lib.note[bath].ownerId .. " " .. lib.note[bath].meta.with, lena .. " in turns with Jonas", "and Lena may have it all the same")
+
+  r = post({ op = "skip_until", id = climbing, date = "2027-01-11" })
+  eq(r.message, "Climbing: not on Wed 30 Dec, Wed 6 Jan. It goes on Mon 11 Jan or after.", "until a day is every time before it")
+  eq(lib.group[climbing].meta.skips, "2026-12-23, 2026-12-30, 2027-01-06", "skipped")
+
+  r = post({ op = "capture", text = "football practice every day 17:00" })
+  eq(r.offer and r.offer.label, "Make it a to-do", "what comes every day at a time may want a tick")
+  r = post(r.offer.op)
+  eq(r.message, "football practice: a to-do now, to be ticked off.", "said")
+  local made = tonumber(r.url:match("%d+$"))
+  local meta = lib.note[made].meta
+  eq(meta.due .. " " .. meta.time .. " " .. meta.repeats .. " " .. meta.status, "2026-12-22 17:00 daily open", "with its time and rhythm")
+  r = post({ op = "turn_into", carrier = "todo", id = made })
+  eq(r.message, "football practice: on the calendar now, with nothing to tick.", "and back")
+  eq(lib.note[made], nil, "it is one entry all along")
+
+  -- One time that was changed and skipped then is called off, and can be put back.
+  local chess = add("group", "event", "Chess", { date = "2026-12-23", time = "17:00", repeats = "weekly" }, lena)
+  post({ op = "move", rule = "event_date", id = chess, only = "2026-12-23", time = "18:00", span = "once" })
+  local once
+  for key, row in pairs(lib.group) do if row.meta.round_of == chess then once = key end end
+  r = post({ op = "delete", carrier = "event", id = once, once = true })
+  eq(r.message, "Chess: not on Wed 23 Dec.", "skipped")
+  eq(lib.group[chess].meta.called_off, "2026-12-23", "and the Week page knows")
+  local undone = r.undo
+  eq(post({ op = "put_back", rule = "event_date", id = chess, date = "2026-12-23" }).message, "Chess: back on Wed 23 Dec.", "put back")
+  eq(tostring(lib.group[chess].meta.skips) .. tostring(lib.group[chess].meta.called_off), "nilnil", "as it usually is")
+  lib.group[chess].meta.skips, lib.group[chess].meta.called_off = "2026-12-23", "2026-12-23"
+  post(undone)
+  eq(lib.group[chess].meta.called_off, nil, "undone, it takes place")
+  for key, row in pairs(lib.group) do if row.name == "Chess" then lib.group[key] = nil end end
+  -- What comes every day and goes to Saturday says that the days before are free. An end the
+  -- next day is said.
+  local cat = add("note", "todo", "Cat litter", { status = "open", due = "2026-12-23", repeats = "daily" }, lena)
+  eq(post({ op = "move", rule = "todo_due", id = cat, date = "2026-12-26" }).message, "Cat litter: moved to Sat 26 Dec, and not on the days before it.", "a daily one")
+  lib.note[cat] = nil
+
+  -- One time that was put on another day goes where the series goes.
+  local judo = add("group", "event", "Judo", { date = "2026-12-04", time = "15:00", repeats = "weekly" }, lena)
+  post({ op = "move", rule = "event_date", id = judo, only = "2027-01-08", date = "2027-01-09", span = "once" })
+  local function moved_one() for key, row in pairs(lib.group) do if row.meta.round == "2027-01-08" then return key, row end end end
+  truthy(moved_one(), "Saturday, this once")
+  r = post({ op = "move", rule = "event_date", id = judo, name = "Judo club" })
+  eq(select(2, moved_one()).name, "Judo club", "a new name is for all of them")
+  post(r.undo)
+  eq(select(2, moved_one()).name, "Judo", "and so is its undo")
+  r = post({ op = "move", rule = "event_date", id = judo, only = "2026-12-25", time = "15:30", time_to = "", span = "every" })
+  truthy(r.message:find("Sat 9 Jan stays as it is.", 1, true), "another time is not: it says so")
+  post(r.undo)
+  r = post({ op = "move", rule = "event_date", id = judo, repeats_until = "2027-01-01" })
+  eq(r.message, "Judo: until Fri 1 Jan. Sat 9 Jan goes with it.", "to stop takes it along")
+  eq(moved_one(), nil, "gone")
+  post(r.undo)
+  truthy(moved_one(), "and back")
+  r = post({ op = "delete", carrier = "event", id = judo })
+  eq(r.message, "Removed Judo, also Sat 9 Jan.", "to remove as well")
+  eq(moved_one(), nil, "nobody goes there once more")
+  post(r.undo)
+  local _, again = moved_one()
+  eq(lib.group[again.meta.round_of].name, "Judo", "undone, it stands in for the series again, under its new number")
+
+  -- Two days at two times: who goes along on one of them says that the other stays as before.
+  local swim_tue = add("group", "event", "Swimming lesson", { date = "2026-12-22", time = "15:30", repeats = "weekly" }, lena)
+  local swim_fri = add("group", "event", "Swimming lesson", { date = "2026-12-25", time = "15:00", repeats = "weekly" }, lena)
+  r = post({ op = "move", rule = "event_date", id = swim_tue, with = "Mira", span = "every" })
+  truthy(r.message:find("Friday stays as before.", 1, true) and r.offer, "said, whatever else is different: " .. r.message)
+  r = post({ op = "delete", carrier = "event", id = swim_tue })
+  eq(r.message, "Removed Swimming lesson on Tuesday. Friday stays as before.", "and to remove says which day")
+  post(r.undo)
+  for key, row in pairs(lib.group) do if row.name == "Swimming lesson" and key ~= swim_fri then swim_tue = key end end
+  lib.group[swim_fri].meta.series, lib.group[swim_fri].meta.repeats_until = "s9", "2027-01-08"
+  local later = add("group", "event", "Swimming lesson", { date = "2027-01-15", time = "16:00", repeats = "weekly", series = "s9" }, lena)
+  r = post({ op = "delete", carrier = "event", id = swim_tue })
+  eq(r.message, "Removed Swimming lesson on Tuesday. Friday stays as before.", "a Friday in two parts is one Friday")
+  lib.group[swim_fri], lib.group[later] = nil, nil
+
+  -- From a later round on it is another day: the moved one follows, and finds its way back.
+  local climb = add("group", "event", "Climbing club", { date = "2026-12-02", time = "17:00", repeats = "weekly" }, lena)
+  r = post({ op = "move", rule = "event_date", id = climb, only = "2027-01-20", time = "16:00", span = "once" })
+  local lone = r.undo.ops[1].id
+  r = post({ op = "move", rule = "event_date", id = climb, only = "2027-01-13", date = "2027-01-14", span = "every" })
+  truthy(r.message:find("Wed 20 Jan stays as it is.", 1, true), "the one time stays")
+  eq(lib.group[lone].meta.round .. " " .. lib.group[lone].meta.usual, "2027-01-21 Thu 17:00", "but its usual day is Thursday now")
+  local early
+  for key, row in pairs(lib.group) do if row.name == "Climbing club" and row.meta.repeats_until then early = key end end
+  local shown = FH.hub.agenda("2026-12-22", { events = { items = { lib.group[early], lib.group[climb] } } }, "2027-01-04", "2027-01-11")
+  eq(shown[1].goes_on and shown[1].goes_on.from, "2027-01-14", "the part before the change knows that it goes on")
+  eq(FH.hub.is_last(shown[1]), false, "its last round is not the last time")
+  r = post({ op = "usual", rule = "event_date", id = lone })
+  eq(r.message, "Climbing club: back to Thu 21 Jan 17:00.", "back on the new day")
+  eq(lib.group[climb].meta.skips, nil, "where it stands again")
+  post(r.undo)
+  lib.group[climb].meta.date = "2027-01-15"
+  eq(select(2, post({ op = "usual", rule = "event_date", id = lone })), 400, "nothing is lost where it does not come any more")
+  lib.group[climb], lib.group[early], lib.group[lone] = nil, nil, nil
+
+  -- Piano on Monday and Thursday: the boxes know both days.
+  local monday = add("group", "event", "Piano", { date = "2026-12-07", time = "17:00", repeats = "weekly" }, lena)
+  local thursday = add("group", "event", "Piano", { date = "2026-12-10", time = "17:00", repeats = "weekly" }, lena)
+  local items = FH.hub.agenda("2026-12-22", { events = { items = { lib.group[monday], lib.group[thursday] } } }, "2026-12-28", "2027-01-04")
+  eq(tostring(items[1].also_days[4]) .. tostring(items[2].also_days[1]), "truetrue", "each knows the other")
+  local form = FH.hub.move_form(items[1], "x", { today = "2026-12-22", people = {}, can_write = true })
+  truthy(form:find('id="x-also-4" value="4" checked', 1, true) and not form:find('id="x-also-5" value="5" checked', 1, true), "Thursday is ticked, Friday is not")
+  r = post({ op = "move", rule = "event_date", id = monday, only = "2026-12-28", also = { "4", "5" }, also_was = { 4 } })
+  eq(r.message, "Piano: every Fri as well, from Fri 1 Jan.", "what was ticked already is no change")
+  post(r.undo)
+  r = post({ op = "move", rule = "event_date", id = monday, only = "2026-12-28", also = {}, also_was = { 4 } })
+  eq(r.message, "Piano: no longer on Thursday, from Mon 28 Dec on.", "unticked, it ends")
+  eq(lib.group[thursday].meta.repeats_until, "2026-12-27", "with its past")
+  post(r.undo)
+  eq(lib.group[thursday].meta.repeats_until, nil, "and back")
+
+  -- Two weekdays are two entries: after Monday's comes Thursday's.
+  local mon = add("note", "todo", "Hoover", { status = "open", due = "2026-12-21", repeats = "weekly" }, jonas)
+  add("note", "todo", "Hoover", { status = "open", due = "2026-12-24", repeats = "weekly" }, jonas)
+  eq(post({ op = "done", rule = "todo_due", id = mon, due = "2026-12-21" }).message, "Done: Hoover. Next time Thu 24 Dec.", "the nearest of them")
+  local shirts = add("note", "todo", "Iron shirts", { status = "open", due = "2026-12-22", repeats = "weekly" }, jonas)
+  eq(post({ op = "move", rule = "todo_due", id = shirts, repeats = "biweekly" }).message, "Iron shirts: every 2 weeks. Still due today, then Tue 5 Jan.", "the open one is not skipped over")
+  local plants = add("note", "todo", "Water the plants", { status = "open", due = "2026-12-22", repeats = "weekly", repeats_until = "2026-12-22" }, jonas)
+  eq(post({ op = "done", rule = "todo_due", id = plants, due = "2026-12-22" }).message, "Done: Water the plants. That was the last time.", "the last one says so")
+  truthy(FH.hub.repeat_options("month_weekday", "2026-12-22"):find("Every month on the fourth Tuesday", 1, true), "the rhythm names its day")
+end
+
+-- The entry itself: name, rhythm, end, time ------------------------------------------------
+do
+  reset()
+  local lena = add("group", "person", "Lena Example")
+  local piano = add("group", "event", "Piano", { date = "2026-12-01", time = "17:00", repeats = "weekly", skips = "2026-12-15" }, lena)
+  local r = post({ op = "move", rule = "event_date", id = piano, only = "2026-12-22", name = "Piano lesson", repeats = "weekly", repeats_until = "2027-06-30" })
+  eq(r.message, "Piano lesson: until Wed 30 Jun 2027.", "a new name and an end")
+  eq(lib.group[piano].name .. " " .. lib.group[piano].meta.repeats_until, "Piano lesson 2027-06-30", "both are kept")
+  eq(lib.group[piano].meta.skips, "2026-12-15", "the week that was left out stays out")
+  post(r.undo)
+  eq(lib.group[piano].name .. " " .. tostring(lib.group[piano].meta.repeats_until), "Piano nil", "undo takes back both")
+
+  r = post({ op = "move", rule = "event_date", id = piano, only = "2026-12-22", name = "Piano", repeats = "biweekly", repeats_until = "" })
+  eq(r.message, "Piano: every 2 weeks. Next: today, then Tue 5 Jan.", "another rhythm, and which of the weeks")
+  eq(lib.group[piano].meta.date, "2026-12-22", "counted from the round she looked at, when the first would leave it out")
+  local _, status = post({ op = "move", rule = "event_date", id = piano, name = "Piano", repeats = "biweekly", repeats_until = "" })
+  eq(status, 400, "nothing changed")
+  _, status = post({ op = "move", rule = "event_date", id = piano, name = "Piano", repeats = "biweekly", repeats_until = "2026-12-01" })
+  eq(status, 400, "an end before the start is refused")
+  r = post({ op = "move", rule = "event_date", id = piano, name = "Piano", repeats = "", repeats_until = "" })
+  eq(r.message, "Piano: only once.", "and once is possible as well")
+
+  r = post({ op = "capture", text = "call the dentist tomorrow 9:00" })
+  local call = r.undo.id
+  eq(lib.note[call].meta.due .. " " .. lib.note[call].meta.time, "2026-12-23 09:00", "a to-do has a time")
+  r = post({ op = "move", rule = "todo_due", id = call, date = "2026-12-23", time = "11:30" })
+  eq(r.message, "call the dentist: now at 11:30.", "that can change")
+
+  r = post({ op = "capture", text = "water the plants every week until 29 December" })
+  local plants = r.undo.id
+  eq(lib.note[plants].meta.repeats_until, "2026-12-29", "a to-do ends as well")
+  post({ op = "done", rule = "todo_due", id = plants, due = "2026-12-22" })
+  eq(lib.note[plants].meta.due, "2026-12-29", "one more round")
+  post({ op = "done", rule = "todo_due", id = plants, due = "2026-12-29" })
+  eq(lib.note[plants].meta.status, "done", "after the last one it is done")
+
+  local visit = add("note", "visit_log", "Dentist Theo", { follow_up = "2026-12-01" }, lena)
+  post({ op = "book", rule = "visit_follow_up", id = visit, date = "2027-01-12", time = "14:00" })
+  eq(lib.note[visit].meta.booked_for, "2027-01-12", "the check-up is booked")
+  local booked
+  for _, row in pairs(lib.group) do if row.name == "Dentist Theo" then booked = row end end
+  eq(booked.meta.date .. " " .. tostring(booked.ownerId), "2027-01-12 " .. lena, "as an event of the same person")
+end
+
+-- No date, no name, twice the same, and the same person twice ---------------------------------
+do
+  reset()
+  local sam = add("group", "person", "Sam Example", { role = "parent" })
+  add("group", "person", "Theo Example", { role = "child", birthday = "2019-05-01" })
+  local r = post({ op = "capture", text = "call the plumber" })
+  eq(r.message, "To-do “call the plumber” added under “To do, no date yet”. Whose job is it?", "it asks, and says where it went")
+  eq(#r.offer.choices .. r.offer.choices[1].label, "2Sam", "with those who can do it, and all of us")
+  post(r.offer.choices[1].op)
+  eq(lib.note[r.undo.id].ownerId, sam, "one tap answers")
+  eq(post({ op = "capture", text = "Sam: call the gardener tomorrow" }).offer, nil, "with a name there is nothing to ask")
+
+  local form = add("note", "todo", "Form", { due = "2026-12-23", time = "09:00" }, sam)
+  r = post({ op = "move", rule = "todo_due", id = form, date = "", time = "09:00", person_id = tostring(sam) })
+  eq(r.message, "Form: no date any more.", "a date can be taken off")
+  eq(tostring(lib.note[form].meta.due) .. tostring(lib.note[form].meta.time), "nilnil", "and its time with it")
+  post(r.undo)
+  eq(lib.note[form].meta.due .. lib.note[form].meta.time, "2026-12-2309:00", "undone")
+  local daily = add("note", "todo", "Cat", { due = "2026-12-23", repeats = "daily" })
+  eq(select(2, post({ op = "move", rule = "todo_due", id = daily, date = "" })), 400, "what repeats needs a day")
+
+  local dentist = add("group", "event", "Dentist", { date = "2026-12-23", time = "15:30", with = "Sam" })
+  r = post({ op = "move", rule = "event_date", id = dentist, date = "2026-12-23", time = "15:45", person_id = tostring(sam), with = "Sam" })
+  eq(r.error, "Sam is chosen twice. Choose somebody else under Who or With.", "nobody is dropped without a word")
+end
+
+-- One Save, who ticked it, and taking a tick back later --------------------------------------
+do
+  reset()
+  local sam = add("group", "person", "Sam Example")
+  local climb = add("group", "event", "Climbing", { date = "2026-12-02", time = "17:00", time_to = "18:30", repeats = "weekly" })
+  local r = post({ op = "move", rule = "event_date", id = climb, only = "2026-12-23", date = "2026-12-24", time = "18:00", time_to = "18:30", with = "", person_id = "",
+    name = "Climbing club", repeats = "weekly", repeats_until = "", span = "once" })
+  eq(r.message, "Climbing club: renamed. Climbing club: this time on Thu 24 Dec 18:00.", "the name and this round in one go")
+  local copy
+  for id, row in pairs(lib.group) do if id ~= climb and row.name == "Climbing club" then copy = row end end
+  eq(copy.meta.time .. " " .. copy.meta.time_to, "18:00 19:30", "an hour later, and as long as before")
+  post(r.undo)
+  eq(lib.group[climb].name .. " " .. tostring(lib.group[climb].meta.skips), "Climbing nil", "one undo for both")
+
+  r = post({ op = "move", rule = "event_date", id = climb, only = "2026-12-23", date = "2026-12-23", time = "16:00", span = "every", name = "Club", repeats_until = "2027-01-31" })
+  eq(lib.group[climb].name .. " " .. lib.group[climb].meta.time .. " " .. lib.group[climb].meta.repeats_until, "Club 16:00 2027-01-31", "every time")
+  post(r.undo)
+  local meta = lib.group[climb].meta
+  eq(lib.group[climb].name .. " " .. meta.time .. " " .. meta.time_to .. " " .. tostring(meta.repeats_until), "Climbing 17:00 18:30 nil", "undone at once, two changes of one entry")
+
+  local cat = add("note", "todo", "Litter box", { due = "2026-12-22", repeats = "daily" })
+  lib["me:3"] = tostring(sam)
+  post({ op = "done", rule = "todo_due", id = cat, due = "2026-12-22" }, { role = "editor", userId = 3, username = "home" })
+  eq(lib.note[cat].meta.done_by, "Sam Example", "it says who ticked it")
+  local at = P.decode(lib.note[cat].meta.done_undo).at
+  local _, status = post({ op = "undone", id = cat, at = "1" })
+  eq(status, 400, "another tick is not taken back")
+  post({ op = "undone", id = cat, at = at })
+  meta = lib.note[cat].meta
+  eq(meta.due .. " " .. tostring(meta.done_on) .. tostring(meta.done_by) .. tostring(meta.done_undo), "2026-12-22 nilnilnil", "open again as it was")
+  -- Each round that was done is kept, and an undone one goes again.
+  local bed = add("note", "todo", "Bedding, big", { due = "2026-12-21", repeats = "weekly", rounds = "2026-12-14 Sam Example" }, sam)
+  r = post({ op = "done", rule = "todo_due", id = bed, due = "2026-12-21" })
+  eq(lib.note[bed].meta.rounds, "2026-12-21 > 2026-12-22 Sam Example, 2026-12-14 Sam Example", "the day it was due, the day it was done, and whose it was")
+  local rounds = FH.rules.rounds(lib.note[bed].meta)
+  eq(rounds[1].due .. rounds[1].done .. rounds[1].who .. rounds[2].done, "2026-12-212026-12-22Sam Example2026-12-14", "read again")
+  post(r.undo)
+  eq(lib.note[bed].meta.rounds, "2026-12-14 Sam Example", "without the round that was opened again")
+  eq(#FH.rules.rounds({ rounds = "nonsense, 2026-13-40 X" }), 0, "what is no round is left out")
+  local many = {}
+  for i = 1, FH.rules.ROUNDS do many[i] = "2026-01-01 A" end
+  local fish = add("note", "todo", "Fish", { due = "2026-12-22", repeats = "daily", rounds = table.concat(many, ", ") }, sam)
+  post({ op = "done", rule = "todo_due", id = fish, due = "2026-12-22" })
+  eq(#FH.rules.rounds(lib.note[fish].meta), FH.rules.ROUNDS, "not more than fit")
+  -- The round that is due is called off like a later one: it stays in sight, and can come back.
+  post({ op = "skip", rule = "todo_due", id = fish, date = "2026-12-23" })
+  eq(lib.note[fish].meta.due .. " " .. lib.note[fish].meta.called_off, "2026-12-24 2026-12-23", "skipped, and said so")
+  lib.note[bed], lib.note[fish] = nil, nil
+  local old = add("note", "todo", "Old", { status = "done", done_on = "2026-12-21" })
+  post({ op = "undone", id = old })
+  eq(lib.note[old].meta.status, "open", "one that was ticked elsewhere opens as well")
+end
+
+-- Bin day is somebody's job ----------------------------------------------------------------
+do
+  reset()
+  local sam = add("group", "person", "Sam Example")
+  local home = add("group", "residence", "Main Home", { trash_days = { "tuesday", "friday" } })
+  local r = post({ op = "bins", id = home, person_id = tostring(sam) })
+  eq(r.message, "Bins out is Sam's job now, every week.", "bin day becomes a chore")
+  local days = {}
+  for _, row in pairs(lib.note) do days[#days + 1] = row.meta.due .. " " .. row.meta.repeats .. " " .. row.meta.bins_of .. " " .. row.ownerId end
+  table.sort(days)
+  eq(table.concat(days, "; "), "2026-12-22 weekly " .. home .. " " .. sam .. "; 2026-12-25 weekly " .. home .. " " .. sam, "one for each bin day")
+  local _, status = post({ op = "bins", id = home })
+  eq(status, 400, "not twice")
+  post(r.undo)
+  eq(next(lib.note), nil, "undo takes them back")
+  post({ op = "bins", id = home, date = TODAY, done = true })
+  days = {}
+  for _, row in pairs(lib.note) do days[#days + 1] = row.meta.due .. " " .. tostring(row.meta.done_on) end
+  table.sort(days)
+  eq(table.concat(days, "; "), "2026-12-25 nil; 2026-12-29 2026-12-22", "a tick settles today's")
+  r, status = post({ op = "bins", id = home, date = TODAY, done = true })
+  truthy(status ~= 400 and r.message:find("ticked off already", 1, true), "the second one to tick is told so")
+
+  -- After a holiday they go out a day later, or not at all, also while they are nobody's.
+  local function state()
+    local all = {}
+    for _, row in pairs(lib.note) do all[#all + 1] = row.meta.due .. " " .. tostring(row.meta.moved) .. " " .. tostring(row.meta.called_off) .. " " .. tostring(row.meta.round_of ~= nil) end
+    table.sort(all)
+    return table.concat(all, "; ")
+  end
+  for id in pairs(lib.note) do lib.note[id] = nil end
+  r = post({ op = "move", rule = "bin_day 2026-12-25", id = home, only = "2026-12-25", date = "2026-12-26" })
+  eq(state(), "2026-12-22 nil nil false; 2026-12-26 2026-12-25 > 2026-12-26 nil false", "this Friday's go out on Saturday")
+  post(r.undo)
+  eq(next(lib.note), nil, "and nothing is left when that is undone")
+  r = post({ op = "skip", rule = "bin_day 2026-12-25", id = home, date = "2026-12-25" })
+  eq(state(), "2026-12-22 nil nil false; 2027-01-01 nil 2026-12-25 false", "or are left out")
+  post(r.undo)
+  r = post({ op = "move", rule = "bin_day 2027-01-01", id = home, only = "2027-01-01", date = "2027-01-02" })
+  eq(state(), "2026-12-22 nil nil false; 2026-12-25 nil nil false; 2027-01-02 nil nil true", "a later round as an entry of its own")
+  post(r.undo)
+  eq(next(lib.note), nil, "which goes as well")
+
+  -- Its menu is the one of every chore: another rhythm, a time and a name from now on, an end.
+  local item = { rule = "bin_day", carrier = "residence", id = home, title = "Bins out: Main Home", key = "bin:1:2026-12-25", date = "2026-12-25", days = 3, url = "/group?id=" .. home }
+  local menu = FH.hub.item_actions(item, { today = TODAY, people = {}, can_write = true }, "today")
+  for _, said in ipairs({ "Skip it this time", "Repeats", "Save from now on", "Stop after this one", "Remove for good" }) do truthy(menu:find(said, 1, true), "the menu has: " .. said) end
+  r = post({ op = "move", rule = "bin_day 2026-12-25", id = home, only = "2026-12-25", repeats = "biweekly", span = "every" })
+  truthy(r.message:find("every 2 weeks", 1, true), "every other week")
+  local rhythms = {}
+  for _, row in pairs(lib.note) do rhythms[#rhythms + 1] = row.meta.due .. " " .. row.meta.repeats end
+  table.sort(rhythms)
+  eq(table.concat(rhythms, "; "), "2026-12-22 weekly; 2026-12-25 biweekly", "only on that day")
+  post(r.undo)
+  r = post({ op = "bins", id = home, date = "2026-12-25", stop = true })
+  eq(r.message, "Bins out: Main Home is no longer on Friday.", "or never again")
+  post(r.undo)
+  -- The chore of somebody ends for good as well: the bin day would bring it back.
+  post({ op = "bins", id = home, person_id = tostring(sam) })
+  local friday
+  for id, row in pairs(lib.note) do if row.meta.due == "2026-12-25" then friday = id end end
+  r = post({ op = "delete", carrier = "todo", id = friday })
+  eq(table.concat(lib.group[home].meta.trash_days, ","), "tuesday", "with its bin day")
+  post(r.undo)
+  eq(table.concat(lib.group[home].meta.trash_days, ","), "tuesday,friday", "and back with it")
+  for id in pairs(lib.note) do lib.note[id] = nil end
+  r = post({ op = "bins", id = home, date = "2026-12-25", stop = true })
+  eq(table.concat(lib.group[home].meta.trash_days, ","), "tuesday", "the other day stays")
+  post(r.undo)
+  eq(table.concat(lib.group[home].meta.trash_days, ","), "tuesday,friday", "with its undo")
+end
+
+-- Who is looking ---------------------------------------------------------------------------
+do
+  reset()
+  local sam, kim = add("group", "person", "Sam Example"), add("group", "person", "Kim Example")
+  local people = { { id = sam, name = "Sam Example", short = "Sam" }, { id = kim, name = "Kim Example", short = "Kim" } }
+  local function me(login, id) return A.me({ principal = { userId = id, username = login } }, people) end
+  eq(me("sam", 3).id, sam, "the user name is a first name")
+  local p, known = me("family", 4)
+  eq(p, nil, "or it is not")
+  eq(known, false, "and then the hub asks")
+  post({ op = "me", person_id = tostring(kim) }, { role = "admin", userId = 4 })
+  eq(me("family", 4).id, kim, "it keeps the answer")
+  eq(me("sam", 3).id, sam, "for that account alone")
+  post({ op = "me" }, { role = "admin", userId = 4 })
+  p, known = me("family", 4)
+  eq(p, nil, "none of them")
+  eq(known, true, "is an answer too")
+end
+
+-- What an op refuses --------------------------------------------------------------------
+do
+  reset()
+  local recipe = add("note", "recipe", "Soup", {})
+  local _, status = post({ op = "done", rule = "todo_due", id = recipe })
+  eq(status, 400, "a recipe is not a to-do")
+  _, status = post({ op = "remove", carrier = "recipe", id = recipe })
+  eq(status, 400, "remove only takes back what the box makes")
+  _, status = post({ op = "done", rule = "person_birthday", id = 1 })
+  eq(status, 400, "a birthday cannot be done")
+  _, status = post({ op = "nonsense" })
+  eq(status, 400, "an unknown op is refused")
+  _, status = post({ op = "capture", text = "x" }, { role = "guest" })
+  eq(status, 403, "a guest cannot write")
+
+  local f = add("note", "memory", "Letter", {})
+  lib.note[f].tags[7] = true
+  local r = post({ op = "filed", kind = "note", id = f })
+  eq(lib.note[f].tags[7], nil, "filed drops the tag")
+  post(r.undo)
+  eq(lib.note[f].tags[7], true, "undo puts it back")
+end
+
+-- A repeating to-do keeps its usual day --------------------------------------------------
+do
+  reset()
+  local weekly = add("note", "todo", "Bins", { status = "open", due = "2026-12-22", repeats = "weekly" })
+  local r = post({ op = "move", rule = "todo_due", id = weekly, date = "2026-12-24" })
+  eq(lib.note[weekly].meta.due, "2026-12-24", "this round moves")
+  post({ op = "done", rule = "todo_due", id = weekly, due = "2026-12-24" })
+  eq(lib.note[weekly].meta.due, "2026-12-29", "the next one is on its usual Tuesday")
+  eq(lib.note[weekly].meta.moved, nil, "and the move is forgotten")
+  truthy(r.undo, "a move can be undone")
+  local _, status = post(r.undo)
+  eq(status, 400, "but not after somebody has ticked it off")
+  eq(lib.note[weekly].meta.due, "2026-12-29", "and then nothing changes")
+
+  local rent = add("note", "todo", "Rent", { status = "open", due = "2026-12-31", repeats = "monthly" })
+  local seen = {}
+  for i = 1, 4 do
+    local due = lib.note[rent].meta.due
+    post({ op = "done", rule = "todo_due", id = rent, due = due })
+    seen[i] = lib.note[rent].meta.due
+  end
+  eq(table.concat(seen, " "), "2027-01-31 2027-02-28 2027-03-31 2027-04-30", "the 31st stays the last of the month")
+
+  local leap = add("note", "todo", "Leap", { status = "open", due = "2028-02-29", repeats = "yearly" })
+  seen = {}
+  for i = 1, 4 do
+    post({ op = "done", rule = "todo_due", id = leap, due = lib.note[leap].meta.due })
+    seen[i] = lib.note[leap].meta.due
+  end
+  eq(table.concat(seen, " "), "2029-03-01 2030-03-01 2031-03-01 2032-02-29", "and 29 February comes back")
+
+  -- A date somebody edited by hand starts the series anew.
+  lib.note[rent].meta.due = "2027-05-12"
+  post({ op = "done", rule = "todo_due", id = rent, due = "2027-05-12" })
+  eq(lib.note[rent].meta.due, "2027-06-12", "an edited date counts from there")
+end
+
+-- One day of an event of several days ---------------------------------------------------
+do
+  reset()
+  local jonas, mira = add("group", "person", "Jonas Example"), add("group", "person", "Mira Example")
+  local function nights() return add("group", "event", "Night shifts", { date = "2026-12-25", ends_on = "2026-12-27", time = "21:00", kind = "shift" }, jonas) end
+  local function span(id) local m = lib.group[id].meta return m.date .. " " .. tostring(m.ends_on) end
+  local function move(id, over)
+    local op = { op = "move", rule = "event_date", id = id }
+    for k, v in pairs(over) do op[k] = v end
+    return post(op)
+  end
+  local id = nights()
+  local r = move(id, { day = "2026-12-26", date = "2026-12-28", span = "once" })
+  eq(r.message, "Night shifts: this day on Mon 28 Dec 21:00.", "one night is swapped")
+  local moved, rest = lib.group[r.undo.ops[1].id], lib.group[r.undo.ops[2].id]
+  eq(span(id) .. " | " .. rest.meta.date .. " " .. tostring(rest.meta.ends_on) .. " " .. rest.meta.time .. " | " .. moved.meta.date .. " " .. tostring(moved.meta.ends_on),
+    "2026-12-25 nil | 2026-12-27 nil 21:00 | 2026-12-28 nil", "the nights before and after stay")
+  post(r.undo)
+  eq(span(id) .. tostring(lib.group[moved.id]) .. tostring(lib.group[rest.id]), "2026-12-25 2026-12-27nilnil", "undo makes it one again")
+
+  move(id, { day = "2026-12-25", person_id = tostring(mira) })
+  eq(span(id), "2026-12-26 2026-12-27", "without the first night")
+  id = nights()
+  post({ op = "skip", rule = "event_date", id = id, date = "2026-12-27" })
+  eq(span(id), "2026-12-25 2026-12-26", "the last night is taken out")
+  id = nights()
+  r = move(id, { day = "2026-12-26", date = "2026-12-27", span = "every" })
+  eq(span(id) .. " " .. r.message, "2026-12-26 2026-12-28 Night shifts: moved to Sun 27 Dec, all days.", "all days move by as much as this one")
+  move(id, { day = "2026-12-26", ends_on = "2026-12-30", span = "every" })
+  eq(span(id), "2026-12-26 2026-12-30", "another last day")
+  local _, status = move(id, { day = "2026-12-27", ends_on = "2026-12-29", span = "once" })
+  eq(status, 400, "which is nothing about one day")
+  move(id, { day = "2026-12-26", ends_on = "", span = "every" })
+  eq(span(id), "2026-12-26 nil", "one day only")
+  _, status = move(id, { day = "2026-12-27", date = "2026-12-29", span = "once" })
+  eq(status, 200, "a page from before that moves the event as it is now")
+end
+
+-- One round of an event, somewhere else -----------------------------------------------------
+do
+  reset()
+  local jonas = add("group", "person", "Jonas Example")
+  local swim = add("group", "event", "Swimming", { date = "2026-12-01", repeats = "weekly", time = "16:00" }, jonas)
+  lib.group[swim].description, lib.group[swim].tags[9] = "Bring goggles", true
+  local r = post({ op = "move", rule = "event_date", id = swim, only = "2026-12-22", date = "2026-12-23" })
+  local copy = lib.group[r.undo.ops[1].id]
+  eq(copy.description, "Only this time, in place of Tue 22 Dec. It comes every week.\n\nBring goggles",
+    "the moved round keeps its description, and says that there are more")
+  eq(copy.tags[9], true, "and its tags")
+  post(r.undo)
+  eq(lib.group[copy.id], nil, "undo takes the copy away")
+  eq(lib.group[swim].meta.skips, nil, "and gives the round back")
+
+  -- A refusal halfway leaves nothing behind.
+  mah.db.create_group = function() return nil, "disk full" end
+  local _, status = post({ op = "move", rule = "event_date", id = swim, only = "2026-12-22", date = "2026-12-23" })
+  eq(status, 400, "a round that cannot be written is refused")
+  eq(lib.group[swim].meta.skips, nil, "and the old one stays")
+  _, status = post({ op = "move", rule = "event_date", id = swim, date = "2027-01-05", person_id = "999" })
+  eq(status, 400, "so is an unknown person")
+  eq(lib.group[swim].meta.date, "2026-12-01", "and the date is not moved either")
+end
+
+-- Long text, limited accounts, and an undo that comes too late --------------------------------
+do
+  reset()
+  local long = ("Straße "):rep(60) .. "Ende"
+  local r = post({ op = "capture", text = long, touched = "kind date person_id", kind = "todo" })
+  local note = lib.note[r.undo.id]
+  truthy(FH.util.ulen(note.name) <= 120, "a long line gets a short name")
+  eq(note.description, long, "and nothing of it is lost")
+  local _, status = post({ op = "capture", text = ("x"):rep(1001) })
+  eq(status, 400, "more than the box takes is refused, not cut")
+
+  r = post({ op = "capture", text = "water the plants" }, { role = "user", scopeGroupId = 55 })
+  eq(lib.note[r.undo.id].ownerId, 55, "an account limited to a group writes into it")
+  r = post({ op = "capture", text = "water the plants" })
+  eq(lib.note[r.undo.id].ownerId, nil, "everybody else into the open")
+
+  local id = add("note", "todo", "Form", { status = "open", due = "2026-12-22" })
+  r = post({ op = "move", rule = "todo_due", id = id, date = "2026-12-23" })
+  post({ op = "move", rule = "todo_due", id = id, date = "2026-12-30" })
+  local answer, late = post(r.undo)
+  eq(late, 400, "an undo does not overwrite a later change")
+  truthy(answer.error:find("in the meantime", 1, true), "and says so")
+  eq(lib.note[id].meta.due, "2026-12-30", "which stays")
+end
+
+-- Covering for somebody, later rounds, and every time --------------------------------------
+do
+  reset()
+  local jonas, mira = add("group", "person", "Jonas Example"), add("group", "person", "Mira Example")
+  local bedding = add("note", "todo", "Bedding", { status = "open", due = "2026-12-22", repeats = "biweekly" }, jonas)
+  local r = post({ op = "move", rule = "todo_due", id = bedding, person_id = mira })
+  eq(r.message, "Bedding: given to Mira this time.", "one round for somebody else")
+  eq(lib.note[bedding].ownerId, mira, "it is hers now")
+  r = post({ op = "done", rule = "todo_due", id = bedding, due = "2026-12-22" })
+  eq(lib.note[bedding].ownerId, jonas, "and his again next time")
+  eq(lib.note[bedding].meta.usually, nil, "with nothing left to remember")
+  post(r.undo)
+  eq(lib.note[bedding].ownerId, mira, "undo puts her back")
+  eq(lib.note[bedding].meta.usually, "Jonas Example", "and that she covers for him")
+  post({ op = "move", rule = "todo_due", id = bedding, person_id = jonas })
+  eq(lib.note[bedding].meta.usually, nil, "giving it back forgets it too")
+  r = post({ op = "move", rule = "todo_due", id = bedding, person_id = mira, span = "every" })
+  eq(r.message, "Bedding: given to Mira, from now on.", "or for good")
+  post({ op = "done", rule = "todo_due", id = bedding, due = "2026-12-22" })
+  eq(lib.note[bedding].ownerId, mira, "and then it stays hers")
+
+  -- A round after the one that is due becomes an entry of its own.
+  local kit = add("note", "todo", "Climbing kit", { status = "open", due = "2026-12-23", repeats = "weekly", done_on = "2026-12-16" }, jonas)
+  r = post({ op = "move", rule = "todo_due", id = kit, only = "2026-12-30", person_id = mira })
+  eq(r.message, "Climbing kit: this time on Wed 30 Dec, Mira.", "a later round for somebody else")
+  local copy = lib.note[r.undo.ops[1].id]
+  eq(copy.meta.due .. tostring(copy.meta.repeats) .. tostring(copy.meta.done_on), "2026-12-30nilnil", "once, and not done yet")
+  eq(copy.ownerId, mira, "hers")
+  eq(lib.note[kit].meta.due, "2026-12-23", "the round that is due stays")
+  post({ op = "done", rule = "todo_due", id = kit, due = "2026-12-23" })
+  eq(lib.note[kit].meta.due, "2027-01-06", "and the next one skips the round she took")
+  r = post({ op = "skip", rule = "todo_due", id = kit, date = "2027-01-13" })
+  eq(lib.note[kit].meta.skips, "2026-12-30, 2027-01-13", "a later round can be left out")
+  post(r.undo)
+  eq(lib.note[kit].meta.skips, "2026-12-30", "and put back")
+
+  -- The whole series, from the row of a later round.
+  local swim = add("group", "event", "Swimming", { date = "2026-12-01", repeats = "weekly", time = "16:00" })
+  r = post({ op = "move", rule = "event_date", id = swim, only = "2026-12-29", date = "2026-12-30", time = "17:00", with = "Jonas", span = "every" })
+  eq(r.message, "Swimming: moved to Wed 30 Dec, now at 17:00, with Jonas, from Wed 30 Dec on.", "that round and the later ones move")
+  eq(lib.group[swim].meta.date, "2026-12-30", "the entry goes on from there")
+  local before = lib.group[r.undo.ops[1].id]
+  eq(before.meta.date .. " " .. before.meta.time .. " " .. before.meta.repeats_until, "2026-12-01 16:00 2026-12-28", "what was before stays as it was")
+  post(r.undo)
+  eq(lib.group[before.id] == nil and lib.group[swim].meta.date .. " " .. lib.group[swim].meta.time, "2026-12-01 16:00", "undo makes one of the two again")
+  -- A round that was moved by itself stays in place of its own, before and after.
+  post({ op = "move", rule = "event_date", id = swim, only = "2026-12-29", date = "2026-12-30" })
+  post({ op = "move", rule = "event_date", id = swim, only = "2027-01-12", date = "2027-01-14" })
+  r = post({ op = "move", rule = "event_date", id = swim, only = "2027-01-05", date = "2027-01-06", span = "every" })
+  eq(lib.group[swim].meta.date .. " | " .. lib.group[swim].meta.skips, "2027-01-06 | 2027-01-13", "the later one is left out on its new day")
+  eq(lib.group[r.undo.ops[1].id].meta.skips:find("2026-12-29", 1, true) ~= nil, true, "the earlier one on its old day")
+  post(r.undo)
+  eq(lib.group[swim].meta.skips, "2026-12-29, 2027-01-12", "and both are back")
+  r = post({ op = "move", rule = "event_date", id = swim, only = "2027-01-05", repeats = "biweekly", span = "every" })
+  eq(lib.group[swim].meta.date .. " " .. lib.group[swim].meta.repeats .. " " .. lib.group[r.undo.ops[1].id].meta.repeats, "2027-01-05 biweekly weekly", "another rhythm from then on")
+  post(r.undo)
+  r = post({ op = "move", rule = "event_date", id = swim, only = "2027-01-05", name = "Swimming club", span = "every" })
+  eq((r.undo.ops and r.undo.ops[1] or r.undo).op, "restore", "a new name needs no second entry")
+  post(r.undo)
+  lib.group[swim].meta.skips = nil
+  r = post({ op = "move", rule = "event_date", id = swim, only = "2026-12-01", date = "2026-12-02", time = "17:00", with = "Jonas", span = "every" })
+  eq(r.message, "Swimming: moved to Wed 2 Dec, now at 17:00, with Jonas, from now on. Wed 30 Dec and Thu 14 Jan keep their day and time.", "from the first one on it is every time")
+  r = post({ op = "move", rule = "event_date", id = swim, only = "2026-12-30", date = "2026-12-30", time = "18:00", with = "" })
+  eq(lib.group[r.undo.ops[1].id].meta.time, "18:00", "one round at another time")
+  eq(lib.group[r.undo.ops[1].id].meta.with, nil, "and with nobody else")
+  local _, status = post({ op = "move", rule = "event_date", id = swim, only = "2027-01-06", date = "2027-01-06", time = "17:00", with = "Jonas" })
+  eq(status, 400, "saving without a change is no change")
+  _, status = post({ op = "move", rule = "event_date", id = swim, only = "2027-01-06", time = "25:99" })
+  eq(status, 400, "a broken time is refused")
+end
+
+-- Counted from the day it was done, another weekday as well, and where it is -----------------
+do
+  reset()
+  local plants = add("note", "todo", "Water the plants", { status = "open", due = "2026-12-14", repeats = "third_day" })
+  post({ op = "done", rule = "todo_due", id = plants, due = "2026-12-14" })
+  eq(lib.note[plants].meta.due, "2026-12-25", "three days after it was done late")
+  local bins = add("note", "todo", "Bins", { status = "open", due = "2026-12-14", repeats = "weekly" })
+  post({ op = "done", rule = "todo_due", id = bins, due = "2026-12-14" })
+  eq(lib.note[bins].meta.due, "2026-12-28", "a weekday stays that weekday")
+
+  local bag = add("note", "todo", "Swimming bag", { status = "open", due = "2026-12-22", repeats = "weekly", done_on = "2026-12-15" })
+  local r = post({ op = "move", rule = "todo_due", id = bag, ["also"] = { "4" }, span = "every" })
+  eq(r.message, "Swimming bag: every Thu as well, from Thu 24 Dec.", "every Thursday as well")
+  local other = lib.note[r.undo.id].meta
+  eq(other.due .. " " .. other.repeats .. " " .. tostring(other.done_on), "2026-12-24 weekly nil", "in an entry of its own")
+  post(r.undo)
+  eq(lib.note[r.undo.id], nil, "undo removes it")
+  local _, status = post({ op = "move", rule = "todo_due", id = plants, also = { "4" }, span = "every" })
+  eq(status, 400, "only for what is weekly")
+
+  -- Two days late, and skipped: today's stays to be done.
+  local cat = add("note", "todo", "Clean the litter box", { status = "open", due = "2026-12-20", repeats = "daily" })
+  r = post({ op = "skip", rule = "todo_due", id = cat, date = "2026-12-20" })
+  eq(r.message .. " " .. lib.note[cat].meta.due, "Clean the litter box: what was missed is skipped. Today's is still to do. 2026-12-22", "only what was missed")
+  r = post({ op = "skip", rule = "todo_due", id = cat, date = "2026-12-22" })
+  eq(r.message .. " " .. lib.note[cat].meta.due, "Clean the litter box: skipped. Next time Wed 23 Dec. 2026-12-23", "and then today's")
+
+  -- Yoga on two days: to stop one of them, or to remove it, offers the other, also when it has another time by now.
+  local tue = add("group", "event", "Yoga", { date = "2026-12-22", time = "20:00", repeats = "weekly" })
+  local fri = add("group", "event", "Yoga", { date = "2026-12-25", time = "19:00", repeats = "weekly" })
+  r = post({ op = "move", rule = "event_date", id = tue, repeats_until = "2027-01-05" })
+  eq(r.message .. " | " .. r.offer.choices[1].label, "Yoga: until Tue 5 Jan. Friday stays as before. | Stop Friday as well", "the other one is named")
+  post(r.offer.choices[1].op)
+  eq(lib.group[fri].meta.repeats_until, "2027-01-05", "and stops with it")
+  r = post({ op = "delete", carrier = "event", id = tue })
+  eq(r.offer.choices[1].label, "Remove Friday as well", "the same for good")
+
+  -- Jazz has another time from some week on: removed from there, nothing of it stays before.
+  local jazz = add("group", "event", "Jazz", { date = "2026-12-28", time = "18:00", repeats = "weekly" })
+  r = post({ op = "move", rule = "event_date", id = jazz, only = "2027-01-04", time = "19:00", span = "every" })
+  local first = r.undo.ops[1].id
+  eq(lib.group[first].meta.date .. " " .. lib.group[first].meta.repeats_until, "2026-12-28 2027-01-03", "one time before that")
+  r = post({ op = "delete", carrier = "event", id = jazz })
+  eq(tostring(lib.group[jazz]) .. tostring(lib.group[first]), "nilnil", "both are gone")
+  post(r.undo)
+  local left = 0
+  for _, g in pairs(lib.group) do if g.name == "Jazz" then left = left + 1 end end
+  eq(left, 2, "and back with one undo")
+
+  local dentist = add("group", "event", "Dentist", { date = "2026-12-29", time = "15:30" })
+  r = post({ op = "move", rule = "event_date", id = dentist, location = "Example Street 4" })
+  eq(r.message, "Dentist: at Example Street 4.", "where it is")
+  eq(lib.group[dentist].meta.location, "Example Street 4", "stands in the entry")
+  r = post({ op = "move", rule = "event_date", id = dentist, name = ("Dentist "):rep(20) })
+  truthy(#r.message < 90, "a long name is short in the message")
+end
+
+-- Remove, and an appointment that is booked --------------------------------------------------
+do
+  reset()
+  local id = add("note", "todo", "Old plan", { status = "open", due = "2026-12-22" })
+  lib.note[id].tags[9], lib.note[id].description = true, "with words"
+  local r = post({ op = "delete", carrier = "todo", id = id })
+  eq(lib.note[id], nil, "it is gone")
+  post(r.undo)
+  local back = lib.note[ids.next - 1]
+  eq(back.name .. back.description .. back.meta.due .. tostring(back.tags[9]), "Old planwith words2026-12-22true", "and back with all it had")
+  back.resources = { { id = 1 } }
+  local answer, status = post({ op = "delete", carrier = "todo", id = back.id })
+  eq(status, 400, "what has a photo is not deleted in passing")
+  truthy(answer.error:find("Open it", 1, true), "and says where to")
+  status = select(2, post({ op = "delete", carrier = "person", id = 1 }))
+  eq(status, 400, "people are not deleted here")
+
+  local car = add("group", "vehicle", "Family Car", { next_inspection = "2026-12-18" })
+  r = post({ op = "book", rule = "vehicle_inspection", id = car, date = "2027-01-08", time = "10:00" })
+  eq(r.message, "Noted. Inspection: Family Car, Fri 8 Jan 10:00.", "the garage has a date")
+  eq(lib.group[r.undo.ops[1].id].meta.time, "10:00", "which is an event")
+  eq(lib.group[car].meta.booked_for, "2027-01-08", "and the car knows")
+  post(r.undo)
+  eq(lib.group[car].meta.booked_for, nil, "undo forgets both")
+  post({ op = "book", rule = "vehicle_inspection", id = car, date = "2027-01-08" })
+  post({ op = "renew", rule = "vehicle_inspection", id = car, date = "2029-01-08" })
+  eq(lib.group[car].meta.booked_for, nil, "done is done")
+end
+
+-- The same change sent twice counts once ------------------------------------------------------
+do
+  reset()
+  local one = post({ op = "capture", text = "post letter", once = "abc-1" })
+  local two = post({ op = "capture", text = "post letter", once = "abc-1" })
+  eq(two.undo.id, one.undo.id, "a line sent again after a lost answer is saved once")
+  local n = 0
+  for _ in pairs(lib.note) do n = n + 1 end
+  eq(n, 1, "one entry")
+  for i = 1, A.ANSWERS_KEPT + 5 do post({ op = "capture", text = "x", once = "n" .. i }) end
+  local with = 0
+  for _, a in ipairs(lib.answers) do with = with + (a.result and 1 or 0) end
+  eq(with, A.ANSWERS_KEPT, "and not every answer is kept for ever")
+  local function notes()
+    local count = 0
+    for _ in pairs(lib.note) do count = count + 1 end
+    return count
+  end
+  n = notes()
+  eq(post({ op = "capture", text = "x", once = "n1" }).message, "That was saved already.", "but which changes were made is known for longer")
+  eq(notes(), n, "and none is made again")
+  for i = 1, A.TICKETS_KEPT do post({ op = "capture", text = "x", once = "m" .. i }) end
+  eq(#lib.answers, A.TICKETS_KEPT, "not for ever either")
+  local old = post({ op = "capture", text = "post letter tomorrow", days_ago = 2 })
+  eq(lib.note[old.undo.id].meta.due, "2026-12-21", "sent two days late, tomorrow is the day after she wrote it")
+end
+
+-- "every Tuesday and Thursday" -----------------------------------------------------------------
+do
+  reset()
+  local r = post({ op = "capture", text = "swimming every Tuesday and Thursday 16:00 until 1 March" })
+  eq(r.message, "2 events added, Tue 22 Dec and Thu 24 Dec 16:00, every week until Mon 1 Mar.", "the message says all of it")
+  eq(#r.undo.ops, 2, "an entry for each weekday")
+  eq(lib.group[r.undo.ops[2].id].meta.date, "2026-12-24", "with its own first day")
+  eq(lib.group[r.undo.ops[2].id].meta.repeats_until, "2027-03-01", "and the same end")
+  post(r.undo)
+  eq(next(lib.group), nil, "one undo for both")
+end
+
+-- One time that becomes the rule, and one that is kept --------------------------------------
+do
+  reset()
+  local lena = add("group", "person", "Lena Example")
+  local climbing = add("group", "event", "Climbing", { date = "2026-12-09", time = "17:00", repeats = "weekly" }, lena)
+  local r = post({ op = "move", rule = "event_date", id = climbing, only = "2026-12-30", date = "2026-12-31", time = "16:00" })
+  local once = tonumber(r.url:match("%d+$"))
+  eq(lib.group[once].meta.usual, "Wed 17:00", "one time elsewhere remembers when it is as a rule")
+  eq(lib.group[once].meta.round, "2026-12-30", "and in place of what")
+  r = post({ op = "from_now_on", rule = "event_date", id = once })
+  eq(lib.group[once], nil, "from now on: the stand-in goes")
+  eq(lib.group[climbing].meta.date, "2026-12-31", "the series goes on from that day")
+  eq(lib.group[climbing].meta.time, "16:00", "at the new time")
+  eq(lib.group[climbing].meta.skips, nil, "with no gap")
+  post(r.undo)
+  eq(lib.group[climbing].meta.date, "2026-12-09", "undo puts the series back")
+  eq(lib.group[climbing].meta.skips, "2026-12-30", "with its gap")
+  local back = 0
+  for _, g in pairs(lib.group) do if g.meta.usual == "Wed 17:00" then back = back + 1 end end
+  eq(back, 1, "and the one time that differs")
+
+  r = post({ op = "move", rule = "event_date", id = climbing, also = { "5" }, span = "every", only = "2027-01-06" })
+  eq(r.message, "Climbing: every Fri as well, from Fri 8 Jan.", "another weekday starts in the week she looks at")
+  post(r.undo)
+  r = post({ op = "move", rule = "event_date", id = climbing, also = { "1" }, span = "every", only = "2027-01-06" })
+  eq(r.message, "Climbing: every Mon as well, from Mon 4 Jan.", "also when it is earlier in that week")
+  post(r.undo)
+  -- What was typed at the same time holds for both, and one Undo takes all of it back.
+  local before = 0
+  for _ in pairs(lib.group) do before = before + 1 end
+  r = post({ op = "move", rule = "event_date", id = climbing, also = { "1", "5" }, span = "every", only = "2027-01-06", time = "18:45" })
+  local at = {}
+  for _, g in pairs(lib.group) do if g.name == "Climbing" and g.meta.repeats == "weekly" and g.meta.date >= "2027-01-04" then at[#at + 1] = g.meta.date .. " " .. g.meta.time end end
+  table.sort(at)
+  eq(table.concat(at, ", "), "2027-01-04 18:45, 2027-01-06 18:45, 2027-01-08 18:45", r.message)
+  post(r.undo)
+  local after = 0
+  for _ in pairs(lib.group) do after = after + 1 end
+  eq(after, before, "all back")
+
+  local box = add("note", "todo", "Litter box", { status = "open", due = "2026-12-22", repeats = "daily" })
+  local ticked = post({ op = "done", rule = "todo_due", id = box, due = "2026-12-22" })
+  post({ op = "move", rule = "todo_due", id = box, only = "2026-12-23", person_id = lena })
+  eq(lib.note[box].ownerId, lena, "Lena has tomorrow's")
+  post(ticked.undo)
+  eq(lib.note[box].ownerId, nil, "taking back today's tick leaves today's with everybody")
+  eq(lib.note[box].meta.due, "2026-12-22", "due today")
+  eq(lib.note[box].meta.skips, "2026-12-23", "without tomorrow's")
+  local hers = 0
+  for id, n in pairs(lib.note) do if id ~= box and n.name == "Litter box" and n.ownerId == lena and n.meta.due == "2026-12-23" and not n.meta.repeats then hers = hers + 1 end end
+  eq(hers, 1, "which stays with Lena")
+end
+
+-- A chore that goes to another weekday from January on leaves December alone.
+do
+  reset()
+  local kit = add("note", "todo", "Pack the kit", { status = "open", due = "2026-12-23", repeats = "weekly" })
+  local other = add("note", "todo", "Pack the kit", { status = "open", due = "2026-12-25", repeats = "weekly" })
+  local r = post({ op = "move", rule = "todo_due", id = kit, only = "2027-01-06", date = "2027-01-04", span = "every" })
+  eq(r.message, "Pack the kit: moved to Mon 4 Jan, from Mon 4 Jan on.", "said as for an event")
+  local early
+  for id, n in pairs(lib.note) do if id ~= kit and id ~= other then early = n end end
+  eq(lib.note[kit].meta.due .. " " .. early.meta.due .. " " .. early.meta.repeats_until, "2027-01-04 2026-12-23 2027-01-03", "two parts of one series")
+  post(r.undo)
+  eq(lib.note[kit].meta.due, "2026-12-23", "undone")
+  r = post({ op = "move", rule = "todo_due", id = kit, name = "Pack the bag" })
+  eq(r.offer.choices[1].label, "Friday as well", "the other weekday is offered the new name")
+  post(r.offer.choices[1].op)
+  eq(lib.note[other].name, "Pack the bag", "and takes it")
+  -- Typed again at another rhythm, or on another weekday, which is meant so.
+  local again = post({ op = "capture", text = "pack the bag every 2 weeks" })
+  truthy(again.message:find("It was there already, every Wed, so now it is there twice.", 1, true), "said")
+  post(again.undo)
+  again = post({ op = "capture", text = "pack the bag every Monday" })
+  eq(again.message:find("twice", 1, true), nil, "Mondays as well")
+  post(again.undo)
+  r = post({ op = "delete", carrier = "todo", id = kit })
+  eq(r.offer.choices[1].label, "Remove Friday as well", "and goes with it when she says so")
+  post(r.offer.choices[1].op)
+  eq(next(lib.note), nil, "both gone")
+end
+
+-- Changed from a later round on, and then once more from an earlier one: "from now on" and
+-- "for good" are true for all of it.
+do
+  reset()
+  local lena = add("group", "person", "Lena Example")
+  local judo = add("group", "event", "Judo", { date = "2026-12-22", time = "17:00", repeats = "weekly" })
+  post({ op = "move", rule = "event_date", id = judo, only = "2027-01-05", span = "every", with = "Jonas" })
+  local early
+  for id, g in pairs(lib.group) do if id ~= judo and g.name == "Judo" then early = id end end
+  eq(lib.group[early].meta.series, lib.group[judo].meta.series, "the two parts know each other")
+  local r = post({ op = "move", rule = "event_date", id = early, only = "2026-12-22", span = "every", time = "17:30" })
+  eq(r.message, "Judo: now at 17:30, from now on.", "said")
+  eq(lib.group[early].meta.time .. " " .. lib.group[judo].meta.time .. " " .. lib.group[judo].meta.with, "17:30 17:30 Jonas", "and so from January on as well, still with Jonas")
+  post(r.undo)
+  eq(lib.group[early].meta.time .. " " .. lib.group[judo].meta.time, "17:00 17:00", "undone for both")
+  r = post({ op = "move", rule = "event_date", id = early, only = "2026-12-22", span = "every", date = "2026-12-23" })
+  eq(lib.group[early].meta.date .. " " .. lib.group[judo].meta.date, "2026-12-23 2027-01-06", "another weekday, too")
+  post(r.undo)
+  post({ op = "move", rule = "event_date", id = judo, only = "2027-01-05", span = "every", person_id = lena })
+  eq(lib.group[early].ownerId, nil, "what comes before stays")
+  r = post({ op = "move", rule = "event_date", id = early, repeats_until = "2026-12-22" })
+  eq(lib.group[early].meta.repeats_until .. tostring(lib.group[judo]), "2026-12-22nil", "to stop is to stop")
+  post(r.undo)
+  local left = 0
+  for id, g in pairs(lib.group) do if g.name == "Judo" then left, judo = left + 1, id ~= early and id or judo end end
+  eq(left, 2, "back")
+  r = post({ op = "delete", carrier = "event", id = early })
+  left = 0
+  for _, g in pairs(lib.group) do if g.name == "Judo" then left = left + 1 end end
+  eq(left, 0, "for good is for good")
+  post(r.undo)
+  for _, g in pairs(lib.group) do if g.name == "Judo" then left = left + 1 end end
+  eq(left, 2, "with one undo")
+end
+
+-- In turns, for all of us, and called off -----------------------------------------------------
+do
+  reset()
+  local jonas, lena = add("group", "person", "Jonas Example"), add("group", "person", "Lena Example")
+  post({ op = "capture", text = "Lena and Jonas take turns emptying the dishwasher every day" })
+  local dish, row = nil, nil
+  for id, n in pairs(lib.note) do dish, row = id, n end
+  eq(row.ownerId .. " " .. row.meta.with, lena .. " in turns with Jonas", "Lena begins")
+  local data = { todos = { items = { { id = dish, entity_type = "note", name = row.name, ownerId = row.ownerId, meta = row.meta } } },
+    persons = { items = { { id = jonas, name = "Jonas Example" }, { id = lena, name = "Lena Example" } } } }
+  local whose = {}
+  for _, it in ipairs(FH.hub.agenda(TODAY, data, TODAY, "2026-12-25")) do whose[#whose + 1] = it.owner_id .. " " .. it.with end
+  eq(table.concat(whose, "; "), lena .. " in turns with Jonas; " .. jonas .. " in turns with Lena; " .. lena .. " in turns with Jonas", "the days ahead name both by turns")
+  local r = post({ op = "done", rule = "todo_due", id = dish, due = TODAY })
+  eq(lib.note[dish].ownerId .. " " .. lib.note[dish].meta.with, jonas .. " in turns with Lena", "done: the next one is Jonas's")
+  truthy(r.message:find("Next: Jonas, Wed 23 Dec.", 1, true), "and the message says so: " .. r.message)
+  post(r.undo)
+  eq(lib.note[dish].ownerId .. " " .. lib.note[dish].meta.with, lena .. " in turns with Jonas", "undo gives it back")
+
+  -- From Friday on at another time: the rounds before keep theirs, and whose turn it is goes on.
+  r = post({ op = "move", rule = "todo_due", id = dish, only = "2026-12-25", span = "every", time = "19:00" })
+  eq(r.message, "emptying the dishwasher: now at 19:00, from Fri 25 Dec on.", "from that round on")
+  eq(lib.note[dish].meta.due .. " " .. lib.note[dish].ownerId .. " " .. lib.note[dish].meta.with, "2026-12-25 " .. jonas .. " in turns with Lena", "it is Jonas's by then")
+  local early
+  for id, n in pairs(lib.note) do if id ~= dish then early = n end end
+  eq(early.meta.due .. " " .. early.meta.repeats_until .. " " .. tostring(early.meta.time) .. " " .. early.ownerId, "2026-12-22 2026-12-24 nil " .. lena, "until then as it was")
+  post(r.undo)
+  eq(lib.note[dish].meta.due .. " " .. lib.note[dish].ownerId .. " " .. lib.note[dish].meta.with, "2026-12-22 " .. lena .. " in turns with Jonas", "undone in one go")
+  -- The one round somebody else takes says no turns.
+  r = post({ op = "move", rule = "todo_due", id = dish, only = "2026-12-24", person_id = tostring(jonas) })
+  local once
+  for id, n in pairs(lib.note) do if id ~= dish then once = n end end
+  eq(once.ownerId .. " " .. tostring(once.meta.with), jonas .. " nil", "alone")
+  post(r.undo)
+
+  -- A round that is skipped was a turn as well: nobody else's changes, and "Put back" gives it
+  -- to whoever had it.
+  local function turns_of(id)
+    local n, out = lib.note[id], {}
+    local d = { todos = { items = { { id = id, entity_type = "note", name = n.name, ownerId = n.ownerId, meta = n.meta } } }, persons = data.persons }
+    for _, it in ipairs(FH.hub.agenda(TODAY, d, TODAY, "2026-12-27")) do out[#out + 1] = it.date:sub(9) .. (it.owner_id == jonas and "J" or "L") end
+    local off = {}
+    for _, o in ipairs(FH.hub.called_off(d, TODAY, "2026-12-27", { { id = jonas, name = "Jonas Example" }, { id = lena, name = "Lena Example" } })) do off[#off + 1] = "-" .. o.date:sub(9) .. (o.who == jonas and "J" or "L") end
+    return table.concat(out, " ") .. table.concat(off, " ")
+  end
+  eq(turns_of(dish), "22L 23J 24L 25J 26L", "by turns")
+  post({ op = "skip", rule = "todo_due", id = dish, date = TODAY })
+  eq(turns_of(dish), "23J 24L 25J 26L-22L", "skipped: it was Lena's, and the others keep theirs")
+  post({ op = "skip", rule = "todo_due", id = dish, date = "2026-12-25" })
+  eq(turns_of(dish), "23J 24L 26L-22L -25J", "a later one as well")
+  post({ op = "put_back", rule = "todo_due", id = dish, date = TODAY })
+  eq(turns_of(dish), "22L 23J 24L 26L-25J", "back at hers")
+  post({ op = "put_back", rule = "todo_due", id = dish, date = "2026-12-25" })
+  eq(turns_of(dish) .. lib.note[dish].meta.with, "22L 23J 24L 25J 26Lin turns with Jonas", "all as it was")
+  -- Jonas helps out today: tomorrow is his all the same.
+  post({ op = "move", rule = "todo_due", id = dish, only = TODAY, span = "once", person_id = tostring(jonas) })
+  eq(turns_of(dish), "22J 23J 24L 25J 26L", "only today's")
+  r = post({ op = "not_yet", rule = "todo_due", id = dish, date = "2026-12-24" })
+  eq(r.message .. r.offer.label .. r.offer.op.due, "emptying the dishwasher: Thu 24 Dec can be ticked when Tue 22 Dec is done.Tick Tue 22 Dec" .. TODAY, "why, and what can be")
+  post({ op = "move", rule = "todo_due", id = dish, only = TODAY, span = "once", person_id = tostring(lena) })
+  eq(turns_of(dish), "22L 23J 24L 25J 26L", "hers again")
+
+  -- Four times a year, and seven weeks late: counted from the plan, or from today.
+  local freezer = add("note", "todo", "Defrost the freezer", { status = "open", due = "2026-11-10", repeats = "quarterly" })
+  r = post({ op = "done", rule = "todo_due", id = freezer, due = "2026-11-10" })
+  eq(r.offer and r.offer.label, "Count from today (Mon 22 Mar)", "offered")
+  r = post(r.offer.op)
+  eq(r.message .. lib.note[freezer].meta.due, "Defrost the freezer: next time Mon 22 Mar.2027-03-22", "from today")
+  post(r.undo)
+  eq(lib.note[freezer].meta.due, "2027-02-10", "or as planned")
+
+  -- "First" is on the round she looks at: two rounds on it is Jonas, so today is Jonas as well,
+  -- and Lena tomorrow means Jonas today.
+  local function turns(first_on, who, with, third)
+    r = post({ op = "move", rule = "todo_due", id = dish, span = "every", first_on = first_on, person_id = tostring(who), with = "in turns with " .. with, third = third })
+    local now = lib.note[dish].ownerId .. " " .. lib.note[dish].meta.with
+    post(r.undo)
+    return now
+  end
+  eq(turns("2026-12-24", jonas, "Lena"), jonas .. " in turns with Lena", "two rounds on")
+  eq(r.message, "emptying the dishwasher: from now on Jonas in turns with Lena. Jonas has Tue 22 Dec.", "said")
+  eq(turns("2026-12-23", lena, "Jonas"), jonas .. " in turns with Lena", "one round on")
+  eq(r.message, "emptying the dishwasher: from now on Jonas in turns with Lena. Jonas has Tue 22 Dec, and Lena Wed 23 Dec.", "both named")
+  local ada = add("group", "person", "Ada Example")
+  eq(turns("2026-12-23", jonas, "Lena", "Ada"), ada .. " in turns with Jonas, Lena", "three of them")
+  -- Bin day, nobody's until now.
+  local home = add("group", "residence", "Main Home", { trash_days = { "tuesday", "friday" } })
+  r = post({ op = "bins", id = home, person_id = tostring(jonas), with = "in turns with Lena", first_on = "2026-12-29" })
+  local bins = {}
+  for _, n in pairs(lib.note) do if n.meta.bins_of then bins[#bins + 1] = n.meta.due .. " " .. n.ownerId .. " " .. n.meta.with end end
+  table.sort(bins)
+  eq(bins[1], "2026-12-22 " .. lena .. " in turns with Jonas", "Jonas next Tuesday, so Lena today")
+  eq(#bins, 2, "both days")
+  eq(r.message, "Bins out: from now on Lena in turns with Jonas. Lena has Tue 22 Dec, and Jonas Tue 29 Dec.", "said")
+  post(r.undo)
+  eq(select(2, post({ op = "bins", id = home, person_id = tostring(jonas), with = "in turns with Jonas" })), 400, "not with himself")
+
+  local cellar = add("note", "todo", "Tidy the cellar", { status = "open", due = TODAY })
+  r = post({ op = "move", rule = "todo_due", id = cellar, person_id = "all" })
+  eq(r.message, "Tidy the cellar: for all of us.", "settled for everybody")
+  eq(lib.note[cellar].meta.with, "all of us", "and kept")
+  r = post({ op = "move", rule = "todo_due", id = cellar, person_id = tostring(jonas) })
+  eq(r.message, "Tidy the cellar: given to Jonas.", "or for one after all")
+  eq(lib.note[cellar].meta.with, nil, "alone")
+  eq(post({ op = "capture", text = "zoo today 16:00", touched = "person_id", person_id = "all" }).message:find("Who goes", 1, true), nil, "a choice by hand is no question")
+
+  local climbing = add("group", "event", "Climbing", { date = "2026-12-09", time = "17:00", repeats = "weekly" }, lena)
+  post({ op = "skip", rule = "event_date", id = climbing, date = "2026-12-30" })
+  eq(lib.group[climbing].meta.called_off, "2026-12-30", "called off is kept")
+  r = post({ op = "put_back", rule = "event_date", id = climbing, date = "2026-12-30" })
+  eq(tostring(lib.group[climbing].meta.skips) .. tostring(lib.group[climbing].meta.called_off), "nilnil", "and put back")
+  local _, status = post({ op = "put_back", rule = "event_date", id = climbing, date = "2026-12-30" })
+  eq(status, 400, "once")
+  post(r.undo)
+  eq(lib.group[climbing].meta.skips, "2026-12-30", "undo calls it off again")
+end
+
+-- What a small child needs is somebody's job --------------------------------------------------
+do
+  reset()
+  add("group", "person", "Sam Example", { role = "parent" })
+  add("group", "person", "Theo Example", { role = "child", birthday = "2019-05-01" })
+  local r = post({ op = "capture", text = "Theo needs new shoes" })
+  eq(r.message, "To-do “Theo needs new shoes” added under “To do, no date yet”. Whose job is it?", "about Theo, and asked whose")
+end
+
+-- Away on a trip: what repeats is skipped, once and in one go ---------------------------------
+do
+  local env, lena, mira, litter, climbing, plants, trip
+  local function setup(meta)
+    reset()
+    mira, lena = add("group", "person", "Mira Example", { role = "parent" }), add("group", "person", "Lena Example", { role = "child" })
+    litter = add("note", "todo", "Litter box", { status = "open", due = TODAY, repeats = "daily" })
+    climbing = add("group", "event", "Climbing", { date = "2026-12-09", time = "17:00", repeats = "weekly" }, lena)
+    add("note", "todo", "Pay the rent", { status = "open", due = "2027-01-01", repeats = "monthly" })
+    add("note", "todo", "Bins out", { status = "open", due = "2026-12-30", repeats = "weekly", bins_of = 7 })
+    plants = add("note", "todo", "Plants", { status = "open", due = "2026-12-29", repeats = "third_day" }, mira)
+    add("group", "event", "Choir", { date = "2026-12-28", repeats = "weekly", with = "Lena" }, mira)
+    trip = add("group", "trip", "Lake Holiday", meta or { starts_on = "2026-12-28", ends_on = "2027-01-04" })
+    env = { tax = tax, today = TODAY, people = FH.ui.people(tax), can_write = true, ctx = {} }
+  end
+  local function listed()
+    local out = {}
+    for i, one in ipairs(FH.away.list(env, lib.group[trip]).rows) do out[i] = (one.on and "+" or "-") .. one.row.name .. " " .. #one.rounds end
+    return table.concat(out, ", ")
+  end
+  local function go(ticked)
+    local meta = lib.group[trip].meta
+    return post({ op = "away", id = trip, starts = meta.starts_on, ends = meta.ends_on, items = ticked })
+  end
+  local function D7(iso) return FH.dates.add(iso, 7) end
+  local function week(iso)
+    local data = { trips = { items = { lib.group[trip] } }, events = { items = { lib.group[climbing] } }, todos = { items = { lib.note[litter], lib.note[plants] } } }
+    local out = {}
+    for _, off in ipairs(FH.hub.called_off(data, iso, D7(iso))) do out[#out + 1] = off.row.name .. " " .. off.date:sub(6) end
+    return table.concat(out, ", ")
+  end
+
+  setup()
+  eq(listed(), "+Choir 2, +Climbing 1, -Litter box 8, -Plants 3, -Bins out 1, -Pay the rent 1", "a line for each, the routines ticked, the bins, the rent and what comes every day not")
+  local html = FH.away.form_html(lib.group[trip], FH.away.list(env, lib.group[trip]))
+  truthy(html:find('value="note:' .. litter .. '"> <span>Litter box</span> <span class="fh-muted">every day · 8 times<', 1, true), "a daily chore is one line")
+  truthy(html:find("Lena · every Wed · Wed 30 Dec<", 1, true), "and what comes once names its day")
+
+  local before = { litter = lib.note[litter].meta, plants = lib.note[plants].meta, climbing = lib.group[climbing].meta }
+  local r = go({ "note:" .. litter, "note:" .. plants, "group:" .. climbing })
+  eq(r.message, "Skipped while you are away: Climbing, Litter box and Plants.", "said by name")
+  eq(lib.note[litter].meta.due, TODAY, "today's round stays")
+  eq(week("2026-12-28"), "Litter box 12-28, Litter box 12-29, Plants 12-29, Climbing 12-30, Litter box 12-30, Litter box 12-31, Litter box 01-01, Plants 01-01, Litter box 01-02, Litter box 01-03", "the week shows what is off")
+  eq(lib.note[plants].meta.due, "2027-01-07", "a to-do that is due while they are away waits until they are back")
+  eq(lib.group[trip].meta.goes_on, "Choir", "what she unticked is remembered")
+  eq(listed(), "-Bins out 1, -Choir 2, -Pay the rent 1", "and not ticked the next time")
+  -- Every 3 days, done late: the count shifts, and still nothing is due during the trip.
+  eq(A.next_due({ due = "2026-12-26", repeats = "third_day", skips = lib.note[plants].meta.skips }, "2026-12-27"), "2027-01-05", "no round slips in between")
+  local again, status = go({ "note:" .. litter })
+  eq(status .. again.error, "400That is skipped already. Reload the page.", "twice is refused")
+  -- Two days longer: only the new days are left.
+  lib.group[trip].meta.ends_on = "2027-01-06"
+  eq(listed(), "+Climbing 1, -Litter box 2, -Bins out 2, -Choir 2, -Pay the rent 1", "a longer trip asks for the days that are new")
+  lib.group[trip].meta.ends_on = "2027-01-04"
+  eq(post(r.undo).message, "Undone.", "one undo")
+  eq(FH.json.encode(lib.note[litter].meta) .. FH.json.encode(lib.note[plants].meta) .. FH.json.encode(lib.group[climbing].meta),
+    FH.json.encode(before.litter) .. FH.json.encode(before.plants) .. FH.json.encode(before.climbing), "for all of it")
+  eq(lib.group[trip].meta.goes_on, nil, "the trip as well")
+
+  -- An undo does not overwrite what somebody changed since.
+  r = go({ "note:" .. litter, "group:" .. climbing })
+  post({ op = "skip", rule = "event_date", id = climbing, date = "2027-01-06" })
+  local late = post(r.undo)
+  eq(late.error, "That was changed again in the meantime, so it was not undone.", "a later change is kept")
+  eq(lib.note[litter].meta.called_off ~= nil, true, "and nothing is half undone")
+
+  -- Put back, several days at once, and a to-do that had gone on comes back.
+  setup()
+  go({ "note:" .. litter, "note:" .. plants })
+  r = post({ op = "put_back", rule = "todo_due", id = litter, dates = { "2026-12-28", "2026-12-29" } })
+  eq(r.message, "Litter box: back on 2 days.", "two days of eight")
+  eq(lib.note[litter].meta.called_off, "2026-12-30, 2026-12-31, 2027-01-01, 2027-01-02, 2027-01-03, 2027-01-04", "the others stay off")
+  r = post({ op = "put_back", rule = "todo_due", id = plants, dates = { "2026-12-29", "2027-01-01" } })
+  eq(lib.note[plants].meta.due, "2026-12-29", "it is due when it was")
+  eq(A.next_due(lib.note[plants].meta, "2026-12-29"), "2027-01-01", "and goes on from there")
+  post(r.undo)
+  eq(lib.note[plants].meta.due, "2027-01-07", "undone")
+  -- This week's was moved to another day: it comes back there, and the next is as usual.
+  setup()
+  local bath = add("note", "todo", "Bath", { status = "open", due = "2026-12-31", repeats = "weekly", moved = "2026-12-29 > 2026-12-31" })
+  go({ "note:" .. bath })
+  eq(lib.note[bath].meta.due, "2027-01-05", "skipped until after the trip")
+  post({ op = "put_back", rule = "todo_due", id = bath, date = "2026-12-31" })
+  eq(lib.note[bath].meta.due .. " / " .. lib.note[bath].meta.moved, "2026-12-31 / 2026-12-29 > 2026-12-31", "back on the day it was moved to")
+  eq(A.next_due(lib.note[bath].meta, "2026-12-31"), "2027-01-05", "a Tuesday stays a Tuesday")
+
+  -- Its last round lies in the trip.
+  setup()
+  lib.note[litter].meta.repeats_until, lib.note[litter].meta.due = "2026-12-30", "2026-12-28"
+  r = go({ "note:" .. litter })
+  eq(lib.note[litter].meta.status, "done", "nothing is left of it")
+  post(r.undo)
+  eq(lib.note[litter].meta.status, "open", "until it is undone")
+
+  -- Only Lena travels.
+  setup({ starts_on = "2026-12-28", ends_on = "2027-01-04", with = "Lena" })
+  eq(listed(), "+Climbing 1, -Choir 2", "what is hers is ticked, and where she only goes along is not")
+  -- Three weeks of a daily chore.
+  setup({ starts_on = "2027-01-01", ends_on = "2027-01-21" })
+  go({ "note:" .. litter })
+  eq(#lib.note[litter].meta.called_off, 21 * 12 - 2, "three weeks fit")
+  truthy(#FH.schema.build(FH.carrier.todo) > 0 and not FH.schema.build(FH.carrier.todo):match('"skips":{[^}]*maxLength'), "and the field has no limit")
+
+  -- Under way, over, and other days than the page showed.
+  setup({ starts_on = "2026-12-20", ends_on = "2026-12-24" })
+  eq(listed(), "+Climbing 1, -Litter box 3", "from today on")
+  eq(select(2, post({ op = "away", id = trip, starts = "2026-12-20", ends = "2026-12-23", items = { "note:" .. litter } })), 400, "the trip has changed")
+  eq(post({ op = "away", id = trip, starts = "2026-12-20", ends = "2026-12-24" }).error, "Tick what to skip.", "nothing ticked")
+  setup({ starts_on = "2026-12-10", ends_on = "2026-12-14" })
+  eq(go({ "note:" .. litter }).error, "That trip is over.", "over")
+  eq(FH.away.week_html({ env = env, monday = "2026-12-07", data = { trips = { items = { lib.group[trip] } } } }), "", "and not offered")
+
+  -- Something in the days of a trip.
+  setup()
+  r = post({ op = "capture", text = "dentist 30 December 9:00" })
+  truthy(r.message:find("You are away that day: Lake Holiday.", 1, true), "says so: " .. r.message)
+  eq(post({ op = "capture", text = "dentist 28 December 9:00" }).message:find("away that day", 1, true), nil, "but not on the day they leave")
+  eq(post({ op = "capture", text = "dentist 4 January 9:00" }).message:find("away that day", 1, true), nil, "nor on the last one")
+  setup({ starts_on = "2026-12-28", ends_on = "2027-01-04", with = "Lena" })
+  eq(post({ op = "capture", text = "Mira dentist 30 December 9:00" }).message:find("away", 1, true), nil, "Mira is at home")
+  truthy(post({ op = "capture", text = "Lena dentist 30 December 9:00" }).message:find("Lena is away that day: Lake Holiday.", 1, true), "Lena is not")
+end
+
+-- The trip is off, or on other days: what was skipped for it comes back --------------------------
+do
+  local env, lena, mira, helga, climbing, kit, litter, plants, violin, holidays
+  local function setup()
+    reset()
+    lib.breaks = true
+    mira, lena, helga = add("group", "person", "Mira Example", { role = "parent", birthday = "1985-03-14" }), add("group", "person", "Lena Example", { role = "child", birthday = "2015-05-02" }), add("group", "person", "Helga Example", { role = "grandparent" })
+    climbing = add("group", "event", "Climbing", { date = "2026-12-09", time = "17:00", repeats = "weekly" }, lena)
+    kit = add("note", "todo", "Pack the climbing kit", { status = "open", due = "2026-12-30", repeats = "weekly" }, lena)
+    litter = add("note", "todo", "Litter box", { status = "open", due = TODAY, repeats = "daily" }, mira)
+    plants = add("note", "todo", "Plants", { status = "open", due = "2026-12-29", repeats = "weekly" }, mira)
+    env = { tax = tax, today = TODAY, people = FH.ui.people(tax), can_write = true, ctx = {} }
+  end
+  local function go(id, carrier, items, meanwhile)
+    local meta = lib.group[id].meta
+    return post({ op = "away", id = id, carrier = carrier, starts = meta.starts_on or meta.date, ends = meta.ends_on, items = items, meanwhile = meanwhile })
+  end
+  local function state() return FH.json.encode({ lib.group[climbing].meta, lib.note[kit].meta, lib.note[litter].meta, lib.note[plants].meta }) end
+  local function off(kind, id) return tostring(lib[kind][id].meta.called_off) end
+
+  setup()
+  local before = state()
+  holidays = add("group", "event", "School holidays", { date = "2026-12-28", ends_on = "2027-01-08" })
+  go(holidays, "event", { "group:" .. climbing, "note:" .. kit })
+  eq(lib.group[holidays].meta.skipped, "group:" .. climbing .. " 2026-12-30 2027-01-06; note:" .. kit .. " 2026-12-30 2027-01-06", "the holidays know what was skipped for them")
+  local skipped = state()
+  local r = post({ op = "delete", carrier = "event", id = holidays })
+  eq(r.message, "Removed School holidays. Climbing on Wed 30 Dec and 3 more are back.", "removed: it says what is back")
+  eq(state(), before, "and it is, the to-do as well, which is due on its day again")
+  eq(post(r.undo).message, "Undone.", "one undo")
+  eq(state(), skipped, "skipped as before")
+  holidays = nil
+  for id, row in pairs(lib.group) do if row.name == "School holidays" then holidays = id end end
+  post({ op = "delete", carrier = "event", id = holidays })
+  eq(state(), before, "and they come back a second time")
+
+  -- Ends sooner, and later again.
+  setup()
+  holidays = add("group", "event", "School holidays", { date = "2026-12-28", ends_on = "2027-01-08" })
+  go(holidays, "event", { "group:" .. climbing })
+  r = post({ op = "move", rule = "event_date", id = holidays, ends_on = "2027-01-05" })
+  eq(r.message, "School holidays: until Tue 5 Jan. Climbing on Wed 6 Jan is back.", "shorter")
+  eq(tostring(r.offer) .. off("group", climbing) .. lib.group[holidays].meta.skipped, "nil2026-12-30group:" .. climbing .. " 2026-12-30", "only that one, and nothing is offered")
+  post(r.undo)
+  eq(off("group", climbing) .. lib.group[holidays].meta.ends_on, "2026-12-30, 2027-01-062027-01-08", "undone")
+  -- Another week: what fell into the old days is back, and the new days are offered.
+  r = post({ op = "move", rule = "event_date", id = holidays, date = "2027-01-11" })
+  eq(r.message, "School holidays: moved to Mon 11 Jan. Climbing on Wed 30 Dec and 1 more are back.", "moved")
+  eq(r.offer.label .. off("group", climbing) .. tostring(lib.group[holidays].meta.skipped), "Skip what repeats thennilnil", "with the way to the list")
+  post(r.undo)
+  eq(off("group", climbing), "2026-12-30, 2027-01-06", "undone as well")
+  -- One day taken out of the middle.
+  r = post({ op = "skip", rule = "event_date", id = holidays, date = "2026-12-30" })
+  eq(r.message, "School holidays: not on Wed 30 Dec. The other days stay. Climbing on Wed 30 Dec is back.", "one day of them")
+  local rest
+  for id, row in pairs(lib.group) do if row.name == "School holidays" and id ~= holidays then rest = row end end
+  eq(tostring(lib.group[holidays].meta.skipped) .. " / " .. rest.meta.skipped, "nil / group:" .. climbing .. " 2027-01-06", "each part knows its own")
+  post(r.undo)
+  eq(off("group", climbing) .. lib.group[holidays].meta.skipped, "2026-12-30, 2027-01-06group:" .. climbing .. " 2026-12-30 2027-01-06", "undone")
+
+  -- What was changed by hand since then stays as it is: put back, and called off for another reason.
+  setup()
+  post({ op = "skip", rule = "event_date", id = climbing, date = "2027-01-06" })
+  holidays = add("group", "event", "School holidays", { date = "2026-12-28", ends_on = "2027-01-08" })
+  go(holidays, "event", { "group:" .. climbing, "note:" .. kit })
+  post({ op = "put_back", rule = "todo_due", id = kit, dates = { "2026-12-30", "2027-01-06" } })
+  r = post({ op = "delete", carrier = "event", id = holidays })
+  eq(r.message, "Removed School holidays. Climbing on Wed 30 Dec is back.", "only what was skipped for them")
+  eq(off("group", climbing), "2027-01-06", "the one that was called off before is still off")
+
+  -- A trip in the holidays: the lesson and its kit stay off, and belong to the holidays from then on.
+  setup()
+  local trip = add("group", "event", "We are away", { date = "2026-12-28", ends_on = "2027-01-02" })
+  go(trip, "event", { "group:" .. climbing, "note:" .. kit, "note:" .. plants })
+  holidays = add("group", "event", "School holidays", { date = "2026-12-23", ends_on = "2027-01-08" })
+  r = post({ op = "delete", carrier = "event", id = trip })
+  eq(r.message, "Removed We are away. Plants on Tue 29 Dec is back. Climbing on Wed 30 Dec and 1 more stay off: School holidays.", "both are said")
+  eq(off("group", climbing) .. off("note", kit) .. off("note", plants), "2026-12-302026-12-30nil", "and so it is")
+  r = post({ op = "delete", carrier = "event", id = holidays })
+  eq(r.message, "Removed School holidays. Climbing on Wed 30 Dec and 1 more are back.", "until these are gone, too")
+
+  -- Its last round lay in them.
+  setup()
+  lib.note[plants].meta.repeats_until = "2026-12-30"
+  trip = add("group", "event", "We are away", { date = "2026-12-28", ends_on = "2027-01-02" })
+  go(trip, "event", { "note:" .. plants })
+  eq(lib.note[plants].meta.status, "done", "nothing is left of it")
+  post({ op = "delete", carrier = "event", id = trip })
+  eq(lib.note[plants].meta.status .. lib.note[plants].meta.due, "open2026-12-29", "open again")
+
+  -- Changed on the page of the trip itself, which tells the hub nothing.
+  setup()
+  trip = add("group", "trip", "Lake Holiday", { starts_on = "2026-12-28", ends_on = "2027-01-06" })
+  go(trip, nil, { "group:" .. climbing })
+  local function week()
+    return FH.away.week_html({ env = env, monday = "2026-12-28", data = { trips = { items = { lib.group[trip] } } } })
+  end
+  eq(week():find("Put back", 1, true) and week():find("away_back", 1, true), nil, "nothing to put back")
+  lib.group[trip].meta.ends_on = "2027-01-04"
+  truthy(week():find("Its days have changed. ", 1, true) and week():find(">Put back Climbing on Wed 6 Jan<", 1, true), "the week offers it")
+  r = post({ op = "away_back", id = trip })
+  eq(r.message, "Climbing on Wed 6 Jan is back.", "one tap")
+  eq(week():find("away_back", 1, true), nil, "and the offer is gone")
+  post(r.undo)
+  eq(off("group", climbing), "2026-12-30, 2027-01-06", "undone")
+
+  -- The cat: Helga does it meanwhile.
+  setup()
+  before = state()
+  trip = add("group", "trip", "Lake Holiday", { starts_on = "2026-12-28", ends_on = "2027-01-04" })
+  local html = FH.away.form_html(lib.group[trip], FH.away.list(env, lib.group[trip]))
+  truthy(html:find('<label for="away-' .. trip .. "-who-" .. litter .. '">Meanwhile<span class="fh-sr-only">, Litter box</span></label>', 1, true), "a daily job asks who does it")
+  eq(select(2, html:gsub("<select", "")) .. html:match("<select.-</select>"):gsub("<[^>]+>", "|"), "3||nobody else||Helga||", "every chore does, for when it is not ticked, and only those who stay can")
+  r = go(trip, nil, { "group:" .. climbing }, { "note:" .. litter .. " " .. helga, "" })
+  eq(r.message, "Skipped while you are away: Climbing. Litter box: Helga, Mon 28 Dec to Mon 4 Jan.", "given and not skipped")
+  local hers
+  for id, row in pairs(lib.note) do if row.name == "Litter box" and id ~= litter then hers = id end end
+  local meta = lib.note[hers].meta
+  eq(lib.note[hers].ownerId .. " " .. meta.due .. " " .. meta.repeats .. " " .. meta.repeats_until, helga .. " 2026-12-28 daily 2027-01-04", "a job of hers for these days")
+  eq(off("note", litter) .. lib.note[litter].meta.skips:sub(1, 10) .. lib.note[litter].meta.due, "nil2026-12-28" .. TODAY, "Mira's goes on around them")
+  post(r.undo)
+  eq(state() .. tostring(lib.note[hers]), before .. "nil", "undone in one go")
+  -- Once that is said it is not asked again.
+  r = go(trip, nil, {}, { "note:" .. litter .. " " .. helga })
+  local again, asked = FH.away.list(env, lib.group[trip]), 0
+  for _, one in ipairs(again.rows) do if one.row.name == "Litter box" then asked = asked + 1 end end
+  eq(asked .. again.given[1], "0Litter box (Helga)", "but who does it stands there")
+  post(r.undo)
+  -- Shorter: the last days are Mira's again. Removed: all of them.
+  go(trip, nil, {}, { "note:" .. litter .. " " .. helga })
+  for id, row in pairs(lib.note) do if row.name == "Litter box" and id ~= litter then hers = id end end
+  lib.group[trip].meta.ends_on = "2027-01-02"
+  r = post({ op = "away_back", id = trip })
+  eq(r.message .. lib.note[hers].meta.repeats_until, "Litter box on Sun 3 Jan and 1 more are back.2027-01-02", "Helga's end with the trip")
+  eq(FH.dates.next_round("2027-01-02", "daily", "2027-01-03", lib.note[litter].meta.skips), "2027-01-03", "and Mira has the day after")
+  post(r.undo)
+  eq(lib.note[hers].meta.repeats_until, "2027-01-04", "undone")
+  lib.group[trip].meta.starts_on, lib.group[trip].meta.ends_on = "2027-02-01", "2027-02-08"
+  post({ op = "away_back", id = trip })
+  eq(tostring(lib.note[hers]) .. state(), "nil" .. before, "a trip in February: nothing is left of it")
+
+  -- "Violin every Wednesday and Friday" is two entries and one line.
+  setup()
+  violin = { add("group", "event", "Violin", { date = "2026-12-09", repeats = "weekly" }, lena), add("group", "event", "Violin", { date = "2026-12-11", repeats = "weekly" }, lena) }
+  add("group", "event", "Violin", { date = "2026-12-10", repeats = "weekly" }, mira)
+  holidays = add("group", "event", "School holidays", { date = "2026-12-28", ends_on = "2027-01-03" })
+  html = FH.away.form_html(lib.group[holidays], FH.away.list(env, lib.group[holidays]))
+  local both = "group:" .. violin[1] .. "+group:" .. violin[2]
+  truthy(html:find('value="' .. both .. '" checked> <span>Violin</span> <span class="fh-muted">Lena · every Wed and Fri · Wed 30 Dec, Fri 1 Jan<', 1, true), "one tick for both days")
+  eq(select(2, html:gsub("<span>Violin</span>", "")), 2, "and Mira's is another one")
+  r = go(holidays, "event", { both })
+  eq(r.message .. off("group", violin[1]) .. off("group", violin[2]), "Skipped from Mon 28 Dec to Sun 3 Jan: Violin.2026-12-302027-01-01", "both are off")
+end
+
+-- A series that moves takes along what was left out of it ----------------------------------------
+do
+  local lena, mira, helga, climbing, bedding, litter, trip
+  local function setup()
+    reset()
+    lib.breaks = true
+    mira, lena, helga = add("group", "person", "Mira Example", { role = "parent" }), add("group", "person", "Lena Example", { role = "child", birthday = "2015-05-02" }), add("group", "person", "Helga Example", { role = "grandparent" })
+    climbing = add("group", "event", "Climbing", { date = "2026-12-10", time = "17:00", repeats = "weekly" }, lena)
+    bedding = add("note", "todo", "Bedding", { status = "open", due = "2026-12-26", repeats = "biweekly" }, mira)
+    litter = add("note", "todo", "Litter box", { status = "open", due = TODAY, repeats = "daily" }, mira)
+    trip = add("group", "trip", "Lake Holiday", { starts_on = "2027-01-22", ends_on = "2027-01-29" })
+  end
+  local function state() return FH.json.encode({ lib.group[climbing].meta, lib.note[bedding].meta, lib.note[litter].meta, lib.group[trip].meta }) end
+  local function move(id, only, date, more)
+    local op = { op = "move", rule = lib.group[id] and "event_date" or "todo_due", id = id, only = only, date = date, span = "every" }
+    for k, v in pairs(more or {}) do op[k] = v end
+    return post(op)
+  end
+  local function skip(id, date) return post({ op = "skip", rule = lib.group[id] and "event_date" or "todo_due", id = id, date = date }) end
+  local function away(items, meanwhile) return post({ op = "away", id = trip, starts = "2027-01-22", ends = "2027-01-29", items = items, meanwhile = meanwhile }) end
+  local function off(id) local meta = (lib.group[id] or lib.note[id]).meta return tostring(meta.called_off) .. " | " .. tostring(meta.skips) end
+  -- Every change is undone in one go.
+  local function undone(r, before, what)
+    eq(tostring(post(r.undo).message) .. state(), "Undone." .. before, what .. ", undone")
+    local n = 0
+    for _ in pairs(lib.group) do n = n + 1 end
+    for _ in pairs(lib.note) do n = n + 1 end
+    eq(n, 7, what .. ", and nothing is left over")
+  end
+
+  -- By hand: in the same week, and still crossed out.
+  setup()
+  skip(climbing, "2027-01-07")
+  local before = state()
+  local r = move(climbing, "2026-12-31", "2026-12-29")
+  eq(r.message, "Climbing: moved to Tue 29 Dec, from Tue 29 Dec on. Tue 5 Jan is skipped in place of Thu 7 Jan.", "the message says where it went")
+  eq(off(climbing), "2027-01-05 | 2027-01-05", "crossed out in its week")
+  undone(r, before, "by hand")
+  -- A week later or sooner the day is the same one, and three weeks back as well.
+  for _, to in ipairs({ "2027-01-07", "2026-12-24" }) do
+    setup()
+    skip(climbing, "2027-01-28")
+    r = move(climbing, to == "2027-01-07" and "2026-12-31" or "2027-01-14", to)
+    eq(off(climbing), "2027-01-28 | 2027-01-28", "still the 28th from " .. to)
+    truthy(r.message:find(" Thu 28 Jan stays skipped.", 1, true), "and said: " .. r.message)
+  end
+  -- What was skipped on the way back is still off, and what came before stays with the first part.
+  setup()
+  skip(climbing, "2026-12-24")
+  skip(climbing, "2027-01-07")
+  before = state()
+  r = move(climbing, "2027-01-21", "2026-12-29")
+  eq(off(climbing), "2027-01-05 | 2027-01-05", "a skipped one between the two days")
+  local first
+  for id, row in pairs(lib.group) do if row.name == "Climbing" and id ~= climbing then first = row end end
+  truthy(first.meta.called_off:find("2026-12-24", 1, true) and first.meta.repeats_until == "2026-12-28", "the 24th is crossed out in the part before")
+  undone(r, before, "three weeks back")
+  -- The day she puts it on takes place.
+  setup()
+  skip(climbing, "2027-01-07")
+  r = move(climbing, "2026-12-31", "2027-01-07")
+  eq(off(climbing), "nil | nil", "put on the very day")
+  truthy(r.message:find(" Thu 7 Jan takes place.", 1, true), "said: " .. r.message)
+  -- Only the time: nothing moves, and nothing is said.
+  setup()
+  skip(climbing, "2027-01-07")
+  r = move(climbing, "2026-12-31", "2026-12-31", { time = "18:00" })
+  eq(r.message .. off(climbing), "Climbing: now at 18:00, from Thu 31 Dec on.2027-01-07 | 2027-01-07", "another time")
+  -- Everything before it was skipped: that is still seen.
+  setup()
+  lib.group[climbing].meta.date = "2026-12-24"
+  skip(climbing, "2026-12-24")
+  move(climbing, "2026-12-31", "2026-12-29")
+  first = nil
+  for id, row in pairs(lib.group) do if row.name == "Climbing" and id ~= climbing then first = row end end
+  eq(first and first.meta.called_off, "2026-12-24", "the first one is crossed out where it was")
+
+  -- A trip: worked out again from its days.
+  setup()
+  away({ "group:" .. climbing })
+  eq(lib.group[trip].meta.skipped, "group:" .. climbing .. " 2027-01-28", "the lesson on the lake")
+  before = state()
+  r = move(climbing, "2026-12-31", "2026-12-28")
+  eq(r.message, "Climbing: moved to Mon 28 Dec, from Mon 28 Dec on. Mon 25 Jan stays skipped: Lake Holiday.", "said with the name of the trip")
+  eq(off(climbing) .. lib.group[trip].meta.skipped, "2027-01-25 | 2027-01-25group:" .. climbing .. " 2027-01-25", "and the first of February is on")
+  local known = lib.group[climbing]
+  undone(r, before, "a trip")
+  move(climbing, "2026-12-31", "2026-12-28")
+  lib.group[trip].meta.starts_on, lib.group[trip].meta.ends_on = "2027-02-22", "2027-02-26"
+  r = post({ op = "away_back", id = trip })
+  eq(r.message .. off(climbing), "Climbing on Mon 25 Jan is back.nil | nil", "the trip still knows what is its own")
+  truthy(known, "one entry all along")
+  -- A Friday lies twice in it, a skip by hand stays one, and one put back is on.
+  setup()
+  skip(climbing, "2027-01-07")
+  away({ "group:" .. climbing })
+  r = move(climbing, "2026-12-31", "2027-01-01")
+  eq(r.message, "Climbing: moved to Fri 1 Jan, from Fri 1 Jan on. Fri 8 Jan is skipped in place of Thu 7 Jan. Fri 22 Jan and Fri 29 Jan stay skipped: Lake Holiday.", "both kinds")
+  eq(off(climbing), "2027-01-08, 2027-01-22, 2027-01-29 | 2027-01-08, 2027-01-22, 2027-01-29", "three of them")
+  post({ op = "put_back", rule = "event_date", id = climbing, date = "2027-01-29" })
+  move(climbing, "2027-01-15", "2027-01-11")
+  eq(off(climbing), "nil | nil", "the one Monday in it takes the place of the one she put back")
+  eq(lib.group[trip].meta.skipped:match("2027%-01%-25"), "2027-01-25", "and the trip remembers that")
+  -- Two parts of one series in one change, and one undo for the trip.
+  setup()
+  away({ "group:" .. climbing })
+  move(climbing, "2027-01-28", nil, { time = "18:00" })
+  setup()
+  lib.group[trip].meta.starts_on, lib.group[trip].meta.ends_on = "2027-01-04", "2027-01-24"
+  post({ op = "away", id = trip, starts = "2027-01-04", ends = "2027-01-24", items = { "group:" .. climbing } })
+  post({ op = "put_back", rule = "event_date", id = climbing, date = "2027-01-14" })
+  move(climbing, "2027-01-14", "2027-01-14", { time = "18:00" })
+  local early
+  for id, row in pairs(lib.group) do if row.name == "Climbing" and id ~= climbing then early = id end end
+  before = state() .. FH.json.encode(lib.group[early].meta)
+  r = move(early, "2026-12-31", "2026-12-29")
+  eq(off(early) .. " / " .. off(climbing), "2027-01-05, 2027-01-21 | 2027-01-05, 2027-01-21 / 2027-01-19 | 2027-01-19", "each part has its own, and the first keeps what lies after its end")
+  eq(lib.group[early].meta.repeats_until .. " " .. lib.group[climbing].meta.date, "2027-01-11 2027-01-12", "and they do not overlap")
+  eq(r.message:gsub("^.-on%. ", ""), "Tue 5 Jan stays skipped: Lake Holiday. Tue 19 Jan stays skipped: Lake Holiday.", "and both are said")
+  eq(tostring(post(r.undo).message) .. state() .. FH.json.encode(lib.group[early].meta), "Undone." .. before, "one undo for both")
+
+  -- A chore: every two weeks, three weeks sooner. What is due in the trip by then waits as well.
+  setup()
+  lib.note[bedding].meta.due = "2027-01-09"
+  away({ "note:" .. bedding })
+  eq(lib.group[trip].meta.skipped, "note:" .. bedding .. " 2027-01-23", "the bedding on the lake")
+  before = state()
+  r = move(bedding, nil, "2026-12-26")
+  eq(r.message, "Bedding: moved to Sat 26 Dec, from now on. Sat 23 Jan stays skipped: Lake Holiday.", "two weeks sooner it is the same day")
+  undone(r, before, "the bedding")
+  r = move(bedding, nil, "2026-12-31")
+  eq(off(bedding), "2027-01-28 | 2027-01-28", "a Thursday in the other week")
+  post(r.undo)
+  r = move(bedding, nil, "2027-01-02")
+  eq(r.message, "Bedding: moved to Sat 2 Jan, from now on. Nothing of it is skipped for Lake Holiday any more.", "or none")
+  eq(off(bedding) .. tostring(lib.group[trip].meta.skipped), "nil | nilnil", "with nothing left behind")
+  undone(r, before, "none in the trip")
+  -- By hand, in the week in which it does not come any more.
+  setup()
+  skip(bedding, "2027-01-23")
+  r = move(bedding, nil, "2027-01-02")
+  eq(r.message .. off(bedding), "Bedding: moved to Sat 2 Jan, from now on. Sat 23 Jan was skipped, and is not among its days any more.nil | nil", "said, not silent")
+  -- Another rhythm.
+  setup()
+  skip(climbing, "2027-01-07")
+  skip(climbing, "2027-01-14")
+  away({ "group:" .. climbing })
+  before = state()
+  r = post({ op = "move", rule = "event_date", id = climbing, only = "2026-12-31", span = "every", repeats = "biweekly" })
+  eq(off(climbing), "2027-01-14, 2027-01-28 | 2027-01-14, 2027-01-28", "every two weeks: what is still one of its days")
+  truthy(r.message:find("Thu 7 Jan was skipped, and is not among its days any more.", 1, true) and r.message:find("Thu 28 Jan stays skipped: Lake Holiday.", 1, true), "said: " .. r.message)
+  undone(r, before, "another rhythm")
+  -- The litter box, which Helga does meanwhile, and which is weekly from now on.
+  setup()
+  away({}, { "note:" .. litter .. " " .. helga })
+  post({ op = "move", rule = "todo_due", id = litter, repeats = "weekly" })
+  eq(off(litter), "nil | 2027-01-26", "Helga has that one, and it is not called off")
+  -- The rent.
+  setup()
+  local rent = add("note", "todo", "Rent", { status = "open", due = "2026-12-31", repeats = "monthly" })
+  skip(rent, "2027-02-28")
+  move(rent, nil, "2027-01-15")
+  eq(off(rent), "2027-02-15 | 2027-02-15", "the February one is still the February one")
+  -- A round on another day belongs to the round of its week.
+  setup()
+  post({ op = "move", rule = "event_date", id = climbing, only = "2027-01-07", date = "2027-01-08", span = "once" })
+  r = move(climbing, "2026-12-31", "2026-12-29")
+  eq(r.message .. off(climbing), "Climbing: moved to Tue 29 Dec, from Tue 29 Dec on. Fri 8 Jan stays as it is.nil | 2027-01-05", "that one is in its place")
+  local moved
+  for _, row in pairs(lib.group) do if row.meta.round_of == climbing then moved = row.meta end end
+  eq(moved.round .. " " .. moved.usual, "2027-01-05 Tue 17:00", "and says so")
+end
+
+-- One of them is away: what is theirs waits for somebody else, and nothing else is touched ---------
+do
+  local env, mira, jonas, theo, helga, lunch, vacuum, swimming, away
+  local function setup()
+    reset()
+    lib.breaks = true
+    mira, jonas = add("group", "person", "Mira Example", { role = "parent" }), add("group", "person", "Jonas Example", { role = "partner" })
+    theo, helga = add("group", "person", "Theo Example", { role = "child", birthday = "2020-05-02" }), add("group", "person", "Helga Example", { role = "grandparent" })
+    lunch = add("note", "todo", "Make school lunch", { status = "open", due = "2026-12-23", repeats = "weekdays", with = "in turns with Mira" }, jonas)
+    vacuum = add("note", "todo", "Vacuum", { status = "open", due = TODAY, repeats = "weekly" }, jonas)
+    swimming = add("group", "event", "Swimming", { date = "2026-12-22", time = "17:00", repeats = "weekly", with = "Jonas" }, theo)
+    add("group", "event", "Choir", { date = "2026-12-23", time = "19:00", repeats = "weekly" }, jonas)
+    add("note", "todo", "Water the plants", { status = "open", due = "2027-01-12", repeats = "weekly" }, mira)
+    add("group", "event", "Yoga", { date = "2026-12-22", time = "20:00", repeats = "weekly" }, mira)
+    add("note", "todo", "Litter box", { status = "open", due = TODAY, repeats = "daily" })
+    away = add("group", "event", "Jonas away", { date = "2027-01-11", ends_on = "2027-01-13" }, jonas)
+    env = { tax = tax, today = TODAY, people = FH.ui.people(tax), can_write = true, ctx = {} }
+  end
+  local function rows()
+    local out = {}
+    for i, one in ipairs(FH.away.list(env, lib.group[away]).rows) do
+      out[i] = (one.on and "+" or "-") .. one.row.name .. " (" .. tostring(one.who) .. ") " .. table.concat(one.rounds, " ") .. (one.ask and " " .. one.ask .. ":" .. (one.preset and FH.hub.person_in(env, one.preset).short or "?") or "")
+    end
+    return table.concat(out, "\n")
+  end
+  local function form() return FH.away.form_html(lib.group[away], FH.away.list(env, lib.group[away])) end
+  local function go(items, meanwhile) return post({ op = "away", carrier = "event", id = away, starts = lib.group[away].meta.date, ends = lib.group[away].meta.ends_on, items = items, meanwhile = meanwhile }) end
+  -- What the form sends when nothing is touched.
+  local function as_it_is(more)
+    local items, meanwhile, html = {}, {}, form()
+    for key in html:gmatch('name="items%[%]" value="([^"]*)" checked') do items[#items + 1] = key end
+    for value in html:gmatch('<option value="([^"]+)" selected') do meanwhile[#meanwhile + 1] = value end
+    for _, value in ipairs(more or {}) do meanwhile[#meanwhile + 1] = value end
+    return go(items, meanwhile)
+  end
+  local function state()
+    local out = {}
+    for _, kind in ipairs({ "note", "group" }) do for id, row in pairs(lib[kind]) do out[#out + 1] = kind .. id .. row.name .. tostring(row.ownerId) .. FH.json.encode(row.meta) end end
+    table.sort(out)
+    return table.concat(out, "\n")
+  end
+  local function named(name, but)
+    for _, kind in ipairs({ "note", "group" }) do for id, row in pairs(lib[kind]) do if row.name == name and id ~= but then return row end end end
+    return nil
+  end
+
+  setup()
+  eq(rows(), table.concat({ "+Choir (Jonas) 2027-01-13", "-Make school lunch (Jonas in turns with Mira) 2027-01-12 job:Mira", "-Swimming (Theo, with Jonas) 2027-01-12 child:?", "-Vacuum (Jonas) 2027-01-12 job:?" }, "\n"),
+    "only what is his is listed, of the turns only his, and only his own evening is ticked")
+  local html = form()
+  truthy(html:find("Ticked is what is skipped. For the rest, say who does it meanwhile, or tick what nobody has to do.", 1, true), "and the text says so")
+  truthy(html:find('">Who takes Theo?<span class="fh-sr-only">, Swimming</span></label>', 1, true), "Theo is asked for by name")
+  local before = state()
+  local r = as_it_is({ "group:" .. swimming .. " " .. mira })
+  eq(r.message, "Skipped from Mon 11 Jan to Wed 13 Jan: Choir. Make school lunch: Mira, Tue 12 Jan. Swimming: with Mira, Tue 12 Jan.", "saved as it stands")
+  eq(tostring(lib.note[lunch].meta.called_off) .. lib.note[lunch].meta.skips, "nil2027-01-12", "nobody's lunch is called off")
+  local hers = named("Make school lunch", lunch)
+  eq(hers.ownerId .. " " .. hers.meta.due .. " " .. tostring(hers.meta.repeats) .. " " .. hers.meta.usual, mira .. " 2027-01-12 nil Tue", "the one of his turn is Mira's, once")
+  local agenda = {}
+  local data = { persons = { items = { lib.group[mira], lib.group[jonas] } }, todos = { items = { lib.note[lunch], hers } } }
+  for _, item in ipairs(FH.hub.agenda(TODAY, data, "2027-01-11", "2027-01-16")) do agenda[#agenda + 1] = item.date:sub(9) .. FH.hub.person_in(env, item.owner_id).short end
+  eq(table.concat(agenda, " "), "11Mira 12Mira 13Mira 14Jonas 15Mira", "Mira's own turns stay hers, and it goes on in turns after that")
+  local with_her = named("Swimming", swimming)
+  eq(with_her.ownerId .. " " .. with_her.meta.with .. " " .. with_her.meta.time .. " " .. tostring(lib.group[swimming].meta.called_off), theo .. " Mira 17:00 nil", "Theo swims, with Mira")
+  eq(rows(), "-Vacuum (Jonas) 2027-01-12 job:?", "only the vacuum is still open")
+  eq(table.concat(FH.away.list(env, lib.group[away]).given, ", "), "Make school lunch (Mira), Swimming (Mira)", "and who has the others is said")
+  local skipped = lib.group[away].meta.skipped
+  -- He stays at home after all.
+  local gone = post({ op = "delete", carrier = "event", id = away })
+  eq(gone.message, "Removed Jonas away. Make school lunch on Tue 12 Jan and 2 more are back.", "all of it is his again")
+  eq(tostring(named("Swimming", swimming)) .. tostring(named("Make school lunch", lunch)) .. tostring(lib.note[lunch].meta.skips), "nilnilnil", "with nothing left over")
+  eq(post(gone.undo).message .. named("Jonas away").meta.skipped, "Undone." .. skipped, "and that can be undone")
+  setup()
+  r = as_it_is({ "group:" .. swimming .. " " .. mira })
+  eq(tostring(post(r.undo).message) .. state(), "Undone." .. before, "one undo for all of it")
+
+  -- Two weeks: his turns only, in one entry that leaves hers out.
+  setup()
+  lib.group[away].meta.ends_on = "2027-01-22"
+  r = as_it_is()
+  truthy(r.message:find("Make school lunch: Mira, 5 times.", 1, true), "five of ten: " .. r.message)
+  hers = named("Make school lunch", lunch)
+  eq(hers.meta.due .. " " .. hers.meta.repeats .. " " .. hers.meta.repeats_until .. " / " .. hers.meta.skips, "2027-01-12 weekdays 2027-01-22 / 2027-01-13, 2027-01-15, 2027-01-19, 2027-01-21", "one entry, without the days on which it is hers anyway")
+  local count = {}
+  data.todos.items = { lib.note[lunch], hers }
+  for _, item in ipairs(FH.hub.agenda(TODAY, data, "2027-01-11", "2027-01-23")) do
+    count[item.date] = (count[item.date] or 0) + 1
+    eq(item.owner_id, mira, "Jonas has none on " .. item.date)
+  end
+  for _, iso in ipairs(FH.dates.occurrences("2027-01-11", "weekdays", "2027-01-11", "2027-01-23")) do eq(count[iso], 1, "one lunch on " .. iso) end
+  -- Shorter: only the turns after it are his again.
+  local back = post({ op = "move", rule = "event_date", id = away, ends_on = "2027-01-15" })
+  truthy(back.message:find("Make school lunch on ", 1, true), "said: " .. back.message)
+  data.todos.items = { lib.note[lunch], named("Make school lunch", lunch) }
+  count = {}
+  for _, item in ipairs(FH.hub.agenda(TODAY, data, "2027-01-11", "2027-01-23")) do count[#count + 1] = FH.hub.person_in(env, item.owner_id).short:sub(1, 1) end
+  eq(table.concat(count), "MMMMMJMJMJ", "his turns are his after that")
+  eq(#count, 10, "one lunch a day all the same")
+
+  -- Mira and Jonas take Theo in turns: only the round of his turn is asked for, and hers is preset.
+  setup()
+  lib.group[swimming].meta.with = "in turns with Mira, Jonas"
+  eq(rows():match("%-Swimming[^\n]*"), "-Swimming (Theo, with Jonas) 2027-01-12 child:Mira", "his turn")
+  lib.group[away].meta.date, lib.group[away].meta.ends_on = "2027-01-18", "2027-01-20"
+  eq(rows():find("Swimming", 1, true), nil, "in the week after it is hers, and no matter of this")
+  -- The kit goes with a lesson that is off.
+  setup()
+  lib.group[away].ownerId, lib.group[away].name = theo, "Theo away"
+  lib.group[away].meta.date = "2027-01-10"
+  local bag = add("note", "todo", "Pack the swimming bag", { status = "open", due = "2027-01-11", repeats = "weekly" }, theo)
+  eq(rows(), "+Pack the swimming bag (Theo) 2027-01-11 job:?\n+Swimming (Theo) 2027-01-12", "also when it is packed the day before")
+  r = post({ op = "skip", rule = "event_date", id = swimming, date = "2027-01-12" })
+  eq(r.offer.label .. r.offer.op.date .. r.offer.op.id, "Skip Pack the swimming bag too2027-01-11" .. bag, "and by hand it is offered for that day")
+
+  -- Everybody is away: Grandma takes the bins, which were nobody's until then.
+  setup()
+  local home = add("group", "residence", "Our Flat", { trash_days = { "thursday" } })
+  lib.homes = home
+  local trip = add("group", "trip", "Lake Holiday", { starts_on = "2027-01-06", ends_on = "2027-01-15" })
+  html = FH.away.form_html(lib.group[trip], FH.away.list(env, lib.group[trip]))
+  truthy(html:find('<span>Bins out: Our Flat</span> <span class="fh-muted">every Thu · Thu 7 Jan, Thu 14 Jan</span></div>', 1, true), "they stand in the list, with nothing to tick")
+  before = state()
+  r = post({ op = "away", id = trip, starts = "2027-01-06", ends = "2027-01-15", meanwhile = { "bins:" .. home .. " " .. helga } })
+  eq(r.message, "Bins out: Our Flat: Helga, Thu 7 Jan, Thu 14 Jan.", "Helga has both")
+  local chore
+  for _, row in pairs(lib.note) do if row.meta.bins_of == home then chore = row end end
+  eq(tostring(chore.ownerId) .. chore.meta.due .. chore.meta.skips, "nil2026-12-242027-01-07, 2027-01-14", "the others are nobody's as before")
+  eq(named("Bins out: Our Flat", chore.id).ownerId, helga, "hers")
+  eq(tostring(post(r.undo).message) .. state(), "Undone." .. before, "undone, and no chore any more")
+
+  -- Who can have a job on a day on which they are away.
+  env.away_rows = { lib.group[trip], lib.group[away] }
+  local function free(iso) local out = {} for i, p in ipairs(FH.away.takers(env, iso)) do out[i] = p.short end return table.concat(out, " ") end
+  eq(free("2027-01-05") .. "/" .. free("2027-01-07") .. "/" .. free("2027-01-15"), "Jonas Mira/Helga/Jonas Mira", "Helga while they are at the lake")
+  env.away_rows = { lib.group[away] }
+  eq(free("2027-01-11") .. "/" .. free("2027-01-14"), "Mira/Jonas Mira", "Mira while Jonas is away")
+  -- And whoever has one in these days is said to be away, like for an appointment.
+  local cat = add("note", "todo", "Feed the cat", { status = "open", due = "2027-01-12" }, helga)
+  data = { persons = { items = { lib.group[mira], lib.group[jonas], lib.group[helga] } }, trips = { items = { lib.group[trip] } }, todos = { items = { lib.note[vacuum], lib.note[cat] } } }
+  local said = {}
+  for _, at in ipairs(FH.hub.spread(FH.hub.agenda(TODAY, data, "2027-01-04", "2027-01-13"), env.people)) do
+    if at.item.rule == "todo_due" then said[#said + 1] = at.item.title .. ": " .. table.concat(at.item.clashes or {}, ", ") end
+  end
+  table.sort(said)
+  eq(table.concat(said, "\n"), "Feed the cat: \nVacuum: \nVacuum: Lake Holiday that day", "Jonas's job in the middle of the trip, and not Helga's")
+end
+
+-- Two weekdays in one line are two single days, and with one tap every week ------------------------
+do
+  reset()
+  add("group", "person", "Mira Example", { role = "parent" })
+  local theo = add("group", "person", "Theo Example", { role = "child", birthday = "2020-05-02" })
+  local r = post({ op = "capture", text = "football Theo Mon and Wed 17:00" })
+  eq(r.offer and r.offer.label, "Every Mon and Wed", "offered: " .. r.message)
+  local function days()
+    local out = {}
+    for _, row in pairs(lib.group) do if row.name == "football" or row.name == "football Theo" then out[#out + 1] = row.meta.date .. " " .. tostring(row.meta.repeats) .. " " .. row.ownerId - theo end end
+    table.sort(out)
+    return table.concat(out, ", ")
+  end
+  local before = days()
+  r = post(r.offer.op)
+  eq(days(), (before:gsub("nil", "weekly")), "both are weekly: " .. r.message)
+  post(r.undo)
+  eq(days(), before, "undone")
+  eq(post({ op = "capture", text = "football Theo Mon and Wed next week 17:00" }).offer, nil, "not for one certain week")
+end
+
+-- The further weekdays stand in the form of a to-do without a date as well --------------------------
+do
+  reset()
+  local jonas = add("group", "person", "Jonas Example", { role = "partner" })
+  local cellar = add("note", "todo", "Sort the cellar", { status = "open" }, jonas)
+  local r = post({ op = "move", rule = "todo_due", id = cellar, date = "2026-12-28", repeats = "weekly", also = { "3" } })
+  local out = {}
+  for _, row in pairs(lib.note) do if row.name == "Sort the cellar" then out[#out + 1] = row.meta.due .. " " .. row.meta.repeats end end
+  table.sort(out)
+  eq(table.concat(out, ", "), "2026-12-28 weekly, 2026-12-30 weekly", "Monday and Wednesday: " .. r.message)
+end
+
+-- A trip is deleted on its own page, where the hub is not asked ------------------------------------
+do
+  reset()
+  lib.breaks = true
+  local mira, helga = add("group", "person", "Mira Example", { role = "parent" }), add("group", "person", "Helga Example", { role = "grandparent" })
+  local jonas = add("group", "person", "Jonas Example", { role = "partner" })
+  local climbing = add("group", "event", "Climbing", { date = "2026-12-24", time = "17:00", repeats = "weekly" }, mira)
+  local litter = add("note", "todo", "Litter box", { status = "open", due = TODAY, repeats = "daily" })
+  local trip = add("group", "trip", "Lake Holiday", { starts_on = "2027-01-06", ends_on = "2027-01-15" })
+  local env = { tax = tax, today = TODAY, people = FH.ui.people(tax), can_write = true, ctx = {} }
+  local function week(monday, ctx)
+    env.ctx = ctx or {}
+    return FH.away.week_html({ env = env, monday = monday, data = { trips = { items = { lib.group[trip] } } } })
+  end
+  post({ op = "away", id = trip, starts = "2027-01-06", ends = "2027-01-15", items = { "group:" .. climbing }, meanwhile = { "note:" .. litter .. " " .. helga } })
+  local r = post({ op = "move", rule = "todo_due", id = litter, span = "every", person_id = tostring(jonas) })
+  eq(r.message, "Litter box: given to Jonas, from now on. Helga keeps 6 to 15 Jan.", "a week of hers is not one day")
+  post(r.undo)
+  eq(week("2027-01-04"):find("was deleted", 1, true), nil, "while it is there, nothing is offered")
+  lib.group[trip] = nil
+  local html = week("2027-01-04")
+  truthy(html:find("<strong>Lake Holiday</strong> was deleted. What was skipped for it is still off.", 1, true), "it is said above its weeks")
+  truthy(html:find("Put back Litter box on Wed 6 Jan and 11 more</button>", 1, true), "with one button: " .. html)
+  eq(week("2027-01-18"), "", "and not above others")
+  eq(week("2027-01-04", { principal = { scopeGroupId = 7 } }), "", "nor for somebody who sees only a part")
+  r = post({ op = "away_gone", id = trip })
+  eq(r.message, "Litter box on Wed 6 Jan and 11 more are back.", "one tap")
+  eq(tostring(lib.group[climbing].meta.skips) .. tostring(lib.note[litter].meta.skips), "nilnil", "all of it is back")
+  local n = 0
+  for _, row in pairs(lib.note) do if row.name == "Litter box" then n = n + 1 end end
+  eq(n .. week("2027-01-04"), "1", "Helga's week is gone, and so is the question")
+  post(r.undo)
+  truthy(week("2027-01-04"):find("Put back Litter box", 1, true), "undone, it is asked again")
+
+  -- One turn is given away: whoever had it can have the next one instead.
+  reset()
+  mira, jonas = add("group", "person", "Mira Example", { role = "parent" }), add("group", "person", "Jonas Example", { role = "partner" })
+  local vacuum = add("note", "todo", "Vacuum", { status = "open", due = TODAY, repeats = "weekly", with = "in turns with Jonas" }, mira)
+  local next_one = FH.dates.add(TODAY, 7)
+  r = post({ op = "move", rule = "todo_due", id = vacuum, only = TODAY, person_id = tostring(jonas) })
+  eq(r.offer and r.offer.label, "Mira takes " .. FH.dates.short(next_one, TODAY) .. " instead", "the swap is offered")
+  r = post(r.offer.op)
+  truthy(r.message:find("Mira", 1, true), "in one tap: " .. r.message)
+  eq(r.offer, nil, "and not back and forth")
+end
+
+-- What a panel of a repeating job offers, and what it does -----------------------------------------
+do
+  local mira, jonas, lena, theo, env, job
+  local function setup()
+    reset()
+    lib.breaks = true
+    mira, jonas = add("group", "person", "Mira Example", { role = "parent", birthday = "1985-03-14" }), add("group", "person", "Jonas Example", { role = "partner" })
+    lena, theo = add("group", "person", "Lena Example", { role = "child", birthday = "2015-05-02" }), add("group", "person", "Theo Example", { role = "child", birthday = "2020-05-02" })
+    env = { tax = tax, today = TODAY, people = FH.ui.people(tax), can_write = true, ctx = {} }
+  end
+  local function item(more)
+    local out = { rule = "todo_due", carrier = "todo", id = job, title = "Job", date = "2027-01-07", due = "2027-01-07", days = 16, url = "/x", key = "todo:" .. job, repeats = "weekly", owner_id = mira }
+    for k, v in pairs(more or {}) do out[k] = v end
+    if out.due == "" then out.due = nil end
+    return out
+  end
+  local function plain_text(html) return (html:gsub("<[^>]+>", "|"):gsub("|+", "|")) end
+
+  -- The days around the round, never before today, and none of another week without its date.
+  setup()
+  job = add("note", "todo", "Job", { status = "open", due = "2027-01-07", repeats = "weekly" }, mira)
+  local html = plain_text(FH.hub.move_form(item(), "x", env))
+  truthy(html:find("|This time:|Fri 8|Sat 9|Sun 10|Mon 11|Wed 6|Tue 5|Skip it this time|", 1, true), "the day after comes first")
+  html = plain_text(FH.hub.move_form(item({ date = "2026-12-23", due = "2026-12-23" }), "x", env))
+  truthy(html:find("|This time:|Thu 24|Fri 25|Sat 26|Sun 27|Today|Skip", 1, true), "the bins of tomorrow: Thursday first, and not yesterday")
+  html = plain_text(FH.hub.move_form(item({ date = TODAY, due = "2026-12-18", late = 4 }), "x", env))
+  truthy(html:find("|This time:|Today|Tomorrow|Thu 24|Fri 25|Skip", 1, true), "a late one from today on")
+  html = plain_text(FH.hub.move_form(item({ repeats = "" }), "x", env))
+  truthy(html:find("|Today|Tomorrow|Saturday|Next Monday|", 1, true), "what comes once has the days it had")
+
+  -- Turns that are there already stand there as they are.
+  html = FH.hub.turns_html(item({ with = "in turns with Theo, Jonas" }), env, "x")
+  local function chosen(name) return html:match('name="' .. name .. '".-</select>'):match('" selected>([^<]*)<') end
+  eq(chosen("person_id") .. " " .. chosen("with") .. " " .. chosen("third"), "Mira Theo Jonas", "in their order, a small child as well")
+  truthy(html:find(">Change the turns</button>", 1, true), "and are changed")
+  html = FH.hub.turns_html(item({ owner_id = lena, usually = "Mira Example", with = "in turns with Jonas" }), env, "x")
+  eq(chosen("person_id") .. " " .. chosen("with") .. " " .. chosen("third"), "Mira Jonas the first again", "whoever has it this once does not take turns")
+  html = FH.hub.turns_html(item({ with = "in turns with Theo, Jonas, Lena" }), env, "x")
+  eq(chosen("third"), "Jonas, then Lena", "four of them stay four")
+  html = FH.hub.turns_html(item(), env, "x")
+  eq(chosen("person_id") .. " " .. chosen("with") .. (html:find(">Take turns<", 1, true) and " new" or ""), "Mira Jonas new", "nobody takes turns yet")
+  eq(select(2, html:match('name="with".-</select>'):gsub("<option", "")), 4, "everybody at home can")
+  post({ op = "move", rule = "todo_due", id = job, span = "every", first_on = "2027-01-07", person_id = tostring(mira), with = "in turns with Theo", third = "Jonas, Lena" })
+  eq(lib.note[job].meta.with, "in turns with Theo, Jonas, Lena", "and saved")
+  local answer = post({ op = "move", rule = "todo_due", id = job, span = "every", first_on = "2027-01-07", person_id = tostring(mira), with = "in turns with Lena", third = "Jonas, Lena" })
+  eq(answer.error, "Lena is chosen twice. Choose somebody else.", "nobody twice")
+
+  -- A later round of a job in turns is whose turn it is, also on another day.
+  local r = post({ op = "move", rule = "todo_due", id = job, only = "2027-01-14", date = "2027-01-15" })
+  eq(lib.note[r.undo.ops[1].id].ownerId, theo, "Theo's round moves with Theo")
+  post(r.undo)
+  r = post({ op = "move", rule = "todo_due", id = job, only = "2027-01-14", span = "once", person_id = tostring(mira) })
+  eq(r.message, "Job: this time on Thu 14 Jan, Mira.", "and can be given to whoever has the round before it")
+
+  -- What comes every day: the day first.
+  setup()
+  job = add("note", "todo", "Litter box", { status = "open", due = TODAY, repeats = "daily" })
+  html = FH.hub.move_form(item({ repeats = "daily", date = TODAY, due = TODAY, owner_id = false }), "x", env)
+  truthy(html:find(">Skip Tue 22 Dec</button>", 1, true) and not html:find(">Tomorrow</button>", 1, true), "one day: skipped, and not moved to where there is one already")
+  local ahead = { { date = TODAY }, { date = "2026-12-23" }, { date = "2026-12-24" } }
+  html = FH.hub.move_form(item({ repeats = "daily", date = TODAY, due = TODAY, days_ahead = ahead }), "x", env)
+  truthy(html:find('<input type="radio" name="date" value="' .. TODAY .. '" checked> Today</label>', 1, true) and html:find('value="2026-12-24"> Thu 24</label>', 1, true), "the days still ahead, the first chosen")
+  truthy(html:find('name="to" value="skip" aria-label="Skip it: Job">Skip it</button>', 1, true) and html:find('name="to" value="' .. jonas .. '" aria-label="Jonas: Job, this one">Jonas</button>', 1, true) and not html:find(">Skip Tue", 1, true), "and what happens on it")
+  r = post({ op = "one_day", rule = "todo_due", id = job, date = "2026-12-24", to = "skip" })
+  eq(r.message .. lib.note[job].meta.called_off .. lib.note[job].meta.due, "Litter box: not on Thu 24 Dec.2026-12-24" .. TODAY, "skipped on Thursday")
+  r = post({ op = "one_day", rule = "todo_due", id = job, date = "2026-12-25", to = tostring(jonas) })
+  eq(r.message, "Litter box: this time on Fri 25 Dec, Jonas.", "and Jonas has Friday")
+  post(r.undo)
+  -- Late: today is the round that waits.
+  lib.note[job].meta.due, lib.note[job].meta.skips, lib.note[job].meta.called_off = "2026-12-20", nil, nil
+  r = post({ op = "one_day", rule = "todo_due", id = job, date = TODAY, to = "skip" })
+  eq(r.message .. lib.note[job].meta.due, "Litter box: skipped. Next time Wed 23 Dec.2026-12-23", "today's goes with what was missed")
+  post(r.undo)
+  r = post({ op = "one_day", rule = "todo_due", id = job, date = TODAY, to = tostring(jonas) })
+  eq(r.message .. lib.note[job].ownerId, "Litter box: given to Jonas this time." .. jonas, "or Jonas does it")
+  post(r.undo)
+
+  -- "From now on" is for a round that was moved as well, not for one that somebody was given.
+  setup()
+  job = add("note", "todo", "Vacuum", { status = "open", due = "2026-12-26", repeats = "weekly" }, mira)
+  local sat = post({ op = "move", rule = "todo_due", id = job, only = "2027-01-02", date = "2027-01-03" }).undo.ops[1].id
+  local given = post({ op = "move", rule = "todo_due", id = job, only = "2027-01-09", person_id = tostring(lena), span = "once" }).undo.ops[1].id
+  r = post({ op = "move", rule = "todo_due", id = job, only = "2026-12-26", span = "every", person_id = tostring(jonas) })
+  eq(r.message, "Vacuum: given to Jonas, from now on. Also on Sun 3 Jan, which was moved. Sat 9 Jan stays as it is.", "it is said")
+  eq(lib.note[sat].ownerId .. " " .. lib.note[given].ownerId .. " " .. lib.note[job].ownerId, jonas .. " " .. lena .. " " .. jonas, "Lena keeps hers")
+  post(r.undo)
+  eq(lib.note[sat].ownerId .. " " .. lib.note[job].ownerId, mira .. " " .. mira, "undone")
+  post({ op = "move", rule = "todo_due", id = job, span = "every", first_on = "2026-12-26", person_id = tostring(mira), with = "in turns with Jonas" })
+  eq(lib.note[sat].ownerId .. tostring(lib.note[sat].meta.with), jonas .. "nil", "with turns it is whose turn it is")
+  local climb = add("group", "event", "Climbing", { date = "2026-12-30", time = "17:00", repeats = "weekly" }, theo)
+  local thu = post({ op = "move", rule = "event_date", id = climb, only = "2027-01-06", date = "2027-01-07" }).undo.ops[1].id
+  r = post({ op = "move", rule = "event_date", id = climb, only = "2026-12-30", span = "every", with = "Jonas" })
+  eq(lib.group[thu].meta.with .. r.message:match("Also.*"), "JonasAlso on Thu 7 Jan, which was moved.", "who goes along as well")
+  post(r.undo)
+  eq(tostring(lib.group[thu].meta.with), "nil", "undone")
+
+  -- Bin day: Jonas, just this week.
+  setup()
+  local home = add("group", "residence", "Our Flat", { trash_days = { "wednesday" } })
+  html = FH.hub.whose_html({ rule = "bin_day", carrier = "residence", id = home, title = "Bins out: Our Flat", date = "2026-12-23", days = 1 }, env, "x")
+  truthy(html:find("<p>Only this time:</p>", 1, true), "both rows, as an event has them")
+  local tap = html:match('data%-fh%-do="([^"]*)" aria%-label="Jonas: Bins out: Our Flat, this time"') or "{}"
+  r = post(mah.json.decode((tap:gsub("&quot;", '"'))))
+  local bins
+  for _, row in pairs(lib.note) do bins = row end
+  eq(r.message .. bins.ownerId .. bins.meta.usually, "Bins out: Our Flat: given to Jonas this time." .. jonas .. "Everyone", "two taps")
+
+  -- Hardly anything comes on every fifth Friday.
+  eq(FH.hub.repeat_options("weekly", "2027-01-29"):find('value="month_weekday" hidden disabled>', 1, true) ~= nil, true, "the fifth Friday is not offered")
+  eq(FH.hub.repeat_options("month_weekday", "2027-01-29"):find('value="month_weekday" selected>Every month on the fifth Friday<', 1, true) ~= nil, true, "but stays where it is so")
+end
+
+-- Who takes Theo, in turns ---------------------------------------------------------------------------
+do
+  reset()
+  lib.breaks = true
+  add("group", "person", "Mira Example", { role = "parent", birthday = "1985-03-14" })
+  local jonas = add("group", "person", "Jonas Example", { role = "partner" })
+  add("group", "person", "Lena Example", { role = "child", birthday = "2015-05-02" })
+  local theo = add("group", "person", "Theo Example", { role = "child", birthday = "2020-05-02" })
+  add("group", "person", "Helga Example", { role = "grandparent" })
+  local env = { tax = tax, today = TODAY, people = FH.ui.people(tax), can_write = true, ctx = {} }
+  local swim = add("group", "event", "Swimming", { date = "2026-12-02", time = "16:00", repeats = "weekly" }, theo)
+  local function items(to)
+    local rows, persons = {}, {}
+    for _, row in pairs(lib.group) do if row.categoryId == tax.groups.event then rows[#rows + 1] = row end end
+    for _, p in ipairs(env.people) do persons[#persons + 1] = lib.group[p.id] end
+    return FH.hub.agenda(TODAY, { events = { items = rows }, persons = { items = persons } }, TODAY, to or "2027-02-01")
+  end
+  local function who()
+    local out = {}
+    for i, one in ipairs(items()) do out[i] = one.date:sub(6) .. " " .. tostring(one.with) end
+    return table.concat(out, ", ")
+  end
+  local function first() return items()[1] end
+
+  -- It is asked where a small child goes alone.
+  local html = FH.hub.item_html(first(), env, "week")
+  local ask = html:match("<p>In turns:</p>(.-</form>)")
+  truthy(html:find("who takes Theo?", 1, true) and ask, "the popup of the row offers turns")
+  eq(ask:match('name="takes">(.-</select>)'):gsub("<[^>]+>", "|"):gsub("|+", "|"), "|Helga|Jonas|Mira|", "the grown-ups, and not the child itself")
+  local args = mah.json.decode((ask:match('data%-fh%-args="([^"]*)"'):gsub("&quot;", '"')))
+  args.op, args.takes, args.with, args.third = "move", "Mira", "in turns with Jonas", ""
+  local r = post(args)
+  eq(r.message, "Swimming: from now on Mira in turns with Jonas. Mira has Wed 23 Dec.", "said")
+  eq(who(), "12-23 Mira, 12-30 Jonas, 01-06 Mira, 01-13 Jonas, 01-20 Mira, 01-27 Jonas", "one round each")
+  eq(lib.group[swim].ownerId, theo, "it is still Theo's")
+  eq(#r.undo.ops, 2, "the rounds before today are kept as they were")
+  html = FH.hub.item_html(first(), env, "week")
+  truthy(html:find("with Mira, in turns with Jonas", 1, true) and not html:find("who takes Theo?", 1, true), "the row says whose turn it is")
+  local rows, jonas_has = FH.hub.spread(items("2027-01-02"), env.people), {}
+  for _, at in ipairs(rows) do if at.id == jonas then jonas_has[#jonas_has + 1] = at.item.date end end
+  eq(table.concat(jonas_has, " "), "2026-12-30", "Jonas has it among his own on his day only")
+
+  -- Skipped: the others keep theirs, as with chores.
+  local back = post({ op = "skip", rule = "event_date", id = swim, date = "2026-12-30" }).undo
+  eq(who(), "12-23 Mira, 01-06 Mira, 01-13 Jonas, 01-20 Mira, 01-27 Jonas", "a skipped round was Jonas's all the same")
+  post(back)
+  -- One round by somebody else, on another day, and back.
+  html = FH.hub.item_html(first(), env, "week")
+  truthy(html:find('aria-label="Jonas: Swimming, this time"', 1, true) and html:find('aria-label="Helga: Swimming, this time"', 1, true) and not html:find('aria-label="Mira: Swimming, this time"', 1, true), "Give this one to")
+  local given = post({ op = "move", rule = "event_date", id = swim, with = "Helga", only = "2026-12-30", span = "once" })
+  eq(given.message, "Swimming: this time on Wed 30 Dec 16:00, with Helga.", "given")
+  local moved = post({ op = "move", rule = "event_date", id = swim, date = "2027-01-07", only = "2027-01-06" })
+  eq(who(), "12-23 Mira, 12-30 Helga, 01-07 Mira, 01-13 Jonas, 01-20 Mira, 01-27 Jonas", "only this one changes, and a moved one is still Mira's")
+  eq(select(2, post({ op = "move", rule = "event_date", id = swim, with = "Jonas", only = "2027-01-13", span = "once" })), 400, "it is his already")
+  -- Another order from a later round on: what comes before stays, and what was given away too.
+  r = post({ op = "move", rule = "event_date", id = swim, only = "2027-01-13", span = "every", takes = "Mira", with = "in turns with Jonas", third = "Helga" })
+  eq(r.message, "Swimming: from now on Mira in turns with Jonas and Helga. Mira has Wed 13 Jan.", "three of them")
+  eq(who(), "12-23 Mira, 12-30 Helga, 01-07 Mira, 01-13 Mira, 01-20 Jonas, 01-27 Helga", "from then on")
+  html = FH.hub.item_html(items()[5], env, "week")
+  local function chosen(name) return html:match('name="' .. name .. '".-</select>'):match('" selected>([^<]*)<') end
+  eq(html:match("<summary>(Change the turns)</summary>") .. ": " .. chosen("takes") .. " " .. chosen("with") .. " " .. chosen("third"), "Change the turns: Jonas Helga Mira", "prefilled from the round she looks at")
+  post(r.undo)
+  eq(who(), "12-23 Mira, 12-30 Helga, 01-07 Mira, 01-13 Jonas, 01-20 Mira, 01-27 Jonas", "undone")
+  -- The same two the other way round.
+  r = post({ op = "move", rule = "event_date", id = swim, only = "2026-12-23", span = "every", takes = "Jonas", with = "in turns with Mira", third = "" })
+  eq(who(), "12-23 Jonas, 12-30 Helga, 01-07 Jonas, 01-13 Mira, 01-20 Jonas, 01-27 Mira", "Jonas begins, also on the moved day")
+  truthy(r.message:find("Also on Thu 7 Jan, which was moved. Wed 30 Dec stays as it is.", 1, true), "and it is said")
+  post(r.undo)
+  -- Another time from a later round on: nobody's turn changes.
+  r = post({ op = "move", rule = "event_date", id = swim, only = "2027-01-13", span = "every", time = "17:00" })
+  eq(who(), "12-23 Mira, 12-30 Helga, 01-07 Mira, 01-13 Jonas, 01-20 Mira, 01-27 Jonas", "a new time leaves the turns alone")
+  post(r.undo)
+  -- One of them from now on: no turns any more.
+  r = post({ op = "move", rule = "event_date", id = swim, only = "2027-01-13", span = "every", with = "Mira" })
+  eq(who(), "12-23 Mira, 12-30 Helga, 01-07 Mira, 01-13 Mira, 01-20 Mira, 01-27 Mira", "Mira always")
+  post(r.undo)
+  post(moved.undo)
+  post(given.undo)
+  eq(select(2, post({ op = "turn_into", carrier = "event", id = swim })), 400, "a to-do counts its turns another way")
+  eq(select(2, post({ op = "move", rule = "event_date", id = swim, only = "2026-12-23", span = "every", takes = "Jonas", with = "in turns with Jonas" })), 400, "not with himself")
+
+  -- Whose turn it is, years later.
+  for freq, want in pairs({ weekly = "2036-12-24", weekdays = "2036-12-24", daily = "2036-12-24", biweekly = "2036-12-31", monthly = "2036-12-23", month_weekday = "2036-12-23" }) do
+    local meta = { date = "2026-12-23", repeats = freq, with = "in turns with Mira, Jonas" }
+    local n, at = 0, "2026-12-23"
+    while at < want do n, at = n + 1, FH.dates.next_round("2026-12-23", freq, FH.dates.add(at, 1)) end
+    eq(FH.rules.rounds_since(meta, at), n, freq .. " is counted, not cut off")
+  end
+end
+
+-- Done late: the usual day that is close by then is left out ----------------------------------
+do
+  reset()
+  local kettle = add("note", "todo", "Descale the kettle", { status = "open", due = "2026-12-09", repeats = "biweekly" })
+  local r = post({ op = "done", rule = "todo_due", id = kettle, due = "2026-12-09" })
+  eq(r.message, "Done: Descale the kettle. Next time Wed 6 Jan. Wed 23 Dec is left out, being so close.", "not again tomorrow")
+  eq(lib.note[kettle].meta.due, "2027-01-06", "but two weeks after")
+  eq(r.offer.choices[1].label .. " / " .. r.offer.choices[2].label, "Keep Wed 23 Dec / Count from today (Tue 5 Jan)", "two weeks from now is the other answer")
+  r = post(r.offer.choices[1].op)
+  eq(r.message .. lib.note[kettle].meta.due, "Descale the kettle: next time Wed 23 Dec.2026-12-23", "unless it has to be")
+  local rent = add("note", "todo", "Water filter", { status = "open", due = "2026-11-24", repeats = "monthly" })
+  post({ op = "done", rule = "todo_due", id = rent, due = "2026-11-24" })
+  eq(lib.note[rent].meta.due, "2027-01-24", "nor the day after tomorrow")
+  local weekly = add("note", "todo", "Bins", { status = "open", due = "2026-12-16", repeats = "weekly" })
+  r = post({ op = "done", rule = "todo_due", id = weekly, due = "2026-12-16" })
+  eq(lib.note[weekly].meta.due .. tostring(r.offer), "2026-12-23nil", "what is weekly keeps its day")
+  local early = add("note", "todo", "Bedding", { status = "open", due = "2026-12-22", repeats = "biweekly" })
+  post({ op = "done", rule = "todo_due", id = early, due = "2026-12-22" })
+  eq(lib.note[early].meta.due, "2027-01-05", "and what is in time as well")
+  local once = add("group", "event", "Climbing", { date = "2026-12-26", usual = "Wed 17:00" })
+  eq(post({ op = "delete", carrier = "event", id = once, once = true }).message, "Climbing: not on Sat 26 Dec.", "one time that was moved is skipped, not the series")
+end
+
+-- One question at a time, answered with one tap (src/37-asks.lua) ----------------------------------
+do
+  reset()
+  local function parse(text, more)
+    local query, body = { text = text }, nil
+    for k, v in pairs(more or {}) do query[k] = v end
+    A.parse({ query = query, status = function() end, json = function(b) body = b end })
+    return body
+  end
+  add("group", "person", "Mira Example", { role = "parent" })
+  local lena = add("group", "person", "Lena Example", { role = "child", birthday = "2013-05-05" })
+  local helga = add("group", "person", "Helga Example", { role = "grandparent", called = "Nana" })
+  local climbing = add("group", "event", "Climbing", { date = "2026-12-02", time = "17:00", repeats = "weekly" }, lena)
+  -- What is committed when an op starts is what its queries see.
+  local function send(op)
+    lib.calendar = {}
+    for id, row in pairs(lib.group) do lib.calendar[id] = row end
+    return post(op)
+  end
+  lib.calendar = lib.group
+
+  -- Who is Mum?
+  local ask = parse("Mum eye clinic Monday 10:15").ask
+  eq(ask.text .. " " .. ask.choices[1].label, "Who is “Mum”? Helga", "asked in place, those outside the home first")
+  eq(#ask.choices, 2, "and no child")
+  eq(parse("ring Mum back").ask, nil, "not where it changes nothing")
+  local r = send({ op = "capture", text = "Mum eye clinic Monday 10:15" })
+  truthy(r.message:find("Who is “Mum”?", 1, true), "the message asks it, too")
+  local event = r.undo.id
+  local named = send(r.offer.choices[1].op)
+  eq(named.message, "The hub knows now that Mum is Helga.", "one tap")
+  eq(lib.group[event].ownerId, helga, "the entry is hers")
+  eq(lib.group[helga].meta.called, "Nana, Mum", "a name that was there is kept")
+  eq(tonumber(parse("Mum eye clinic Monday 10:15").person_id), helga, "and known from then on")
+  send(named.undo)
+  eq(tostring(lib.group[event].ownerId) .. lib.group[helga].meta.called, "nilNana", "undone together")
+  r = send(ask.choices[1].op)
+  lib.group[helga].meta.called = "Granny"
+  send(r.undo)
+  eq(lib.group[helga].meta.called, "Granny", "an undo leaves what somebody wrote since")
+
+  -- No climbing on Wednesday.
+  eq(parse("lenas climbing cancelled Wednesday").says, "Skip Climbing, Wed 23 Dec 17:00, only this time", "without the apostrophe")
+  r = send({ op = "capture", text = "climbing cancelled Wednesday" })
+  local off = parse("lenas climbing cancelled Wednesday").ask
+  eq(off.text .. " " .. off.choices[1].label, "Climbing is off on Wed 23 Dec already. Don't add it again", "typed by the other one as well")
+  eq(send(off.choices[1].op).message, "“Climbing” stays as it is. Nothing was added.", "and nothing is")
+  send(r.undo)
+  eq(parse("Lena climbing cancelled Wednesday").says, "Skip Climbing, Wed 23 Dec 17:00, only this time", "what is on that day")
+  for _, text in ipairs({ "no climbing Wednesday", "skip climbing Wednesday", "climbing is off Wednesday", "Lena not climbing Wednesday" }) do
+    eq(parse(text).says, "Skip Climbing, Wed 23 Dec 17:00, only this time", text)
+  end
+  eq(parse("climbing off Wednesday").ask.choices[1].label, "Skip Climbing on Wed 23 Dec", "it may be a job, too")
+  eq(parse("no climbing until 11 January").says, "Skip Climbing until Mon 11 Jan", "every time before that day")
+  eq(parse("no climbing Thursday").ask, nil, "nothing is there on Thursday")
+  eq(parse("no judo Wednesday").ask, nil, "and nothing else is meant")
+  r = send({ op = "capture", text = "climbing off Wednesday" })
+  local todo = r.undo.id
+  r = send(r.offer.op)
+  eq(tostring(lib.group[todo]) .. lib.group[climbing].meta.skips, "nil2026-12-23", "skipped, and the new entry is gone")
+  send(r.undo)
+  local back = false
+  for _, row in pairs(lib.group) do back = back or row.name == "climbing off" end
+  eq(tostring(back) .. tostring(lib.group[climbing].meta.skips), "truenil", "undone together")
+
+  -- A present or a job.
+  eq(parse("headphones for Lena").other, "todo", "a present may be a job")
+  eq(parse("wool socks for Lena").other, "gift_idea", "and the other way round")
+  r = send({ op = "capture", text = "headphones for Lena" })
+  eq(r.message .. " " .. r.offer.label, "Gift idea saved for Lena. Make it a to-do", "one tap from the other")
+  r = send(r.offer.op)
+  local made = lib.note[r.undo.ops[1].id]
+  eq(made.name .. tostring(made.ownerId), "headphones for Lenanil", "a job of nobody yet")
+  r = send({ op = "capture", text = "buy Lena a chalk bag" })
+  eq(r.offer.label .. " " .. r.offer.choices[1].label, "Make it a gift idea Mira", "or whose job it is")
+  eq(#r.offer.choices, 1, "never hers, and not everybody's")
+  r = send(r.offer.op)
+  made = lib.note[r.undo.ops[1].id]
+  eq(made.name .. " " .. made.ownerId, "chalk bag " .. lena, "the thing alone")
+  eq(made.meta.status, "idea", "an open idea")
+
+  -- Two things in one line.
+  r = send({ op = "capture", text = "Lena dentist Monday 9:00, call the plumber Tuesday" })
+  eq(r.message, "Event “dentist” added for Lena, Mon 28 Dec 09:00. To-do “call the plumber” added, Tue 29 Dec.", "both are saved")
+  eq(#r.undo.ops, 2, "and undone together")
+  r = send({ op = "capture", text = "tacos Friday and pizza Saturday" })
+  eq(r.message, "Dinner: tacos on Fri 25 Dec, pizza on Sat 26 Dec. No recipe yet: tacos and pizza.", "two dinners of a week")
+  local plans = 0
+  for _, row in pairs(lib.note) do
+    if row.meta.week_of == "2026-12-21" then
+      plans = plans + 1
+      eq(tostring(row.meta.dinners.friday) .. " " .. tostring(row.meta.dinners.saturday), "tacos pizza", "in one plan")
+    end
+  end
+  eq(plans, 1, "of which there is one")
+  eq(parse("tacos Friday and pizza Saturday").says, "Dinner: tacos · Fri 25 Dec. And dinner: pizza · Sat 26 Dec", "the preview shows both")
+  ask = parse("Lena dentist, Mira haircut Wednesday 14:00").ask
+  eq(ask.choices[1].label, "Make it two", "in doubt it asks")
+  truthy(parse("Lena dentist, Mira haircut Wednesday 14:00", { touched = "both", both = "1" }).says:find("And event: haircut · Wed 23 Dec 14:00 · Mira", 1, true), "and does it")
+  r = send({ op = "capture", text = "Lena dentist, Mira haircut Wednesday 14:00" })
+  r = send(r.offer.op)
+  eq(r.message, "Event “dentist” added for Lena, Wed 23 Dec 14:00. Event “haircut” added for Mira, Wed 23 Dec 14:00.", "after saving, too, and the first one is no clash")
+
+  -- The week on screen.
+  ask = parse("dentist Friday 15:30", { week = "2026-12-28" }).ask
+  eq(ask.choices[1].label .. ask.choices[1].set.date, "Fri 1 Jan instead2027-01-01", "its Friday is one tap away")
+  eq(parse("dentist 25 December 15:30", { week = "2026-12-28" }).ask, nil, "not for a date")
+  eq(parse("dentist Friday 15:30", { week = "2026-12-21" }).ask, nil, "nor on the week it is in")
+
+  -- The Add of a day.
+  eq(parse("buy candles", { day = TODAY }).kind, "shopping", "what is to buy goes to the list")
+  eq(parse("Lena: why is the moon following us?", { day = TODAY }).kind, "memory", "what somebody said is a memory of the day")
+  eq(parse("Lena: why is the moon following us?", { day = "2026-12-25" }).kind, "todo", "but not of a day to come")
+
+  -- In a person's cell of the week.
+  local function cell(text, who) return parse(text, { day = "2026-12-30", cell = tostring(who) }).says end
+  truthy(cell("museum with Helga 14:00 every month", lena):find("Lena, with Helga", 1, true), "whoever is named after with comes along")
+  truthy(cell("Helga dentist 14:00", lena):find("· Helga", 1, true), "a name in front still wins")
+  truthy(cell("museum 14:00", lena):find("· Lena", 1, true), "and nobody named is hers")
+  -- One entry over a week of school runs, or each day.
+  ask = parse("school run Mon-Fri 7:45").ask
+  eq(ask.choices[1].label, "Every weekday", "asked")
+  truthy(parse("school run Mon-Fri 7:45", { touched = "repeats", repeats = "weekdays" }).says:find("Mon 28 Dec 07:45, every weekday", 1, true) ~= nil, "each of them is a day")
+  r = send(send({ op = "capture", text = "school run Mon-Fri 7:45" }).offer.op)
+  made = lib.group[r.undo.ops[1].id]
+  eq(made.meta.repeats .. tostring(made.meta.ends_on), "weekdaysnil", "after saving as well")
+
+  -- The way to climbing is no clash with it.
+  eq(parse("drive Lena to climbing Wednesday 16:45").hint, "", "the way there")
+  truthy(parse("Lena dentist Wednesday 16:45").hint:find("At that time Lena has 17:00 Climbing", 1, true), "anything else is one")
+  lib.group[helga].meta.called = nil
+  r = send({ op = "capture", text = "Oma picks Lena up tomorrow" })
+  truthy(r.message:find(" added for Lena, with Helga, Wed 23 Dec.", 1, true), "the message names who goes")
+end
+
+-- What is news, there already or done already ------------------------------------------------------
+do
+  reset()
+  local mira = add("group", "person", "Mira Example", { role = "parent", birthday = "1985-03-14" })
+  local jonas = add("group", "person", "Jonas Example", { role = "partner" })
+  local theo = add("group", "person", "Theo Example", { role = "child", birthday = "2019-05-05" })
+  add("group", "person", "Helga Example", { role = "grandparent" })
+  lib.ask_all = true
+  local ME = { userId = 1, username = "mira" }
+  local function parse(text, more)
+    local query, body = { text = text }, nil
+    for k, v in pairs(more or {}) do query[k] = v end
+    lib.calendar = lib.group
+    A.parse({ query = query, principal = ME, status = function() end, json = function(b) body = b end })
+    return body
+  end
+  local function send(op)
+    lib.calendar = {}
+    for id, row in pairs(lib.group) do lib.calendar[id] = row end
+    return post(op, ME)
+  end
+  local function labels(ask)
+    local out = {}
+    for i, c in ipairs(ask and ask.choices or {}) do out[i] = c.label end
+    return table.concat(out, " ")
+  end
+  local clinic = add("group", "event", "Eye clinic, drive Helga", { date = "2026-12-24", time = "10:00" }, mira)
+  local dentist = add("group", "event", "Dentist", { date = "2026-12-25", time = "15:30" }, theo)
+  add("group", "event", "Bedtime", { date = "2026-12-25", time = "19:30" }, jonas)
+
+  -- Helga can't.
+  local r = send({ op = "capture", text = "helga cant pick up theo wednesday" })
+  eq(r.message, "Event “Helga can't pick up Theo” added for Helga, Wed 23 Dec. Who picks up Theo on Wed 23 Dec?", "news, and who does it then")
+  eq(lib.group[r.undo.id].name, "Helga can't pick up Theo", "as it was meant")
+  eq(labels(r.offer), "Jonas Mira", "those of the home, and not whoever cannot")
+  r = send(r.offer.choices[1].op)
+  local todo = lib.note[r.undo.id]
+  eq(todo.name .. " " .. todo.meta.due .. " " .. todo.ownerId, "pick up Theo 2026-12-23 " .. jonas, "one tap makes it a job of that day")
+  r = send({ op = "capture", text = "jonas cant do bedtime friday" })
+  eq(r.message:match("Who .*$") .. " " .. labels(r.offer), "Who does bedtime on Fri 25 Dec? Mira", "what stands on his calendar")
+  eq(r.offer.choices[1].op.time, "19:30", "at its time")
+  eq(send({ op = "capture", text = "jonas cant do football friday" }).message:find("Who does", 1, true), nil, "nothing is there")
+  eq(parse("theo cant eat nuts").kind, "note", "how somebody is stays a fact")
+
+  -- Is it there already?
+  local seen = parse("take helga to eye clinic thursday at 10")
+  eq(seen.ask.text .. " " .. labels(seen.ask), "Is this “Eye clinic, drive Helga”, Thu 24 Dec 10:00? Don't add it again", "asked before")
+  eq(seen.hint:find("At that time", 1, true), nil, "and it is no clash as well")
+  eq(send(seen.ask.choices[1].op).message, "“Eye clinic, drive Helga” stays as it is. Nothing was added.", "nothing is added")
+  r = send({ op = "capture", text = "take helga to eye clinic thursday at 10" })
+  truthy(r.message:find("Is this “Eye clinic, drive Helga”, Thu 24 Dec 10:00?", 1, true), "and after: " .. r.message)
+  local new = r.offer.op.id
+  eq(r.offer.label .. " " .. tostring(lib.group[new] ~= nil), "Remove the new one true", "the new one can go")
+  send(r.offer.op)
+  eq(tostring(lib.group[new]) .. " " .. lib.group[clinic].name, "nil Eye clinic, drive Helga", "and the old one stays")
+  for _, text in ipairs({ "yoga thursday at 10", "take helga to the hairdresser thursday at 10", "eye clinic wednesday at 10", "mira dentist friday 15:30" }) do
+    eq((parse(text).ask or {}).text, nil, "another one: " .. text)
+  end
+  eq(parse("theo to the dentist friday 15:30").ask.text, "Is this “Dentist”, Fri 25 Dec 15:30?", "one telling word is enough")
+
+  -- At another time of that day: it may be the same one.
+  for text, label in pairs({ ["eye clinic thursday at 11"] = "Move Eye clinic, drive Helga 10:00 → 11:00", ["dentist friday 16:00"] = "Move Dentist 15:30 → 16:00", ["theo dentist friday 16:00"] = "Move Dentist 15:30 → 16:00" }) do
+    seen = parse(text)
+    eq(seen.ask.text .. " " .. labels(seen.ask), "It is on the calendar. " .. label, "moves instead: " .. text)
+  end
+  eq(labels(parse("dentist 16:00", { day = "2026-12-25" }).ask), "Move Dentist 15:30 → 16:00", "so does the Add of a day")
+  eq(parse("drive helga friday 11:00").ask, nil, "not what only names a part of it")
+  r = send({ op = "capture", text = "theo dentist friday 16:00" })
+  truthy(r.message:find("It is there at 15:30 too.", 1, true), "said after saving: " .. r.message)
+  r = send(r.offer.op)
+  eq(lib.group[dentist].meta.time, "16:00", "and the one that was there moves")
+  send(r.undo)
+  eq(lib.group[dentist].meta.time, "15:30", "undone")
+  for id, row in pairs(lib.group) do if row.name == "dentist" then lib.group[id] = nil end end
+  eq(parse("eye clinic is at 11 now").says, "Move Eye clinic, drive Helga: Thu 24 Dec 10:00 → Thu 24 Dec 11:00", "is now")
+  for _, text in ipairs({ "dentist called, move theo's appointment to monday 9am", "theo's appointment moved to monday 9am", "The dentist rang: Theo's appointment is now Monday 9:00" }) do
+    eq(parse(text).says, "Move Dentist: Fri 25 Dec 15:30 → Mon 28 Dec 09:00", "his appointment: " .. text)
+  end
+  eq(parse("jonas's appointment moved to monday 9am").kind, "event", "he has none")
+
+  -- Under the "Add" of a day, what happened is a memory, unless that day is to come.
+  for day, kind in pairs({ ["2026-12-22"] = "memory", ["2026-12-20"] = "memory", ["2026-12-24"] = "todo" }) do
+    eq(parse("Theo fell off his bike", { day = day }).kind, kind, "what happened on " .. day)
+  end
+  eq(parse("call the plumber", { day = "2026-12-22" }).kind, "todo", "and a job is a job")
+  -- Lena is eleven and takes the bus, but nobody collects herself.
+  add("group", "person", "Nora Example", { role = "child", birthday = "2015-05-02" })
+  local lift = send({ op = "capture", text = "collect Nora from school friday 1pm" })
+  eq(lift.message:find("Who goes along?", 1, true) ~= nil, true, "a lift: " .. lift.message)
+  send(lift.undo)
+  lift = send({ op = "capture", text = "Nora guitar friday 1pm" })
+  eq(lift.message:find("Who goes along?", 1, true), nil, "and no lift")
+  send(lift.undo)
+  -- Who goes along.
+  seen = parse("jonas takes theo to the dentist")
+  eq(labels(seen.ask), "Jonas goes along to Dentist, Fri 25 Dec 15:30", "Jonas goes along")
+  r = send({ op = "capture", text = "jonas takes theo to the dentist" })
+  local job = r.undo.id
+  r = send(r.offer.op)
+  eq(tostring(lib.group[dentist].meta.with) .. tostring(lib.note[job]), "Jonasnil", "and there is no job as well")
+  eq(parse("jonas takes theo to the dentist").ask, nil, "once is enough")
+  send(r.undo)
+  eq(lib.group[dentist].meta.with, nil, "undone")
+  eq(parse("jonas takes theo to the zoo").ask, nil, "nothing is there")
+
+  -- Called off in other words.
+  for text, label in pairs({ ["cancel the dentist"] = "Delete Dentist on Fri 25 Dec", ["theo is not going to the dentist"] = "Delete Dentist on Fri 25 Dec", ["theo isn't going to the dentist friday"] = "Delete Dentist on Fri 25 Dec" }) do
+    eq(labels(parse(text).ask), label, "offered: " .. text)
+  end
+  eq(parse("cancel netflix").ask, nil, "what is no entry is a job")
+  local judo = add("group", "event", "Judo", { date = "2026-12-23", time = "17:00", repeats = "weekly" }, theo)
+  eq(labels(parse("cancel judo tomorrow").ask), "Skip Judo on Wed 23 Dec", "one round of it")
+  eq(labels(parse("no judo next week").ask), "Skip Judo on Wed 30 Dec", "the one of that week")
+  eq(labels(parse("judo wednesday 18:00").ask), "Move Judo 17:00 → 18:00, only this time", "one round moves")
+  lib.group[judo] = nil
+
+  -- Bin day, before it is a chore.
+  local home = add("group", "residence", "Flat", { trash_days = { "wednesday" } })
+  lib.homes = home
+  eq(labels(parse("skip bins on 6 january").ask), "Skip Bins out on Wed 6 Jan", "one collection")
+  eq(parse("skip bins on 7 january").ask, nil, "not on another day")
+  eq(labels(parse("bins out done").ask), "Tick off Bins out, Wed 23 Dec", "tomorrow's are out")
+  lib.homes, lib.group[home] = nil, nil
+
+  -- Cancelled.
+  eq(parse("theos dentist moved to 27 december").says, "Move Dentist: Fri 25 Dec 15:30 → Sun 27 Dec 15:30", "a phone leaves the apostrophe out")
+  seen = parse("theo dentist cancelled")
+  eq(seen.kind .. " " .. seen.says .. " " .. labels(seen.ask), "move Remove Dentist, Fri 25 Dec 15:30 Make a new entry", "read as that")
+  r = send({ op = "capture", text = "theo dentist cancelled" })
+  eq(r.message .. tostring(lib.group[dentist]), "Removed Dentist, Fri 25 Dec 15:30.nil", "Add does it, and says which")
+  send(r.undo)
+  local back = nil
+  for id, row in pairs(lib.group) do if row.name == "Dentist" then back = id end end
+  eq(lib.group[back].meta.time, "15:30", "and Undo brings it back")
+  add("group", "event", "Dentist", { date = "2027-01-20", time = "9:00" }, theo)
+  seen = parse("theo dentist cancelled")
+  eq(seen.says .. " " .. labels(seen.ask), "Which one? Remove Dentist, Fri 25 Dec 15:30 · Theo Remove Dentist, Wed 20 Jan 09:00 · Theo", "with two of them she says which")
+  local own = add("group", "event", "dentist", { date = "2026-12-29", time = "09:00" })
+  seen = parse("dentist cancelled")
+  eq(#seen.ask.choices .. " " .. seen.ask.choices[2].label, "3 Remove dentist, Tue 29 Dec 09:00", "also where one of them is nobody's")
+  eq(send({ op = "capture", text = "dentist cancelled" }).error, "Which one?", "Enter removes none")
+  lib.group[own] = nil
+  eq(parse("judo cancelled").kind, "todo", "with none it is as before")
+
+  -- A job that is there already.
+  local vet = add("note", "todo", "Call the vet", { status = "open" })
+  eq(parse("call the vet").ask.text .. " " .. labels(parse("call the vet").ask), "“Call the vet” is there already. Don't add it again", "asked before it is there twice")
+  eq((parse("call the vet about Theo").ask or {}).text, nil, "another job")
+  lib.note[vet] = nil
+
+  -- Done already.
+  local form = add("note", "todo", "Sign the school form", { status = "open", due = "2026-12-22" }, mira)
+  add("note", "todo", "Call the plumber", { status = "open" })
+  add("note", "todo", "Pay the kita invoice", { status = "open" })
+  for text, label in pairs({ ["school form signed"] = "Sign the school form", ["signed the school form"] = "Sign the school form", ["called the plumber"] = "Call the plumber", ["we have paid the kita invoice"] = "Pay the kita invoice", ["plumber called"] = "Call the plumber" }) do
+    eq(parse(text).says, "Tick off " .. label, "done: " .. text)
+  end
+  for _, text in ipairs({ "signed the lease", "school form", "painted the plumber", "theo painted a form" }) do eq(labels(parse(text).ask):find("Tick off", 1, true), nil, "nothing to tick: " .. text) end
+  local before = 0
+  for _ in pairs(lib.note) do before = before + 1 end
+  r = send({ op = "capture", text = "school form signed" })
+  for _ in pairs(lib.note) do before = before - 1 end
+  eq(lib.note[form].meta.status .. before, "done0", "ticked off, and no new one")
+  send(r.undo)
+  eq(lib.note[form].meta.status, "open", "and open again")
+  eq(parse("school form signed", { kind = "todo", touched = "kind" }).kind, "todo", "unless she wants a new one")
+
+  -- The day a passport expires.
+  eq(parse("passport theo expires 3 march").ask, nil, "no passport is there")
+  local key = tax.resources.id_document
+  lib.resource[901] = { id = 901, name = "Theo's passport", ownerId = theo, resourceCategoryId = key, meta = { kind = "passport", expires_on = "2026-03-03" } }
+  lib.resource[902] = { id = 902, name = "Jonas's passport", ownerId = jonas, resourceCategoryId = key, meta = { kind = "passport" } }
+  seen = parse("passport theo expires 3 march")
+  eq(seen.ask.text .. " " .. labels(seen.ask), "There is a place for it. Put it on Theo's passport", "offered")
+  r = send(seen.ask.choices[1].op)
+  eq(r.message .. lib.resource[901].meta.expires_on, "Theo's passport expires on Wed 3 Mar, instead of Tue 3 Mar 2026.2027-03-03", "and written there")
+  send(r.undo)
+  eq(lib.resource[901].meta.expires_on, "2026-03-03", "undone")
+  eq(parse("theo id card expires 3 march").ask, nil, "another paper")
+end
+
+-- "Mum" is somebody else for each of them ----------------------------------------------------------
+do
+  reset()
+  local mira = add("group", "person", "Mira Example", { role = "parent" })
+  local jonas = add("group", "person", "Jonas Example", { role = "partner" })
+  add("group", "person", "Theo Example", { role = "child", birthday = "2019-05-05" })
+  local helga = add("group", "person", "Helga Example", { role = "grandparent" })
+  local rosa = add("group", "person", "Rosa Example", { role = "relative", called = "Mum" })
+  local HER, HIM = { userId = 1, username = "mira" }, { userId = 2, username = "jonas" }
+  local function parse(text, who)
+    local body = nil
+    A.parse({ query = { text = text }, principal = who, status = function() end, json = function(b) body = b end })
+    return body
+  end
+  local function labels(ask)
+    local out = {}
+    for i, c in ipairs(ask and ask.choices or {}) do out[i] = c.label end
+    return table.concat(out, " ")
+  end
+  local ask = parse("mum birthday 4 feb", HER).ask
+  eq(ask.text .. " " .. labels(ask), "Who is “mum”? Helga Rosa Jonas", "what stands on a page does not say whose mum")
+  local r = post(ask.choices[1].op, HER)
+  eq(r.message, "The hub knows now that mum is Helga, when you say it.", "learned for her")
+  eq(tostring(lib.group[helga].meta.called) .. " " .. lib["calls:" .. mira].mum, "nil " .. helga, "and not for the others")
+  eq(tonumber(parse("mum birthday 4 feb", HER).person_id), helga, "known when she says it")
+  eq(labels(parse("mum birthday 4 feb", HIM).ask), "Helga Rosa Mira", "Jonas is asked anew")
+  post({ op = "call_name", person_id = rosa, name = "Mum" }, HIM)
+  eq(tonumber(parse("mum birthday 4 feb", HIM).person_id) .. " " .. tonumber(parse("mum birthday 4 feb", HER).person_id), rosa .. " " .. helga, "each has their own")
+  for _, text in ipairs({ "mia's mum birthday 4 feb", "theos mum group thursday 8pm", "her mum birthday 4 feb", "mias mum dinner friday 7pm" }) do
+    local read = parse(text, HER)
+    truthy(tonumber(read.person_id) ~= helga and not read.says:find("Helga", 1, true), "somebody else's: " .. text .. ": " .. read.says)
+    eq(read.ask and read.ask.text and read.ask.text:find("Who is", 1, true), nil, "and nobody asks: " .. text)
+  end
+  local home = { { id = 1, name = "Theo Example" }, { id = 2, name = "Helga Example", role = "grandparent" } }
+  eq(FH.capture.not_ours("theo's grandma", home), home, "a child's grandma is the one of the home")
+  eq(FH.capture.not_ours("mia's grandma", home).not_ours.grandma, true, "another child's is not")
+  local undo = post({ op = "call_name", person_id = rosa, name = "mum" }, HER).undo
+  eq(tonumber(parse("mum birthday 4 feb", HER).person_id), rosa, "another answer")
+  post(undo, HER)
+  eq(tonumber(parse("mum birthday 4 feb", HER).person_id), helga, "and undone")
+  -- With an entry that was just saved.
+  r = post({ op = "capture", text = "dad dentist friday 9:00" }, HER)
+  eq(r.message:match("Who is .*$") .. " " .. labels(r.offer), "Who is “dad”? Rosa Jonas", "who is mum is no dad")
+  local event = r.undo.id
+  r = post(r.offer.choices[2].op, HER)
+  eq(lib.group[event].ownerId, jonas, "the entry is his")
+  post(r.undo, HER)
+  eq(tostring(lib.group[event].ownerId) .. tostring(lib["calls:" .. mira].dad), "nilnil", "undone together")
+  -- A name of everybody's stands on the page.
+  lib.group[helga].meta.called = "Granny, Hilde"
+  eq(tonumber(parse("hilde birthday 4 feb", HIM).person_id) .. " " .. tonumber(parse("granny birthday 4 feb", HIM).person_id), helga .. " " .. helga, "for all of them")
+end
+
+-- What moves, facts and dinners that are there already (src/37-asks.lua) --------------------------
+do
+  reset()
+  local function parse(text, more)
+    local query, body = { text = text }, nil
+    for k, v in pairs(more or {}) do query[k] = v end
+    lib.calendar = lib.group
+    A.parse({ query = query, status = function() end, json = function(b) body = b end })
+    return body
+  end
+  local function send(op)
+    lib.calendar = {}
+    for id, row in pairs(lib.group) do lib.calendar[id] = row end
+    return post(op)
+  end
+  local function events()
+    local n = 0
+    for _, row in pairs(lib.group) do if row.categoryId == tax.groups.event then n = n + 1 end end
+    return n
+  end
+  add("group", "person", "Mira Example", { role = "parent" })
+  local lena = add("group", "person", "Lena Example", { role = "child", birthday = "2013-05-05" })
+  local theo = add("group", "person", "Theo Example", { role = "child", birthday = "2019-05-05", health = { allergies = "Peanuts", asthma = true }, sizes = { clothing = "116" } })
+  local climbing = add("group", "event", "Climbing", { date = "2026-12-02", time = "17:00", repeats = "weekly" }, lena)
+  local clinic = add("group", "event", "Eye clinic", { date = "2026-12-24", time = "10:00" })
+  local dentist = add("group", "event", "Dentist", { date = "2026-12-29", time = "15:30" }, theo)
+
+  local seen = parse("eye clinic moved to 14 jan")
+  eq(seen.kind .. " " .. seen.says, "move Move Eye clinic: Thu 24 Dec 10:00 → Thu 14 Jan 10:00", "the one that is there moves")
+  eq(seen.ask.choices[1].label .. seen.ask.choices[1].set.kind, "Make a new entryevent", "unless she means a new one")
+  eq(parse("eye clinic moved to 14 jan", { kind = "event", touched = "kind" }).title, "eye clinic", "and that has its name")
+  local count = events()
+  local r = send({ op = "capture", text = "eye clinic moved to 14 jan" })
+  eq(lib.group[clinic].meta.date .. lib.group[clinic].meta.time .. events(), "2027-01-1410:00" .. count, "no second entry")
+  send(r.undo)
+  eq(lib.group[clinic].meta.date, "2026-12-24", "undone")
+  for _, text in ipairs({ "climbing moved to thursday 17:30", "lena climbing training moved to thu 17:30", "climbing moved from wed to thu 17:30", "climbing thursday 17:30 instead of wed" }) do
+    eq(parse(text).says, "Move Climbing: Wed 23 Dec 17:00 → Thu 24 Dec 17:30, only this time", text)
+  end
+  post({ op = "capture", text = "climbing moved to thursday 17:30" })
+  eq(events(), count + 1, "one round, as an entry of its own")
+  truthy(lib.group[climbing].meta.skips:find("2026-12-23", 1, true), "and the series goes on without it")
+  eq(parse("move dentist to monday 9:00").says, "Move Dentist: Tue 29 Dec 15:30 → Mon 28 Dec 09:00", "told to move it")
+  eq(parse("dentist moved to next week").says, "Dentist is down for Tue 29 Dec 15:30 already.", "it is there")
+  for _, text in ipairs({ "dentist called, moved theo's appointment to monday 9:00", "moved theo's dentist to monday 9:00", "the dentist moved theo to monday 9:00" }) do
+    eq(parse(text).says, "Move Dentist: Tue 29 Dec 15:30 → Mon 28 Dec 09:00", text)
+  end
+  eq(parse("eye clinic is on monday now").says, "Move Eye clinic: Thu 24 Dec 10:00 → Mon 28 Dec 10:00", "as said by somebody")
+  eq(parse("eye clinic starts at 11:00").says, "Move Eye clinic: Thu 24 Dec 10:00 → Thu 24 Dec 11:00", "a new time for what is there")
+  eq(parse("judo starts at 11:00").kind, "event", "and a new entry where nothing is")
+  seen = parse("lena dentist moved to 8 jan")
+  eq(seen.kind .. " " .. seen.ask.text .. " " .. seen.ask.choices[1].op.id, "event Do you mean this one? " .. dentist, "Theo's is not moved for Lena without asking")
+  send(send({ op = "capture", text = "lena dentist moved to 8 jan" }).offer.choices[1].op)
+  eq(lib.group[dentist].meta.date .. events(), "2027-01-08" .. count + 1, "one tap, and the new one is gone")
+  seen = parse("judo moved to friday 16:00")
+  eq(seen.kind .. " " .. seen.title .. " " .. seen.hint, "event judo Nothing called “judo” was found, so this is a new entry.", "nothing to move")
+  eq(parse("judo moved to friday").kind, "event", "an appointment, also without a time")
+  eq(parse("theo moved to the big bed").kind ~= "move", true, "no day, no move")
+  add("group", "event", "Dentist", { date = "2027-01-20", time = "9:00" }, theo)
+  eq(#parse("theo dentist moved to 9 feb").ask.choices, 2, "which of two")
+  seen = parse("move theo dentist to 9 feb")
+  eq(seen.kind .. " " .. seen.says .. " " .. #seen.ask.choices, "move Which one? 2", "told to move one, there is nothing to add")
+  count = events()
+  r = send({ op = "capture", text = "move theo dentist to 9 feb" })
+  eq(r.error .. " " .. #r.offer.choices .. " " .. events() - count, "Which one? 2 0", "Enter asks as well")
+  add("group", "event", "Theo eye clinic", { date = "2026-12-23", time = "11:00" }, theo)
+  eq(parse("eye clinic moved to 14 jan").says, "Move Eye clinic: Thu 24 Dec 10:00 → Thu 14 Jan 10:00", "the one of exactly that name")
+  eq(parse("eye clinic cancelled").says, "Remove Eye clinic, Thu 24 Dec 10:00", "cancelled without a day")
+
+  -- Whether "sat" is the day.
+  r = send({ op = "capture", text = "swimming sat with Mira" })
+  eq(r.offer.label, "Yes, Sat 26 Dec", "asked after saving")
+  r = send(r.offer.op)
+  eq(r.message:find("Sat 26 Dec", 1, true) ~= nil, true, "one tap: " .. r.message)
+  eq(parse("swimming sat with Mira").ask.choices[1].set.sure, "1", "and before")
+
+  -- A fact.
+  seen = parse("theo allergic to cashews too")
+  eq(seen.kind .. " " .. seen.ask.choices[1].label, "note Add to Theo's allergies", "a note, or where it fits")
+  r = send({ op = "capture", text = "theo allergic to cashews too" })
+  local note = r.undo.id
+  eq(lib.note[note].name .. lib.note[note].ownerId .. tostring(lib.note[note].noteTypeId), "theo allergic to cashews too" .. theo .. "nil", "an ordinary note with him")
+  r = send(r.offer.op)
+  eq(tostring(lib.note[note]) .. lib.group[theo].meta.health.allergies .. tostring(lib.group[theo].meta.health.asthma), "nilPeanuts, cashewstrue", "on his page, the rest is kept")
+  eq(parse("theo allergic to cashews too").ask, nil, "it is there by now")
+  send(r.undo)
+  eq(lib.group[theo].meta.health.allergies, "Peanuts", "undone")
+  r = send({ op = "to_person", person_id = theo, field = "clothing", value = "122" })
+  eq(r.message .. lib.group[theo].meta.sizes.clothing, "Theo's clothing size: 122, instead of 116.122", "a size")
+  eq(send({ op = "to_person", person_id = theo, field = "role", value = "x" }).error, "That could not be read.", "and nothing but these")
+  r = send({ op = "capture", text = "wifi password is sunflower42" })
+  truthy(r.message:find("Everybody who can open the hub can read a note.", 1, true), "who can read it: " .. r.message)
+  note = r.undo.id
+  send(r.undo)
+  eq(lib.note[note], nil, "a note is undone")
+
+  -- "Buy" in somebody's cell of the week is a job of theirs, on that day.
+  seen = parse("Buy new school shoes", { day = "2026-12-29", cell = tostring(lena) })
+  eq(seen.kind .. seen.date .. seen.person_id, "todo2026-12-29" .. lena, "a to-do")
+  eq(parse("Buy new school shoes", { day = "2026-12-29" }).kind, "shopping", "the Add of the day keeps to the list")
+  eq(parse("put school shoes on the list", { day = "2026-12-29", cell = tostring(lena) }).kind, "shopping", "and so does who says so")
+  r = send({ op = "capture", text = "Buy new school shoes", day = "2026-12-29", cell = tostring(lena) })
+  eq(r.offer.label, "Put it on the shopping list", "one tap away")
+  note = r.undo.id
+  eq(lib.note[note].ownerId, lena, "hers")
+  eq(r.offer.op.op .. r.offer.op.id .. r.offer.op.run.kind, "instead" .. note .. "shopping", "in the place of the to-do")
+  -- Three days that are not in a row are three entries.
+  count = events()
+  r = send({ op = "capture", text = "early shift 4, 5 and 7 January 6:00" })
+  eq(events() - count, 3, r.message)
+  truthy(r.message:find("Mon 4 Jan, Tue 5 Jan and Thu 7 Jan 06:00", 1, true), "all of them named")
+
+  -- Whose job it is, when it is for a small child.
+  r = send({ op = "capture", text = "swimming bag for theo tomorrow" })
+  eq(tostring(lib.note[r.undo.id].ownerId), "nil", "not his")
+  truthy(r.offer and r.offer.choices, "whose job is asked")
+
+  -- A pasted list: read line by line, saved together, with one Undo.
+  local pasted = "milk\n- eggs\n\ndentist lena friday 3pm\ncall gran"
+  seen = parse(pasted)
+  eq(seen.kind, "lines", "several lines")
+  truthy(seen.says:find("4 lines: 2 for shopping, 1 event, 1 to-do", 1, true), seen.says)
+  eq(#seen.rows .. " " .. seen.rows[1].kind .. " " .. seen.rows[1].says .. " " .. seen.rows[3].kind .. " " .. seen.rows[3].says, "4 Shopping milk Event dentist · Fri 25 Dec 15:00 · Lena", "and what each of them becomes")
+  eq(seen.rows[4].line .. " " .. seen.rows[4].lines[1], "call gran 4", "with its place in the text")
+
+  -- A letter: what it begins and ends with is nothing to do, and what to bring goes with the trip.
+  local letter = "Dear parents,\nthe school trip to the zoo is on Friday 8 January at 8:15.\nPlease bring:\n- 12 EUR\n- a packed lunch\n- rain clothes\nKind regards,\nMrs Brandt"
+  seen = parse(letter)
+  eq(seen.kind .. " " .. seen.says, "event Event: school trip to the zoo · Fri 8 Jan 08:15 · nobody yet · to bring: 12 EUR, a packed lunch, rain clothes", "one thing, read as one")
+  r = send({ op = "capture", text = letter })
+  local trip = lib.group[r.undo.id]
+  eq(trip.name .. " " .. trip.meta.time, "school trip to the zoo 08:15", "saved as one")
+  eq(trip.description, "the school trip to the zoo is on Friday 8 January at 8:15.\n\nPlease bring:\n- 12 EUR\n- a packed lunch\n- rain clothes", "with the list in its description")
+  seen = parse("Liebe Eltern,\nAusflug am 8. Januar um 8:15\nBitte mitbringen:\nHausschuhe\nBrotdose\nElternabend am 14.1. 19:00\nViele Grüße\nFrau Brandt")
+  eq(#seen.rows .. " " .. seen.rows[1].says .. " | " .. seen.rows[2].says, "2 Ausflug · Fri 8 Jan 08:15 · nobody yet · to bring: Hausschuhe, Brotdose | Elternabend · Thu 14 Jan 19:00 · nobody yet", "in German, and what follows is read on")
+  eq(table.concat(seen.rows[1].lines, ","), "2,3,4,5", "the list goes with its entry")
+  seen = parse("Dear parents, on Friday 15 January the class 1b goes to the zoo.\nMeeting point 8:15 at the school gate.\nPlease bring 6 euros and a packed lunch.")
+  eq(seen.kind .. " " .. seen.says, "event Event: the class 1b goes to the zoo, Meeting point at the school gate · Fri 15 Jan 08:15 · nobody yet · to bring: 6 euros and a packed lunch", "a letter that begins in its first line")
+  eq(#parse("milk\nlove hearts\ncall Anna").rows, 3, "an ordinary list keeps every line")
+  eq(#parse("Kind regards,\nMrs Brandt").rows, 2, "and nothing but politeness stays what it is")
+
+  -- A message in one line.
+  local message = "Hi all, Ben's birthday party is on Sat 9 Jan 2-5pm at Jump House, please rsvp by 3 Jan!"
+  seen = parse(message)
+  eq(seen.says, "Event: Ben's birthday party · Sat 9 Jan 14:00–17:00 · nobody yet · Jump House. And to-do: rsvp: Ben's birthday party · Sun 3 Jan · nobody yet", "a party and an answer")
+  r = send({ op = "capture", text = message })
+  local party, answer = nil, nil
+  for _, row in pairs(lib.group) do if row.name == "Ben's birthday party" then party = row end end
+  for _, row in pairs(lib.note) do if row.name == "rsvp: Ben's birthday party" then answer = row end end
+  eq(party.meta.location .. " " .. party.meta.time_to .. " " .. answer.meta.due, "Jump House 17:00 2027-01-03", "both are there")
+  eq(party.description, message, "with every word")
+  eq(#r.undo.ops, 2, "and one Undo")
+  for text, want in pairs({ ["Dear Mira, your parcel arrives on Wed 23 Dec between 9 and 12."] = "your parcel arrives", ["Choir concert friday 6pm. LG Anna"] = "Choir concert", ["hi mira dinner at ours sat 7pm"] = "dinner at ours",
+    ["Party is on friday"] = "Party", ["hello kitty bag friday"] = "hello kitty bag", ["the light is on upstairs"] = "the light is on upstairs", ["thank you card for anna"] = "thank you card for anna" }) do
+    eq(parse(text).title, want, "without what is written around it: " .. text)
+  end
+
+  -- A guess says so, and its other kind is known.
+  for text, want in pairs({ ["asdf"] = "true shopping", ["friday"] = "true event", ["bike pump"] = "true shopping", ["theo's scarf is at school"] = "true note", ["call the plumber"] = "false ", ["dentist lena friday 3pm"] = "false ", ["buy milk"] = "false " }) do
+    seen = parse(text)
+    eq(tostring(seen.says:find("Not sure: ", 1, true) == 1) .. " " .. seen.other, want, "sure or not: " .. text)
+  end
+  for text, want in pairs({ ["Theo wrote his name for the first time"] = "false ", ["Theo's face when he saw the snow"] = "false ", ["The zoo was great"] = "false ", ["memory Theo swam a length"] = "false ", ["Oskar slept in the salad bowl"] = "true todo" }) do
+    seen = parse(text)
+    eq(seen.kind .. " " .. tostring(seen.says:find("Not sure: ", 1, true) == 1) .. " " .. seen.other, "memory " .. want, "a memory, sure or not: " .. text)
+  end
+  eq(parse("asdf", { touched = "kind", kind = "todo" }).says:find("Not sure", 1, true), nil, "she has said what it is")
+  eq(parse("paper crowns for the cake").near .. parse("call the plumber").near, "shopping", "a few words without a verb may be to buy")
+
+  -- The last day of a span.
+  seen = parse("lena camp mon-wed")
+  eq(seen.date .. " " .. seen.ends_on, "2026-12-28 2026-12-30", "read")
+  eq(parse("lena camp mon-wed", { touched = "ends_on", ends_on = "2027-01-01" }).says, "Event: camp · Mon 28 Dec to Fri 1 Jan · Lena", "and changed by hand")
+  truthy(parse("lena camp mon-wed", { touched = "ends_on", ends_on = "2026-12-01" }).hint:find("end before it begins", 1, true), "never before the first")
+  eq(parse("lena camp mon-wed", { touched = "ends_on", ends_on = "" }).says, "Event: camp · Mon 28 Dec · Lena", "or taken away")
+
+  -- (What is to buy is saved in shopping_test.lua: this host has no lists.)
+  eq(parse("call dentist, sign form, book flights").says, "3 entries: 3 to-dos.", "three jobs in one line")
+  eq(parse("call dentist, sign form, book flights", { touched = "kind", kind = "todo" }).says:match("^[^·]+"), "To-do: call dentist, sign form, book flights ", "unless she says that it is one")
+  pasted = "- dentist lena friday 3pm\n2. call gran\n[ ] lena swam 50 metres"
+  local before_notes, before_events = 0, events()
+  for _ in pairs(lib.note) do before_notes = before_notes + 1 end
+  r = send({ op = "capture", text = pasted })
+  eq(r.message, "3 lines: 1 event, 1 to-do, 1 memory. All saved.", "said, without the signs of a list")
+  eq(events() - before_events, 1, "the event is there")
+  local todo = nil
+  for _, row in pairs(lib.note) do if row.name == "call gran" then todo = row end end
+  truthy(todo, "and the to-do")
+  eq(r.undo.op, "undo_all", "one Undo")
+  send(r.undo)
+  local after_notes = 0
+  for _ in pairs(lib.note) do after_notes = after_notes + 1 end
+  eq(events() .. " " .. after_notes, before_events .. " " .. before_notes, "takes all of it back")
+  local many = {}
+  for i = 1, 41 do many[i] = "call number " .. i end
+  truthy(post({ op = "capture", text = table.concat(many, "\n") }).error ~= nil or post({ op = "capture", text = table.concat(many, "\n") }).undo == nil, "too many lines are refused")
+  truthy(send({ op = "capture", text = "call gran\ndentist wdnsday 4pm" }).message:find("Which day is", 1, true), "a line with a doubt says so")
+
+  -- A day that could not be read is asked for, and the time is kept once it is picked.
+  seen = parse("dentist wdnsday 4pm")
+  truthy(seen.hint:find("Which day is \226\128\156wdnsday\226\128\157?", 1, true), seen.hint)
+  eq(seen.kind .. (seen.date or ""), "todo", "nothing is taken in silence")
+  seen = parse("dentist wdnsday 4pm", { date = "2026-12-23", touched = "date" })
+  eq(seen.kind .. seen.date .. seen.time, "event2026-12-2316:00", "the picked day, and the time of the line")
+  -- A time without a day is today, and that is said.
+  seen = parse("lena choir 23:50")
+  truthy(seen.says:find("today, Tue 22 Dec 23:50", 1, true), seen.says)
+  truthy(seen.hint:find("No day is named, so it is today.", 1, true), seen.hint)
+  eq(parse("lena choir fri 23:50").says:find("today", 1, true), nil, "not with a day")
+  -- Several entries of one line are counted.
+  truthy(parse("lena late mon tue wed").says:find("^3 events: "), "before it is saved")
+  eq(send({ op = "capture", text = "lena late mon tue wed" }).message:match("^3 events added"), "3 events added", "and after")
+  -- A name stands once in what the box says.
+  truthy(parse("dentist lena fri 3pm").says:find("Event: dentist \194\183 Fri 25 Dec 15:00 \194\183 Lena", 1, true), parse("dentist lena fri 3pm").says)
+  for _, text in ipairs({ "lena off fri", "lena would come fri", "lena playing at emils fri" }) do truthy(parse(text).says:lower():find("event: lena ", 1, true) or parse(text).says:lower():find("to-do: lena ", 1, true), "where the name is needed it stays: " .. parse(text).says) end
+  -- A blood type goes where it stands on her page.
+  r = send({ op = "capture", text = "lena blood type a+" })
+  truthy(r.offer, "offered")
+  r = send((r.offer.choices and r.offer.choices[1] or r.offer).op)
+  eq(lib.group[lena].meta.health.blood_type, "a_pos", r.message)
+end
+
+-- Rhythms: the turns, the end, the clock of the phone, the bins ---------------------------------
+do
+  reset()
+  local mira = add("group", "person", "Mira Example", { role = "parent" })
+  local jonas = add("group", "person", "Jonas Example", { role = "partner" })
+  local lena = add("group", "person", "Lena Example", { role = "child" })
+  add("group", "person", "Theo Example", { role = "child" })
+  local piano = add("group", "event", "Piano", { date = "2026-12-21", time = "17:00", repeats = "weekly" }, lena)
+  local ME = { userId = 1, username = "mira" }
+  local function parse(text, more)
+    local query, body = { text = text }, nil
+    for k, v in pairs(more or {}) do query[k] = v end
+    lib.calendar = lib.group
+    A.parse({ query = query, principal = ME, status = function() end, json = function(b) body = b end })
+    return body
+  end
+  local function send(op)
+    lib.calendar = {}
+    for id, row in pairs(lib.group) do lib.calendar[id] = row end
+    return post(op, ME)
+  end
+  local function newest()
+    local top = 0
+    for id in pairs(lib.note) do top = math.max(top, id) end
+    for id in pairs(lib.group) do top = math.max(top, id) end
+    return lib.note[top] or lib.group[top]
+  end
+  local function said(text, more) return (parse(text, more).says:gsub(" \194\183 ", " | ")) end
+
+  eq(said("Jonas and I take turns with the bathroom every Saturday"), "To-do: the bathroom | Sat 26 Dec, every week | Jonas, in turns with Mira", "I am one of the two")
+  eq(said("swim camp every day from 4 January to 8 January 9:00 Lena"), "Event: swim camp | Mon 4 Jan 09:00, every day until Fri 8 Jan | Lena", "from and to")
+  local seen = parse("swimming on Wednesdays 16:00 Theo not in the holidays")
+  eq(seen.title .. " " .. seen.hint, "swimming Holidays are not left out by themselves. School holidays can be skipped when they are on the calendar.", "what the hub cannot do is said")
+  eq(parse("descale the kettle 6 weeks after last time").title .. " " .. parse("descale the kettle 6 weeks after last time").repeats, "descale the kettle six_weekly", "counted from the last time")
+  eq(parse("change the filter a month after the last one").repeats, "monthly", "a month")
+  eq(parse("call the bank 2 weeks after new year").repeats, "", "after something else is no rhythm")
+
+  -- The time of day is that of the phone.
+  local late, early = { clock = "2026-12-22 18:05" }, { clock = "2026-12-22 09:00" }
+  eq(parse("Theo swimming every Tuesday 16:00", late).date, "2026-12-29", "over for today")
+  eq(parse("Theo swimming every Tuesday 16:00", early).date, "2026-12-22", "still to come")
+  eq(parse("Theo swimming every Tuesday 16:00").date, "2026-12-22", "without a clock as before")
+  eq(parse("Theo swimming every Tuesday 17:00-19:00", late).date, "2026-12-22", "it is on right now")
+  -- Eight weeks are eight evenings, also when the first one is next week.
+  for _, at in ipairs({ early, late }) do
+    local choir = parse("choir every Tuesday 19:00 for 8 weeks", { clock = at.clock:gsub("18:05", "19:30") })
+    eq(#FH.dates.occurrences(choir.date, "weekly", choir.date, "2027-12-31", nil, choir.until_day), 8, "eight of them from " .. choir.date)
+  end
+  truthy(parse("vacuum", { repeats = "biweekly", touched = "repeats" }).says:find("starting Tue 22 Dec, every 2 weeks", 1, true), "a rhythm chosen by hand says when it starts")
+  eq(parse("vacuum", { repeats = "", touched = "repeats" }).date, "", "without one there is no day")
+  eq(parse("Theo swimming every Tuesday 16:00", { clock = "2026-12-21 18:05" }).date, "2026-12-22", "a phone on another day says nothing about today")
+  eq(parse("Theo swimming today 16:00 every week", late).date, "2026-12-22", "today is what she wrote")
+  eq(parse("Theo swimming every Tuesday 16:00", { clock = "2026-12-22 18:05", date = "2026-12-22", touched = "date" }).date, "2026-12-22", "and what she chose")
+  eq(parse("Theo swimming every Tuesday", late).date, "2026-12-22", "without a time it is not over")
+  seen = parse("Theo swimming every Tuesday and Friday 16:00", late)
+  eq(seen.date, "2026-12-25", "of two days the next one")
+  send({ op = "capture", text = "Theo swimming every Tuesday 16:00", clock = late.clock })
+  eq(newest().meta.date, "2026-12-29", "saved as it was read")
+
+  -- What the box says is what it is called.
+  send({ op = "capture", text = "Mira gym every weekday" })
+  eq(said("Mira gym every weekday"):match("^To%-do: gym | ") and newest().name, "gym", "the same name before and after")
+  eq(newest().ownerId, mira, "and hers")
+  send({ op = "capture", text = "party for Theo Saturday 15:00" })
+  eq(newest().name, "party for Theo", "where the name is needed it stays")
+
+  -- Theo's and Lena's are two, and hers twice is said.
+  lib.due_that_day = true
+  send({ op = "capture", text = "Theo: practise reading by Friday" })
+  eq(send({ op = "capture", text = "Lena: practise reading by Friday" }).message:find("The same was there", 1, true), nil, "his is not hers")
+  truthy(send({ op = "capture", text = "Lena: practise reading by Friday" }).message:find("The same was there already", 1, true), "hers again")
+  lib.due_that_day = nil
+  -- Before anybody said who writes it, one name is left.
+  local me = ME
+  ME = { userId = 9, username = "somebody" }
+  eq(said("Jonas and I take turns with the bathroom every Saturday"), "To-do: the bathroom | Sat 26 Dec, every week | Jonas", "without a me")
+  ME = me
+  eq(said("Lena allowed at Mias Friday"):find("Lena allowed", 1, true) ~= nil, true, "who is allowed stays in the name")
+
+  -- A break.
+  seen = parse("Lena piano break until 10 January")
+  eq(seen.ask.choices[1].label, "Skip Piano until then", "asked, like no piano until")
+  eq(seen.ask.choices[1].op.date, "2027-01-11", "the 10th is part of the break")
+  eq(parse("no piano until 11 January").says, "Skip Piano until Mon 11 Jan", "and here the 11th is not")
+  eq(parse("Lena maths break until 10 January").ask, nil, "nothing to skip")
+  local r = send({ op = "capture", text = "Lena piano break until 10 January" })
+  r = send(r.offer.op)
+  eq(tostring(lib.group[piano].meta.called_off), "2026-12-28, 2027-01-04", r.message)
+
+  -- Two of one name: without a person it is the one that is not somebody else's.
+  add("group", "event", "Eye test", { date = "2026-12-23", time = "11:00" }, lena)
+  add("group", "event", "Eye test", { date = "2026-12-24", time = "10:15" })
+  eq(parse("eye test moved to 4 January 9:00").says, "Move Eye test: Thu 24 Dec 10:15 \226\134\146 Mon 4 Jan 09:00", "nobody's")
+  eq(parse("Lena eye test moved to 4 January 9:00").says, "Move Eye test: Wed 23 Dec 11:00 \226\134\146 Mon 4 Jan 09:00", "hers")
+
+  eq(parse("eye test moved to 11").says:find("11:00", 1, true) ~= nil, true, "the hour alone")
+  eq(parse("eye test at 11:30 on 24 December instead of 10:15").says, "Move Eye test: Thu 24 Dec 10:15 \226\134\146 Thu 24 Dec 11:30", "the other time first")
+
+  -- A job that is open already, with another day or without one.
+  local cellar = add("note", "todo", "Sort the cellar", {})
+  local shelf = add("note", "todo", "Fix the shelf", { due = "2026-12-28" })
+  seen = parse("sort the cellar saturday").ask
+  eq(seen.text .. " " .. seen.choices[1].label, "“Sort the cellar” is there already, without a day. Put it on Sat 26 Dec", "she has only settled when")
+  eq(seen.choices[1].op.id .. " " .. seen.choices[1].op.date, cellar .. " 2026-12-26", "that one")
+  eq(parse("fix the shelf").ask.text, "“Fix the shelf” is there already, for Mon 28 Dec.", "and typed a second time")
+  eq(parse("fix the shelf tomorrow").ask.choices[1].label, "Move it to Wed 23 Dec", "or for another day")
+  eq(parse("fix shelf").ask.text, "“Fix the shelf” is there already, for Mon 28 Dec.", "without the small words, too")
+  lib.note[cellar], lib.note[shelf] = nil, nil
+  eq(parse("eye test 10:15 moved to 11:00").says, "Move Eye test: Thu 24 Dec 10:15 \226\134\146 Thu 24 Dec 11:00", "with the time it had")
+  eq(parse("eye test is at 11 not 10:15").says, "Move Eye test: Thu 24 Dec 10:15 \226\134\146 Thu 24 Dec 11:00", "and behind the new one")
+
+  -- The bin day of the hub, and not a second one.
+  local home = add("group", "residence", "Our Flat", { trash_days = { "wednesday" } })
+  lib.homes = home
+  local function chores()
+    local out = {}
+    for _, row in pairs(lib.note) do if row.name:lower():find("bins") then out[#out + 1] = row.name .. " " .. row.meta.due .. " " .. row.meta.repeats .. (row.ownerId and " " .. row.ownerId or "") end end
+    table.sort(out)
+    return table.concat(out, "; ")
+  end
+  r = send({ op = "capture", text = "bins every other Wednesday" })
+  eq(r.offer.label, "Change Bins out: Our Flat instead", r.message)
+  r = send(r.offer.op)
+  eq(chores(), "Bins out: Our Flat 2026-12-23 biweekly", r.message)
+  send(r.undo)
+  eq(chores(), "bins 2026-12-23 biweekly", "and back")
+  lib.note = {}
+  eq((send({ op = "capture", text = "clean the bins every other Wednesday" }).offer or {}).label ~= "Change Bins out: Our Flat instead", true, "that is another job")
+  lib.note = {}
+  send({ op = "bins", id = home, person_id = tostring(jonas) })
+  eq(chores(), "Bins out: Our Flat 2026-12-23 weekly " .. jonas, "a chore by now")
+  r = send({ op = "capture", text = "take the bins out every other Wednesday" })
+  eq(r.offer.label, "Change Bins out: Our Flat instead", r.message)
+  r = send(r.offer.op)
+  eq(chores(), "Bins out: Our Flat 2026-12-23 biweekly " .. jonas, r.message)
+end
+
+-- Metadata survives a round trip through Lua -------------------------------------------------
+eq(A.encode_meta({ a = {}, b = { c = {} }, d = { "x" } }), '{"d":["x"]}', "empty tables are dropped, lists stay lists")
+eq(A.encode_meta({ a = { {}, "x", false } }), '{"a":[{},"x",false]}', "an empty entry does not break a list")
+eq(A.encode_meta({ a = {} }), "{}", "nothing left is an empty object")
+
+H.finish()

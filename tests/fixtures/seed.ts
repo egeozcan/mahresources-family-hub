@@ -25,7 +25,7 @@ export async function createGroup(
 
 export async function createNote(
   client: Client,
-  o: { name: string; noteTypeId?: number; meta?: Meta; ownerId?: number; startDate?: string; tags?: number[]; description?: string },
+  o: { name: string; noteTypeId?: number; meta?: Meta; ownerId?: number; startDate?: string; tags?: number[]; description?: string; resources?: number[] },
 ): Promise<number> {
   const form: Record<string, string | number> = { name: o.name };
   if (o.noteTypeId) form.noteTypeId = o.noteTypeId;
@@ -37,6 +37,7 @@ export async function createNote(
   const body = new URLSearchParams();
   for (const [k, v] of Object.entries(form)) body.append(k, String(v));
   for (const t of o.tags ?? []) body.append('tags', String(t));
+  for (const r of o.resources ?? []) body.append('resources', String(r));
   const res = await client.ctx.post('/v1/note', {
     data: body.toString(),
     headers: { 'X-CSRF-Token': client.csrf, Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },

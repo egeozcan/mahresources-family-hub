@@ -64,3 +64,9 @@ export async function createTag(client: Client, name: string): Promise<number> {
   const parsed = JSON.parse(text);
   return (Array.isArray(parsed) ? parsed[0] : parsed).ID as number;
 }
+
+/** Dates as the templates write them: "Since 2027-05-01" is "Since 1 May 2027". */
+export function spoken(text: string): string {
+  const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
+  return text.replace(/(\d{4})-(\d\d)-(\d\d)/g, (_, y, m, d) => `${Number(d)} ${months[Number(m) - 1]} ${y}`);
+}

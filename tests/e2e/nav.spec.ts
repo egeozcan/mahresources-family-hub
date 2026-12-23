@@ -54,9 +54,9 @@ test('after setup the block links the hub, upcoming and the main lists on an unr
   await expect(nav).toBeVisible();
   await expect(nav.getByRole('heading', { name: 'Family' })).toBeVisible();
   const links = await nav.getByRole('link').evaluateAll((els) => els.map((e) => ({ name: e.textContent!.trim(), href: e.getAttribute('href')! })));
-  expect(links.map((l) => l.name)).toEqual(['Family hub', 'Upcoming', 'People', 'Contracts', 'Recipes', 'Documents']);
+  expect(links.map((l) => l.name)).toEqual(['Family hub', 'Week', 'Shopping', 'Memories', 'Upcoming', 'People', 'Contracts', 'Recipes', 'Documents']);
   expect(links.map((l) => l.href)).toEqual([
-    HUB_PATH, `${HUB_PATH}/upcoming`,
+    HUB_PATH, `${HUB_PATH}/week`, `${HUB_PATH}/shopping`, `${HUB_PATH}/memories`, `${HUB_PATH}/upcoming`,
     `/groups?Categories=${tax!.groups.person}`, `/groups?Categories=${tax!.groups.contract}`,
     `/notes?NoteTypeId=${tax!.notes.recipe}`, `/resources?ResourceCategoryId=${tax!.resources.id_document}`,
   ]);

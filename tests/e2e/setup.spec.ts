@@ -9,6 +9,7 @@
  */
 import { test, expect } from '@playwright/test';
 import { startHub, enablePlugin, runSetup, runReset, pluginStatus, hostSupportsPlugin, listAll, api, Client, Hub } from '../fixtures/hub';
+import { createGroup } from '../fixtures/seed';
 
 const GROUPS = ['Person', 'Residence', 'Vehicle', 'Contract', 'Institution', 'Trip', 'Event', 'Project'];
 const NOTE_TYPES = ['Recipe', 'Checklist', 'Shopping List', 'Itinerary', 'House Manual', 'Visit Log', 'Memory', 'Gift Idea'];
@@ -237,12 +238,24 @@ test('the auto-categorize setting writes the photo rule and turning it off clear
   expect(photo.AutoDetectRules ?? '').toBe('');
 });
 
+test('setup moves an event\'s old yearly checkbox to the Repeats field, once', async () => {
+  const tax = (await pluginStatus(hub.admin)).taxonomy;
+  const id = await createGroup(hub.admin, {
+    name: 'Old Anniversary', categoryId: tax.groups.event, meta: { date: '2015-06-20', yearly: true, location: 'Lakeside Hall' },
+  });
+  const first = await runSetup(hub.admin);
+  expect(first.body.notes.join(' ')).toContain('1 event moved to the new Repeats field');
+  const group = (await Client.read(await hub.admin.get('/v1/group', { id }))).body;
+  expect(group.Meta).toEqual({ date: '2015-06-20', repeats: 'yearly', location: 'Lakeside Hall' });
+  expect(Object.keys((await runSetup(hub.admin)).body.notes ?? {})).toEqual([]);
+});
+
 test('the rules endpoint is for administrators', async () => {
   const forbidden = await Client.read(await hub.editor.get(api('api/rules')));
   expect(forbidden.status).toBe(403);
   const ok = await Client.read(await hub.admin.get(api('api/rules'), { today: '2026-12-20' }));
   expect(ok.status).toBe(200);
-  expect(ok.body.rules.length).toBe(13);
+  expect(ok.body.rules.length).toBe(14);
   const bad = await Client.read(await hub.admin.get(api('api/rules'), { today: 'soon' }));
   expect(bad.status).toBe(400);
 });

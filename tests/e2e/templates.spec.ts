@@ -9,7 +9,7 @@
 import { test, expect, Page } from '@playwright/test';
 import { startHub, enablePlugin, runSetup, pluginStatus, hostSupportsPlugin, Hub } from '../fixtures/hub';
 import { createGroup, uploadResource } from '../fixtures/seed';
-import { createNoteFull, addDays, TODAY } from '../fixtures/tpl';
+import { createNoteFull, addDays, spoken, TODAY } from '../fixtures/tpl';
 import { pageFor, open } from '../fixtures/pages';
 
 let hub: Hub;
@@ -72,6 +72,8 @@ test.beforeAll(async ({ browser }) => {
   ids.event = await g('Wedding Anniversary', 'event', { kind: 'anniversary', date: '2015-06-20', yearly: true, location: 'Lakeside Hall' });
   ids.project = await g('Kitchen Refit', 'project', { status: 'active', due: addDays(31), budget: 5000, spent: 1200 });
 
+  ids.todo = await n('Water the plants', 'todo', { status: 'open', due: addDays(3), repeats: 'weekly' }, { ownerId: ids.person });
+  ids.weekPlan = await n('Week 1', 'week_plan', { week_of: '2026-12-21', dinners: { monday: 'Lentil soup', friday: 'Pancakes' } });
   ids.recipe = await n('Pancakes', 'recipe', { servings: 4, prep_minutes: 10, cook_minutes: 20, course: 'breakfast', rating: 5 }, { ownerId: ids.person });
   ids.checklist = await n('Packing list', 'checklist', { purpose: 'packing' });
   ids.shopping = await n('Weekly shop', 'shopping_list', { store: 'Example Market' });
@@ -121,9 +123,11 @@ const ROWS: Row[] = [
   { carrier: 'Trip', path: () => `/group?id=${ids.trip}`, facts: ['Destination', 'Porto', 'Starts on', addDays(21), 'starts soon: in 21 days', '6 days long', 'Ends on', addDays(26)] },
   { carrier: 'Event', path: () => `/group?id=${ids.event}`, facts: ['Kind', 'Date', '2015-06-20', 'Location', 'Lakeside Hall', `in ${daysToNext('2015-06-20')} days`] },
   { carrier: 'Project', path: () => `/group?id=${ids.project}`, facts: ['Due', addDays(31), 'in 31 days', 'Budget', 'Spent', 'Remaining budget: 3,800.00'] },
+  { carrier: 'To-do', path: () => `/note?id=${ids.todo}`, facts: ['Done this time', 'Due', addDays(3), 'due soon: in 3 days', 'Repeats', 'Every week', 'Alex Example'] },
+  { carrier: 'Week Plan', path: () => `/note?id=${ids.weekPlan}`, facts: ['Week of', '2026-12-21', 'Dinners', 'Lentil soup', 'Pancakes'] },
   { carrier: 'Recipe', share: true, path: () => `/note?id=${ids.recipe}`, facts: ['Servings', '4', 'Prep time', '10m', 'Cook time', '20m', 'Course', 'Breakfast', 'Rating', '5/5'] },
   { carrier: 'Checklist', share: true, path: () => `/note?id=${ids.checklist}`, facts: ['Purpose', 'Packing'] },
-  { carrier: 'Shopping List', path: () => `/note?id=${ids.shopping}`, facts: ['Store', 'Example Market', 'Add a Todos block'] },
+  { carrier: 'Shopping List', path: () => `/note?id=${ids.shopping}`, facts: ['Store', 'Example Market', 'Open in the shopping list'] },
   { carrier: 'Itinerary', share: true, path: () => `/note?id=${ids.itinerary}`, facts: ['Destination', 'Porto', 'Dates', addDays(21), addDays(26)] },
   { carrier: 'House Manual', share: true, path: () => `/note?id=${ids.manual}`, facts: ['Topic', 'Heating'] },
   { carrier: 'Visit Log', path: () => `/note?id=${ids.visit}`, facts: ['With', 'Dr. Example', 'Follow-up', addDays(14), 'due soon: in 14 days', 'Visit date', addDays(-30), 'Patient or student Alex Example'] },
@@ -145,7 +149,7 @@ test('the plan covers all 25 carriers', () => {
 for (const row of ROWS) {
   test(`${row.carrier}: the detail header renders its key facts`, async () => {
     const text = await header(row.path(), row.share ? '.fh-share' : '.fh-card');
-    for (const f of row.facts) expect(text, `${row.carrier} header shows ${f}`).toContain(f);
+    for (const f of row.facts) expect(text, `${row.carrier} header shows ${f}`).toContain(spoken(f));
     // The crumb names the hub and the carrier's list, as real links.
     const crumb = page.locator('.fh-crumb').first();
     await expect(crumb.locator('a[href="/plugins/family-hub"]')).toHaveText('Family hub');
@@ -186,7 +190,7 @@ test.describe('year_unknown and Feb 29', () => {
 
   test('a Feb 29 birthday: the age and the countdown follow the March 1 rule', async () => {
     const text = await header(`/group?id=${ids.personLeap}`);
-    expect(text).toContain('2000-02-29');
+    expect(text).toContain('29 Feb 2000');
     expect(text).toMatch(new RegExp(`\\(age ${ageOn('2000-02-29')}\\)`));
     const days = daysToNext('2000-02-29');
     expect(text).toContain(days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`);
@@ -397,8 +401,8 @@ test.describe('hover cards, footers and sidebars', () => {
 
   test('a shareable note keeps its crumb, editors, owner and notice in the sidebar', async () => {
     await open(page, `/note?id=${ids.recipe}`);
-    // The public header has no link; the sidebar has the hub link and the owner chip.
-    await expect(page.locator('.fh-share a')).toHaveCount(0);
+    // The header's links are not on a share page (share.spec.ts); the sidebar has the hub link and the owner chip.
+    await expect(page.locator('.fh-share a')).toHaveText(['Plan it for dinner', 'Change this recipe']);
     const sidebar = page.locator('.fh-card:not(.fh-share) .fh-crumb a[href="/plugins/family-hub"]');
     await expect(sidebar).toHaveCount(1);
     await expect(page.getByText('Sharing publishes the whole note')).toBeVisible();

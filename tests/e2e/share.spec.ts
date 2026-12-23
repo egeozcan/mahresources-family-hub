@@ -9,7 +9,8 @@
 import { test, expect } from '@playwright/test';
 import { startHub, enablePlugin, runSetup, pluginStatus, hostSupportsPlugin, Hub, PLUGIN_NAME } from '../fixtures/hub';
 import { createGroup } from '../fixtures/seed';
-import { createNoteFull, shareNote, createTag, addDays } from '../fixtures/tpl';
+import { pageFor } from '../fixtures/pages';
+import { createNoteFull, shareNote, createTag, addDays, spoken } from '../fixtures/tpl';
 
 const OWNER = 'Quentin Ownername';
 const GROUP = 'Hidden Groupname Club';
@@ -36,6 +37,7 @@ let hub: Hub;
 let supported = false;
 const tokens: Record<string, string> = {};
 let giftToken = '';
+let recipe = 0;
 
 test.describe.configure({ mode: 'serial' });
 
@@ -47,15 +49,16 @@ test.beforeAll(async () => {
   const setup = await runSetup(hub.admin);
   if (setup.status !== 200 || !setup.body.ok) throw new Error(`setup failed: ${JSON.stringify(setup.body).slice(0, 800)}`);
   const tax = (await pluginStatus(hub.admin)).taxonomy;
-  const owner = await createGroup(hub.admin, { name: OWNER, categoryId: tax.groups.person, meta: { birthday: '1985-05-05' } });
+  const owner = await createGroup(hub.admin, { name: OWNER, categoryId: tax.groups.person, meta: { birthday: '1985-05-05', role: 'parent', health: { allergies: 'Peanuts' } } });
   const club = await createGroup(hub.admin, { name: GROUP, categoryId: tax.groups.institution, meta: { kind: 'other' } });
   const tag = await createTag(hub.admin, TAG);
   for (const c of CASES) {
     const id = await createNoteFull(hub.admin, {
       name: `Shared ${c.type}`, noteTypeId: tax.notes[c.key], meta: c.meta, ownerId: owner, groups: [club], tags: [tag],
-      description: `Body of the shared ${c.type}.`, startDate: c.startDate, endDate: c.endDate,
+      description: `Body of the shared ${c.type}.${c.key === 'recipe' ? '\n\n## Ingredients\n\n- 3 EL Erdnussbutter' : ''}`, startDate: c.startDate, endDate: c.endDate,
     });
     tokens[c.key] = await shareNote(hub.admin, id);
+    if (c.key === 'recipe') recipe = id;
   }
   const gift = await createNoteFull(hub.admin, {
     name: 'Shared Gift Idea', noteTypeId: tax.notes.gift_idea, meta: { occasion: 'birthday', price: 25, status: 'idea' },
@@ -104,7 +107,7 @@ for (const pass of ['enabled', 'disabled'] as const) {
         // The note's own content is there.
         expect(text).toContain(`Shared ${c.type}`);
         // The header facts are.
-        for (const s of c.shows) expect(text, `${c.type} shows ${s}`).toContain(s);
+        for (const s of c.shows) expect(text, `${c.type} shows ${s}`).toContain(spoken(s));
         // Styled by custom_header_css: the card has its accent stripe.
         const card = page.locator('.fh-share.fh-card, .fh-share .fh-card').first();
         await expect(card).toBeVisible();
@@ -118,6 +121,16 @@ for (const pass of ['enabled', 'disabled'] as const) {
         await expect(page.locator('input, textarea, select, [contenteditable="true"]')).toHaveCount(0);
         await expect(page.locator('.fh-share a')).toHaveCount(0);
         privacyChecks(html, text, c.type);
+        expect(html, 'whose allergy').not.toMatch(/Peanuts|allerg|guarantee/i);
+      });
+    }
+
+    if (pass === 'enabled') {
+      test('the same recipe, for somebody who is signed in, names the allergy', async ({ browser }) => {
+        const { ctx, page } = await pageFor(browser, hub);
+        await page.goto(`/note?id=${recipe}`);
+        await expect(page.locator('.fh-share .fh-allergy')).toHaveText('Allergy, Peanuts: Quentin');
+        await ctx.close();
       });
     }
 
