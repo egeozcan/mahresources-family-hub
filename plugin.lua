@@ -9889,7 +9889,11 @@ function H.due_render(ctx)
     if attrs.path == "due" and type(ctx.value) == "table" then
         local now = FH.rules.as_of({ meta = ctx.value }, today).meta
         if now.status ~= ctx.value.status then return '<span class="fh-due fh-due--none" data-fh-due="ended">ended</span>' end
-        raw = now.due
+        -- The date beside the badge is the one that is written down.
+        if now.due ~= raw then
+            return H.due_html(FH.dates.countdown(today, now.due), tonumber(attrs.warn) or 30, nil, now.due) .. ' <span class="fh-muted">Not ticked since then.'
+                .. (tostring(ctx.value.with):find(FH.rules.TURNS, 1, true) == 1 and ' <a href="/plugins/' .. FH.NAME .. '">Today</a> says whose turn it is now.' or "") .. "</span>"
+        end
     end
     local date = raw:sub(1, 10)
     if not FH.dates.parse(date, true) then return "" end
