@@ -2727,8 +2727,9 @@
     const query = { text: line, day: elements.day.value, cell: elements.cell.value, touched: [...touched].join(' ') };
     for (const name of touched) query[name] = elements[name].value;
     const response = await fetch(`${api}/parse?${new URLSearchParams(query)}`).catch(() => null);
-    if (!response?.ok || mine !== readings) return;
-    const seen = await response.json();
+    const seen = response?.ok && await response.json();
+    // Asked again meanwhile, or she chose something herself: that holds.
+    if (!seen || mine !== readings) return;
     for (const name of ['kind', 'person_id', 'time', 'repeats']) if (!touched.has(name)) elements[name].value = seen[name];
     // On the shopping list, or a memory: none of the three.
     if (!touched.has('kind')) for (const radio of elements.kind) radio.checked = radio.value === seen.kind;
@@ -2955,8 +2956,8 @@
       const hand = byHand();
       if (assumed && !touched.has('kind')) Object.assign(hand, { kind: assumed, touched: `${hand.touched} kind` });
       const response = await fetch(`${api}/parse?${new URLSearchParams({ text: line, ...hand, photos: count || '', photo_days: known.join(), week: weekShown(), clock: clockNow() })}`).catch(() => null);
-      if (!response?.ok || turn !== asked) return;
-      const seen = await response.json();
+      const seen = response?.ok && await response.json();
+      if (!seen || turn !== asked) return;
       // A recipe is none of them.
       for (const radio of capture.elements.kind) radio.checked = radio.value === seen.kind;
       showAsk(seen.ask);
