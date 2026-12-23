@@ -2577,7 +2577,7 @@
     if (!target.matches('#plan-form input')) return;
     const days = [...target.form.querySelectorAll('.fh-plan__day input')];
     const at = days.indexOf(target);
-    const next = target.value ? [...days.slice(at + 1), ...days.slice(0, at)].find((day) => !day.value) : target;
+    const next = target.value ? [...days.slice(at + 1), ...days.slice(0, at)].find((day) => !day.value && !day.dataset.fhAway) : target;
     if (next) ideasAt(next);
   });
   // The day has its dinner once an idea is tapped: a second tap is for the next one.
@@ -2588,7 +2588,7 @@
     setTimeout(() => {
       const days = [...document.querySelectorAll('#plan-form .fh-plan__day input')];
       const at = days.findIndex((day) => day.name === name);
-      const next = [...days.slice(at + 1), ...days.slice(0, Math.max(at, 0))].find((day) => !day.value && !day.dataset.taken);
+      const next = [...days.slice(at + 1), ...days.slice(0, Math.max(at, 0))].find((day) => !day.value && !day.dataset.taken && !day.dataset.fhAway);
       if (days[at]) days[at].dataset.taken = '1';
       if (next) ideasAt(next);
     });

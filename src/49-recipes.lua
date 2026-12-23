@@ -249,6 +249,15 @@ local function preparation(part)
     return HOW[first] or DONE[last] and (#words == 1 or DONE[first]) or DONE[first] and (words[2] == "and" or HOW[words[2]]) or false
 end
 
+-- "¾ finely chopped and the rest left whole", behind a comma, is still about the basil.
+local function rest_of_it(part)
+    local words, bare = {}, part:gsub("^[%d%s%.,/%-]+", ""):gsub("^[\194\226][\128-\191]+%s*", "")
+    for word in bare:lower():gmatch("[%a\128-\255]+") do words[#words + 1] = word end
+    local i = 1
+    while words[i] and HOW[words[i]] do i = i + 1 end
+    return bare ~= part and words[i] ~= nil and DONE[words[i]] ~= nil and (words[i + 1] == nil or words[i + 1] == "and" or HOW[words[i + 1]] ~= nil)
+end
+
 -- "1 cucumber, mozzarella and basil" as three: a vegetable that is counted, and then only things
 -- that the shop has. "1 onion, peeled and chopped" and "1 lemon, juice and zest" are one, or nil.
 local function salad(parts)
@@ -283,7 +292,7 @@ function W.typed_items(line)
     for i, part in ipairs(parts) do
         local number = part:find("^%d") or part:find("^\194[\188-\190]") or part:find("^\226\133")
         -- "Carrots, 2 cm thick" is about the carrots.
-        if i == 1 or all or number and not (part .. " "):find("^[%d%s%-/]+[cm]m%s") then
+        if i == 1 or all or number and not rest_of_it(part) and not (part .. " "):find("^[%d%s%-/]+[cm]m%s") then
             out[#out + 1] = part
         else
             out[#out] = out[#out] .. ", " .. part
@@ -294,15 +303,28 @@ function W.typed_items(line)
 end
 
 -- What she typed, one per line, as { group = "For the sauce" } and { item = "2 onions" }. Pure.
+-- "▢", "□", "☐", "☑", "▪", "◦" and "·", which the pages of recipes print before a line.
+local BOXES = { "\226\150\162", "\226\150\161", "\226\152\144", "\226\152\145", "\226\150\170", "\226\151\166", "\194\183" }
+-- "Topping" alone, above something with an amount, is no thing to buy.
+local PART = {}
+for word in ("topping toppings sauce dressing dough filling marinade glaze garnish base crust icing frosting batter crumble pastry teig so\195\159e f\195\188llung bel\195\164g glasur"):gmatch("%S+") do PART[word] = true end
+local function part_name(line, following)
+    local word = line:lower():gsub("^the%s+", "")
+    return PART[word] and FH.util.trim(following or ""):find("^[^%a]*%d") and line or nil
+end
 local function typed_lines(typed)
-    local out = {}
+    local out, following = {}, {}
     local all = typed .. "\n"
+    for line in all:gmatch("(.-)\n") do if line:find("%S") then following[#following + 1] = line end end
+    local nth = 0
     for line in all:gmatch("(.-)\n") do
+        if line:find("%S") then nth = nth + 1 end
         -- Pasted lists bring their own bullets, numbers and heading.
+        for _, box in ipairs(BOXES) do line = line:gsub("^%s*" .. box .. "%s*", "") end
         line = line:gsub("^%s*#+%s*", ""):gsub("^%s*[%-%*%+]%s+", ""):gsub("^%s*\226\128\162%s*", ""):gsub("^%s*%d+[%.%)]%s+", "")
         line = line:gsub("^%s*[%-%*%+]%s*$", "")
         line = FH.util.trim((line:gsub("^[iI]ngredients:%s*(%S)", "%1"):gsub("^[zZ]utaten:%s*(%S)", "%1")))
-        local group = group_name(line) or heading_kind(line) ~= "ingredients" and line:match("^(.*):$")
+        local group = group_name(line) or heading_kind(line) ~= "ingredients" and line:match("^(.*):$") or part_name(line, following[nth + 1])
         if group then
             out[#out + 1] = { group = group }
         elseif line ~= "" and not (#line <= 24 and heading_kind(line) == "ingredients") then
@@ -399,8 +421,8 @@ local function counted(items)
     return #items .. (#items == 1 and " ingredient: " or " ingredients: ") .. FH.shopping.names(items) .. "."
 end
 
-local function warned(env, name, items)
-    local found, check = W.contains(env, { name, named = true, unpack(items) })
+local function warned(env, name, items, said)
+    local found, check = W.contains(env, W.texts(name, items, said))
     return (found and ((" Contains " .. found .. "."):gsub("^ Contains maybe ", " May contain ")) or "") .. (check and " " .. check .. "." or "")
 end
 
@@ -448,7 +470,7 @@ A.op("recipe_add", function(args, env)
     -- There is nothing to put on the list yet.
     if #items == 0 and offer.op.op == "week_add" then offer = nil end
     return {
-        message = "Recipe saved: " .. name .. (with and with.text or "") .. ". " .. (#items > 0 and counted(items) or "No ingredients yet.") .. (range and " It is for " .. servings .. "." or "") .. (with and with.after or "") .. planned .. warned(env, name, items),
+        message = "Recipe saved: " .. name .. (with and with.text or "") .. ". " .. (#items > 0 and counted(items) or "No ingredients yet.") .. (range and " It is for " .. servings .. "." or "") .. (with and with.after or "") .. planned .. warned(env, name, items, how),
         url = FH.core.entity_url("note", U.int(note.id)), undo = undo, offer = offer, drop = with and with.drop,
     }
 end)
@@ -462,6 +484,12 @@ local function own_text(note)
         if text and (not first or first.text == "" and text ~= "") then first = { id = block.id, content = block.content, text = text } end
     end
     return first or { text = tostring(note.description or "") }
+end
+
+-- All a recipe says, without its addresses.
+function W.said_in(note)
+    local text = own_text(note).text:gsub("https?://%S+", " ")
+    return text
 end
 
 -- One recipe with its blocks, and that text.
@@ -707,7 +735,7 @@ A.op("recipe_change", function(args, env)
     local items = W.ingredients({ description = text })
     return {
         message = (undo.name and parts.name .. " is called " .. name .. " now" or name .. " saved") .. (with and with.text or "") .. "."
-            .. (servings and servings ~= A.NONE and " It is for " .. servings .. "." or "") .. (with and with.after or "") .. (typed and " " .. counted(items) or "") .. ((typed or undo.name) and warned(env, name, items) or ""),
+            .. (servings and servings ~= A.NONE and " It is for " .. servings .. "." or "") .. (with and with.after or "") .. (typed and " " .. counted(items) or "") .. ((typed or undo.name or args.how) and warned(env, name, items, args.how and A.text(args.how, 15000) or nil) or ""),
         url = FH.core.entity_url("note", U.int(note.id)), undo = undo, drop = with and with.drop,
         -- She came from its page to change it.
         url_text = tostring(args.form):find("^recipe%-") and "Back to the recipe" or nil,
@@ -859,6 +887,8 @@ local function set_key(out, remark)
     end)
     if remark and STATE[remark] then out.state, out.remarked = out.state or STATE[remark], true end
     bare = FH.util.trim((bare:gsub("%s+", " "):gsub("^[%s,]+", ""):gsub("[%s,]+$", "")))
+    -- "1 large onion" is an onion, as the "3 onions" of another recipe are.
+    bare = bare:gsub("^large%s+(%S)", "%1"):gsub("^medium%-?s?i?z?e?d?%s+(%S)", "%1"):gsub("^small%s+(%S)", "%1")
     if tin or inside then out.state = "tinned" end
     if out.state == "tinned" and not FH.shelves.fresh(bare) then
         -- No difference: "tinned chickpeas".
@@ -876,6 +906,8 @@ function W.split_amount(text)
     -- "2–3 cloves" with a dash is "2-3 cloves".
     text = text:gsub("^(%d+)%s*\226\128\147%s*(%d)", "%1-%2")
     local remark = text:lower():match("%s%(([^()]*)%)$")
+    -- "(chopped)" is what becomes of it at home.
+    if remark and preparation(remark) then remark = nil end
     local rest, amount, front = text:gsub("%s+%([^()]*%)$", ""):gsub("%s+and some more$", ""), {}, {}
     while true do
         local head, tail = rest:match("^(%d[^%a]*%a*) and ([%d\194\226].*)$")
@@ -1017,5 +1049,5 @@ end
 
 -- Whom a dinner may not agree with, from its name and its ingredients.
 function W.dish_hints(env, dish, items)
-    return W.allergy_html(env, { dish, named = true, unpack(items[dish:lower()] or {}) })
+    return W.allergy_html(env, W.texts(dish, items[dish:lower()], (items[dish:lower()] or {}).said))
 end

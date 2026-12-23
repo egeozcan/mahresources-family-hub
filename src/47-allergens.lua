@@ -171,8 +171,18 @@ function W.allergy_hints(allergies, texts)
         for word in pairs(denied(first)) do
             for _, kind in ipairs(kinds_of(word) or { word }) do check = check or a.kinds[kind] or a.words[kind] or a.words[word] or false end
         end
+        local steps = false
         for n, text in ipairs(texts) do
+            if n == texts.steps then
+                -- "Serve with peanut sauce" is said nowhere but in the steps.
+                if found or maybe or check then break end
+                steps = true
+            end
             local words = n == 1 and check and {} or W.stems(text)
+            -- "Serve without nuts", and nuts may still stand elsewhere in the steps.
+            for i = #words, 2, -1 do
+                if steps and NOT_IN[words[i - 1]] then words[i] = "" end
+            end
             for i, word in ipairs(words) do
                 maybe = maybe or nutty and any_nut(words, i) or false
                 local kinds = words[i + 1] ~= "free" and (kinds_of(word, words[i - 1]) or a.words[word] and { word }) or {}
@@ -180,7 +190,7 @@ function W.allergy_hints(allergies, texts)
             end
         end
         if found or maybe then
-            out[#out + 1] = (found and a.name or "May have " .. a.name:gsub("^%u%l", string.lower)) .. ": " .. FH.shopping.names(a.who)
+            out[#out + 1] = (found and a.name or "May have " .. a.name:gsub("^%u%l", string.lower)) .. ": " .. FH.shopping.names(a.who) .. (steps and " (in the steps)" or "")
             which[#which + 1] = a
         elseif check then
             out[#out + 1] = "Check: " .. (a.german and a.name or a.name:gsub("^%u%l", string.lower)) .. " (" .. FH.shopping.names(a.who) .. ")"
@@ -188,6 +198,17 @@ function W.allergy_hints(allergies, texts)
         end
     end
     return out, which, checks
+end
+
+-- What to look through for a dish: its name, its ingredients, and what its recipe says besides.
+function W.texts(name, items, said)
+    local out = { name, named = true }
+    for _, item in ipairs(items or {}) do out[#out + 1] = item end
+    if said and said ~= "" then
+        out.steps = #out + 1
+        out[out.steps] = said
+    end
+    return out
 end
 
 local function at_home(env)
@@ -230,7 +251,7 @@ function W.recipe_allergies(ctx)
     local note = notes and notes[1]
     if not note then return "" end
     local photos = W.recipe_parts(note).at.text:find("%S") and "" or W.recipe_photos(id, note.name or "")
-    local html = #at_home(env) == 0 and "" or W.allergy_html(env, { note.name or "", named = true, unpack((W.ingredients(note))) })
+    local html = #at_home(env) == 0 and "" or W.allergy_html(env, W.texts(note.name, (W.ingredients(note)), W.said_in(note)))
     return photos .. W.planned_for(tax, note, mah.util.today()) .. (html ~= "" and ('<p class="fh-actions">' .. html .. ' <span class="fh-muted">Found by comparing words: no guarantee.</span></p>') or "")
 end
 

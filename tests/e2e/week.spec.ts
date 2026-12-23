@@ -2430,7 +2430,7 @@ test('a long dinner name stays inside the panels, and all recipes can be read on
     const at = (await button.boundingBox())!;
     expect(at.x + at.width, await button.innerText()).toBeLessThanOrEqual(edge.x + edge.width);
   }
-  await page.getByRole('link', { name: 'Read all recipes' }).click();
+  await page.getByRole('link', { name: /^All recipes \(/ }).click();
   await expect(page.getByRole('heading', { name: /^Recipes \(\d+\)$/ })).toBeVisible();
   const row = page.locator('.fh-recipes li').filter({ hasText: 'Vegetable curry' }).first();
   await expect(row).toContainText('carrots');
@@ -2548,6 +2548,11 @@ test('a recipe is changed on a page of its own, and its dinner follows the name 
   await expect(page.getByRole('heading', { name: 'Change a recipe' })).toBeInViewport();
   await expect(page.locator('#change .fh-actions').getByRole('link', { name: 'Back to the recipe' })).toBeVisible();
   expect((await new AxeBuilder({ page }).include('#fh-live').analyze()).violations).toEqual([]);
+  await page.getByRole('button', { name: 'Delete this recipe: Winter hotpot' }).click();
+  await expect(status()).toContainText('Removed Winter hotpot');
+  await expect(page.locator('#change')).toContainText('That recipe is gone.');
+  await status().getByRole('button', { name: 'Undo' }).click();
+  await expect(status()).toContainText('Back again.');
   await page.goto(`${WEEK}?week=${week}#dinners`);
   await expect(page.locator('#plan-tuesday')).toHaveValue('Winter hotpot');
   await plan({ week, tuesday: '' });
@@ -2556,11 +2561,11 @@ test('a recipe is changed on a page of its own, and its dinner follows the name 
 
 test('a long list of recipes is searched by name or ingredient', async () => {
   for (let i = 1; i <= 13; i += 1) {
-    const res = await hub.editor.postJSON('/v1/plugins/family-hub/api/do', { op: 'recipe_add', name: `Test dish ${i}`, ingredients: i === 7 ? '1 celeriac' : '1 swede' });
+    const res = await hub.editor.postJSON('/v1/plugins/family-hub/api/do', { op: 'recipe_add', name: `Test dish ${i}`, ingredients: i === 7 ? '1 mangelwurzel' : '1 swede' });
     expect(res.ok()).toBe(true);
   }
   await page.goto(`${WEEK}?recipes=1`);
-  await page.getByLabel('Find a recipe, by name or ingredient').fill('CELERIAC');
+  await page.getByLabel('Find a recipe, by name or ingredient').fill('MANGEL');
   await expect(page.locator('#recipes-list li:visible')).toHaveCount(1);
   await expect(page.locator('#recipes-find-says')).toHaveText('1 found');
   await page.getByLabel('Find a recipe, by name or ingredient').fill('');

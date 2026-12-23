@@ -1334,7 +1334,7 @@ do
     for _, n in pairs(host.stores.note) do names[n.name] = true end
     eq(tostring(names[text]) .. tostring(names[want:match("saved: (.-)%. ")]), "truenil", "one Undo puts the entry back")
   end
-  for _, text in ipairs({ "https://example.org/news", "holiday bag: jumper, hat, gloves" }) do eq((preview(text).ask or {}).text, nil, "no recipe: " .. text) end
+  for _, text in ipairs({ "read https://example.org/news", "holiday bag: jumper, hat, gloves" }) do eq((preview(text).ask or {}).text, nil, "no recipe: " .. text) end
 
   -- What became something else although it spoke of a dinner or a recipe.
   for text, want in pairs({ ["make lentil soup with Lena on Thursday"] = "2026-12-24 Lentil soup", ["dinner friday: Lena comes"] = "2026-12-25 Lena comes", ["buy lentil soup sunday"] = "2026-12-27 Lentil soup" }) do
@@ -1426,6 +1426,60 @@ do
   local whole = mah.db.query_notes({ mrql = "id = " .. soup, limit = 1, include_blocks = true })[1]
   eq(W.planned_for(tax, whole, TODAY), "", "nothing about Monday tonight")
   truthy(W.planned_for(tax, whole, "2026-12-24"):find("Mon 28 Dec", 1, true), "but from tomorrow on")
+end
+
+-- Pasted from a page, eaten elsewhere, and what else there is that evening ----------------
+do
+  start()
+  run("recipe_add", { name = "Bread salad", ingredients = "For the salad:\n\226\150\162 1 tbsp olive oil\n\226\150\162 1 large onion (chopped)\n1 small pack basil leaves picked, \194\190 finely chopped and the rest left whole for garnish\nTopping\n50 g peanut-free crumbs\nsalt",
+    how = "Toast the bread. Serve with peanut sauce. https://example.org/peanut" })
+  local note = mrql("noteType = " .. tax.notes.recipe).items[1]
+  local items = W.ingredients(host.stores.note[note.id])
+  eq(#items, 5, "one line is one thing, a heading none: " .. table.concat(items, " | "))
+  eq(items[1], "1 tbsp olive oil", "without the box")
+  for _, line in ipairs({ "1 large onion (chopped)", "4 medium onions", "2 small onions, sliced" }) do eq(W.split_amount(line).key, "onion", "an onion: " .. line) end
+  eq(table.concat(W.typed_items("2 eggs, 1 onion, milk"), "|"), "2 eggs|1 onion|milk", "several things on a line are several")
+
+  local theirs = { people = { { id = 1, name = "Theo Example", short = "Theo", home = true, allergies = "peanuts" } } }
+  eq((W.contains(theirs, W.texts("Bread salad", items, W.said_in(host.stores.note[note.id])))), "peanuts: Theo (in the steps)", "peanuts in the steps")
+  eq((W.contains(theirs, W.texts("Salad", { "1 onion" }, "Serve without peanuts."))), nil, "and not where it says without")
+  eq((W.contains(theirs, W.texts("Salad", { "peanuts" }, "Add the peanuts."))), "peanuts: Theo", "among the ingredients as ever")
+
+  mah.db.get_note = function(id) return { id = id, description = host.stores.note[id].description, blocks = {} } end
+  host.trips = {}
+  mah.db.create_group = function(o)
+    local g = { id = 9000 + #host.trips, name = o.name, categoryId = o.category_id, meta = P.decode(o.meta) }
+    table.insert(host.trips, g)
+    return g
+  end
+  -- Deleted, and back with its dinner.
+  run("dinners", { week = THIS, friday = "Bread salad" })
+  local gone = run("delete", { carrier = "recipe", id = note.id })
+  eq(host.stores.note[note.id], nil, "a recipe is deleted: " .. gone.message)
+  take(gone.undo)
+  local back = mrql("noteType = " .. tax.notes.recipe).items[1]
+  run("recipe_change", { id = back.id, was_name = "Bread salad", name = "Panzanella" })
+  eq(W.dinners(W.plans_of(env(), THIS))["2026-12-25"], "Panzanella", "its dinner knows it again")
+
+  -- "Friday dinner at Helga's" while there is something planned.
+  local eaten = run("capture", { text = "Friday dinner at Helga's 19:00" })
+  truthy(eaten.message:find("Panzanella is the dinner planned for that day.", 1, true), "it says what is planned: " .. eaten.message)
+  eq(eaten.offer.choices[1].label, "No Panzanella on Fri 25 Dec", "and offers to call it off")
+  eq(eaten.offer.choices[2].label, "Have it on Sat 26 Dec", "or to have it the day after")
+  take(eaten.offer.choices[2].op)
+  local dinners = W.dinners(W.plans_of(env(), THIS))
+  eq(tostring(dinners["2026-12-25"]) .. " " .. tostring(dinners["2026-12-26"]), "nil Panzanella", "moved")
+  local html = W.body(env())
+  truthy(html:find("19:00 Dinner at Helga&#39;s", 1, true) or html:find("19:00 [dD]inner at Helga"), "the evening stands by its dinner")
+  local free = run("capture", { text = "Friday dinner with Anna 20:00" })
+  truthy(not free.message:find("is the dinner planned", 1, true), "nothing to say on a free day")
+  local bare = run("capture", { text = "https://www.example.org/wok-noodles" })
+  local last = bare.offer.choices and bare.offer.choices[#bare.offer.choices] or bare.offer
+  eq(last.label, "Save as recipe", "an address alone may be a recipe")
+  recipe("spaghetti", "500 g spaghetti")
+  recipe("Vegetable curry", "1 onion")
+  local all = W.all_recipes(tax)
+  eq(all[2].name .. all[3].name, "spaghettiVegetable curry", "sorted whatever the case")
 end
 
 H.finish()

@@ -710,7 +710,9 @@ local function save(read, args, env, alone)
         if not offer then offer = memory elseif offer.choices then table.insert(offer.choices, memory) else offer = { choices = { offer, memory } } end
     end
     -- What sounded like a dinner or a recipe may as well be one.
-    if alone and not with and #days == 1 and not tostring(args.touched or ""):find("kind", 1, true) then offer = FH.week.or_eaten(env, read, typed, row.id, offer) end
+    local planned = nil
+    if alone and not with and #days == 1 and not tostring(args.touched or ""):find("kind", 1, true) then offer, planned = FH.week.or_eaten(env, read, typed, row.id, offer) end
+    asks = (asks or "") .. (planned or "")
     return {
         message = read.message or message .. (who ~= "" and (" for " .. who) or "") .. (read.with and read.kind == "todo" and ((read.with == FH.rules.ALL_OF_US and " for " or who ~= "" and #FH.rules.company(read.with, env.people) > 0 and " and " or ", ") .. read.with) or "")
             .. (read.with and read.kind == "event" and (read.with == FH.rules.ALL_OF_US and " for all of us" or ", " .. FH.hub.with_text(read.with)) or "")
@@ -989,7 +991,7 @@ end
 
 -- Deletes a to-do or an event from its panel. The undo writes it again, so only an
 -- entry that holds nothing more than that can be deleted here.
-local PLAIN = { todo = true, event = true, gift_idea = true, note = true }
+local PLAIN = { todo = true, event = true, gift_idea = true, note = true, recipe = true }
 A.op("delete", function(args, env)
     if not PLAIN[args.carrier] then A.fail("That cannot be removed here.") end
     local row, kind, carrier = own_entry(args, env.tax)
@@ -1108,6 +1110,8 @@ A.op("recreate", function(args, env)
         if ok then A.set_meta(kind, one, { round_of = row.id }) end
     end
     if kind == "group" and type(args.memories) == "table" then FH.memories.stand_with(env, row.id, args.memories) end
+    -- The dinners that meant this recipe mean it again.
+    if args.carrier == "recipe" then FH.week.tie(env, row.id, args.name) end
     return { message = "Back again." }
 end)
 

@@ -387,6 +387,8 @@ local function no_dish(dish)
     return false
 end
 
+W.no_dish = no_dish
+
 -- days_in for a line in which "tomorrow's" and "for 8" may stand. Second, that "for 8".
 local function words_in(text, env)
     local bare, said = without_number(" " .. text)
@@ -549,7 +551,8 @@ function W.as_recipe(read, text)
     if read.kind ~= "todo" and read.kind ~= "note" or read.date or read.person_id or read.repeats then return nil end
     local link, host, words = W.link_of(text)
     if link then
-        local there = false
+        -- Nothing but an address may be a recipe wherever it leads.
+        local there = words == "" and FH.util.trim(text) == link
         for _, word in ipairs(words == "" and PAGE or {}) do there = there or link:lower():find(word, 1, true) ~= nil end
         if not there then return nil end
         -- "/recipes/lentil-dal.html" is called "Lentil dal"; without such a name she gives it one later.
@@ -569,9 +572,37 @@ function W.as_recipe(read, text)
     return { label = "Save as recipe", op = { op = "capture", text = "recipe " .. text }, clears = true }
 end
 
+-- "Friday dinner at Helga's", and there is pizza every Friday: the way to call that off, or nil.
+local MOVES_TO, GOING = 14, { " dinner at ", " dinner in ", " dinner with ", " dinner out ", " restaurant ", " eat out ", " eating out ", " eat at ", " invited to dinner " }
+function W.eaten_out(env, read)
+    if read.kind ~= "event" or not read.date or read.date < env.today or read.repeats or read.also or read.ends_on or not W.plans_query(env.tax, read.date, read.date) then return nil end
+    local title = " " .. read.title:lower():gsub("[^%w]+", " ") .. " "
+    local out = false
+    for _, words in ipairs(GOING) do out = out or title:find(words, 1, true) ~= nil end
+    if not out then return nil end
+    local monday = D.week_start(read.date)
+    local dinners = W.dinners(W.plans_of(env, monday, D.add(monday, MOVES_TO)))
+    local dish = dinners[read.date]
+    if not dish or W.no_dish(dish) then return nil end
+    local key, choices = W.day_key(read.date), {}
+    choices[1] = { label = "No " .. FH.actions.brief(dish) .. " on " .. D.short(read.date, env.today), op = { op = "dinners", week = monday, [key] = "", ["was_" .. key] = dish } }
+    for i = 1, 6 do
+        local to = D.add(read.date, i)
+        if not choices[2] and not dinners[to] and D.week_start(to) == monday then
+            choices[2] = { label = "Have it on " .. D.short(to, env.today), op = { op = "dinners", week = monday, [key] = "", ["was_" .. key] = dish, [W.day_key(to)] = dish, ["was_" .. W.day_key(to)] = "" } }
+        end
+    end
+    return { choices = choices }, " " .. FH.actions.brief(dish) .. " is the dinner planned for that day."
+end
+
 -- Both, behind what the message of the new entry offers already.
 function W.or_eaten(env, read, text, id, offer)
     local recipe = W.as_recipe(read, text)
+    local out, says = W.eaten_out(env, read)
+    if out and offer then
+        for _, one in ipairs(offer.choices or { offer }) do out.choices[#out.choices + 1] = one end
+    end
+    if out then return out, says end
     local one = recipe and { label = recipe.label, op = FH.asks.instead(read.kind, id, recipe.op) } or W.as_dinner(env, read, text, id)
     -- "Also Thursday's dinner" is the better question for "Lena cooks lentil soup Thursday".
     if not one or offer and offer.op and offer.op.kind == "dinner" then return offer end
