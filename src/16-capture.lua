@@ -2660,6 +2660,15 @@ function C.by_weeks(text, today)
     return nil
 end
 
+-- Of several weekdays the one that comes first is said first, once they begin on another day.
+function C.first_first(out)
+    if not out.date or not out.also then return end
+    local days = { out.date, unpack(out.also) }
+    table.sort(days)
+    out.date = table.remove(days, 1)
+    out.also = days
+end
+
 function C.parse(text, opts)
     local today = opts.today
     text = R.mend(squeeze(tostring(text or "")))
@@ -2968,6 +2977,8 @@ function C.parse(text, opts)
         local first, last, n = range_at(w, i, today)
         if first and w[i].raw:find("%d") and #w > n then
             out.date = out.date and C.BY_WEEKS[out.repeats] and D.next_repeat(out.date, "weekly", first) or first
+            for k, iso in ipairs(C.BY_WEEKS[out.repeats] and out.also or {}) do out.also[k] = D.next_repeat(iso, "weekly", first) end
+            C.first_first(out)
             out.until_day = last
             cut(w, i, n)
             break
@@ -2999,6 +3010,7 @@ function C.parse(text, opts)
                 local weekly = out.repeats == "weekly" or out.repeats == "biweekly"
                 out.date = out.date and weekly and D.next_repeat(out.date, "weekly", start) or not out.date and start or out.date
                 for k, iso in ipairs(weekly and out.also or {}) do out.also[k] = D.next_repeat(iso, "weekly", start) end
+                C.first_first(out)
             end
             table.remove(w, i - 1)
             table.remove(w, i - 1)

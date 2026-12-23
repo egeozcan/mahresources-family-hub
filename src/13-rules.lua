@@ -147,7 +147,7 @@ FH.rules.EVERY_DAY = { daily = true, weekdays = true }
 -- Where nobody has said it (let_go is nil), the name of the chore does.
 function FH.rules.lets_go(meta, name)
     if (meta.repeats or "") == "" or meta.let_go == false then return false end
-    return meta.let_go == true or FH.capture.no_use_later(name) and not (FH.hub.DAILY[meta.repeats] or meta.round_of) or false
+    return meta.let_go == true or (meta.bins_of or FH.capture.no_use_later(name)) and not (FH.hub.DAILY[meta.repeats] or meta.round_of) or false
 end
 function FH.rules.passes(meta, name) return FH.rules.EVERY_DAY[meta.repeats or ""] or FH.rules.lets_go(meta, name) end
 -- Whether such a to-do was there on a day, however long ago (counted from that Monday).

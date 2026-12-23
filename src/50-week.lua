@@ -3490,7 +3490,7 @@ FH.css.add([[
 @media (max-width:40rem){.fh-toast:is(:has(#fh-offer:not([hidden])),:has(#fh-choices:not([hidden]))){gap:.25rem .35rem;padding:.4rem .75rem;font-size:.9375rem;line-height:1.35}.fh-toast:is(:has(#fh-offer:not([hidden])),:has(#fh-choices:not([hidden]))) p{flex:1 0 100%}.fh-toast .fh-choices:not([hidden]){display:contents}.fh-toast:has(#fh-choices:not([hidden])) p{padding-right:2.25rem}.fh-toast:not(.fh-toast--tucked):has(#fh-choices:not([hidden])) #fh-toast-close{position:absolute;top:.1rem;right:.25rem}.fh-hub .fh-toast .fh-btn{padding-inline:.6rem}}
 .fh-hub:has(#plan-form){padding-bottom:7rem}
 .fh-week__daily s+span{margin-left:.35rem}
-.fh-week__back{grid-column:2/-1}.fh-week__daily .fh-paused ul{display:block}.fh-week__daily .fh-paused li{display:flex}
+.fh-week__back{grid-column:2/-1}@media (min-width:64rem){.fh-week__daily ul li+li{border-left:1px solid var(--fh-line);padding-left:.75rem}}.fh-week__daily .fh-paused ul{display:block}.fh-week__daily .fh-paused li{display:flex}
 @media (max-width:29.99rem){.fh-week__month{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
 .fh-check{display:flex;flex-wrap:wrap;align-items:center;gap:0 .6rem;min-height:2.75rem;cursor:pointer}
 .fh-check input{width:1.35rem;height:1.35rem;margin:0;flex:none;border-color:#57534e}

@@ -601,6 +601,7 @@ A.op("stop_series", function(args, env)
     local rule = FH.rules.get(args.rule or "event_date")
     if not rule or rule.id ~= "event_date" and rule.id ~= "todo_due" then A.fail("That cannot be done from here.") end
     local kind, ids, ops, days, name, before = rule.id == "todo_due" and "note" or "group", { args.id }, {}, {}, nil, nil
+    local open = nil
     for _, id in ipairs(type(args.also) == "table" and args.also or {}) do ids[#ids + 1] = id end
     ids = K.last_parts(rule, kind, ids, A.date(args.date), env)
     for _, id in ipairs(ids) do
@@ -615,7 +616,11 @@ A.op("stop_series", function(args, env)
                 last, shown = round, one.meta[rule.field]:sub(1, 10)
             end
         end
-        if last then
+        if last and kind == "note" and not args.date and last < env.today then
+            -- It was not done for weeks, and is not wanted any more: the open one goes with it.
+            undo = A.set_meta(kind, row, { status = "done", repeats_until = last })
+            days[#days + 1], open = shown, last
+        elseif last then
             undo = A.OPS.move({ op = "move", rule = rule.id, id = id, repeats_until = last }, env).undo
             days[#days + 1] = shown
         elseif kind == "note" and row.meta.done_on and (#ids > 1 or args.date) then
@@ -638,7 +643,7 @@ A.op("stop_series", function(args, env)
         local once = one and one >= env.today and not args.date and { label = "Stop now, without " .. D.short(one, env.today), op = { op = "skip", rule = rule.id, id = args.id, date = one } } or now
         return { message = A.brief(name) .. ": " .. last .. ".", undo = undo, offer = once and { choices = { kit, once } } or kit }
     end
-    return { message = A.brief(name) .. ": " .. last .. ".",
+    return { message = A.brief(name) .. ": " .. last .. "." .. (open and " It is no longer open." or ""),
         undo = undo,
         offer = one and one >= env.today and not args.date and { label = "Stop now, without " .. D.short(one, env.today), op = { op = "skip", rule = rule.id, id = args.id, date = one } } or now }
 end)
@@ -689,6 +694,7 @@ local function stops(read, env, text)
             choices[#choices + 1] = { label = "Stop " .. A.brief(item.title) .. " after " .. D.short(days[#days], env.today), clears = true, owner = owner and owner.short, sure = #K.words_for(item.title, env.people) <= #words,
                 op = { op = "stop_series", rule = item.rule, id = one.ids[1], also = #one.ids > 1 and { unpack(one.ids, 2) } or nil, date = read.date } }
             choices[#choices].says = choices[#choices].label
+            if item.rule == "todo_due" and not read.date and days[#days] < env.today then choices[#choices].says = "Stop " .. A.brief(item.title) .. ", and take off the open one of " .. D.short(days[#days], env.today) end
         end
     end
     if #choices < 2 then return choices[1] end

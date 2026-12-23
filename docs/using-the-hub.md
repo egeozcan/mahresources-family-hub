@@ -122,7 +122,7 @@ Today and tomorrow by person and in order of time: to-dos (late ones included), 
 - Tick a to-do where it stands; a repeating one moves to its next date. "Done today" keeps what was ticked and whose it was ("Lena, ticked by Mira"), and a tap there opens it again.
 - What is over by now turns grey.
 - What comes every day, or every working day, is never late: at midnight yesterday's is over, and today's is there for whoever's turn today is. When yesterday's was not ticked, the row says "not ticked yesterday", for a week at most, and "⋯" has "It was done yesterday". What comes less often waits until it is done, and says how late it is, or "not ticked since Thu 21 Jan" once its day has come round again.
-- What is packed or brought for something is no use a week later: `pack the climbing kit every Tuesday` is let go a day after it was missed. For any other chore "⋯" has "If it is missed, let it go after a day", folded under "Other weekdays, last day, name".
+- What is packed or brought for something is no use a week later: `pack the climbing kit every Tuesday` is let go a day after it was missed, and so are bins: the lorry has been. For any other chore "⋯" has "If it is missed, let it go after a day", folded under "Other weekdays, last day, name".
 - A job of two, `Jonas and Lena clean the bikes`, is in the day of both, and an event stands under everybody who goes.
 - While nobody is down to go with a child under ten, its row says so and offers who could; the same for an older child who is to be collected or taken somewhere, and for a parents' evening; for a weekly lesson, for once or from now on. "Nobody needs to" is for the club at school or the one he walks to with a friend: it is not asked again.
 - When one person has two things at the same time, the later one says so. The hub counts an hour for an appointment and seven for a shift, unless it has an end.
@@ -185,7 +185,10 @@ For something that repeats there are two buttons. The first changes this one tim
 - `Car wash every 3 months starting in March` and `every 3 months, next on 15 January` say where it begins.
 - What comes every day at a time and is something to do, such as `tablet for Oskar every day 7:00`, is a to-do. "Make it a to-do" and "Make it an event" in "⋯" change one into the other, with its day, time, rhythm and people.
 - "Every 3 days" (or 2, 4, 5, 6) is counted from the day it was done; "every Tuesday" stays a Tuesday.
-- What comes every two weeks or less often and was done late is not asked for again a day later: the next round is left out when it is close, and the message says so and can keep it.
+- What comes every two weeks or less often and was done late keeps its next day, for the rent does not wait. When that is close, as with the bedding, the message offers "Leave out Wed 23 Dec", and "Count from today". What is left out stands crossed out on its day, with a way back.
+- `Stop hoover` for a chore that has been open since last week takes the open one off as well.
+- `Resume swimming`, `climbing starts again tomorrow` and `swimming is back on from 11 January` end a pause, now or from that day. `The bedding is Lena's job this week` is `Lena does the bedding this week`.
+- Holidays are known by the name they have on the calendar: `no climbing during the Easter holidays`, `piano every Monday until the summer holidays`.
 
 ## Whose job it is
 

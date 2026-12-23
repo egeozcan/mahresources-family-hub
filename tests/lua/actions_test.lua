@@ -2225,7 +2225,7 @@ do
   reset()
   local kettle = add("note", "todo", "Descale the kettle", { status = "open", due = "2026-12-09", repeats = "biweekly" })
   local r = post({ op = "done", rule = "todo_due", id = kettle, due = "2026-12-09" })
-  eq(r.message, "Done: Descale the kettle. Next time Wed 6 Jan. Wed 23 Dec is left out, being so close.", "not again tomorrow")
+  eq(r.message, "Done: Descale the kettle. Next time Wed 23 Dec.", "the next one stays")
   -- Written in February, the last day of the month is the 28th, and then the 31st.
   local real = mah.util.today
   mah.util.today = function() return "2027-02-02" end
@@ -2240,13 +2240,12 @@ do
   local polish = add("note", "todo", "Polish the table", { status = "open", due = "2026-12-18", repeats = "weekly", skips = "2027-01-01" })
   eq(post({ op = "done", rule = "todo_due", id = polish, due = "2026-12-18" }).message, "Done: Polish the table. Next time Fri 25 Dec.", "the next one stays")
   lib.note[polish] = nil
-  eq(lib.note[kettle].meta.due, "2027-01-06", "but two weeks after")
-  eq(r.offer.choices[1].label .. " / " .. r.offer.choices[2].label, "Keep Wed 23 Dec / Count from today (Tue 5 Jan)", "two weeks from now is the other answer")
+  eq(r.offer.choices[1].label .. " / " .. r.offer.choices[2].label, "Leave out Wed 23 Dec / Count from today (Tue 5 Jan)", "not again tomorrow, or two weeks from now, are offered")
   r = post(r.offer.choices[1].op)
-  eq(r.message .. lib.note[kettle].meta.due, "Descale the kettle: next time Wed 23 Dec.2026-12-23", "unless it has to be")
+  eq(r.message .. lib.note[kettle].meta.due .. " " .. lib.note[kettle].meta.called_off, "Descale the kettle: skipped. Next time Wed 6 Jan.2027-01-06 2026-12-23", "left out like any other that is skipped")
   local rent = add("note", "todo", "Water filter", { status = "open", due = "2026-11-24", repeats = "monthly" })
   post({ op = "done", rule = "todo_due", id = rent, due = "2026-11-24" })
-  eq(lib.note[rent].meta.due, "2027-01-24", "nor the day after tomorrow")
+  eq(lib.note[rent].meta.due, "2026-12-24", "the day after tomorrow")
   local weekly = add("note", "todo", "Bins", { status = "open", due = "2026-12-16", repeats = "weekly" })
   r = post({ op = "done", rule = "todo_due", id = weekly, due = "2026-12-16" })
   eq(lib.note[weekly].meta.due .. tostring(r.offer), "2026-12-23nil", "what is weekly keeps its day")
@@ -4992,6 +4991,62 @@ do
   lib.note[fetch] = nil
 
   eq(parse("dentist next week on Wednesday 10:00").says:match("· ([^·]-) ·"), "Wed 30 Dec 10:00", "the weekday of next week")
+
+  -- Stopping what was not done for weeks takes the open one off, too.
+  local vac = add("note", "todo", "Beat the doormats", { status = "open", due = "2026-12-05", repeats = "weekly" }, mira)
+  eq(parse("stop beat the doormats").says, "Stop Beat the doormats, and take off the open one of Sat 5 Dec", "said before")
+  r = send({ op = "capture", text = "stop beat the doormats" })
+  eq(r.message .. " " .. lib.note[vac].meta.status, "Beat the doormats: the last one was Sat 5 Dec. It is no longer open. done", "gone")
+  send(r.undo)
+  eq(lib.note[vac].meta.status .. tostring(lib.note[vac].meta.repeats_until), "opennil", "and back")
+
+  -- What was paused goes on.
+  lib.note[vac].meta = { status = "open", due = "2026-12-26", repeats = "weekly" }
+  eq(parse("resume beat the doormats").kind, "todo", "nothing is paused")
+  send({ op = "skip_until", rule = "todo_due", id = vac, date = "2027-01-31" })
+  eq(lib.note[vac].meta.due, "2027-02-06", "paused")
+  for words, want in pairs({ ["resume beat the doormats"] = "now", ["beat the doormats starts again"] = "now", ["beat the doormats starts again on 11 January"] = "from Mon 11 Jan", ["beat the doormats is back on from 11 January"] = "from Mon 11 Jan" }) do
+    eq(parse(words).says, "Beat the doormats goes on " .. want, words)
+  end
+  r = send({ op = "capture", text = "beat the doormats starts again on 11 January" })
+  eq(lib.note[vac].meta.due, "2027-01-16", r.message)
+  lib.note[vac] = nil
+  send({ op = "capture", text = "Theo kayaking Thursdays 17:00" })
+  send({ op = "skip", rule = "event_date", id = named("group", "kayaking").id, date = "2026-12-24" })
+  eq(parse("resume kayaking").says, "kayaking takes place on Thu 24 Dec after all", "one that was skipped")
+  send({ op = "capture", text = "resume kayaking" })
+  eq(tostring(named("group", "kayaking").meta.called_off), "nil", "is back")
+  clear("kayaking")
+
+  -- Whose job it is, for a while.
+  local mats = add("note", "todo", "Beat the doormats", { status = "open", due = "2026-12-23", repeats = "weekly" }, mira)
+  eq(parse("beat the doormats is Lena's job this week").says, parse("Lena does beat the doormats this week").says, "in other words")
+  truthy(tostring(parse("the doormats are Lena's").kind) ~= "move", "and not without a day")
+  lib.note[mats] = nil
+
+  -- Holidays by the name they have on the calendar.
+  local spring = add("group", "event", "Easter holidays", { date = "2027-03-29", ends_on = "2027-04-09" })
+  local summer = add("group", "event", "Summer holidays", { date = "2027-07-22", ends_on = "2027-09-01" })
+  for words, want in pairs({
+    ["no kayaking during the Easter holidays"] = "no kayaking 29 March to 9 April", ["pause kayaking in the easter holidays"] = "pause kayaking 29 March to 9 April",
+    ["kayaking every Monday until the summer holidays"] = "kayaking every Monday until 21 July", ["no kayaking until the summer holidays"] = "no kayaking until 22 July",
+    ["Lena swam in the summer holidays"] = "Lena swam in the summer holidays", ["no kayaking during the autumn holidays"] = "no kayaking during the autumn holidays",
+  }) do
+    calendar()
+    eq(FH.asks.on_calendar(words, env()), want, words)
+  end
+  truthy(parse("rowing every Monday until the summer holidays").says:find("until Wed 21 Jul 2027", 1, true), parse("rowing every Monday until the summer holidays").says)
+  lib.group[spring], lib.group[summer] = nil, nil
+
+  -- The lorry has been: bins that were missed are let go a day later.
+  truthy(FH.rules.lets_go({ repeats = "weekly", bins_of = 7 }, "Bins out: Main Home"), "bins")
+  eq(FH.rules.lets_go({ repeats = "weekly", bins_of = 7, let_go = false }, "Bins out: Main Home"), false, "unless she said that they wait")
+
+  -- On two weekdays from one day to another.
+  truthy(parse("rowing Theo every Tue and Thu 16:00 from 2 March to 24 June").says:find("Tue 2 Mar and Thu 4 Mar", 1, true), "in their order")
+  truthy(parse("rowing Theo every Tue and Thu 16:00 from 2 March to 24 June").says:find("Tue 2 Mar", 1, true) and parse("rowing Theo every Tue and Thu 16:00 from 2 March to 24 June").says:find("Thu 4 Mar", 1, true), parse("rowing Theo every Tue and Thu 16:00 from 2 March to 24 June").says)
+  truthy(parse("rowing Tue and Thu 16:00 from March to June").says:find("Tue 2 Mar", 1, true), parse("rowing Tue and Thu 16:00 from March to June").says)
+  truthy(parse("pay the piper once a quarter").says:find("every 3 months", 1, true), parse("pay the piper once a quarter").says)
 end
 
 -- Metadata survives a round trip through Lua -------------------------------------------------

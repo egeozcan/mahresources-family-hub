@@ -278,6 +278,7 @@ local function reading(args, env)
     opts.sure = touched.sure
     -- "Hi all, Ben's party is on Saturday, please rsvp by 3 Jan": what it says, without what it is
     -- written around. What she made a memory or a note stays the message it was.
+    text = FH.asks.on_calendar(text, env)
     local letter = not opts.photos and (not kind or kind == "event" or kind == "todo") and FH.capture.message(text, env.people, env.today) or nil
     local typed = text
     if letter then text = letter.line end
@@ -1503,14 +1504,14 @@ function A.next_due(meta, today)
     if A.EVERY_N[meta.repeats] and D.diff(anchor, after) > 0 then anchor = after end
     local nxt = D.next_round(anchor, meta.repeats, D.add(after, 1), meta.skips, meta.repeats_until)
     if not nxt then return nil end
-    -- Changed two weeks late, the bedding is not changed again tomorrow: the round that is
-    -- close by then is left out. It keeps its weekday, or its day of the month.
+    -- Done two weeks late, and the next one is close by then: it stays, for the rent does not wait. That it may be
+    -- left out, as with the bedding, is offered (`near`).
     -- How close is said by its own rhythm: a skipped week does not make a weekly chore one of every two weeks.
     local near, step = nil, D.next_round(anchor, meta.repeats, D.add(nxt, 1), meta.skips, meta.repeats_until)
     local usual = step and D.next_round(anchor, meta.repeats, D.add(nxt, 1))
     local gap = usual and D.diff(nxt, usual) or 0
     if gap > 13 and gap < 200 and D.diff(round, today) > 0 and D.diff(today, nxt) * 2 < gap then
-        near, nxt = nxt, step
+        near = nxt
     end
     -- The first day of the count is kept only where the due date alone would lose it.
     local _, _, first = D.parse(anchor)
@@ -1653,17 +1654,17 @@ A.op("done", function(args, env)
         for _, p in ipairs(env.people) do if p.name == by then who = " by " .. (env.me and env.me.id == p.id and "you" or p.short) end end
         return { message = A.brief(row.name) .. " was ticked off already" .. who .. "." }
     end
+    -- (As it was: what is written changes the row.)
+    local due, repeats = row.meta.due, row.meta.repeats
     local nxt, _, near = A.next_due(args.rule == "todo_due" and row.meta or {}, env.today)
     local first = sooner(row, nxt, env)
     -- It was his turn, and she did it: then he can have her next one.
     local swap = args.rule == "todo_due" and env.me and nxt and A.swap(FH.rules.get("todo_due"), row, { only = tostring(row.meta.due):sub(1, 10), person_id = env.me.id }, env) or nil
     local message, undo = tick(row, args.rule, env)
     if first and first ~= nxt then message = message:gsub("Next time .-%.$", function() return "Next time " .. D.short(first, env.today) .. "." end) end
-    -- It was late, and the usual day is close. The bins go out then all the same.
-    if near then message = message .. " " .. D.short(near, env.today) .. " is left out, being so close." end
-    local offer = near and { label = "Keep " .. D.short(near, env.today), op = { op = "keep_near", id = row.id, date = near } } or nil
+    -- It was late, and the usual day is close.
+    local offer = near and { label = "Leave out " .. D.short(near, env.today), op = { op = "skip", rule = "todo_due", id = row.id, date = near } } or nil
     -- The freezer is defrosted three months from now, whatever the plan was; the rent is not.
-    local due, repeats = row.meta.due, row.meta.repeats
     -- So is the bedding, when it was a week late; the bins that went out a day later are not.
     local off = D.parse(due) and args.rule == "todo_due" and math.abs(D.diff(due, env.today)) or 0
     local again = off > ((D.REPEAT_MONTHS[repeats] or 0) > 1 and 13 or (D.REPEAT_DAYS[repeats] or 0) > 13 and 4 or 1e6)
@@ -1683,13 +1684,6 @@ A.op("count_from", function(args, env)
     local row, date = A.entry("note", args.id, "todo", env.tax), A.need_date(args.date)
     if row.meta.done_on ~= env.today or D.next_round(env.today, row.meta.repeats, D.add(env.today, 1)) ~= date then A.fail("That was changed meanwhile. Reload the page.") end
     return { message = A.brief(row.name) .. ": next time " .. D.short(date, env.today) .. ".", undo = A.set_meta("note", row, { due = date, moved = A.NONE, repeat_from = A.NONE }) }
-end)
-
--- The round that a late tick left out takes place after all.
-A.op("keep_near", function(args, env)
-    local row, date = A.entry("note", args.id, "todo", env.tax), A.need_date(args.date)
-    if D.diff(date, row.meta.due) == nil or D.diff(date, row.meta.due) <= 0 or D.next_repeat(date, row.meta.repeats, D.add(date, 1)) == nil then A.fail("That was changed meanwhile. Reload the page.") end
-    return { message = A.brief(row.name) .. ": next time " .. D.short(date, env.today) .. ".", undo = A.set_meta("note", row, { due = date, moved = A.NONE }) }
 end)
 
 -- The date proposed for a renewal: the old one plus the usual years, and never

@@ -276,6 +276,8 @@ local function new_rhythm(text, env)
     return answer(all, text, env, function(one) return changed(one, read, env, day, from) end)
 end
 
+K.series_named = series_named
+
 -- "Climbing until end of June" and "climbing ends at 18:30": of what comes again and has this name.
 local function ends(text, env)
     local t, always = " " .. FH.util.trim(text):gsub("[%.!]+$", "") .. " ", 0
