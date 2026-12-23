@@ -1354,7 +1354,8 @@ test('with the keyboard of a phone open, the line and what it is read as are to 
   const size = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(HUB_PATH);
-  await box().click();
+  await box().fill('paint');
+  await expect(says()).toContainText('paint');
   // Where the browser makes the window smaller for it.
   await page.setViewportSize({ width: 390, height: 460 });
   await expect.poll(async () => Math.round((await box().boundingBox())!.y)).toBeLessThan(130);
