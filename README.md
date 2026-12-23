@@ -2,7 +2,7 @@
 
 A [mahresources](https://github.com/egeozcan/mahresources) plugin that sets up an instance for organizing a household: people, home, vehicles, contracts, recipes, receipts, ID documents and so on. It adds a hub for running the week: what is due today and whose job it is, what needs attention, the week with its dinners, one shopping list, and the memories worth keeping.
 
-![The Family hub page](docs/screenshots/hub.jpg)
+![The Family hub page: today and tomorrow by person](docs/screenshots/hub.jpg)
 
 All screenshots in this repository show fictional data.
 
@@ -93,6 +93,10 @@ Before you press Add, the box shows how it read the line, and you can correct it
 - **Dinners** come from your recipes or are typed in any words. What a recipe needs and is not on the shopping list goes there in one press.
 - **Shopping** is one list for the household, in the order of your shop, and goes on working without reception once the page is open.
 - **Memories** saves a sentence, the people in it and photos in one step, and brings them back: on this day in other years, in an album by month, and as a printed year.
+
+![The Week page: seven days, one row per person, a dinner a day](docs/screenshots/week.jpg)
+
+![The shopping list, with what each thing is for](docs/screenshots/shopping.jpg)
 
 A dinner or recipe that names an allergy of somebody at home is marked. That compares words and is no check: **without a mark it says nothing about what is in it**.
 
