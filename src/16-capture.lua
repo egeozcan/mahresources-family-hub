@@ -882,7 +882,7 @@ function C.is_so(w, i, people)
     if i == 1 or LIKE_A_JOB[w[1].key] and not C.EXAMS[key] and not (w[1].key == "new" and C.COMES[key]) then return false end
     -- "Theo at Helga's", "the kids at Oma's", "Jonas away"
     local who = person_named(people, w[1].key) ~= nil or w[i - 1].key == "kids" and i <= 5
-    if who and (key == "at" and nxt and (i == 2 or w[i - 1].key == "kids") or key == "away" and i == #w and i <= 3) then return true end
+    if who and ((key == "at" and nxt or key == "in" and nxt == "hospital") and (i == 2 or w[i - 1].key == "kids") or key == "away" and i == #w and i <= 3) then return true end
     -- "lena sleeps at mias", "mia here for tea", "lena drama club starts", "last day of school"
     if key == "sleeps" and nxt == "at" or i <= 3 and key == "here" and nxt == "for" or (key == "starts" or key == "ends") and i == #w or key == "of" and nxt == "school" and w[i - 1].key == "day" then return true end
     if who and i == 2 and key == "to" and nxt and not VERBS[nxt] and not LIKE_A_JOB[nxt] or key == "looks" and nxt == "after" then return true end

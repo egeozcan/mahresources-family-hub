@@ -3176,6 +3176,78 @@ do
   eq(post({ op = "done", rule = "todo_due", id = first, due = "2026-12-22" }).message, "Done: Litter box. Next time Wed 30 Dec.", "no last time")
 end
 
+-- Whoever is not there for it: ill, in hospital, at somebody's, for one day too ----------------
+do
+  local env, lena, theo, jonas, climbing
+  local function setup()
+    reset()
+    lib.breaks = true
+    add("group", "person", "Mira Example", { role = "parent" })
+    jonas = add("group", "person", "Jonas Example", { role = "partner" })
+    lena, theo = add("group", "person", "Lena Example", { role = "child", birthday = "2015-05-02" }), add("group", "person", "Theo Example", { role = "child", birthday = "2020-05-02" })
+    add("group", "person", "Helga Example", { role = "grandparent", called = "grandma" })
+    climbing = add("group", "event", "Climbing", { date = "2026-12-01", time = "17:00", repeats = "weekly" }, lena)
+    add("group", "event", "Football", { date = "2026-12-02", repeats = "weekly" }, theo)
+    add("note", "todo", "Tidy the toys", { status = "open", due = TODAY, repeats = "daily", with = "in turns with Theo" }, lena)
+    add("note", "todo", "Lay the table", { status = "open", due = "2026-12-26", repeats = "weekly" }, theo)
+    add("note", "todo", "Vacuum", { status = "open", due = "2026-12-23", repeats = "weekly" }, jonas)
+    env = { tax = tax, today = TODAY, people = FH.ui.people(tax), can_write = true, ctx = {} }
+  end
+  -- What is offered, and what the box behind it holds.
+  local function offered(text)
+    setup()
+    local r = post({ op = "capture", text = text })
+    if not r.offer or not r.offer.op or r.offer.op.op ~= "away_page" then return "-" end
+    local out = {}
+    for i, one in ipairs(FH.away.list(env, lib.group[r.offer.op.id]).rows) do out[i] = (one.on and "+" or "-") .. one.row.name end
+    return r.offer.label:match(" what (.*) then$") .. ": " .. table.concat(out, ", ")
+  end
+  for text, box in pairs({
+    ["Lena sick until Friday"] = "Lena has: +Climbing, -Tidy the toys",
+    ["Lena sick today"] = "Lena has: +Climbing, -Tidy the toys",
+    ["Theo at grandma's Thursday to Saturday"] = "Theo has: -Tidy the toys, -Lay the table",
+    ["kids at grandma Friday to Sunday"] = "Lena and Theo have: -Tidy the toys, -Lay the table",
+    ["Theo away tomorrow"] = "Theo has: +Football, -Tidy the toys",
+    ["Theo class trip tomorrow 8:00"] = "Theo has: +Football, -Tidy the toys",
+    ["Jonas in hospital tomorrow"] = "Jonas has: -Vacuum",
+    ["Lena stays at Emma's tomorrow"] = "-", -- Nothing of hers repeats then.
+    ["Lena ski camp 4 to 8 January"] = "Lena has: +Climbing, -Tidy the toys",
+    ["everybody sick until Friday"] = "repeats: +Climbing, +Football, -Tidy the toys, -Vacuum",
+    ["Theo at Emma's tomorrow 15:00"] = "-", ["party at Emma's tomorrow Theo"] = "-", ["Theo away game tomorrow 10:00"] = "-",
+    ["Theo boat trip tomorrow 14:00 to 16:00"] = "-", ["Theo trip meeting tomorrow 19:00"] = "-", ["Theo's teacher sick tomorrow"] = "-",
+    ["Theo at the dentist tomorrow"] = "-", ["Theo camp fee tomorrow"] = "-",
+  }) do eq((offered(text):gsub("Theo and Lena", "Lena and Theo")), box, text) end
+
+  -- On the Week page it is a box of its own, also for the one day, and nothing for one who has nothing then.
+  setup()
+  local ill = add("group", "event", "Lena sick", { date = TODAY }, lena)
+  local quiet = add("group", "event", "Jonas away", { date = "2026-12-24" }, jonas)
+  local function week() return FH.away.week_html({ env = env, monday = "2026-12-21", data = { events = { items = { lib.group[ill], lib.group[quiet], lib.group[climbing] } } } }) end
+  local html = week()
+  truthy(html:find('id="away-' .. ill .. '"', 1, true) and html:find("Skip or give away what Lena has then", 1, true), "Lena's")
+  eq(html:find("Jonas away", 1, true), nil, "and no empty box for Jonas")
+  local r = post({ op = "away", carrier = "event", id = ill, starts = TODAY, ends = TODAY, items = { "group:" .. climbing } })
+  eq(r.message, "Skipped on Tue 22 Dec: Climbing.", "saved")
+  eq(post({ op = "delete", carrier = "event", id = ill }).message, "Removed Lena sick. Climbing on Tue 22 Dec is back.", "and back when she is well")
+
+  -- On Today the way there stands on the row, and only where it leads to something.
+  ill = add("group", "event", "Lena sick", { date = TODAY }, lena)
+  local todos = {}
+  for _, row in pairs(lib.note) do todos[#todos + 1] = row end
+  FH.hub.leave_away(env, { trips = { items = {} }, events = { items = { lib.group[ill], lib.group[quiet], lib.group[climbing] } }, todos = { items = todos } })
+  local function link(id, date) return FH.away.link(env, { rule = "event_date", id = id, title = lib.group[id].name, owner_id = lib.group[id].ownerId, date = date }, "today") end
+  truthy((link(ill, TODAY) or ""):find("what Lena has then", 1, true), "for Lena")
+  eq(link(quiet, "2026-12-24"), nil, "not for Jonas")
+  local free = {}
+  for i, p in ipairs(FH.away.takers(env, TODAY)) do free[i] = p.short end
+  eq(FH.util.contains(free, "Lena"), false, "nobody gives her a job today")
+  -- And what she has all the same says so.
+  lib.calendar = lib.group
+  local said = post({ op = "capture", text = "Lena: feed the fish today" }).message
+  lib.calendar = nil
+  truthy(said:find("Lena sick that day.", 1, true), said)
+end
+
 -- Metadata survives a round trip through Lua -------------------------------------------------
 eq(A.encode_meta({ a = {}, b = { c = {} }, d = { "x" } }), '{"d":["x"]}', "empty tables are dropped, lists stay lists")
 eq(A.encode_meta({ a = { {}, "x", false } }), '{"a":[{},"x",false]}', "an empty entry does not break a list")

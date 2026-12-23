@@ -774,9 +774,12 @@ local function about_when(item) return item.time .. " " .. item.title end
 -- Whether a day of a trip lies between its first and its last.
 function H.under_way(trip) return trip.first and trip.last and trip.first < trip.date and trip.date < trip.last end
 
--- Whether an item is a trip, or an event of several days on which somebody is away: "Jonas in Berlin".
+-- Whether an item is a trip, or an event for which somebody is not there: "Jonas in Berlin", between its first
+-- and its last day, or for one whole day. Who is ill is so from the first day on.
 function H.journey(item, people)
-    return item.rule == "trip_start" or item.rule == "event_date" and item.last ~= nil and not item.repeats and not item.shift and FH.away.sort_of(item.title, people, item.owner_id) == "away"
+    if item.rule == "trip_start" then return H.under_way(item) end
+    local sort = item.rule == "event_date" and FH.away.absence(item.title, people, item.owner_id, item)
+    return sort == "ill" or sort == "away" and (H.under_way(item) or not item.last and not item.time) or false
 end
 
 -- Who goes, as ids; nil when that is everybody.
@@ -815,7 +818,7 @@ local function mark_clashes(rows, by_id, people)
     -- last one that may well be, so these two are left out.
     local away = {}
     for _, at in ipairs(rows) do
-        if H.under_way(at.item) and H.journey(at.item, people) then away[#away + 1] = at.item end
+        if H.journey(at.item, people) then away[#away + 1] = at.item end
     end
     for _, at in ipairs(rows) do
         -- The job of somebody who travels waits for somebody else as well.
@@ -862,7 +865,8 @@ function H.clash_text(env, event)
     -- `gone` is about to be removed for this one.
     for _, at in ipairs(H.agenda(env.today, data, date, D.add(date, 1))) do
         if at.id ~= event.gone then on[#on + 1] = at end
-        if H.under_way(at) and (event.kind == "todo" or at.id ~= event.id) and H.journey(at, env.people) then
+        -- (What was just added is not its own clash.)
+        if (event.kind == "todo" or at.id ~= event.id and at.title ~= event.title) and H.journey(at, env.people) then
             local names, travel, home = {}, H.travels(at, env.people), #going == 0
             for _, id in ipairs(going) do
                 local p = H.person_in(env, id)
@@ -870,7 +874,7 @@ function H.clash_text(env, event)
                 home = home or p and (p.home or not p.role) or false
             end
             if #names > 0 or not travel and home then
-                away = away .. " " .. (#names == 0 and "You are" or table.concat(names, " and ") .. (#names == 1 and " is" or " are")) .. " away that day: " .. at.title .. "."
+                away = away .. " " .. (FH.away.sort_of(at.title, env.people, at.owner_id, at.with) == "ill" and at.title .. " that day." or (#names == 0 and "You are" or table.concat(names, " and ") .. (#names == 1 and " is" or " are")) .. " away that day: " .. at.title .. ".")
             end
         end
     end
@@ -2503,7 +2507,7 @@ end
 -- Leaves the trips and events of a page for whoever asks when nobody is at home (FH.away.no_dinner).
 function H.leave_away(env, data)
     if not data.trips or data.trips.err or not data.events or data.events.err then return end
-    env.away_rows = {}
+    env.away_rows, env.away_data = {}, data.todos and not data.todos.err and data or nil
     for _, key in ipairs({ "trips", "events" }) do for _, row in ipairs(data[key].items or {}) do table.insert(env.away_rows, row) end end
 end
 

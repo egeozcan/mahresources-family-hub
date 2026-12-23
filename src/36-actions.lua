@@ -699,8 +699,8 @@ local function save(read, args, env, alone)
     end
     local weekly = alone and #days > 1 and not other and not with and A.each_week({ kind = read.kind, date = first, also = also, repeats = read.repeats }, args) or nil
     if weekly then other = { label = weekly, op = { op = "each_week", carrier = read.kind, ids = made } } end
-    local pause = alone and read.kind == "event" and #days == 1 and read.ends_on and not ask and not other
-        and FH.away.offer(env, { id = row.id, name = read.title, ownerId = read.person_id, meta = { date = read.date, ends_on = read.ends_on, with = read.with } })
+    local pause = alone and read.kind == "event" and #days == 1 and not ask and not other
+        and FH.away.offer(env, { id = row.id, name = read.title, ownerId = read.person_id, meta = { date = read.date, ends_on = read.ends_on, time = read.time, time_to = read.time_to, repeats = read.repeats, with = read.with } })
     if pause then other, asks = pause, "" end
     local offer = other or read.offer or whose and { choices = whose } or nil
     -- What came with a photo may as well be what the photo shows.
