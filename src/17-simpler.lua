@@ -59,7 +59,7 @@ local function works(w, text, opts)
     for i, all in ipairs({ NOT_WORKING, WORKING }) do
         for _, words in ipairs(all) do
             if lower:sub(1, #words + 1) == words .. " " then
-                local behind = trim(rest:sub(#words + 1)):gsub("^[oO]n%s+", "")
+                local behind = trim(rest:sub(#words + 1)):gsub("^[oO]n%s+", ""):gsub("%s+after%s+all%p*$", "")
                 local b = words_of(behind)
                 local on, used = date_at(b, 1, opts.today)
                 -- "Has to work on the shelf Sunday" is a job, and so is all else that is said behind it.
@@ -221,6 +221,49 @@ function C.two_jobs(text, opts)
     end
     local on_a, on_b = day_of(a), day_of(b)
     if not on_a and on_b then one = one .. " " .. on_b elseif on_a and not on_b then two = two .. " " .. on_a end
+    return { trim(one), trim(two) }
+end
+
+-- The words of the first day in a line: "tomorrow", "Friday", "14 Jan". nil without one.
+local function day_words(text, today)
+    local w = words_of(text)
+    for i = 1, #w do
+        local on, used = date_at(w, i, today)
+        if on then return (join({ unpack(w, i, i + used - 1) }, 1):gsub("[,;]$", "")), on end
+    end
+    return nil
+end
+C.day_words = day_words
+
+-- "Lena climbing tomorrow, Mira picks her up 18:30", "Theo has judo Friday 16:00, pick him up 17:30": the
+-- way home is on the day of the climbing, and of that child. "Jonas early tomorrow, I pick up Theo" is a
+-- shift of his and a job of mine. The two lines, or nil.
+local GETS = { pick = "pick up", picks = "picks up", collect = "collect", collects = "collects", fetch = "fetch", fetches = "fetches" }
+local WHOM = set_of("him her them")
+local AFTER_WHOM = set_of("up at from after around by today tomorrow")
+local OFF_WORK = set_of("off free sick ill")
+function C.fetched(text, opts)
+    local one, two = text:match("^([^,;]+)[,;]%s*([^,;]+)$")
+    if not one then one, two = text:match("^(.-%S)%s+[sS]o%s+(.+)$") end
+    if not one then return nil end
+    two = trim(two:gsub("^and%s+", ""):gsub("^so%s+", ""):gsub("^then%s+", ""):gsub("^I'll%s+", "I "):gsub("^I\226\128\153ll%s+", "I "))
+    local a, b = words_of(one), words_of(two)
+    local first = a[1] and C.person_named(opts.people, (a[1].key:gsub("'s$", "")))
+    local on = day_words(one, opts.today)
+    if not first or not on or #b < 2 then return nil end
+    local doer = b[1].key == "i" or C.person_named(opts.people, b[1].key) ~= nil
+    local at = doer and 2 or 1
+    if not b[at] then return nil end
+    local whom, fetch = b[at + 1], GETS[b[at].key]
+    if fetch and whom and WHOM[whom.key] and (not b[at + 2] or AFTER_WHOM[b[at + 2].key] or b[at + 2].key:find("^%d")) then
+        local from = b[at + 2] and b[at + 2].key == "up" and at + 3 or at + 2
+        two = (doer and b[1].raw .. " " or "") .. fetch .. " " .. first.short .. (b[from] and " " .. join(b, from) or "")
+    else
+        local rest = trim(one:sub(#a[1].raw + 1))
+        local shift = a_shift(rest, opts.today) or a[2] and OFF_WORK[a[2].key]
+        if not shift or not DOES[b[at].key] and not fetch or not b[at + 1] then return nil end
+    end
+    if not day_words(two, opts.today) then two = two .. " " .. on end
     return { trim(one), trim(two) }
 end
 

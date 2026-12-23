@@ -744,14 +744,25 @@ local function when_only(text, today)
     for _, lead in ipairs({ "x ", "x on " }) do
         local read = FH.capture.parse(lead .. text, { today = today, people = {}, kind = "event", single = true })
         if FH.util.trim(read.title) == "x" and (read.date or read.time) and not read.also and not read.ends_on then
-            return { date = (read.repeats or says_day(text, today)) and read.date or nil, time = read.time, time_to = read.time_to, repeats = read.repeats }
+            return { date = (read.repeats or says_day(text, today)) and read.date or nil, time = read.time, time_to = read.time_to, repeats = read.repeats, either = read.either }
         end
     end
     return nil
 end
 
+-- "Climbing starts at 5:30 from now on", and it is at 17:00: half past five in the afternoon.
+local function near(time, item)
+    local was, new = tonumber((item.time or ""):sub(1, 2)), tonumber(time:sub(1, 2))
+    return was and new and math.abs(new + 12 - was) < math.abs(new - was) and string.format("%02d", new + 12) .. time:sub(3) or time
+end
+
 local function move_op(one, to, from, env)
     local item, again = one.item, (one.item.repeats or "") ~= ""
+    if to.either and to.time and not to.time_to then
+        local settled = {}
+        for key, value in pairs(to) do settled[key] = value end
+        settled.time, to = near(to.time, item), settled
+    end
     for _, round in ipairs(again and to.date and not from and one.rounds or {}) do
         if math.abs(D.diff(round.date, to.date)) < math.abs(D.diff(item.date, to.date)) then item = round end
     end
@@ -814,10 +825,23 @@ function K.move(text, env, day, office, this_week)
         end
     end
     -- "Eye clinic moved to 11": o'clock, and in the afternoon below 7.
-    text = text:gsub("(%smoved%s+to%s+)(%d%d?)$", function(lead, hour)
+    -- "Climbing moved to 6 tomorrow"
+    text = text:gsub("(%smoved%s+to%s+)(%d%d?)(%s*%a*%s*%a*)$", function(lead, hour, on)
         hour = tonumber(hour)
-        return hour > 0 and hour < 24 and lead .. (hour < 7 and hour + 12 or hour) .. ":00" or nil
+        if on ~= "" and not (when_only(FH.util.trim(on), env.today) or {}).date then return nil end
+        return hour > 0 and hour < 24 and lead .. (hour < 7 and hour + 12 or hour) .. ":00" .. on or nil
     end)
+    -- "Eye clinic postponed to January": the month is no day yet.
+    for _, verb in ipairs({ "moved", "postponed", "rescheduled", "pushed", "pushed back", "put off" }) do
+        local thing, to, month = text:match("^(.-%S)%s+" .. verb .. "%s+(%a+)%s+(%a+)%p*$")
+        if month and (to == "to" or to == "until" or to == "till") and FH.when.MONTHS[month:lower()] and not FH.when.WEEKDAYS[month:lower()] then
+            local found, theirs = named_by(thing, env, office, env.today, K.AHEAD)
+            local item = #found == 1 and theirs and found[1].item
+            if not item or item.rule ~= "event_date" or (item.repeats or "") ~= "" then return nil end
+            return { kind = "move", title = item.title, says = A.brief(item.title) .. ", " .. D.short(item.date, env.today) .. (item.time and " " .. item.time or "") .. ": which day in " .. month .. "?",
+                choices = { { label = "Take it off the calendar", op = { op = "delete", carrier = "event", id = item.id, dated = true }, clears = true } }, asks = "Write the day behind it, or:" }
+        end
+    end
     -- "Dentist 15:30 moved to 16:30", "eye clinic is at 11 not 10": the old time finds nothing more.
     text = text:gsub("%s+%d%d?[:%.]%d%d(%s+moved%s+to%s+%d)", "%1"):gsub("(%sis%s+at%s+%d[%d:%.]*[ap]?m?),?%s+not%s+%a*%s*%d[%d:%.]*[ap]?m?$", "%1 now")
     -- "Climbing at 6 tomorrow instead of 5"

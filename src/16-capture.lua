@@ -99,7 +99,7 @@ for _, name in ipairs({ "milk", "butter", "bread", "eggs", "cheese", "yoghurt", 
     "brown bread", "white bread", "rye bread", "sweet potatoes", "spring onions", "kidney beans", "baked beans", "chopped tomatoes", "tinned tomatoes", "dark chocolate", "hot chocolate",
     "milk chocolate", "chocolate milk", "chocolate biscuits", "green tea", "black tea", "sparkling water", "red wine", "white wine", "rice cakes", "baby food", "baby milk", "formula milk",
     "snacks", "treats", "cotton pads", "cotton buds", "nail varnish", "hairspray", "hair ties", "mouthwash", "toothbrush", "toothpicks", "matches", "firelighters", "rubber gloves", "birthday napkins", "paper napkins", "party bags", "greaseproof paper", "freezer bags", "sandwich bags",
-    "stamps", "printer ink", "ink cartridges", "printer paper", "nappy bags", "wraps", "cough medicine", "envelopes", "glue", "glue sticks", "superglue", "sellotape", "calpol", "nurofen", "ibuprofen", "paracetamol", "aspirin", "painkillers", "cough syrup", "nose spray", "vitamins", "bandages", "tick tweezers", "band aids", "band-aids", "vitamin c", "vitamin d", "printer paper", "birthday candles" }) do STAPLES[name] = true end
+    "stamps", "printer ink", "ink cartridges", "printer paper", "nappy bags", "wraps", "cough medicine", "envelopes", "glue", "glue sticks", "superglue", "sellotape", "calpol", "nurofen", "ibuprofen", "paracetamol", "aspirin", "painkillers", "cough syrup", "nose spray", "vitamins", "bandages", "tick tweezers", "band aids", "band-aids", "vitamin c", "vitamin d", "birthday candles", "coffee filters", "coffee filter", "tea filters", "dishwasher salt", "food colouring", "sprinkles" }) do STAPLES[name] = true end
 
 -- What a family calls its grandparents. It means somebody when there is only one of them;
 -- every other name stands on the person's page, under "Also called".
@@ -805,7 +805,7 @@ local EVENT_WORDS = {
 }
 -- What a week has every week, when it says that it repeats.
 C.SPORTS = {}
-for word in ("football swimming climbing gymnastics piano ballet judo choir yoga dancing tennis hockey handball chess office"):gmatch("%S+") do C.SPORTS[word] = true end
+for word in ("football swimming climbing gymnastics piano guitar violin flute drums karate ballet judo choir yoga dancing tennis hockey handball chess office"):gmatch("%S+") do C.SPORTS[word] = true end
 -- Whether the word alone says what an event is.
 function C.is_event(word) return EVENT_WORDS[word] == true or C.BOOKED[word] == true or C.SPORTS[word] == true end
 -- "cinema sat", "football sat lena", "swimming with the kids sun": where one goes that day. Not
@@ -1904,6 +1904,21 @@ function C.to_evening(time, late, text)
     if h < 5 or h > (late == "said" and 11 or late == "maybe" and 8 or 9) or (" " .. text):find("%D" .. time) and h < 10 then return time end
     return string.format("%02d", h + 12) .. time:sub(3)
 end
+
+-- "Theo piano 5:15 Tuesday", "collect Lena at 5:30": what children do is in the afternoon. A train, a
+-- shift and "Jonas swimming 5:30" may as well be in the morning, and that is said.
+C.FETCHES = set_of("pick picks collect collects fetch fetches")
+function C.afternoon(text, people, today)
+    local child, grown, does = false, false, false
+    for _, word in ipairs(words_of(text)) do
+        if C.BY_DAY[word.key] or C.TRAVELS[word.key] or word.key == "morning" or word.key == "early" or word.key == "am" then return false end
+        local p = person_named(people, (word.key:gsub("['\226].*$", "")))
+        if p and p.birthday and FH.dates.age_on(p.birthday, today, false) < 16 then child = true elseif p then grown = true end
+        does = does or C.FETCHES[word.key] or C.is_event(word.key) or false
+    end
+    return does and (child or not grown)
+end
+C.TRAVELS = set_of("fly plane ferry bus boat coach leave leaving departure departs alarm shift jog jogging holiday sunrise ward")
 
 -- What the writer calls his own: "my dentist", "dentist for me", "I have yoga". Returns true
 -- and takes out the words that only say so. "My mum" is somebody else.
@@ -3256,10 +3271,13 @@ function C.parse(text, opts)
             for _, word in ipairs(either and w or {}) do
                 if unsure and C.OPEN_BY_DAY[word.key] then out.time, unsure = string.format("%02d", tonumber(t:sub(1, 2)) + 12) .. t:sub(3), nil end
             end
+            -- And no child at the piano.
+            if unsure and C.afternoon(rest, people, today) then out.time, unsure = string.format("%02d", tonumber(t:sub(1, 2)) + 12) .. t:sub(3), nil end
             cut(w, i, n)
             break
         end
     end
+    out.either = unsure and true or nil
 
     if late and out.time then
         local start = C.to_evening(out.time, late, rest)

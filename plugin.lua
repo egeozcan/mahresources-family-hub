@@ -3530,7 +3530,7 @@ for _, name in ipairs({ "milk", "butter", "bread", "eggs", "cheese", "yoghurt", 
     "brown bread", "white bread", "rye bread", "sweet potatoes", "spring onions", "kidney beans", "baked beans", "chopped tomatoes", "tinned tomatoes", "dark chocolate", "hot chocolate",
     "milk chocolate", "chocolate milk", "chocolate biscuits", "green tea", "black tea", "sparkling water", "red wine", "white wine", "rice cakes", "baby food", "baby milk", "formula milk",
     "snacks", "treats", "cotton pads", "cotton buds", "nail varnish", "hairspray", "hair ties", "mouthwash", "toothbrush", "toothpicks", "matches", "firelighters", "rubber gloves", "birthday napkins", "paper napkins", "party bags", "greaseproof paper", "freezer bags", "sandwich bags",
-    "stamps", "printer ink", "ink cartridges", "printer paper", "nappy bags", "wraps", "cough medicine", "envelopes", "glue", "glue sticks", "superglue", "sellotape", "calpol", "nurofen", "ibuprofen", "paracetamol", "aspirin", "painkillers", "cough syrup", "nose spray", "vitamins", "bandages", "tick tweezers", "band aids", "band-aids", "vitamin c", "vitamin d", "printer paper", "birthday candles" }) do STAPLES[name] = true end
+    "stamps", "printer ink", "ink cartridges", "printer paper", "nappy bags", "wraps", "cough medicine", "envelopes", "glue", "glue sticks", "superglue", "sellotape", "calpol", "nurofen", "ibuprofen", "paracetamol", "aspirin", "painkillers", "cough syrup", "nose spray", "vitamins", "bandages", "tick tweezers", "band aids", "band-aids", "vitamin c", "vitamin d", "birthday candles", "coffee filters", "coffee filter", "tea filters", "dishwasher salt", "food colouring", "sprinkles" }) do STAPLES[name] = true end
 
 -- What a family calls its grandparents. It means somebody when there is only one of them;
 -- every other name stands on the person's page, under "Also called".
@@ -4236,7 +4236,7 @@ local EVENT_WORDS = {
 }
 -- What a week has every week, when it says that it repeats.
 C.SPORTS = {}
-for word in ("football swimming climbing gymnastics piano ballet judo choir yoga dancing tennis hockey handball chess office"):gmatch("%S+") do C.SPORTS[word] = true end
+for word in ("football swimming climbing gymnastics piano guitar violin flute drums karate ballet judo choir yoga dancing tennis hockey handball chess office"):gmatch("%S+") do C.SPORTS[word] = true end
 -- Whether the word alone says what an event is.
 function C.is_event(word) return EVENT_WORDS[word] == true or C.BOOKED[word] == true or C.SPORTS[word] == true end
 -- "cinema sat", "football sat lena", "swimming with the kids sun": where one goes that day. Not
@@ -5335,6 +5335,21 @@ function C.to_evening(time, late, text)
     if h < 5 or h > (late == "said" and 11 or late == "maybe" and 8 or 9) or (" " .. text):find("%D" .. time) and h < 10 then return time end
     return string.format("%02d", h + 12) .. time:sub(3)
 end
+
+-- "Theo piano 5:15 Tuesday", "collect Lena at 5:30": what children do is in the afternoon. A train, a
+-- shift and "Jonas swimming 5:30" may as well be in the morning, and that is said.
+C.FETCHES = set_of("pick picks collect collects fetch fetches")
+function C.afternoon(text, people, today)
+    local child, grown, does = false, false, false
+    for _, word in ipairs(words_of(text)) do
+        if C.BY_DAY[word.key] or C.TRAVELS[word.key] or word.key == "morning" or word.key == "early" or word.key == "am" then return false end
+        local p = person_named(people, (word.key:gsub("['\226].*$", "")))
+        if p and p.birthday and FH.dates.age_on(p.birthday, today, false) < 16 then child = true elseif p then grown = true end
+        does = does or C.FETCHES[word.key] or C.is_event(word.key) or false
+    end
+    return does and (child or not grown)
+end
+C.TRAVELS = set_of("fly plane ferry bus boat coach leave leaving departure departs alarm shift jog jogging holiday sunrise ward")
 
 -- What the writer calls his own: "my dentist", "dentist for me", "I have yoga". Returns true
 -- and takes out the words that only say so. "My mum" is somebody else.
@@ -6687,10 +6702,13 @@ function C.parse(text, opts)
             for _, word in ipairs(either and w or {}) do
                 if unsure and C.OPEN_BY_DAY[word.key] then out.time, unsure = string.format("%02d", tonumber(t:sub(1, 2)) + 12) .. t:sub(3), nil end
             end
+            -- And no child at the piano.
+            if unsure and C.afternoon(rest, people, today) then out.time, unsure = string.format("%02d", tonumber(t:sub(1, 2)) + 12) .. t:sub(3), nil end
             cut(w, i, n)
             break
         end
     end
+    out.either = unsure and true or nil
 
     if late and out.time then
         local start = C.to_evening(out.time, late, rest)
@@ -7374,7 +7392,7 @@ local function works(w, text, opts)
     for i, all in ipairs({ NOT_WORKING, WORKING }) do
         for _, words in ipairs(all) do
             if lower:sub(1, #words + 1) == words .. " " then
-                local behind = trim(rest:sub(#words + 1)):gsub("^[oO]n%s+", "")
+                local behind = trim(rest:sub(#words + 1)):gsub("^[oO]n%s+", ""):gsub("%s+after%s+all%p*$", "")
                 local b = words_of(behind)
                 local on, used = date_at(b, 1, opts.today)
                 -- "Has to work on the shelf Sunday" is a job, and so is all else that is said behind it.
@@ -7536,6 +7554,49 @@ function C.two_jobs(text, opts)
     end
     local on_a, on_b = day_of(a), day_of(b)
     if not on_a and on_b then one = one .. " " .. on_b elseif on_a and not on_b then two = two .. " " .. on_a end
+    return { trim(one), trim(two) }
+end
+
+-- The words of the first day in a line: "tomorrow", "Friday", "14 Jan". nil without one.
+local function day_words(text, today)
+    local w = words_of(text)
+    for i = 1, #w do
+        local on, used = date_at(w, i, today)
+        if on then return (join({ unpack(w, i, i + used - 1) }, 1):gsub("[,;]$", "")), on end
+    end
+    return nil
+end
+C.day_words = day_words
+
+-- "Lena climbing tomorrow, Mira picks her up 18:30", "Theo has judo Friday 16:00, pick him up 17:30": the
+-- way home is on the day of the climbing, and of that child. "Jonas early tomorrow, I pick up Theo" is a
+-- shift of his and a job of mine. The two lines, or nil.
+local GETS = { pick = "pick up", picks = "picks up", collect = "collect", collects = "collects", fetch = "fetch", fetches = "fetches" }
+local WHOM = set_of("him her them")
+local AFTER_WHOM = set_of("up at from after around by today tomorrow")
+local OFF_WORK = set_of("off free sick ill")
+function C.fetched(text, opts)
+    local one, two = text:match("^([^,;]+)[,;]%s*([^,;]+)$")
+    if not one then one, two = text:match("^(.-%S)%s+[sS]o%s+(.+)$") end
+    if not one then return nil end
+    two = trim(two:gsub("^and%s+", ""):gsub("^so%s+", ""):gsub("^then%s+", ""):gsub("^I'll%s+", "I "):gsub("^I\226\128\153ll%s+", "I "))
+    local a, b = words_of(one), words_of(two)
+    local first = a[1] and C.person_named(opts.people, (a[1].key:gsub("'s$", "")))
+    local on = day_words(one, opts.today)
+    if not first or not on or #b < 2 then return nil end
+    local doer = b[1].key == "i" or C.person_named(opts.people, b[1].key) ~= nil
+    local at = doer and 2 or 1
+    if not b[at] then return nil end
+    local whom, fetch = b[at + 1], GETS[b[at].key]
+    if fetch and whom and WHOM[whom.key] and (not b[at + 2] or AFTER_WHOM[b[at + 2].key] or b[at + 2].key:find("^%d")) then
+        local from = b[at + 2] and b[at + 2].key == "up" and at + 3 or at + 2
+        two = (doer and b[1].raw .. " " or "") .. fetch .. " " .. first.short .. (b[from] and " " .. join(b, from) or "")
+    else
+        local rest = trim(one:sub(#a[1].raw + 1))
+        local shift = a_shift(rest, opts.today) or a[2] and OFF_WORK[a[2].key]
+        if not shift or not DOES[b[at].key] and not fetch or not b[at + 1] then return nil end
+    end
+    if not day_words(two, opts.today) then two = two .. " " .. on end
     return { trim(one), trim(two) }
 end
 
@@ -8251,7 +8312,7 @@ function C.parse(text, opts)
         if said ~= mended then text = said end
     end
     if free and opts.people and not (opts.single or opts.day) then text = run_on(text, opts) or text end
-    local each = free and opts.people and not (opts.single or opts.day) and (shifts(text, opts) or each_ones(text, opts) or C.two_jobs(text, opts)) or nil
+    local each = free and opts.people and not (opts.single or opts.day) and (shifts(text, opts) or C.fetched(text, opts) or each_ones(text, opts) or C.two_jobs(text, opts)) or nil
     if each then
         local first = parse(each[1], { today = opts.today, people = opts.people, me = opts.me, single = true })
         first.more = each[2] and { unpack(each, 2) } or nil
@@ -8411,6 +8472,121 @@ function C.parse(text, opts)
     elseif read.kind == "todo" and not read.explicit and (C.tells(text, opts) or not read.person_id and text:lower():find("^first%s+%a+%s+today%p*$") and FIRSTS[text:lower():match("^first%s+(%a+)")]) then
         read = parse(text, { today = opts.today, people = opts.people, me = opts.me, kind = "memory", single = opts.single })
         read.guess = true
+    end
+    return read
+end
+
+-- ---------------------------------------------------------------------------
+-- What the whole line says besides
+-- ---------------------------------------------------------------------------
+
+local function as(kind, text, opts)
+    local again = {}
+    for key, value in pairs(opts) do again[key] = value end
+    again.kind = kind
+    return C.parse(text, again)
+end
+
+-- "Rice, onions, the cheese Lena likes": one thing among the others that only says which one.
+local function which_one(item)
+    local w = words_of(item)
+    if #w == 0 or #w > 6 or C.begins_job(w) or item:find("[:%?%d]") then return false end
+    for i = 1, math.min(#w, 3) do if C.staple(w[i].key) and (i == 1 or w[1].key == "the" or w[1].key == "that" or w[1].key == "some") then return true end end
+    return false
+end
+
+-- Things of the shop, with what they are for or where they are from: "sun cream, plasters and wipes for the
+-- trip", "printer paper from Staples". The items, or nil.
+local OCCASION = set_of("trip party cake picnic journey holiday car weekend beach bath birthday packed school guests barbecue bbq")
+local function to_buy(text, opts)
+    local body, tail = text:match("^(.-)(%s+for%s+the%s+.+)$")
+    local known = false
+    for _, word in ipairs(tail and words_of(tail) or {}) do known = known or OCCASION[word.key] or false end
+    if not known or #words_of(tail) > 5 then body, tail = nil, nil end
+    if not body then
+        local before, from, shop = text:match("^(.-)(%s+from%s+(%u[%w'&]+))%p*$")
+        body, tail = before, from
+        if shop and C.person_named(opts.people, shop:lower()) then body = nil end
+    end
+    local items, odd = C.items(body or text), 0
+    if not body and #items < 3 or C.begins_job(words_of(text)) then return nil end
+    for _, item in ipairs(items) do
+        if not C.staple(item:lower()) then
+            odd = odd + (which_one(item) and 1 or 99)
+        elseif body and item:lower():find("cake") then
+            return nil
+        end
+    end
+    if #items == 0 or odd > 1 or odd == 1 and #items < 3 then return nil end
+    if tail then items[#items] = items[#items] .. tail:gsub("%p+$", "") end
+    return items
+end
+
+local KEEPS = set_of("has takes keeps minds watches babysits")
+local KIDS = set_of("the kids children girls boys both and &")
+-- "Helga has the kids on Wednesday", "Helga can take Theo on Wednesday": where they are that day.
+local function has_the_kids(title, opts)
+    local w = words_of(title)
+    local who = w[1] and C.person_named(opts.people, w[1].key)
+    local at = w[2] and (w[2].key == "can" or w[2].key == "will") and 3 or 2
+    local looks = w[at] and w[at].key:find("^looks?$") and w[at + 1] and w[at + 1].key == "after"
+    if not who or not w[at + 1] or not (looks or at == 3 and (w[3].key == "take" or w[3].key == "have" or w[3].key == "mind" or w[3].key == "watch") or KEEPS[w[at].key]) or who.home and w[at].key:find("^take") then return false end
+    for i = looks and at + 2 or at + 1, #w do if not (KIDS[w[i].key] or C.person_named(opts.people, w[i].key)) then return false end end
+    return true
+end
+
+local STARTS = { " starts again$", " starts$", " begins$", " begins again$", " is back$", " breaks up$", " ends$", " finishes$" }
+local TERM = set_of("school kita term nursery kindergarten holidays")
+local RANG = set_of("rang called phoned texted wrote emailed")
+
+local whole = C.parse
+function C.parse(text, opts)
+    local read = whole(text, opts)
+    if opts.kind or opts.photos or not opts.people or not read.title or read.explicit then return read end
+    text = tostring(text or "")
+    local w = words_of(text)
+    -- "Theo judo tomorrow 16:00, Lena choir 17:30": the same day.
+    if read.more and read.date then
+        for i, line in ipairs(read.more) do
+            if type(line) == "string" and C.says_time(line) and not C.names_day(line, opts.today) then read.more[i] = line .. " " .. (C.day_words(text, opts.today) or D.short(read.date)) end
+        end
+        return read
+    end
+    if read.also or read.more or read.repeats then return read end
+    local title = read.title:lower():gsub("%p+$", "")
+    if read.kind == "todo" and not opts.day and not (read.date or read.time or read.person_id) then
+        local items = to_buy(text, opts)
+        if items then return { kind = "shopping", items = items, title = table.concat(items, ", ") } end
+    end
+    if read.kind == "todo" and read.date then
+        local happens = has_the_kids(read.title, opts)
+        for _, ending in ipairs(TERM[title:match("^%S+") or ""] and STARTS or {}) do happens = happens or title:find(ending:gsub(" ", "%%s")) ~= nil end
+        -- "Helga eye clinic 14.1. 10:30 needs a lift"
+        if read.time and title:find("%sneeds%s") and not C.begins_job(w) then for _, word in ipairs(words_of(title:match("^(.-)%sneeds%s"))) do happens = happens or C.OPEN_BY_DAY[word.key] or C.is_event(word.key) or false end end
+        if happens then
+            local seen = as("event", text, opts)
+            -- Whom Helga has is no company of hers.
+            seen.title, seen.person_id, seen.person_name, seen.with = read.title, read.person_id, read.person_name, read.with
+            return seen
+        end
+    end
+    -- "Haircut Theo next week" is still to be booked.
+    if read.kind == "event" and read.date and not (read.time or read.ends_on or opts.day) and text:lower():find("%snext%s+week%p*$") then
+        for _, word in ipairs(w) do
+            if C.OPEN_BY_DAY[word.key] and word.key ~= "party" and word.key ~= "choir" and word.key ~= "lesson" then
+                local seen = as("todo", (text:gsub("%s+[nN]ext%s+[wW]eek%p*$", "")), opts)
+                seen.title, seen.hint, seen.unread = seen.title .. " next week", "“Next week” stays in the name. Set a day for doing it, if you like.", "date"
+                return seen
+            end
+        end
+    end
+    -- "Helga rang, she can't make Wednesday" is news.
+    if (read.kind == "event" or read.kind == "todo") and w[2] and RANG[w[2].key] and w[2].raw:find("[,:]$") and w[3] and (w[3].key == "she" or w[3].key == "he" or w[3].key == "they") then return as("note", text, opts) end
+    -- "Anna and Tom coming for dinner Saturday": guests, and no dish.
+    if read.kind == "dinner" and title:find("%scom[ie]%a*") and not title:find("^%S+%s+with%s") then
+        local seen = as("event", text, opts)
+        if not seen.title:lower():find("dinner") then seen.title = seen.title .. " for dinner" end
+        return seen
     end
     return read
 end
@@ -14229,14 +14405,25 @@ local function when_only(text, today)
     for _, lead in ipairs({ "x ", "x on " }) do
         local read = FH.capture.parse(lead .. text, { today = today, people = {}, kind = "event", single = true })
         if FH.util.trim(read.title) == "x" and (read.date or read.time) and not read.also and not read.ends_on then
-            return { date = (read.repeats or says_day(text, today)) and read.date or nil, time = read.time, time_to = read.time_to, repeats = read.repeats }
+            return { date = (read.repeats or says_day(text, today)) and read.date or nil, time = read.time, time_to = read.time_to, repeats = read.repeats, either = read.either }
         end
     end
     return nil
 end
 
+-- "Climbing starts at 5:30 from now on", and it is at 17:00: half past five in the afternoon.
+local function near(time, item)
+    local was, new = tonumber((item.time or ""):sub(1, 2)), tonumber(time:sub(1, 2))
+    return was and new and math.abs(new + 12 - was) < math.abs(new - was) and string.format("%02d", new + 12) .. time:sub(3) or time
+end
+
 local function move_op(one, to, from, env)
     local item, again = one.item, (one.item.repeats or "") ~= ""
+    if to.either and to.time and not to.time_to then
+        local settled = {}
+        for key, value in pairs(to) do settled[key] = value end
+        settled.time, to = near(to.time, item), settled
+    end
     for _, round in ipairs(again and to.date and not from and one.rounds or {}) do
         if math.abs(D.diff(round.date, to.date)) < math.abs(D.diff(item.date, to.date)) then item = round end
     end
@@ -14299,10 +14486,23 @@ function K.move(text, env, day, office, this_week)
         end
     end
     -- "Eye clinic moved to 11": o'clock, and in the afternoon below 7.
-    text = text:gsub("(%smoved%s+to%s+)(%d%d?)$", function(lead, hour)
+    -- "Climbing moved to 6 tomorrow"
+    text = text:gsub("(%smoved%s+to%s+)(%d%d?)(%s*%a*%s*%a*)$", function(lead, hour, on)
         hour = tonumber(hour)
-        return hour > 0 and hour < 24 and lead .. (hour < 7 and hour + 12 or hour) .. ":00" or nil
+        if on ~= "" and not (when_only(FH.util.trim(on), env.today) or {}).date then return nil end
+        return hour > 0 and hour < 24 and lead .. (hour < 7 and hour + 12 or hour) .. ":00" .. on or nil
     end)
+    -- "Eye clinic postponed to January": the month is no day yet.
+    for _, verb in ipairs({ "moved", "postponed", "rescheduled", "pushed", "pushed back", "put off" }) do
+        local thing, to, month = text:match("^(.-%S)%s+" .. verb .. "%s+(%a+)%s+(%a+)%p*$")
+        if month and (to == "to" or to == "until" or to == "till") and FH.when.MONTHS[month:lower()] and not FH.when.WEEKDAYS[month:lower()] then
+            local found, theirs = named_by(thing, env, office, env.today, K.AHEAD)
+            local item = #found == 1 and theirs and found[1].item
+            if not item or item.rule ~= "event_date" or (item.repeats or "") ~= "" then return nil end
+            return { kind = "move", title = item.title, says = A.brief(item.title) .. ", " .. D.short(item.date, env.today) .. (item.time and " " .. item.time or "") .. ": which day in " .. month .. "?",
+                choices = { { label = "Take it off the calendar", op = { op = "delete", carrier = "event", id = item.id, dated = true }, clears = true } }, asks = "Write the day behind it, or:" }
+        end
+    end
     -- "Dentist 15:30 moved to 16:30", "eye clinic is at 11 not 10": the old time finds nothing more.
     text = text:gsub("%s+%d%d?[:%.]%d%d(%s+moved%s+to%s+%d)", "%1"):gsub("(%sis%s+at%s+%d[%d:%.]*[ap]?m?),?%s+not%s+%a*%s*%d[%d:%.]*[ap]?m?$", "%1 now")
     -- "Climbing at 6 tomorrow instead of 5"
