@@ -7,15 +7,32 @@ local EACH = { "for%s+a%s+week%s+each", "a%s+week%s+each", "one%s+week%s+each", 
 local BEHIND = { "every%s+week", "each%s+week", "weekly" }
 local JOINS = { ["one week"] = true, ["next week"] = true, ["the next"] = true, ["the next week"] = true, ["the other"] = true, ["the other week"] = true, ["then"] = true, ["then one week"] = true, ["and one week"] = true, ["and next week"] = true, ["and the next"] = true }
 
--- The line with "take turns every week" in it, however that was said.
-local function said_plainly(line, people)
-    local function named(word) return C.person_named(people, word:lower()) ~= nil end
+-- The line with "take turns every week" in it, however that was said. `me` is who writes it.
+local function said_plainly(line, people, me)
+    -- "One week me", "I do one week": by name. Nobody knows yet who writes it: then it is asked, as in "Jonas and I take turns".
+    local mine = me and tostring(me.name):match("^%S+") or "I"
+    local function named(word) return word == mine or C.person_named(people, word:lower()) ~= nil end
+    line = line:gsub("([oO]ne%s+week)%s+[mM]e([%s,])", function(week, rest) return week .. " " .. mine .. rest end):gsub("%sI%s+do%s+one%s+week%s", function() return " " .. mine .. " one week " end)
+        :gsub("(%sone%s+week[%s,]+)[iI]([%s,])", function(week, rest) return week .. mine .. rest end):gsub("(%snext%s+week[%s,]+)[mM]e([%s,])", function(week, rest) return week .. mine .. rest end)
+    -- "..., from January" stands behind.
+    local whole, when = line, ""
+    for _, word in ipairs({ "from", "starting", "until", "till" }) do
+        local at = when == "" and line:find("[%s,]+" .. word .. "%s+%w+[^,]*$")
+        if at then whole, when = line:sub(1, at - 1) .. " ", line:sub(at) end
+    end
+    local function turns(head, one, other)
+        -- Whoever writes it is named last when nobody knows who that is.
+        if one == "I" then one, other = other, one end
+        return head .. " " .. one .. " and " .. other .. " take turns every week" .. when .. " "
+    end
     -- "One week Lena, the other week Theo", and "Lena one week, Theo the next".
-    local head, one, gap, other = line:match("^(.-)[%s,;]+[oO]ne%s+week%s+(%a+)[%s,;]+([%a%s]-)%s+(%a+)[%s,]*$")
-    if head and JOINS[(gap:lower():gsub("%s+", " "))] and named(one) and named(other) then return head .. ", " .. one .. " and " .. other .. " take turns every week " end
+    local head, one, gap, other = whole:match("^(.-)[%s,;]+[oO]ne%s+week%s+(%a+)[%s,;]+([%a%s]-)%s+(%a+)[%s,]*$")
+    if head and JOINS[(gap:lower():gsub("%s+", " "))] and named(one) and named(other) then return turns(head .. ",", one, other) end
     local tail
-    head, one, other, tail = line:match("^(.-[%s,;])(%a+)%s+one%s+week[%s,;]+a?n?d?%s*(%a+)%s+the%s+([%a%s]-)[%s,]*$")
-    if head and named(one) and named(other) and (tail == "next" or tail == "other" or tail == "next week" or tail == "next one") then return head .. one .. " and " .. other .. " take turns every week " end
+    head, one, gap, other, tail = whole:match("^(.-[%s,;])(%a+)%s+one%s+week([%s,;]+%a-)%s*(%a+)%s+the%s+([%a%s]-)[%s,]*$")
+    if head and (gap:find("^[%s,;]*$") or gap:find("^[%s,;]*and$") or gap:find("^[%s,;]*then$")) and named(one) and named(other)
+        and (tail == "next" or tail == "other" or tail == "next week" or tail == "next one") then return turns(head, one, other) end
+    line = line:gsub("%s[aA]lternat%a+%s+weekly%s+between%s+(%a+)%s+and%s+(%a+)([%s,])", ", %1 and %2 take turns every week%3")
     line = line:gsub("one%s+week%s+on,?%s+a?n?d?%s*one%s+week%s+off%s+with%s", "in turns every week with ")
     line = line:gsub("%s[iI]n%s+weekly%s+turns([%s,])", " in turns every week%1"):gsub("%s[aA]lternat%a+%s+weeks([%s,])", " take turns every week%1")
     line = line:gsub("%s[aA]lternate%s+([ew])", " take turns %1"):gsub("%s[sS]wap%s+([ew])", " take turns %1"):gsub("%s[sS]wap%s+over%s+([ew])", " take turns %1")
@@ -37,12 +54,12 @@ end
 
 -- The line without what says that they change by the week, or nil. Without another rhythm that is how often it comes,
 -- and the third value is true.
-function C.without_week(text, people)
+function C.without_week(text, people, me)
     if not enough(text, people) then
         local line, n = (" " .. text .. " "):gsub("%s[aA]lternat%a+%s+weeks([%s,%.])", " every other week%1")
         return n > 0 and FH.util.trim(line) or nil, true, false
     end
-    local line = said_plainly(" " .. text:gsub("[%.!]%s*$", "") .. " ", people)
+    local line = said_plainly(" " .. text:gsub("[%.!]%s*$", "") .. " ", people, me)
     local low = line:lower()
     local from, to, turns = nil, nil, low:find("%sturns[%s,]")
     for _, words in ipairs(EACH) do
@@ -70,7 +87,7 @@ end
 local parse = C.parse
 C.parse = function(text, opts)
     if type(text) == "string" and opts and opts.people and not opts.photos and (not opts.kind or opts.kind == "todo" or opts.kind == "event") and text:lower():find("week", 1, true) then
-        local line, other = C.without_week(text, opts.people)
+        local line, other = C.without_week(text, opts.people, opts.me)
         if other then return parse(line or text, opts) end
         local read = line and parse(line, opts)
         if read and (read.kind == "todo" or read.kind == "event") and read.repeats and tostring(read.with):find(FH.rules.TURNS, 1, true) == 1 then
@@ -111,7 +128,7 @@ function K.move(text, env, day, office, this_week)
     local bare, n = (" " .. said:gsub("[%.!]+$", "") .. " "):gsub(",?%s+[fF]rom%s+[nN]ow%s+[oO]n,?%s+", " ", 1)
     bare = FH.util.trim(bare)
     local opts = { today = env.today, people = env.people, me = env.me }
-    local line, other, added = C.without_week(bare, env.people)
+    local line, other, added = C.without_week(bare, env.people, env.me)
     local read = C.parse(bare, opts)
     local names = read.kind == "todo" and not (read.more or read.also or read.until_day or read.time) and read.person_id and tostring(read.with):sub(1, #FH.rules.TURNS) == FH.rules.TURNS and read.with:sub(#FH.rules.TURNS + 1)
     local row = names and same_chore(read.title, env, n > 0) or nil

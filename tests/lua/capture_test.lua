@@ -1902,7 +1902,8 @@ do -- What somebody says: "we need to buy milk", two people on one day, medicine
   end
   -- They change by the week.
   for line, want in pairs({ ["Set the table every day, one week Lena, one week Jonas"] = "Set the table daily week", ["Set the table every day Lena and Jonas alternate weeks"] = "Set the table daily week",
-    ["Dishes daily, Lena one week, Jonas the next"] = "Dishes daily week", ["Dishes every evening, Lena and Jonas in turns, a week each"] = "Dishes (evening) daily week",
+    ["Dishes daily, Lena one week, Jonas the next"] = "Dishes daily week", ["Unload the dishwasher every day alternating weekly between Lena and Jonas"] = "Unload the dishwasher daily week",
+    ["Dishes every day, Lena one week and Jonas the next, from 4 January"] = "Dishes daily week", ["Dishes every evening, Lena and Jonas in turns, a week each"] = "Dishes (evening) daily week",
     ["Vacuum, Lena and Jonas take turns every week"] = "Vacuum weekly nil", ["Vacuum every Saturday, Lena and Jonas alternate weeks"] = "Vacuum weekly nil", ["Dishes every day, Lena and Jonas take turns"] = "Dishes daily nil" }) do
     local read = parse(line)
     eq(read.title .. " " .. tostring(read.repeats) .. " " .. tostring(read.turns_by), want, line)
