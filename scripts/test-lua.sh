@@ -5,6 +5,8 @@ set -eu
 cd "$(dirname "$0")/.."
 
 lua_bin=${LUA:-lua}
+# The host's engine has `unpack`, as Lua 5.1 has, and no table.unpack. Newer versions of Lua have it the other way round.
+export LUA_INIT='unpack = unpack or table.unpack'
 status=0
 for t in tests/lua/*_test.lua; do
   echo "== $t"
