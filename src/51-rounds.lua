@@ -405,8 +405,46 @@ local function rhythms(text, opts)
     local fits = read and (read.kind == "todo" or read.kind == "event") and read.repeats and (not turns or not opts.me or tostring(read.with):find(FH.rules.TURNS, 1, true) == 1)
     return fits and read or parse(text, opts)
 end
+-- Rhythms in other words: "Wednesday evenings", "monthly on the first", "every autumn", "every school night", "every
+-- Saturday, one week Lena, next week Theo", "weekly" beside a weekday that says it as well.
+local SEASONS = { spring = "March", summer = "June", autumn = "September", fall = "September", winter = "December" }
+local function plainly(text, people)
+    local line = " " .. text .. " "
+    line = line:gsub("(%s)[mM]onthly%s+on%s+the%s+[fF]irst([%s,%.])", "%1every month on the 1st%2")
+    line = line:gsub("(%s[eE]very%s+school)%s+night([%s,%.])", "%1 day%2")
+    line = line:gsub("(%s[eE]very)%s+(%a+)([%s,%.])", function(every, season, rest) return SEASONS[season:lower()] and every .. " year in " .. SEASONS[season:lower()] .. rest or nil end)
+    line = line:gsub("(%s)(%S+)(%s+)(%a+)%s+(%a+)s([%s,%.])", function(gap, lead, space, day, part, rest)
+        local p = part:lower()
+        if not FH.when.WEEKDAYS[day:lower()] or #day < 3 or p ~= "morning" and p ~= "afternoon" and p ~= "evening" and p ~= "night" then return nil end
+        lead = lead:lower() == "on" and "" or lead .. space
+        return gap .. lead .. (lead:lower():find("every") and "" or "every ") .. day .. " " .. part .. rest
+    end)
+    local often = line:lower():find("%severy%s+%a+day[%s,%.]") or line:lower():find("%a%a%a+days[%s,%.]")
+    if often then line = line:gsub("%s[wW]eekly([%s,%.])", "%1") end
+    if line:lower():find("%severy%s") then
+        local before, one, other = line:match("^(.-)[%s,;]+[oO]ne%s+week%s+(%a+)[%s,;]+[%a%s]-(%a+)[%s%.]*$")
+        local middle = before and line:lower():match("one%s+week%s+%a+[%s,;]+(.-)%s*%a+[%s%.]*$")
+        local fits = { ["next week"] = true, ["the next"] = true, ["the next week"] = true, ["the other"] = true, ["the other week"] = true, ["one week"] = true, ["then"] = true, ["then one week"] = true }
+        if middle and fits[middle] and C.person_named(people, one:lower()) and C.person_named(people, other:lower()) then line = before .. " " .. one .. " and " .. other .. " take turns" end
+    end
+    return FH.util.trim(line)
+end
+
+-- "Change the tyres every April and October": a line for each, once a year.
+local function each_month(text)
+    local before, one, other, behind = text:match("^(.-)%s*[eE]very%s+(%a+)%s+and%s+(%a+)(.*)$")
+    local months = FH.when.MONTHS
+    if one and #one > 2 and #other > 2 and months[one:lower()] and months[other:lower()] then return before .. behind .. " every year in " .. one, before .. behind .. " every year in " .. other end
+    return (text:gsub("([eE]very)%s+(%a+)$", function(every, month) return #month > 2 and months[month:lower()] and not text:lower():find("weekend") and every .. " year in " .. month or nil end))
+end
+
 function C.parse(text, opts)
-    if type(text) == "string" then text = text:gsub("(%s)[mM]onthly%s+on%s+the%s+[fF]irst([%s,%.])", "%1every month on the 1st%2"):gsub("(%s)[mM]onthly%s+on%s+the%s+[fF]irst$", "%1every month on the 1st") end
+    local another = nil
+    if type(text) == "string" and #text <= 200 and not text:find("\n") and not opts.photos then
+        local plain, too = each_month(plainly(text, opts.people or {}))
+        if plain ~= FH.util.trim(text) then text = plain end
+        another = too
+    end
     local read = rhythms(text, opts)
     if type(text) ~= "string" or opts.photos or opts.kind and opts.kind ~= "todo" and opts.kind ~= "event" or #text > 200 then return read end
     -- Of "the 1st and 15th" one day may have been read.
@@ -418,6 +456,7 @@ function C.parse(text, opts)
             if other and not opts.single and not read.more then read.more = { other } end
         end
     end
+    if another and not opts.single and read.repeats and not read.more then read.more = { another } end
     return in_short_months(read, text, opts.today)
 end
 

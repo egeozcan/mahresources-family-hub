@@ -76,15 +76,39 @@ local function one_by_one(text, opts)
     return text
 end
 
+-- "Lena dishwasher Mondays, Theo Tuesdays", "school run Mon Wed Mira, Tue Thu Fri Jonas": the same with each name in front of
+-- its days, "dishwasher Lena Mondays, Theo Tuesdays". Any other text comes back as it is.
+local function names_first(text, opts)
+    local pieces, job = {}, nil
+    for piece in text:gmatch("[^,;]+") do pieces[#pieces + 1] = words_of(piece) end
+    if #pieces < 2 or #pieces > 5 then return text end
+    for k, w in ipairs(pieces) do
+        local head = w[1] and C.person_named(opts.people, w[1].key) and w[1]
+        local tail = #w > 1 and C.person_named(opts.people, w[#w].key) and w[#w] or nil
+        local from, to = 1, #w
+        if tail then to = to - 1 elseif head then from = 2 else return text end
+        local days, at = {}, to
+        while at >= from and (is_day(w[at]) or #days > 0 and (ANDS[w[at].key] or w[at].key == "on" or w[at].key == "every")) do
+            if is_day(w[at]) then table.insert(days, 1, w[at].raw) end
+            at = at - 1
+        end
+        if #days == 0 or (k == 1) ~= (at >= from) then return text end
+        if k == 1 then job = join(w, from, at) end
+        pieces[k] = (tail or head).raw .. " " .. table.concat(days, " ")
+    end
+    return job .. " " .. table.concat(pieces, ", ")
+end
+
 -- "Set the table every day Lena Mon Wed Fri, Theo Tue Thu": a line for each of them, { line, ... }, or nil. That it is
 -- every week is said, or clear from so many days.
 local function each_theirs(text, opts)
-    local w, first, who, many = words_of(text), nil, {}, 0
+    local w, first, who, many, plural = words_of(names_first(text, opts)), nil, {}, 0, false
     local i = 1
     while i <= #w do
         local person = C.person_named(opts.people, (w[i].key:gsub("[:]+$", "")))
         local at, days = i + 1, {}
         while person and w[at] do
+            if is_day(w[at]) and R.plural_day(w[at].key) and w[at].key:find("s$") and #w[at].key > 5 then plural = true end
             if is_day(w[at]) then days[#days + 1] = R.plural_day(w[at].key) and w[at].key:gsub("s$", "") or w[at].key
             elseif not (w[at].key == "on" or w[at].key == "every" or ANDS[w[at].key] and is_day(w[at + 1])) then break end
             at = at + 1
@@ -103,6 +127,7 @@ local function each_theirs(text, opts)
     local lead = w[stop - 1] and w[stop - 1].key or ""
     if OFTEN[w[stop].key] then often, stop = true, stop - 1
     elseif EVERY[lead] and (w[stop].key == "day" or w[stop].key == "week" or w[stop].key == "weekday") then often, stop = true, stop - 2 end
+    often = often or plural
     local job = join(w, 1, stop):gsub("[%s,;:]+$", "")
     if stop < 1 or not job:find("%a") or not often and (many < 4 or is_often(words_of(job))) then return nil end
     local out = {}

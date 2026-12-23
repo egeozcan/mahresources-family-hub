@@ -869,7 +869,8 @@ do
   r = read("Lena or Jonas vacuum every Saturday")
   eq(r.title .. " " .. r.person_name .. " " .. r.with, "vacuum Lena Example in turns with Jonas", "one or the other")
   eq(read("every Friday until 1 December 2026 swimming").hint, "It would end before it begins. Check the days.", "an end before the start")
-  truthy(read("windows every spring").hint:find("“Every spring” was not read", 1, true), "what is no rhythm is said")
+  eq(read("windows every spring").date .. " " .. read("windows every spring").repeats, "2027-03-01 yearly", "once a year, from its first day")
+  truthy(read("windows every blossom").hint:find("“Every blossom” was not read", 1, true), "what is no rhythm is said")
   r = read("we are out of milk, call the plumber")
   eq(table.concat(r.items, "+") .. " and " .. r.job, "milk and call the plumber", "a job is no shopping")
   eq(read("buy milk and call the plumber").job, "call the plumber", "said with an and, too")
@@ -1871,6 +1872,13 @@ do -- What somebody says: "we need to buy milk", two people on one day, medicine
     if want == "todo nil" then eq(read.repeats, nil, "a deadline is no rhythm: " .. line)
     else eq(table.concat({ read.kind, read.title, tostring(read.date), tostring(read.repeats), tostring(read.person_name):match("^%S+") }, " "), want, line) end
   end
+  for line, want in pairs({ ["bins out Wednesday evenings Jonas"] = "bins out (evening) 2026-12-23 weekly Jonas -", ["yoga Mira Mondays 19:30 weekly"] = "yoga Mira 2026-12-28 weekly Mira -", ["Lena dishwasher Mondays, Theo Tuesdays"] = "dishwasher 2026-12-28 weekly Lena dishwasher every tuesday Theo",
+    ["school run Mon Wed Mira, Tue Thu Fri Jonas"] = "school run 2026-12-23 weekly Mira school run every tue, thu and fri Jonas", ["car tyres every April and October"] = "car tyres 2027-04-01 yearly nil car tyres every year in October", ["hoover every Saturday, one week Lena, next week Theo"] = "hoover 2026-12-26 weekly Lena -",
+    ["Theo reading every school night"] = "Theo reading 2026-12-22 weekdays Theo -" }) do
+    local read = parse(line)
+    eq(table.concat({ read.title, read.date, tostring(read.repeats), tostring(read.person_name):match("^%S+"), (read.more or {})[1] or "-" }, " "), want, line)
+  end
+  eq(parse("hoover every Saturday, one week Lena, next week Theo").with, "in turns with Theo", "week by week")
   eq(#(parse("pay childminder 1st and 15th of the month").more or {}), 1, "two days are two entries")
   eq(parse("sweep every Thursday Lena").kind, "todo", "a bare chore")
   -- Written in a short month, the last day is that of this month, and counted from a 31st.

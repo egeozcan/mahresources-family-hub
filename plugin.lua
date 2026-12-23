@@ -10826,15 +10826,39 @@ local function one_by_one(text, opts)
     return text
 end
 
+-- "Lena dishwasher Mondays, Theo Tuesdays", "school run Mon Wed Mira, Tue Thu Fri Jonas": the same with each name in front of
+-- its days, "dishwasher Lena Mondays, Theo Tuesdays". Any other text comes back as it is.
+local function names_first(text, opts)
+    local pieces, job = {}, nil
+    for piece in text:gmatch("[^,;]+") do pieces[#pieces + 1] = words_of(piece) end
+    if #pieces < 2 or #pieces > 5 then return text end
+    for k, w in ipairs(pieces) do
+        local head = w[1] and C.person_named(opts.people, w[1].key) and w[1]
+        local tail = #w > 1 and C.person_named(opts.people, w[#w].key) and w[#w] or nil
+        local from, to = 1, #w
+        if tail then to = to - 1 elseif head then from = 2 else return text end
+        local days, at = {}, to
+        while at >= from and (is_day(w[at]) or #days > 0 and (ANDS[w[at].key] or w[at].key == "on" or w[at].key == "every")) do
+            if is_day(w[at]) then table.insert(days, 1, w[at].raw) end
+            at = at - 1
+        end
+        if #days == 0 or (k == 1) ~= (at >= from) then return text end
+        if k == 1 then job = join(w, from, at) end
+        pieces[k] = (tail or head).raw .. " " .. table.concat(days, " ")
+    end
+    return job .. " " .. table.concat(pieces, ", ")
+end
+
 -- "Set the table every day Lena Mon Wed Fri, Theo Tue Thu": a line for each of them, { line, ... }, or nil. That it is
 -- every week is said, or clear from so many days.
 local function each_theirs(text, opts)
-    local w, first, who, many = words_of(text), nil, {}, 0
+    local w, first, who, many, plural = words_of(names_first(text, opts)), nil, {}, 0, false
     local i = 1
     while i <= #w do
         local person = C.person_named(opts.people, (w[i].key:gsub("[:]+$", "")))
         local at, days = i + 1, {}
         while person and w[at] do
+            if is_day(w[at]) and R.plural_day(w[at].key) and w[at].key:find("s$") and #w[at].key > 5 then plural = true end
             if is_day(w[at]) then days[#days + 1] = R.plural_day(w[at].key) and w[at].key:gsub("s$", "") or w[at].key
             elseif not (w[at].key == "on" or w[at].key == "every" or ANDS[w[at].key] and is_day(w[at + 1])) then break end
             at = at + 1
@@ -10853,6 +10877,7 @@ local function each_theirs(text, opts)
     local lead = w[stop - 1] and w[stop - 1].key or ""
     if OFTEN[w[stop].key] then often, stop = true, stop - 1
     elseif EVERY[lead] and (w[stop].key == "day" or w[stop].key == "week" or w[stop].key == "weekday") then often, stop = true, stop - 2 end
+    often = often or plural
     local job = join(w, 1, stop):gsub("[%s,;:]+$", "")
     if stop < 1 or not job:find("%a") or not often and (many < 4 or is_often(words_of(job))) then return nil end
     local out = {}
@@ -30367,8 +30392,46 @@ local function rhythms(text, opts)
     local fits = read and (read.kind == "todo" or read.kind == "event") and read.repeats and (not turns or not opts.me or tostring(read.with):find(FH.rules.TURNS, 1, true) == 1)
     return fits and read or parse(text, opts)
 end
+-- Rhythms in other words: "Wednesday evenings", "monthly on the first", "every autumn", "every school night", "every
+-- Saturday, one week Lena, next week Theo", "weekly" beside a weekday that says it as well.
+local SEASONS = { spring = "March", summer = "June", autumn = "September", fall = "September", winter = "December" }
+local function plainly(text, people)
+    local line = " " .. text .. " "
+    line = line:gsub("(%s)[mM]onthly%s+on%s+the%s+[fF]irst([%s,%.])", "%1every month on the 1st%2")
+    line = line:gsub("(%s[eE]very%s+school)%s+night([%s,%.])", "%1 day%2")
+    line = line:gsub("(%s[eE]very)%s+(%a+)([%s,%.])", function(every, season, rest) return SEASONS[season:lower()] and every .. " year in " .. SEASONS[season:lower()] .. rest or nil end)
+    line = line:gsub("(%s)(%S+)(%s+)(%a+)%s+(%a+)s([%s,%.])", function(gap, lead, space, day, part, rest)
+        local p = part:lower()
+        if not FH.when.WEEKDAYS[day:lower()] or #day < 3 or p ~= "morning" and p ~= "afternoon" and p ~= "evening" and p ~= "night" then return nil end
+        lead = lead:lower() == "on" and "" or lead .. space
+        return gap .. lead .. (lead:lower():find("every") and "" or "every ") .. day .. " " .. part .. rest
+    end)
+    local often = line:lower():find("%severy%s+%a+day[%s,%.]") or line:lower():find("%a%a%a+days[%s,%.]")
+    if often then line = line:gsub("%s[wW]eekly([%s,%.])", "%1") end
+    if line:lower():find("%severy%s") then
+        local before, one, other = line:match("^(.-)[%s,;]+[oO]ne%s+week%s+(%a+)[%s,;]+[%a%s]-(%a+)[%s%.]*$")
+        local middle = before and line:lower():match("one%s+week%s+%a+[%s,;]+(.-)%s*%a+[%s%.]*$")
+        local fits = { ["next week"] = true, ["the next"] = true, ["the next week"] = true, ["the other"] = true, ["the other week"] = true, ["one week"] = true, ["then"] = true, ["then one week"] = true }
+        if middle and fits[middle] and C.person_named(people, one:lower()) and C.person_named(people, other:lower()) then line = before .. " " .. one .. " and " .. other .. " take turns" end
+    end
+    return FH.util.trim(line)
+end
+
+-- "Change the tyres every April and October": a line for each, once a year.
+local function each_month(text)
+    local before, one, other, behind = text:match("^(.-)%s*[eE]very%s+(%a+)%s+and%s+(%a+)(.*)$")
+    local months = FH.when.MONTHS
+    if one and #one > 2 and #other > 2 and months[one:lower()] and months[other:lower()] then return before .. behind .. " every year in " .. one, before .. behind .. " every year in " .. other end
+    return (text:gsub("([eE]very)%s+(%a+)$", function(every, month) return #month > 2 and months[month:lower()] and not text:lower():find("weekend") and every .. " year in " .. month or nil end))
+end
+
 function C.parse(text, opts)
-    if type(text) == "string" then text = text:gsub("(%s)[mM]onthly%s+on%s+the%s+[fF]irst([%s,%.])", "%1every month on the 1st%2"):gsub("(%s)[mM]onthly%s+on%s+the%s+[fF]irst$", "%1every month on the 1st") end
+    local another = nil
+    if type(text) == "string" and #text <= 200 and not text:find("\n") and not opts.photos then
+        local plain, too = each_month(plainly(text, opts.people or {}))
+        if plain ~= FH.util.trim(text) then text = plain end
+        another = too
+    end
     local read = rhythms(text, opts)
     if type(text) ~= "string" or opts.photos or opts.kind and opts.kind ~= "todo" and opts.kind ~= "event" or #text > 200 then return read end
     -- Of "the 1st and 15th" one day may have been read.
@@ -30380,6 +30443,7 @@ function C.parse(text, opts)
             if other and not opts.single and not read.more then read.more = { other } end
         end
     end
+    if another and not opts.single and read.repeats and not read.more then read.more = { another } end
     return in_short_months(read, text, opts.today)
 end
 
