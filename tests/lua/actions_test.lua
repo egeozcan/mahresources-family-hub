@@ -42,6 +42,9 @@ local function reset()
     -- What is open by that name or nearly.
     local like = q:match('AND name ~ "([^"]*)"$')
     for _, row in pairs(like and lib.note or {}) do if row.noteTypeId == tax.notes.todo and row.meta.status ~= "done" and row.name:lower():find(like:lower(), 1, true) then items[#items + 1] = row end end
+    -- The last shifts of a kind, with their hours.
+    local shift = q:match('AND name ~ "([^"]*)" AND meta%.time != ""')
+    for _, row in pairs(shift and lib.group or {}) do if row.categoryId == tax.groups.event and row.meta.time and row.name:lower():find(shift, 1, true) then items[#items + 1] = row end end
     -- The other weekday of something: by its name.
     local name = q:match('AND name = "([^"]*)"$')
     for _, row in pairs(name and (q:find("noteType", 1, true) and lib.note or lib.group) or {}) do if row.name:lower() == name:lower() then items[#items + 1] = row end end
@@ -2576,7 +2579,7 @@ do
     eq(parse(text).says, "Move Dentist: Tue 29 Dec 15:30 \226\134\146 Tue 12 Jan 10:30", text)
   end
   eq(parse("judo changed, now friday 16:00").title, "judo", "and none of these words in the name of a new one")
-  eq(parse("eye clinic postponed").ask.choices[1].label, "Delete Eye clinic on Thu 24 Dec", "without the new day it is asked about")
+  eq(parse("eye clinic postponed").ask.choices[1].label, "Take it off the calendar", "without the new day it is asked about")
   eq(parse("eye clinic is on monday now").says, "Move Eye clinic: Thu 24 Dec 10:00 → Mon 28 Dec 10:00", "as said by somebody")
   eq(parse("eye clinic starts at 11:00").says, "Move Eye clinic: Thu 24 Dec 10:00 → Thu 24 Dec 11:00", "a new time for what is there")
   eq(parse("judo starts at 11:00").kind, "event", "and a new entry where nothing is")
@@ -3174,6 +3177,80 @@ do
   local first = nil
   for id, row in pairs(lib.note) do if row.name == "Litter box" and id ~= litter then first = id end end
   eq(post({ op = "done", rule = "todo_due", id = first, due = "2026-12-22" }).message, "Done: Litter box. Next time Wed 30 Dec.", "no last time")
+end
+
+-- One shift in place of another, and what is off this week ------------------------------------------
+do
+  reset()
+  local mira = add("group", "person", "Mira Example", { role = "parent" })
+  local jonas = add("group", "person", "Jonas Example", { role = "partner" })
+  local lena = add("group", "person", "Lena Example", { role = "child", birthday = "2015-05-05" })
+  local ME = { userId = 1, username = "mira" }
+  lib.ask_all = true
+  local function parse(text, more)
+    local query, body = { text = text }, nil
+    for k, v in pairs(more or {}) do query[k] = v end
+    lib.calendar = lib.group
+    A.parse({ query = query, principal = ME, status = function() end, json = function(b) body = b end })
+    return body
+  end
+  local function send(op)
+    lib.calendar = {}
+    for id, row in pairs(lib.group) do lib.calendar[id] = row end
+    return post(op, ME)
+  end
+  add("group", "event", "Early shift", { date = "2026-12-20", time = "06:00", time_to = "14:00" }, jonas)
+  local late = add("group", "event", "Late shift", { date = "2026-12-23", time = "13:30", time_to = "22:00" }, jonas)
+  for _, text in ipairs({ "Jonas early shift instead of late tomorrow", "Jonas early tomorrow instead of late", "Jonas late shift changed to early", "late shift changed to early",
+    "Jonas swaps late tomorrow for early", "Jonas swapped his late shift for an early one" }) do
+    local read = parse(text)
+    eq(read.kind .. " " .. read.title .. " " .. read.date .. " " .. read.hint, "event Jonas early shift 2026-12-23 In place of Late shift 13:30.", text)
+  end
+  local r = send({ op = "capture", text = "Jonas early shift instead of late tomorrow" })
+  eq(lib.group[late], nil, "the late one is gone: " .. r.message)
+  eq(r.offer.label, "At 06:00\226\128\14714:00, as last time", "its hours are one tap")
+  send(r.undo)
+  local back = nil
+  for id, row in pairs(lib.group) do if row.name == "Late shift" then back = id end end
+  truthy(back, "one Undo, and it is back")
+  r = send({ op = "capture", text = "Jonas early shift tomorrow" })
+  truthy(r.message:find("Late shift 13:30 is there on that day, too.", 1, true), "two shifts on a day: " .. r.message)
+  r = send(r.offer.op)
+  eq(tostring(lib.group[back]) .. " " .. r.message, "nil Late shift 13:30 is off.", "the other one goes with a tap")
+  eq(r.offer.label, "At 06:00\226\128\14714:00, as last time", "and the hours are asked then")
+  r = post({ op = "in_place", gone = { op = "undo_all", ops = {} } }, ME)
+  truthy(r.error, "nothing else is done by it")
+
+  -- The row of a person: a shift, as behind the name.
+  for text, want in pairs({ early = "event early shift", Late = "event Late shift", night = "event night shift", free = "event off", work = "event work shift", ["early every weekday"] = "event early shift",
+    ["late for school"] = "todo late for school", ["work on the shelf"] = "todo work on the shelf", ["early 6-14"] = "event early shift" }) do
+    local read = parse(text, { day = "2026-12-25", cell = tostring(jonas) })
+    eq(read.kind .. " " .. read.title, want, "in his row: " .. text)
+  end
+
+  -- This week, postponed, and what is not there.
+  local climbing = add("group", "event", "Climbing", { date = "2026-12-10", time = "17:00", repeats = "weekly" }, lena)
+  add("group", "event", "Eye clinic", { date = "2026-12-28", time = "10:00" }, lena)
+  for _, text in ipairs({ "climbing cancelled this week", "no climbing this week", "Lena skips climbing on Thursday", "Lena is missing climbing Thursday" }) do
+    eq(parse(text).says, "Skip Climbing, Thu 24 Dec 17:00, only this time", text)
+  end
+  eq(parse("eye clinic cancelled this week").kind, "todo", "next week's is not meant")
+  local seen = parse("climbing starts at 17:30 from now on")
+  eq(seen.says, "Move Climbing: Thu 24 Dec 17:00 \226\134\146 Thu 24 Dec 17:30, from then on", "all that are to come")
+  send({ op = "capture", text = "climbing starts at 17:30 from now on" })
+  local times = {}
+  for _, item in ipairs(FH.hub.agenda(TODAY, { events = { items = (function() local out = {} for _, row in pairs(lib.group) do if row.name == "Climbing" then out[#out + 1] = row end end return out end)() } }, TODAY, "2027-01-08")) do times[#times + 1] = item.time end
+  eq(table.concat(times, " "), "17:30 17:30 17:30", "on each of them")
+  local count = 0
+  for _ in pairs(lib.note) do count = count + 1 end
+  local asked = send({ op = "capture", text = "eye clinic postponed" })
+  eq(asked.offer.choices[1].label, "Take it off the calendar", "Enter asks: " .. tostring(asked.error))
+  for _ in pairs(lib.note) do count = count - 1 end
+  eq(count, 0, "and writes nothing")
+  eq(parse("Theo swimming cancelled").hint, "Nothing called that was found on the calendar.", "and says what it did not find")
+  seen = parse("haircut Lena moved from Friday to Monday")
+  eq(seen.date .. " " .. seen.title .. " " .. tostring(seen.also), "2026-12-28 haircut Lena nil", "one entry, on the new day")
+  eq(climbing > 0 and mira > 0, true, "people and series")
 end
 
 -- Metadata survives a round trip through Lua -------------------------------------------------

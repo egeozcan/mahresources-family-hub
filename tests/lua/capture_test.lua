@@ -211,7 +211,7 @@ for _, c in ipairs({
   { "get a haircut", "todo | get a haircut | - | - | - | -" },
   { "get the car washed", "todo | get the car washed | - | - | - | -" },
   { "get milk and call the plumber", "shopping | milk | - | - | - | -" },
-  { "get bread tomorrow", "todo | get bread | 2026-12-23 | - | - | -" },
+  { "get bread tomorrow", "shopping | bread for Wednesday | - | - | - | -" },
   { "get a cake for Theo's party", "todo | get a cake for Theo's party | - | - | - | -" },
   { "get the paper from the car", "todo | get the paper from the car | - | - | - | -" },
   { "call Helga, pack", "todo | call Helga, pack | - | - | - | -" },
@@ -1577,6 +1577,11 @@ do
     ["needs to work on the shelf Sunday"] = "todo work on the shelf 2026-12-27",
   }) do eq(read(WHO .. " " .. text), (want:gsub("W (%l)", WHO .. " %1")), WHO .. " " .. text) end
   for text, want in pairs({
+    ["buy bread and cheese on Saturday"] = "shopping bread for Saturday, cheese for Saturday nil", ["buy milk on 14 January"] = "shopping milk for Thu 14 Jan nil", ["buy tickets on Saturday"] = "todo buy tickets 2026-12-26",
+    ["Jonas buys milk tomorrow"] = "todo Jonas buys milk 2026-12-23", ["buy milk tomorrow 17:00"] = "todo buy milk 2026-12-23 17:00",
+    ["Jonas picks up Theo, I take Lena to climbing tomorrow"] = "event Jonas picks up Theo 2026-12-23 / I take Lena to climbing tomorrow", ["Jonas brings cake, balloons and a card tomorrow"] = "todo Jonas brings cake, balloons and a card 2026-12-23",
+    ["give Theo his medicine at 8"] = "todo give Theo his medicine 2026-12-22 08:00", ["give Theo a lift at 8"] = "event give Theo a lift 2026-12-22 08:00", ["plumber came, 180 euros"] = "note plumber came, 180 euros nil",
+    ["late shift until 22:00"] = "event late shift until 22:00 2026-12-22", ["Jonas nights cancelled"] = "todo Jonas night cancelled nil", ["Lena skips lunch"] = "todo Lena skips lunch nil",
     ["school starts later tomorrow, 9:30"] = "event school starts later 2026-12-23 09:30",
     ["We had a lovely evening at Christmas market"] = "memory We had a lovely evening at Christmas market 2026-12-22",
     ["Lovely day at Christmas market"] = "memory Lovely day at Christmas market 2026-12-22", ["Lovely walk at the lake on Sunday 14:00"] = "event Lovely walk at the lake 2026-12-27 14:00",

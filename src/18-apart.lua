@@ -671,7 +671,7 @@ function C.parse(text, opts)
         if said ~= mended then text = said end
     end
     if free and opts.people and not (opts.single or opts.day) then text = run_on(text, opts) or text end
-    local each = free and opts.people and not (opts.single or opts.day) and (shifts(text, opts) or each_ones(text, opts)) or nil
+    local each = free and opts.people and not (opts.single or opts.day) and (shifts(text, opts) or each_ones(text, opts) or C.two_jobs(text, opts)) or nil
     if each then
         local first = parse(each[1], { today = opts.today, people = opts.people, me = opts.me, single = true })
         first.more = each[2] and { unpack(each, 2) } or nil
@@ -741,6 +741,17 @@ function C.parse(text, opts)
         again.kind = "todo"
         read = parse(text, again)
     end
+    -- "Give Theo his medicine at 8" is ticked off, and "plumber came, 180 euros" was paid.
+    if read.kind == "event" and text:lower():find("^give%s") and C.gives_medicine(words_of(text)) then
+        local again = {}
+        for key, value in pairs(opts) do again[key] = value end
+        again.kind = "todo"
+        read = parse(text, again)
+    elseif read.kind == "shopping" and not C.begins_job(words_of(text)) and (text:lower():find(",%s*%d[%d%.,]*%s*euros?%p*$") or text:find(",%s*%d[%d%.,]*%s*\226\130\172%p*$")) then
+        return parse(text, { today = opts.today, people = opts.people, me = opts.me, kind = "note" })
+    end
+    local food = C.food_for(read, opts)
+    if food then return { kind = "shopping", items = food, title = table.concat(food, ", "), on_day = read.date } end
     -- "Milk, bread, Theo's yoghurt": with two things of the shop in it, it is the list.
     if read.kind == "todo" and not (opts.day or read.explicit or read.more or read.date or read.time or read.repeats) and text:find(",", 1, true) then
         local all, known, other = C.items(text), 0, false

@@ -1639,7 +1639,11 @@ function H.who_goes(item, env)
         if again then op.only, op.span = item.first or item.date, "every" end
         names[#names + 1] = { label = label, op = op }
     end
-    for _, p in ipairs(env.people) do
+    -- Who writes it is asked first: most often it is her own.
+    local asked = {}
+    for _, p in ipairs(env.people) do if env.me and p.id == env.me.id then asked[1] = p end end
+    for _, p in ipairs(env.people) do if p ~= asked[1] then asked[#asked + 1] = p end end
+    for _, p in ipairs(asked) do
         local grown = not (p.birthday and D.age_on(p.birthday, item.date, false) < H.IS_GROWN)
         if alone and p.id ~= alone.id and grown or not alone and (p.home or elsewhere) then
             local busy = H.busy(env.agenda or {}, p.id, item)

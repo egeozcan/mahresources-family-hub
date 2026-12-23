@@ -465,6 +465,20 @@ function K.cancelled(read, env, text)
     for _, words in ipairs(OFF) do sure = sure or words ~= " off " and not words:find("postponed", 1, true) and said:sub(-#words) == words or false end
     -- "No climbing tomorrow", "Lena not climbing tomorrow": with its day there is no doubt either, but "next week" has seven.
     if not sure and read.date and not tostring(text):lower():find("%sweek%s*%p*$") then sure = title:find("^no%s") ~= nil or title:find("^skip%s") ~= nil or title:find("%snot%s+%S+$") ~= nil end
+    -- "Climbing cancelled this week" is the one that is still to come this week.
+    local week = read.kind == "todo" and not read.date and tostring(text):lower():find("%sthis%s+week%p*$") ~= nil
+    if week then
+        local skip = skips(read, env, text)
+        if not skip or skip.item.rule ~= "event_date" or D.week_start(skip.item.date) ~= D.week_start(env.today) then return nil end
+        sure, title = true, title:gsub("%s+this%s+week$", "")
+    end
+    if not sure and said:sub(-11) == " postponed " and not read.date then
+        local skip = skips(read, env, text)
+        if skip and skip.op.op == "delete" then
+            return { kind = "move", title = title, says = A.brief(skip.item.title) .. ", " .. D.short(skip.item.date, env.today) .. ": postponed until when?",
+                choices = { { label = "Take it off the calendar", op = skip.op, clears = true } }, asks = "Write the new day behind it, or:" }
+        end
+    end
     if not sure then return nil end
     local function reads(item, op)
         return (op.op == "skip" and "Skip " or "Remove ") .. A.brief(item.title) .. ", " .. D.short(item.date, env.today) .. (item.time and (" " .. item.time) or "") .. (op.op == "skip" and ", only this time" or "")
@@ -781,6 +795,16 @@ function K.move(text, env, day, office, this_week)
         local there = K.move(short, env, day, office, true)
         return there and there.op and there or nil
     end
+    -- "Climbing starts at 17:30 from now on" is about all that are still to come.
+    local good = text:match("^(.-%S)%s+[fF]rom%s+[nN]ow%s+[oO]n%p*$")
+    if good then
+        local there = K.move(good, env, day, office)
+        if there and there.op and there.op.only then
+            there.op.span, there.says = "every", there.says:gsub(", only this time$", ", from then on")
+            return there
+        end
+        return nil
+    end
     -- "Piano lesson tomorrow instead": the shortest name behind which there are only a day and a time.
     local instead = text:match("^(.-%S)%s+[iI]nstead%p*$")
     for before, behind in (instead or ""):gmatch("()%s+()") do
@@ -802,6 +826,8 @@ function K.move(text, env, day, office, this_week)
         local there = K.move(name_of .. on .. " is at " .. hour .. " now", env, day, office)
         return there and (there.op or there.choices) and there or nil
     end
+    -- "The dentist rang, new time 4 January 14:20"
+    for _, verb in ipairs({ "rang", "called", "phoned", "wrote" }) do text = text:gsub("^([^,]-%S)%s+" .. verb .. "[,:]?%s+([nN]ew%s+[dt][ai][tm]e%s)", "%1 %2") end
     -- "Dentist called, move Theo's appointment to Monday 9am"
     for _, verb in ipairs(office and {} or { "called", "phoned", "rang", "wrote", "emailed", "texted" }) do
         local who, rest = (" " .. text):match("^%s*(.-)%s+" .. verb .. ",?:?%s+(.+)$")
@@ -863,6 +889,7 @@ function K.move(text, env, day, office, this_week)
             from = read.date
         end
         what = read.title
+        if not how.from then name = FH.capture.parse(name, { today = env.today, people = env.people, kind = "event", single = true, day = nil }).title end
     end
     -- Under the "Add" of a day it is what stands on that day, if something does.
     if day and not from and K.find(K.words_for(what, env.people), FH.capture.all_mentioned(what, env.people), env, day, D.add(day, 1))[1] then from = day end
@@ -1271,6 +1298,65 @@ function K.shift_hours(read, env, id)
     return nil
 end
 
+-- The shift of the same person on the day of `read` that is another than this one, { item, op, label }: of
+-- `kind`, or of any. Not one of several days: the others of them are worked all the same.
+function K.shift_there(read, env, id, kind)
+    local own = read.kind == "event" and read.date and read.person_id and read.date >= env.today and not (read.also or read.more or read.repeats or read.ends_on) and shift_kind(read.title, env.people)
+    if not own then return nil end
+    local whose = FH.hub.person_in(env, read.person_id)
+    local found = whose and K.find({ "" }, { whose }, env, read.date, D.add(read.date, 1)) or {}
+    for _, one in ipairs(found) do
+        local item, is = one.item, shift_kind(one.item.title, env.people)
+        if is and is ~= own and (not kind or is:sub(1, 4) == kind:sub(1, 4)) and item.id ~= id and item.rule == "event_date" and item.owner_id == read.person_id and not (item.ends_on or item.part) then
+            local again = (item.repeats or "") ~= ""
+            return { item = item, label = A.brief(item.title) .. (item.time and " " .. item.time or ""),
+                op = again and { op = "skip", rule = item.rule, id = item.id, date = item.date } or { op = "delete", carrier = "event", id = item.id } }
+        end
+    end
+    return nil
+end
+
+-- "Early instead of late": which late shift that is, without a day his next one.
+K.NEXT_SHIFT = 14
+function K.in_place(read, opts, env)
+    local was, day = opts.in_place, read.date
+    if not was.dated and opts.day then was.dated = true end
+    if not was.dated or not was.named then
+        local whose, first = was.named and FH.hub.person_in(env, read.person_id) or nil, nil
+        local from = was.dated and day or env.today
+        for _, one in ipairs(K.find({ "" }, { whose }, env, from, D.add(from, was.dated and 1 or K.NEXT_SHIFT))) do
+            local item, is = one.item, shift_kind(one.item.title, env.people)
+            if is and is:sub(1, 4) == was.kind:sub(1, 4) and item.owner_id and (not whose or item.owner_id == whose.id) and (not first or item.date < first.date) then first = item end
+        end
+        whose = first and FH.hub.person_in(env, first.owner_id) or nil
+        if not whose then return read end
+        read = FH.capture.parse((was.named and "" or whose.short .. " ") .. was.line .. " " .. D.short(first.date), opts)
+    end
+    local there = K.shift_there(read, env, nil, was.kind)
+    if there then
+        read.shift_there, read.gone = there, there.item.id
+        read.hint = "In place of " .. there.label .. "."
+    end
+    return read
+end
+
+-- "Theo swimming cancelled", and there is no such thing.
+function K.is_off_nothing(read, env)
+    local title, sure = " " .. read.title:lower():gsub("[%.!]+$", "") .. " ", false
+    for _, words in ipairs(OFF) do sure = sure or words ~= " off " and title:sub(-#words) == words or false end
+    local words = sure and K.off_words(read.title, env.people)
+    local from = read.date or env.today
+    return words and #K.find(words, {}, env, from, D.add(from, read.date and 1 or K.AHEAD), true) == 0 or false
+end
+
+A.op("in_place", function(args, env)
+    local gone = type(args.gone) == "table" and args.gone or {}
+    if gone.op ~= "skip" and gone.op ~= "delete" then A.fail("That cannot be done here.") end
+    local out = A.OPS[gone.op](gone, env)
+    local hours = type(args.hours) == "table" and type(args.hours.op) == "table" and args.hours.op.op == "move" and args.hours or nil
+    return { message = tostring(args.name) .. " is off.", undo = out.undo, offer = hours }
+end)
+
 function K.saved(read, args, env, id)
     local text, choices = A.text(args.text, A.LINE_MAX), {}
     if read.evenings then
@@ -1326,6 +1412,10 @@ function K.saved(read, args, env, id)
         return { text = "", offer = { label = "Every weekday", op = K.instead(read.kind, id, { op = "capture", text = text, touched = "repeats", repeats = "weekdays", day = args.day, cell = args.cell }) } }
     end
     local hours = touched == "" and K.shift_hours(read, env, id) or nil
+    local there = touched == "" and not read.shift_there and K.shift_there(read, env, id) or nil
+    if there then
+        return { text = " " .. there.label .. " is there on that day, too.", offer = { label = "In place of " .. there.label, op = { op = "in_place", gone = there.op, name = there.label, hours = hours and hours.offer or nil } } }
+    end
     if hours then return hours end
     if read.both and touched == "" then
         return { text = " It is one entry.", offer = { label = "Make it two", op = K.instead(read.kind, id, { op = "capture", text = text, touched = "both", both = "1" }) } }

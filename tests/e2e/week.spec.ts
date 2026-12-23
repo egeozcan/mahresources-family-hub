@@ -2572,3 +2572,26 @@ test('a long list of recipes is searched by name or ingredient', async () => {
   await expect(page.locator('#recipes-list li:visible')).not.toHaveCount(1);
 });
 
+test('a dinner stands beside what else there is that evening, and is called off when they eat out', async () => {
+  const week = addDays(monday, 350);
+  const friday = addDays(week, 4);
+  await plan({ week, friday: 'Fennel bake' });
+  const entry = await hub.editor.postJSON('/v1/plugins/family-hub/api/do', { op: 'capture', text: 'Origami club 18:00', kind: 'event', touched: 'kind date', date: friday });
+  expect(entry.ok()).toBe(true);
+  await page.goto(`${WEEK}?week=${week}#dinners`);
+  await expect(page.locator('#plan-friday-evening')).toHaveText('18:00 Origami club');
+  await expect(page.locator('#plan-friday')).toHaveAttribute('aria-describedby', 'plan-friday-evening');
+  await capture(page, `dinner at the Bergers on ${friday.slice(8)}.${friday.slice(5, 7)}.${friday.slice(0, 4)} at 19:00`);
+  await expect(status()).toContainText('Fennel bake is the dinner planned for that day.');
+  await status().getByRole('button', { name: /^No Fennel bake on/ }).click();
+  await expect(page.locator('#plan-friday')).toHaveValue('');
+});
+
+test('"early" in the row of a person is a shift', async () => {
+  const day = addDays(monday, 358);
+  const people = await (await hub.editor.ctx.get('/v1/plugins/family-hub/api/parse', { params: { text: 'Jonas late shift', kind: 'event' } })).json();
+  const cell = String(people.person_id);
+  const read = async (text: string) => (await hub.editor.ctx.get('/v1/plugins/family-hub/api/parse', { params: { text, day, cell } })).json();
+  expect(await read('early')).toMatchObject({ kind: 'event', title: 'early shift', person_id: people.person_id });
+  expect(await read('late for school')).toMatchObject({ kind: 'todo' });
+});

@@ -112,11 +112,136 @@ function C.tells(text, opts)
     return text:lower():find("^first%s+snow%s+today%W") ~= nil
 end
 
+-- "Jonas early instead of late today", "late shift changed to early", "Jonas swaps late today for early": the
+-- shift that is worked, and in opts.in_place which one it takes the place of.
+local KINDS = { early = "early", earlies = "early", late = "late", lates = "late", night = "night", nights = "night" }
+local TURNS_INTO = { " instead of ", " changed to ", " is now ", " becomes ", " moved to " }
+-- "late shift today" as "late", "today". nil for all that is no shift.
+local function a_shift(text, today)
+    local w = words_of((trim(text):gsub("^an?%s+", ""):gsub("^h[ie][sr]%s+", ""):gsub("^the%s+", ""):gsub("%s+one$", ""):gsub("%s+on%s+(%S+)$", " %1"):gsub("(%s)one%s+", "%1")))
+    local kind = w[1] and KINDS[w[1].key]
+    if not kind then return nil end
+    local at = w[2] and (w[2].key == "shift" or w[2].key == "shifts") and 3 or 2
+    local on, used = nil, nil
+    if w[at] then on, used = date_at(w, at, today) end
+    if w[at] and not (on and at + used - 1 == #w) then return nil end
+    return kind, join(w, at)
+end
+local function other_shift(who, rest, opts)
+    local lower, new, old = " " .. rest:lower() .. " ", nil, nil
+    for i, words in ipairs(TURNS_INTO) do
+        local from, to = lower:find(words, 1, true)
+        if from and not new then
+            local before, behind = rest:sub(1, from - 1), rest:sub(to)
+            new = i == 1 and before or behind
+            old = i == 1 and behind or before
+        end
+    end
+    if not new then
+        for _, words in ipairs({ "^swaps%s+", "^swapped%s+", "^swap%s+", "^trades%s+", "^changes%s+", "^changed%s+" }) do
+            local behind = new == nil and rest:match(words .. "(.+)$")
+            local a, b = (behind or ""):gsub("^[hm][ieyr][srt]?%s+", ""):match("^(.-)%s+for%s+(.+)$")
+            if a then old, new = a, b end
+        end
+    end
+    if not new then return nil end
+    local is, on = a_shift(new, opts.today)
+    local was, was_on = a_shift(old, opts.today)
+    if not is or not was or is == was then return nil end
+    local line = trim(who .. " " .. is .. " shift")
+    on = on ~= "" and on or was_on
+    opts.in_place = { kind = was, line = line, dated = on ~= "", named = who ~= "" }
+    return trim(line .. " " .. on)
+end
+
+-- "early", "late Fri and Sat" in the row of somebody is a shift, as it is behind a name.
+local IN_ROW = { early = "early shift", late = "late shift", night = "night shift", free = "off", work = "work shift", working = "work shift" }
+local BEHIND_SHIFT = set_of("until till til from every and to")
+function C.in_row(text, today)
+    local w = words_of(text)
+    local says = w[1] and IN_ROW[w[1].key]
+    if not says or w[2] and not (BEHIND_SHIFT[w[2].key] or w[2].key:find("^%d") or date_at(w, w[2].key == "on" and w[3] and 3 or 2, today)) then return text end
+    return trim((w[1].raw:find("^%u") and says:gsub("^%l", string.upper) or says) .. " " .. join(w, 2))
+end
+
+function C.gives_medicine(w)
+    for _, word in ipairs(w) do if C.MEDICINE[word.key] or C.DOSES[word.key] then return true end end
+    return false
+end
+
+-- "Buy bread and cheese on Saturday" as { "bread for Saturday", "cheese for Saturday" }: food belongs on the
+-- list, where the shop is, with its day. nil for "buy tickets on Saturday".
+function C.food_for(read, opts)
+    if read.kind ~= "todo" or not read.date or read.date < opts.today or opts.day or read.time or read.person_id or read.with or read.repeats or read.also or read.more or read.explicit or read.hint then return nil end
+    local things = read.title:match("^[bB]uy%s+(%S.*)$") or read.title:match("^[gG]et%s+(%S.*)$")
+    local items = things and C.items(things) or {}
+    if #items == 0 then return nil end
+    local on = D.diff(opts.today, read.date)
+    local day = on == 0 and " for today" or " for " .. (on < 7 and D.weekday_name(read.date):gsub("^%l", string.upper) or D.short(read.date, opts.today))
+    for i, item in ipairs(items) do
+        if not C.staple(item:lower()) or item:find("%s%d+$") then return nil end
+        items[i] = item .. day
+    end
+    return items
+end
+
+-- "Lena skips climbing tomorrow" is "Lena climbing tomorrow cancelled".
+local SKIPS, EATEN = set_of("skips misses skipping missing"), set_of("breakfast lunch dinner tea supper")
+local function left_out(w)
+    local at = w[2].key == "is" and 3 or 2
+    if not SKIPS[w[at].key] or not w[at + 1] or #w > at + 5 then return nil end
+    local known = false
+    for i = at + 1, #w do known = known or C.is_event(w[i].key) and not EATEN[w[i].key] or C.OFFICES[w[i].key] or false end
+    return known and w[1].raw .. " " .. join(w, at + 1) .. " cancelled" or nil
+end
+
+-- "Jonas picks up Theo, I take Lena to climbing tomorrow" is a job for each of them, on the same day.
+local DOES = set_of("pick picks take takes bring brings drive drives fetch fetches collect collects get gets")
+function C.two_jobs(text, opts)
+    local one, two = text:match("^([^,]+),%s*([^,]+)$")
+    if not one then return nil end
+    two = two:gsub("^and%s+", "")
+    local function who(words)
+        local p = words[1] and (words[1].key == "i" and "me" or C.person_named(opts.people, words[1].key))
+        return p and #words > 2 and DOES[words[2].key] and p or nil
+    end
+    local a, b = words_of(one), words_of(two)
+    local first, second = who(a), who(b)
+    if not first or not second or first == second then return nil end
+    local function day_of(w)
+        for i = 3, #w do
+            local on, used = date_at(w, i, opts.today)
+            if on then
+                local out = {}
+                for n = i, i + used - 1 do out[#out + 1] = w[n].raw end
+                return table.concat(out, " ")
+            end
+        end
+        return nil
+    end
+    local on_a, on_b = day_of(a), day_of(b)
+    if not on_a and on_b then one = one .. " " .. on_b elseif on_a and not on_b then two = two .. " " .. on_a end
+    return { trim(one), trim(two) }
+end
+
 function C.simpler(text, opts)
     if not opts.people or #text > 200 or text:find("\n") then return text end
     local w = words_of(text)
     if #w < 3 then return text end
-    if C.person_named(opts.people, w[1].key) then
+    local who = C.person_named(opts.people, w[1].key) and w[1].raw
+    local other = other_shift(who and who:gsub("'s$", ""):gsub("\226\128\153s$", "") or "", who and trim(text:sub(#who + 1)) or text, opts)
+    if other then return other end
+    -- "Late shift until 22:00" is today's, and no shift that begins at 22:00.
+    local kind = a_shift((text:gsub("%s+[ut][ni][tl]i?l?%s+%d%d?[:%.]?%d*$", "")), opts.today)
+    if kind and days_in(text, opts.today) == 0 and not opts.day then
+        local untold = text:gsub("(%s+[ut][ni][tl]i?l?%s+%d%d?[:%.]?%d*)$", " today%1")
+        return untold
+    end
+    -- "Jonas nights cancelled", and they are his "Night shifts".
+    if who and #w == 3 and KINDS[w[2].key] and w[2].key:find("s$") and (w[3].key == "cancelled" or w[3].key == "canceled" or w[3].key == "off") then text = who .. " " .. KINDS[w[2].key] .. " " .. w[3].raw end
+    local without = who and left_out(w)
+    if without then return without end
+    if who then
         local said = roster(w, opts) or swapped(w, text, opts) or works(w, text, opts)
         if said then return said end
     end

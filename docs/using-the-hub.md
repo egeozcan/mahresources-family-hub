@@ -73,7 +73,11 @@ A letter or a message can be pasted as it is. The greeting and "Kind regards, Mr
 - `Jonas takes Theo to the dentist` offers to put Jonas down for the appointment that is on the calendar.
 - A pause of something that repeats works in the same way, and the line names the days it leaves out before you press Add: `no climbing until 10 January`, `pause ballet until 24 January`, `climbing break 24 December to 6 January`, `no climbing in January`, and `no homework check until 11 January` for a chore. With "until" it goes on that day; of a "break until" that day is still off.
 - `Piano moved to Wednesday 17:00 this week` and `piano lesson tomorrow instead` move one time, `climbing is now Fridays` moves it for good. `Dentist changed, now 12 January 10:30`, `dentist new date 12 January` and `dentist rescheduled, 12 January` move the one that is there.
-- `Can't make climbing tomorrow` skips it that day. `Eye clinic postponed`, without a new day, offers to take it off the calendar.
+- `Can't make climbing tomorrow` skips it that day. `Lena skips climbing tomorrow` and `climbing cancelled this week` say the same. `Eye clinic postponed`, without a new day, asks until when, and offers to take it off the calendar. `Climbing starts at 17:30 from now on` is about all that are still to come.
+- `Jonas early instead of late today`, `Jonas late shift changed to early` and `Jonas swaps late today for early` put one shift in the place of the other. Any second shift of a person on a day is pointed out, with a button that takes the first one off.
+- `Buy bread and cheese on Saturday` puts food on the shopping list as "bread for Saturday", and offers the to-do besides. `Buy tickets on Saturday` is a to-do.
+- `Jonas picks up Theo, I take Lena to climbing tomorrow` is a job for each of them.
+- `Friday dinner at Helga's`, where a dinner is planned for Friday, offers to call that off or to have it on the next free day.
 - `Jonas swapped shifts, now late on Friday`, `Jonas not working tomorrow` and `Jonas has to work on Sunday` are his shift or his day off on that day. A roster is read as a whole: `Jonas shifts next week: Mon early, Tue late, Wed off`, `Jonas Mon 6-14, Tue 6-14, Wed off`. A shift without a time offers the hours of his last one of that kind.
 - `Emma's birthday party Sunday 3pm, buy a present` is the party, and a to-do that says what the present is for and is due the day before.
 - `Bought milk` and `school form signed` tick off the milk on the list and "Sign the school form", where there is only one it can be; "Make a new entry" writes it down instead. `Bins out done` offers to tick off the bin day of today or tomorrow, and `skip bins on 6 January` leaves one out.
@@ -160,7 +164,7 @@ What is overdue, and each row has what clears it: Done, Booked (an inspection or
 
 Seven days side by side, one row per person, with every appointment and to-do on its day, and one dinner a day.
 
-- Add straight onto a day, or into a cell for that person. The line is read as in the box: `violin every Friday` typed under a Tuesday begins on the Friday, `buy candles` goes to the shopping list, and a name in the line wins over the cell. An undated to-do gets a day in two taps.
+- Add straight onto a day, or into a cell for that person. The line is read as in the box: `violin every Friday` typed under a Tuesday begins on the Friday, `buy candles` goes to the shopping list, and a name in the line wins over the cell. An undated to-do gets a day in two taps. In the row of a person `early`, `late`, `night`, `free` and `work` are shifts, also as `late Fri and Sat` or `early 6-14`.
 - What is overdue and no to-do, such as the car inspection, is one line with a count above this week and the next, and opens with the same buttons as under Needs attention.
 - What is done stays on its day, ticked, and in the weeks gone by as well: the last hundred rounds of each chore are kept, with whose they were. What a past week left undone moves on in one press.
 - What comes every day stands above the days, on a phone as one line to open ("Every day: 1 of 3 open"). Each has a line, `done Mon, Tue Lena, Wed Jonas`, with its tick for today and, when it goes in turns, who has which day.
@@ -196,9 +200,10 @@ Each day on the Week page is saved as you type it, from your recipes or in any w
 - For an empty day there are up to four recipes, and up to two dishes without one, that were not had lately and are not planned. Where that is not enough, the others follow with the reason they come later, "had Thu" or "planned Fri". What somebody at home may not eat comes last.
 - The ideas are for the empty day you are at. While you type one dinner they go on to the next empty day, so typing and tapping can take turns. An idea that you tap stays where it is or makes room for one new idea; the others do not move.
 - A cake or a breakfast is no idea for a dinner. The form of a recipe asks "What it is".
-- On Saturday and Sunday, Today and Shopping lead to the dinners of the next week until its working days have some. "Dinners of next week" below the days always does, and "Read all recipes" is the page of all of them: what each needs, for how many it is, whom it does not agree with, and "Plan it". A new one is written down there as well, and with more than 12 of them a field finds a recipe by its name or an ingredient.
+- On Saturday and Sunday, Today and Shopping lead to the dinners of the next week until its working days have some. "Dinners of next week" below the days always does, and "All recipes" above them is the page of all: what each needs, for how many it is, whom it does not agree with, and "Plan it". A new one is written down there as well, and with more than 12 of them a field finds a recipe by its name or an ingredient.
 - Dinners without a recipe can go on the shopping list with one button. One that may be a slip for a recipe ("lentil sup") is asked about by itself.
-- "N more recipes" has all the others, and "All recipes" in the panel of a day on the Week page leads there.
+- Below each field stands what else there is that evening ("17:00 Climbing (Lena)", a late shift, the trip they are on), and days on which nobody is at home get no ideas.
+- "N more recipes" has all the others, of a long list the next twelve and the way to the page of all, and "All recipes" in the panel of a day on the Week page leads there.
 
 **None, or for more people**
 
@@ -242,7 +247,7 @@ Each day on the Week page is saved as you type it, from your recipes or in any w
 - "For how many" takes "4-6" as well: the amounts are then those for 4, and the message says so.
 - A dinner that was planned before its recipe was written follows the recipe, also when that gets another name.
 - What you have begun is there again when you come back to the page, until you save or discard it; photos have to be added again. Once it is saved, "Plan it" asks for the day.
-- "Change this recipe" on the page of a recipe opens the same form, filled in, on a page of its own with the way back; so do the names of the recipes under "Check ingredients". What else the recipe says stays as it is, and a change that somebody else made meanwhile is never overwritten unseen.
+- "Change this recipe" on the page of a recipe opens the same form, filled in, on a page of its own with the way back and "Delete this recipe" (which has an Undo); so do the names of the recipes under "Check ingredients". What else the recipe says stays as it is, and a change that somebody else made meanwhile is never overwritten unseen.
 
 **Changes**
 

@@ -250,6 +250,7 @@ local function reading(args, env)
     local cell = (args.cell or "") ~= "" and not touched.person_id and A.person(args.cell, env) or nil
     local opts = { today = env.today, people = env.people, me = cell or env.me, kind = kind, day = A.date(args.day), both = touched.both }
     local text = A.text(args.text, A.LINE_MAX)
+    if cell and not kind then text = FH.capture.in_row(text, env.today) end
     if FH.memories.photo_count(args) > 0 then
         opts.photos, opts.photo_days = true, FH.memories.days_arg(env, args.photo_days)
         -- Photos can go without a word.
@@ -275,6 +276,7 @@ local function reading(args, env)
     -- What was moved is an appointment, also when the hub did not have it.
     if moves and moves.hint then opts.kind = opts.kind or "event" end
     local read = FH.capture.parse(moves and moves.text or text, opts)
+    if opts.in_place then read = FH.asks.in_place(read, opts, env) end
     read = FH.week.for_many(on_the_day(moves and moves.text or text, read, opts) or read, text, opts, env)
     -- "Theo fell off his bike", under today: what happened is a memory there, too.
     if opts.day and opts.day <= env.today and not kind and read.kind == "todo" and not (opts.photos or read.also or read.more or read.time) then
@@ -299,6 +301,9 @@ local function reading(args, env)
     -- "Theo dentist cancelled", and there is only one: it goes, and nothing is written.
     local off = not (moves or kind or opts.photos) and FH.asks.cancelled(read, env, text)
     if off then return off end
+    if not (moves or kind or opts.photos or read.hint) and read.kind == "todo" and FH.asks.is_off_nothing(read, env) then
+        read.hint = "Nothing called that was found on the calendar."
+    end
     local done = not (moves or kind or opts.photos or opts.day) and FH.asks.done(read, env, text)
     if done then return done end
     if moves and not read.hint then read.hint = moves.hint end
@@ -592,8 +597,8 @@ local function save(read, args, env, alone)
         if read.kind == "dinner" and FH.week.link_of(read.title) then return FH.week.ask_name(env, read.date or env.today, read.title) end
         local out = read.kind == "shopping" and FH.shopping.add(env, read.items, { list = read.list, sum = read.recipe ~= nil }) or read.repeats and FH.week.plan_rounds(env, { read }) or FH.week.plan_dinner(env, read.date or env.today, read.title)
         -- Under the "Add" of a day: the list has no days, and she may have meant that one.
-        local on = read.kind == "shopping" and not (read.job or out.offer) and A.date(args.day) or nil
-        if on and on >= env.today then out.offer = { label = "Also as a to-do on " .. D.short(on, env.today), op = { op = "capture", text = args.text, kind = "todo", touched = "kind", day = on } } end
+        local on = read.kind == "shopping" and not (read.job or out.offer) and (A.date(args.day) or read.on_day) or nil
+        if on and on >= env.today then out.offer = { label = "Also as a to-do on " .. D.short(on, env.today), op = { op = "capture", text = args.text, kind = "todo", touched = "kind", day = not read.on_day and on or nil } } end
         local evening = read.kind == "dinner" and read.evenings and FH.asks.saved(read, args, env)
         if evening then
             out.message, out.offer = out.message .. evening.text, out.offer or {}
@@ -626,6 +631,9 @@ local function save(read, args, env, alone)
         undo[#undo + 1] = read.undo or { op = "remove", kind = entity, id = row.id, carrier = read.kind }
         made[#made + 1] = row.id
     end
+    -- "Early instead of late": the late shift goes, and one Undo brings it back.
+    local was = read.shift_there
+    if was then undo[#undo + 1] = A.OPS[was.op.op](was.op, env).undo end
     if read.kind ~= "memory" then
         with = FH.memories.keep_with(env, args, read.kind, made)
         undo, read.drop = with and with.undo and { with.undo } or undo, with and with.drop
