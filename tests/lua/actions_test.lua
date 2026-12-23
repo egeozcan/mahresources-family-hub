@@ -3429,6 +3429,9 @@ do
   eq(post({ op = "done", rule = "todo_due", id = toys, due = "2026-12-21", on = "2026-12-21" }).message, "Tidy the toys was ticked off already on Mon 21 Dec.", "once")
   post(r.undo)
   eq(tostring(lib.note[toys].meta.rounds) .. tostring(lib.note[toys].meta.done_on), "nilnil", "undone")
+  setup()
+  r = post({ op = "done", rule = "todo_due", id = toys, due = "2026-12-21", days_ago = 1 })
+  eq(r.message, "Tidy the toys: done on Mon 21 Dec. Today's is still to do.", "ticked yesterday without a line, and sent today")
   -- Sent late, after somebody has ticked today's.
   post({ op = "done", rule = "todo_due", id = toys, due = TODAY })
   post({ op = "done", rule = "todo_due", id = toys, due = "2026-12-21", on = "2026-12-21" })
@@ -3518,6 +3521,9 @@ do
   post({ op = "move", rule = "todo_due", id = table_job, person_id = tostring(lena) })
   truthy(shown("Lay the table", "2026-12-23"):find("instead of Theo this time", 1, true), "the one that is due: " .. shown("Lay the table", "2026-12-23"))
   truthy(not (shown("Lay the table", "2027-01-06"):find("instead of", 1, true)), "the one after it is Theo's")
+  local cat = add("note", "todo", "Feed the cat", { status = "open", due = "2026-12-23", repeats = "daily" }, theo)
+  add("note", "todo", "Feed the cat", { status = "open", due = TODAY, repeats = "daily", repeats_until = TODAY, round_of = cat, round = TODAY }, lena)
+  truthy(shown("Feed the cat", TODAY):find(" instead of Theo", 1, true) and not shown("Feed the cat", TODAY):find("every day", 1, true), "one day: " .. shown("Feed the cat", TODAY))
   -- Another hour is still a change and nobody's place.
   post({ op = "move", rule = "event_date", id = football, only = "2026-12-23", span = "once", time = "15:00" })
   truthy(not (shown("Football", "2026-12-23"):find("instead of", 1, true)), "another hour")

@@ -12014,8 +12014,9 @@ A.op("done", function(args, env)
     local rule, _, kind = rule_of(args, "done")
     local row = A.entry(kind, args.id, rule.carrier, env.tax)
     if rule.id == "todo_due" and FH.rules.EVERY_DAY[row.meta.repeats or ""] and row.meta.status ~= "done" and D.parse(args.due) and D.parse(row.meta.due) and args.due < row.meta.due then
-        -- A tap of yesterday that is only sent now, or "It was done yesterday": args.on is the day it was done.
-        local on, late = D.parse(args.on) and args.on < env.today and args.on or nil, row.lapsed
+        -- "It was done yesterday" (args.on), or a tap of yesterday that is only sent now.
+        local ago, on, late = tonumber(args.days_ago), D.parse(args.on) and args.on < env.today and args.on or nil, row.lapsed
+        if not on and ago and ago >= 1 and ago <= 30 then on = D.add(env.today, -math.floor(ago)) end
         -- On Saturday, Friday's is the one that is meant.
         if not on and late and row.meta.due > env.today then on = late.missed end
         if on and FH.rules.was_on(row.meta, on) then return done_before(row, on, env) end
@@ -16832,7 +16833,6 @@ function H.item_html(item, env, scope)
     end
     local again = item.rule == "bin_day" and by_day and item.date and H.repeats_label("weekly", item.date) or item.also_days and weekdays_text(item) or item.rule ~= "person_birthday" and item.repeats ~= "yearly" and H.repeats_label(item.repeats, item.round or item.date)
         or item.usual and (item.usual == D.short(item.date):match("^%a+") .. (item.time and (" " .. item.time) or "") and (item.instead and "instead of " .. item.instead or "changed this time") or "usually " .. item.usual .. (item.instead and ", instead of " .. item.instead or ""))
-    if item.instead and not item.usual then again = (again and again .. ", " or "") .. "instead of " .. item.instead end
     -- A chore that is on another day this once.
     if again and item.rule == "todo_due" and item.due and item.round and not H.DAILY[item.repeats] and item.due ~= item.round then
         again = item.repeats == "weekly" and "usually " .. again or again .. ", this time not " .. D.short(item.round, today)
@@ -16844,6 +16844,8 @@ function H.item_html(item, env, scope)
         local on = item.goes_on
         again = again .. ", from " .. D.short(on.from, today) .. ((on.time or "") ~= (item.time or "") and on.time and " at " .. on.time or on.from and D.weekday(on.from) == D.weekday(item.date) and " changed" or " on") .. ""
     end
+    -- One day of what comes every day is not "every day, for the last time" of whoever has it.
+    if item.instead and not item.usual then again = (again and not H.is_last(item) and again .. ", " or "") .. "instead of " .. item.instead end
     if again then meta[#meta + 1] = "<span>" .. esc(again) .. "</span>" end
     if item.missed then meta[#meta + 1] = "<span>" .. esc(H.missed_text(item, today)) .. "</span>" end
     if not by_day then
@@ -17061,7 +17063,10 @@ function H.done_list(rows, env, owners)
         -- Whose it was: of what comes back that is written with its round, for the row is somebody else's by now.
         local round = (meta.repeats or "") ~= "" and FH.rules.rounds(meta)[1] or nil
         local whose = round and round.done == iso_day(meta.done_on) and round.who or not round and owner and owner.kind == "persons" and owner.name or nil
-        if not whose then whose, by = by or owner and owner.name, nil end
+        if not whose then
+            whose = by or owner and owner.name or nil
+            by = nil
+        end
         for _, p in ipairs(env.people) do
             if p.name == by then by = p.short end
             if p.name == whose then whose = p.short end
@@ -24010,7 +24015,7 @@ function Y.week_html(view)
         local gone = list and stale(trip, list, env.today) or {}
         if list and not (event and trip.id ~= view.skip and #list.rows + #list.off + #list.given + #gone == 0) then
             local id, first = "away-" .. U.int(trip.id), first_day(trip.meta)
-            local off = #list.off > 0 and ('<p class="fh-muted">Skipped already: ' .. esc(FH.shopping.names(list.off)) .. ". The week shows it crossed out, with “Put back”.</p>") or ""
+            local off = #list.off > 0 and ('<p class="fh-muted">Skipped already: ' .. esc(FH.shopping.names(list.off)) .. ". The week shows it crossed out, with a way back.</p>") or ""
             if #list.given > 0 then off = off .. '<p class="fh-muted">Somebody does it meanwhile: ' .. esc(FH.shopping.names(list.given)) .. ".</p>" end
             local open = '<details class="fh-reveal" id="' .. id .. '"><summary class="fh-btn">' .. (list.some and Y.label(env, trip.ownerId, trip.meta) or event and Y.LABEL_THEN or Y.LABEL) .. "</summary>"
             if (not event or list.away) and not list.some and #list.others == 0 then off = off .. Y.bins(view, from, to) end

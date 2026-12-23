@@ -1363,8 +1363,9 @@ A.op("done", function(args, env)
     local rule, _, kind = rule_of(args, "done")
     local row = A.entry(kind, args.id, rule.carrier, env.tax)
     if rule.id == "todo_due" and FH.rules.EVERY_DAY[row.meta.repeats or ""] and row.meta.status ~= "done" and D.parse(args.due) and D.parse(row.meta.due) and args.due < row.meta.due then
-        -- A tap of yesterday that is only sent now, or "It was done yesterday": args.on is the day it was done.
-        local on, late = D.parse(args.on) and args.on < env.today and args.on or nil, row.lapsed
+        -- "It was done yesterday" (args.on), or a tap of yesterday that is only sent now.
+        local ago, on, late = tonumber(args.days_ago), D.parse(args.on) and args.on < env.today and args.on or nil, row.lapsed
+        if not on and ago and ago >= 1 and ago <= 30 then on = D.add(env.today, -math.floor(ago)) end
         -- On Saturday, Friday's is the one that is meant.
         if not on and late and row.meta.due > env.today then on = late.missed end
         if on and FH.rules.was_on(row.meta, on) then return done_before(row, on, env) end

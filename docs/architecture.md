@@ -141,8 +141,8 @@ day of its last tick, and `FH.rules.as_of(row, today, people)` works out on read
 first round from today on, whoever's turn that is, and `lapsed.missed` for "not ticked yesterday"; after `repeats_until` it is
 over. `H.lapse` does it for the to-dos of a page (`H.agenda` and `H.model` begin with it), `A.entry` for
 the ops, and the first write of an op (`A.set_meta`) writes the day and the owner with it. No page view writes.
-`done` takes an older `due` for today's round, and with `on` writes down the round of that day (`done_before`):
-the browser sends `on` with a tick that it could not send the day before.
+`done` takes an older `due` for today's round, and with `on` writes down the round of that day (`done_before`); so it does
+with `days_ago`, of a tick that the browser could not send at the time.
 
 A chore ticked late leaves out a round that is close by: `A.next_due` returns that round as
 `near`, for rhythms of 14 days and more, and the message offers "Keep Wed 23 Dec" (op

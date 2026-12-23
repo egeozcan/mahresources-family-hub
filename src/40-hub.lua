@@ -1814,7 +1814,6 @@ function H.item_html(item, env, scope)
     end
     local again = item.rule == "bin_day" and by_day and item.date and H.repeats_label("weekly", item.date) or item.also_days and weekdays_text(item) or item.rule ~= "person_birthday" and item.repeats ~= "yearly" and H.repeats_label(item.repeats, item.round or item.date)
         or item.usual and (item.usual == D.short(item.date):match("^%a+") .. (item.time and (" " .. item.time) or "") and (item.instead and "instead of " .. item.instead or "changed this time") or "usually " .. item.usual .. (item.instead and ", instead of " .. item.instead or ""))
-    if item.instead and not item.usual then again = (again and again .. ", " or "") .. "instead of " .. item.instead end
     -- A chore that is on another day this once.
     if again and item.rule == "todo_due" and item.due and item.round and not H.DAILY[item.repeats] and item.due ~= item.round then
         again = item.repeats == "weekly" and "usually " .. again or again .. ", this time not " .. D.short(item.round, today)
@@ -1826,6 +1825,8 @@ function H.item_html(item, env, scope)
         local on = item.goes_on
         again = again .. ", from " .. D.short(on.from, today) .. ((on.time or "") ~= (item.time or "") and on.time and " at " .. on.time or on.from and D.weekday(on.from) == D.weekday(item.date) and " changed" or " on") .. ""
     end
+    -- One day of what comes every day is not "every day, for the last time" of whoever has it.
+    if item.instead and not item.usual then again = (again and not H.is_last(item) and again .. ", " or "") .. "instead of " .. item.instead end
     if again then meta[#meta + 1] = "<span>" .. esc(again) .. "</span>" end
     if item.missed then meta[#meta + 1] = "<span>" .. esc(H.missed_text(item, today)) .. "</span>" end
     if not by_day then
@@ -2043,7 +2044,10 @@ function H.done_list(rows, env, owners)
         -- Whose it was: of what comes back that is written with its round, for the row is somebody else's by now.
         local round = (meta.repeats or "") ~= "" and FH.rules.rounds(meta)[1] or nil
         local whose = round and round.done == iso_day(meta.done_on) and round.who or not round and owner and owner.kind == "persons" and owner.name or nil
-        if not whose then whose, by = by or owner and owner.name, nil end
+        if not whose then
+            whose = by or owner and owner.name or nil
+            by = nil
+        end
         for _, p in ipairs(env.people) do
             if p.name == by then by = p.short end
             if p.name == whose then whose = p.short end
