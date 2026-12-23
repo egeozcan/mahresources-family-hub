@@ -4004,7 +4004,7 @@ do
     return op and send(P.decode((op:gsub("&quot;", '"'):gsub("&#91;", "["):gsub("&#93;", "]"):gsub("&amp;", "&")))) or {}
   end
   local html = FH.hub.move_form(item("Handball", "2026-12-23"), "x", env)
-  local more = html:match('<details class="fh%-about fh%-more"><summary>Stop or remove</summary>.-</details>') or ""
+  local more = html:match('<details class="fh%-more"><summary>Stop or remove</summary>.-</details>') or ""
   for _, label in ipairs({ "Stop Mon and Wed after this one", "Stop only Wed after this one", "Remove Mon and Wed", "Remove every Wed" }) do truthy(more:find(">" .. label .. "</button>", 1, true), "folded away: " .. label) end
   truthy(html:find(">Pause Mon and Wed</button>", 1, true) and html:find(">Pause only Wed</button>", 1, true), "both, or one")
   eq(html:find("Remove every one of them", 1, true), nil, "nothing that is not true")
@@ -4034,6 +4034,15 @@ do
   add("note", "todo", "Sign the form", { status = "open", due = "2026-12-23" }, mira)
   html = FH.hub.move_form(item("Sign the form", "2026-12-23"), "x", env)
   truthy(html:find(">Remove</button>", 1, true) and not html:find("fh-more", 1, true), "Remove stays in sight")
+
+  -- What is skipped today can be put back there.
+  local form = add("note", "todo", "Empty the bin", { status = "open", due = TODAY, repeats = "weekly" }, mira)
+  send({ op = "skip", rule = "todo_due", id = form, date = TODAY })
+  local data = { persons = { items = {} }, events = { items = {} }, todos = { items = { lib.note[form] } } }
+  html = FH.hub.skipped_html({ today = TODAY, owners = {} }, data, env)
+  truthy(html:find("Skipped today (1)", 1, true) and html:find("<s>Empty the bin</s>", 1, true), "listed under Today")
+  press(html, "Put back")
+  eq(lib.note[form].meta.due .. FH.hub.skipped_html({ today = TODAY, owners = {} }, data, env), TODAY, "and back")
 
   -- Whoever stands in for somebody: it is not his to end, and goes on with her.
   local cat = add("note", "todo", "Feed Oskar", { status = "open", due = TODAY, repeats = "daily" }, lena)

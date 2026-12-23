@@ -1865,7 +1865,8 @@ test('two days of one course change together when she says so, and two people ta
   await expect(status()).toContainText('this time on');
   await page.goto(`${WEEK}?week=${addDays(week, 7)}`);
   await page.locator('.fh-week .fh-item', { hasText: 'piano' }).first().getByLabel('Change: piano').click();
-  await panel.getByRole('button', { name: 'Remove every one of them' }).click();
+  await panel.getByText('Stop or remove').click();
+  await panel.getByRole('button', { name: /^Remove every Mon/ }).click();
   await expect(status()).toContainText(/^Removed piano on Monday, also Tue \d+ \w+\. Thursday stays as before/);
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(status()).toContainText('Undone.');
@@ -1926,6 +1927,7 @@ test('what was done stays in its week, round by round, also when it is ticked on
   // The last one can be named without looking for "Until".
   await page.goto(`${WEEK}?week=${addDays(monday, 7)}`);
   const pop = await openPop('Change: feed the turtle');
+  await pop.getByText('Stop or remove').click();
   await pop.getByRole('button', { name: /^Stop after this one/ }).click();
   await expect(status()).toContainText('until');
   await page.goto(`${WEEK}?week=${addDays(monday, 14)}`);
@@ -2341,6 +2343,8 @@ test('a series that moves takes along what was left out of it, and one Undo brin
   for (const n of [9, 16]) {
     await page.goto(`${WEEK}?week=${at(n)}`);
     await expect(off(at(n))).toHaveCount(1);
+    const quiet = col(at(n)).locator('.fh-paused > details > summary', { hasText: 'Unicycling' });
+    if (await quiet.count()) await quiet.click();
     await expect(off(at(n)).getByRole('button', { name: /^(Put back|It takes place on .+): Unicycling$/ })).toBeVisible();
   }
   await page.goto(`${WEEK}?week=${at(21)}`);
@@ -2671,11 +2675,18 @@ test('a pause typed in the box says until when, and ends in one tap', async () =
   await expect(off(1)).toContainText('paused until ');
   expect((await new AxeBuilder({ page }).include('.fh-week').analyze()).violations).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  // One quiet line, which says more on a tap.
+  const says = (n: number) => col(at(n)).locator('.fh-paused > details > summary');
+  await expect(off(1)).toBeHidden();
+  expect((await says(1).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await says(1).click();
+  expect((await new AxeBuilder({ page }).include('.fh-week').analyze()).violations).toEqual([]);
   await off(1).getByRole('button', { name: 'End the pause: Handball' }).click();
   await expect(status()).toContainText('Handball: the pause is over.');
   await expect(off(1)).toHaveCount(0);
   await undo();
   await expect(off(1)).toHaveCount(1);
+  if (!(await off(1).isVisible())) await says(1).click();
   await off(1).getByRole('button', { name: /^It takes place on .+: Handball$/ }).click();
   await expect(status()).toContainText('Handball: back on');
   await page.goto(`${WEEK}?week=${addDays(monday, 14)}`);
@@ -2747,6 +2758,7 @@ test('a series is removed by its name, stays offered under Today and the week, a
   await col(on).getByLabel('Change: Archery').click();
   // Its days say what they do.
   await expect(col(on).locator('.fh-pop[open]')).toContainText('This time, move it to:');
+  await page.locator('.fh-pop[open]').getByText('Stop or remove').click();
   await page.getByRole('button', { name: 'Remove every one of them: Archery' }).click();
   await expect(status()).toContainText('Removed Archery');
   for (const url of [HUB_PATH, `${WEEK}?week=${on}`]) {
@@ -2775,4 +2787,63 @@ test('the holidays are said once above the week, and who is away in the line of 
   const meanwhile = page.locator('.fh-away', { hasText: 'Lena class trip' });
   await meanwhile.locator('summary').click();
   await expect(meanwhile.getByLabel(/^Meanwhile, Fold the napkins/).locator('option:checked')).toHaveText('Theo');
+});
+
+test('what a stand-in does goes on with whose it is, and the menu names the weekdays', async () => {
+  const lena = ids.lena;
+  const chore = await createNote(hub.admin, { name: 'Feed the newts', noteTypeId: tax!.notes.todo, ownerId: lena, meta: { status: 'open', due: today, repeats: 'daily' } });
+  await createGroup(hub.admin, { name: 'Lena at camp', categoryId: tax!.groups.event, ownerId: lena, meta: { date: today, ends_on: today } });
+  await page.goto(WEEK);
+  const list = page.locator('.fh-away', { hasText: 'Lena at camp' });
+  await list.locator('summary').first().click();
+  await list.getByLabel(/^Meanwhile, Feed the newts/).selectOption({ label: 'Jonas' });
+  await list.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(status()).toContainText('Feed the newts: Jonas');
+  await page.goto(HUB_PATH);
+  const row = page.locator('[data-day="today"] .fh-item', { hasText: 'Feed the newts' });
+  await expect(row).toContainText('instead of Lena');
+  await expect(row).not.toContainText('last time');
+  await row.getByRole('button', { name: 'Done: Feed the newts' }).click();
+  await expect(status()).toContainText('Done: Feed the newts. Tomorrow it is Lena again.');
+  await undo();
+  await row.getByLabel('Change: Feed the newts').click();
+  const pop = page.locator('.fh-pop[open]');
+  await expect(pop.getByText(/^(Stop|Keep going|Remove)/)).toHaveCount(0);
+  await pop.getByRole('button', { name: /^Back to Lena/ }).click();
+  await expect(status()).toContainText('Feed the newts: back to Lena');
+  await expect(row).not.toContainText('instead of');
+  expect((await (await hub.admin.get('/v1/note', { id: chore })).json()).Meta.due).toBe(today);
+
+  // Two weekdays, an exception said with them, and the folded end of the menu.
+  const at = (n: number) => addDays(monday, 21 + n);
+  await box(`Theo curling every Monday and Wednesday 17:00 but not on ${at(2)}`);
+  await expect(page.locator('#fh-capture-says')).toContainText('not on Wed ');
+  await page.locator('#fh-capture-text').press('Enter');
+  await expect(status()).toContainText('2 events added for Theo');
+  await page.goto(`${WEEK}?week=${at(0)}`);
+  await expect(col(at(2)).locator('.fh-item--off', { hasText: 'curling' })).toHaveCount(1);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${WEEK}?week=${at(7)}`);
+    await col(at(9)).getByLabel('Change: curling').click();
+    await expect(pop.getByRole('button').first()).toHaveText('Skip it this time');
+    const more = pop.locator('.fh-more > summary');
+    await expect(pop.getByRole('button', { name: /^Remove every Wed/ })).toBeHidden();
+    expect((await more.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await more.focus();
+    await page.keyboard.press('Enter');
+    await expect(pop.getByRole('button', { name: /^Remove Mon and Wed/ })).toBeVisible();
+    expect((await new AxeBuilder({ page }).include('.fh-pop[open]').analyze()).violations).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  }
+  await pop.getByRole('button', { name: /^Stop only Wed after this one/ }).click();
+  await expect(status()).toContainText('Monday stays as before.');
+  await page.goto(`${WEEK}?week=${at(7)}`);
+  await expect(col(at(9)).locator('.fh-item').filter({ has: page.getByRole('link', { name: 'curling', exact: true }) })).toContainText('every Mon and Wed, the last Wed');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await box('curling at 18:00 from now on');
+  await page.locator('#fh-capture').getByRole('button', { name: 'All of them: Mon and Wed' }).click();
+  await expect(status()).toContainText('at 18:00 on Mon and Wed');
+  await box('no curling next week');
+  await expect(page.locator('#fh-capture-says')).toContainText('next week');
 });

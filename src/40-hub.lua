@@ -1623,7 +1623,7 @@ local function move_form(item, id, env)
         .. fold .. U.form(id .. "-move", "move", { rule = item.rule, id = item.id, only = only, day = night, also_was = also_was }):gsub(">$", " data-fh-partial>")
         .. '<div class="fh-pair">' .. table.concat(fields) .. "</div>" .. rhythm .. about .. save .. "</form>" .. stop
         .. (#foot > 0 and ('<div class="fh-actions fh-pop__foot">' .. table.concat(foot) .. "</div>") or "")
-        .. (#more > 0 and ('<details class="fh-about fh-more"><summary>Stop or remove</summary><div class="fh-actions">' .. table.concat(more) .. "</div></details>") or "")
+        .. (#more > 0 and ('<details class="fh-more"><summary>Stop or remove</summary><div class="fh-actions">' .. table.concat(more) .. "</div></details>") or "")
 end
 
 H.move_form = move_form
@@ -2151,7 +2151,6 @@ function H.done_rounds(rows, owners, monday)
     return out
 end
 
--- Today and tomorrow, by person, with tonight's dinner on top.
 -- "Removed: Swimming, every Tue · Put it back", under Today and the week until the next day is over.
 function H.removed_html(env)
     local p, out = type(env.ctx) == "table" and type(env.ctx.principal) == "table" and env.ctx.principal or {}, {}
@@ -2163,6 +2162,20 @@ function H.removed_html(env)
     return #out > 0 and '<ul class="fh-removed fh-muted" role="list">' .. table.concat(out) .. "</ul>" or ""
 end
 
+-- What was skipped today and may take place after all, folded away like what is done: "Skipped today (1)".
+function H.skipped_html(m, data, env)
+    local out = {}
+    for _, off in ipairs(H.called_off(data, m.today, D.add(m.today, 1), env.people)) do
+        if not m.person or off.who == m.person or H.concerns(off.who, m.person, m.owners) then
+            local whose, name = off.who and H.person_in(env, off.who), off.row.name or ""
+            out[#out + 1] = '<li class="fh-item fh-item--off"><span class="fh-item__main"><s>' .. esc(name) .. '</s></span><span class="fh-item__meta">' .. (whose and "<span>" .. esc(whose.short) .. "</span>" or "")
+                .. (env.can_write and U.action("Put back", { op = "put_back", rule = off.rule, id = off.row.id, date = off.date }, { name = name, class = "fh-link" }) or "") .. "</span></li>"
+        end
+    end
+    return #out > 0 and '<details class="fh-reveal" id="skipped-today"><summary class="fh-link">Skipped today (' .. #out .. ")</summary>" .. list(out) .. "</details>" or ""
+end
+
+-- Today and tomorrow, by person, with tonight's dinner on top.
 function H.today_html(m, data, env)
     local err = section_error(data, { "persons", "events", "todos", "trips", "residences" }) or ""
     local cols = {}
@@ -2197,7 +2210,7 @@ function H.today_html(m, data, env)
         cols[#cols + 1] = '<div data-day="' .. day[1] .. '">' .. subheading(day[2] .. D.long(date)) .. (#mine > 3 and jump or "") .. dinner
             .. (list_html ~= "" and list_html or '<p class="fh-muted">Nothing planned.</p>')
             .. (done and ('<details class="fh-reveal" id="done-today"><summary class="fh-link">Done today (' .. count .. ")</summary>" .. done .. "</details>") or "")
-            .. back .. "</div>"
+            .. (i == 1 and H.skipped_html(m, data, env) or "") .. back .. "</div>"
     end
     local ask = ""
     if not env.me_known and env.can_write and not m.person and #env.people > 0 then

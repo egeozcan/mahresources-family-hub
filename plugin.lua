@@ -2152,6 +2152,8 @@ local PAGE = { [[
 .fh-tick--ahead{visibility:hidden}
 .fh-hub .fh-tick--later:hover span,.fh-hub .fh-tick--later:active span,.fh-hub .fh-tick--later.fh-busy span{background:none;border-color:#57534e}.fh-hub .fh-tick--later span{border-style:dashed;border-width:1.5px;opacity:.6}
 .fh-item--off s{color:var(--fh-muted)}
+.fh-hub .fh-paused{list-style:none}.fh-hub .fh-paused summary{padding:.8rem 0;min-height:2.75rem;box-sizing:border-box;color:var(--fh-muted);font-size:.875rem;cursor:pointer;overflow-wrap:anywhere}.fh-hub .fh-paused ul{list-style:none;margin:0;padding:0}
+.fh-first{align-items:start}
 .fh-removed{list-style:none;margin:.5rem 0 0;padding:0}
 .fh-week .fh-item--ticked .fh-item__main a{color:var(--fh-muted)}
 @media (max-width:40rem){.fh-pop__body .fh-save{position:sticky;bottom:0;z-index:1;margin:0;padding:.5rem 0;background:var(--fh-surface);border-top:1px solid var(--fh-line)}}
@@ -2168,9 +2170,9 @@ local PAGE = { [[
 .fh-pair>.fh-field:has([id$="-with"] option[value^="in turns"]){grid-column:1/-1}
 .fh-pop__body .fh-kinds{margin:0}.fh-pop__foot{border-top:1px solid var(--fh-line);padding-top:.6rem}
 .fh-hub .fh-pop__body .fh-pop__foot{margin:.6rem 0 0}
-.fh-about{border-top:1px solid var(--fh-line);padding-top:.25rem}
-.fh-every>:first-child{grid-column:1/-1}@media (max-width:40rem){.fh-pop__body:has(>.fh-change[open])>:is(.fh-actions,.fh-about,form){display:none}}.fh-pause[open]{flex:1 0 100%}.fh-hub .fh-pause form{display:flex;flex-wrap:wrap;align-items:end;gap:.5rem;margin:.5rem 0}.fh-hub .fh-change{margin:0}.fh-change[open]>summary{display:none}
-.fh-hub .fh-about>summary{display:flex;align-items:center;color:var(--fh-link);cursor:pointer}
+.fh-about,.fh-more{border-top:1px solid var(--fh-line);padding-top:.25rem}
+.fh-every>:first-child{grid-column:1/-1}@media (max-width:40rem){.fh-pop__body:has(>.fh-change[open])>:is(.fh-actions,.fh-about,.fh-more,form){display:none}}.fh-pause[open]{flex:1 0 100%}.fh-hub .fh-pause form{display:flex;flex-wrap:wrap;align-items:end;gap:.5rem;margin:.5rem 0}.fh-hub .fh-change{margin:0}.fh-change[open]>summary{display:none}
+.fh-hub :is(.fh-about,.fh-more)>summary{display:flex;align-items:center;color:var(--fh-link);cursor:pointer}
 .fh-hub .fh-item__meta .fh-pop summary.fh-due{min-height:2.75rem;display:inline-flex;align-items:center;cursor:pointer;text-align:left}
 .fh-hub .fh-pop__body p{margin:0}
 @media (min-width:40rem){.fh-days .fh-item__main:has(.fh-clock){display:flex;flex-wrap:wrap;gap:0 .4rem;align-items:baseline}}
@@ -18465,7 +18467,7 @@ local function move_form(item, id, env)
         .. fold .. U.form(id .. "-move", "move", { rule = item.rule, id = item.id, only = only, day = night, also_was = also_was }):gsub(">$", " data-fh-partial>")
         .. '<div class="fh-pair">' .. table.concat(fields) .. "</div>" .. rhythm .. about .. save .. "</form>" .. stop
         .. (#foot > 0 and ('<div class="fh-actions fh-pop__foot">' .. table.concat(foot) .. "</div>") or "")
-        .. (#more > 0 and ('<details class="fh-about fh-more"><summary>Stop or remove</summary><div class="fh-actions">' .. table.concat(more) .. "</div></details>") or "")
+        .. (#more > 0 and ('<details class="fh-more"><summary>Stop or remove</summary><div class="fh-actions">' .. table.concat(more) .. "</div></details>") or "")
 end
 
 H.move_form = move_form
@@ -18993,7 +18995,6 @@ function H.done_rounds(rows, owners, monday)
     return out
 end
 
--- Today and tomorrow, by person, with tonight's dinner on top.
 -- "Removed: Swimming, every Tue · Put it back", under Today and the week until the next day is over.
 function H.removed_html(env)
     local p, out = type(env.ctx) == "table" and type(env.ctx.principal) == "table" and env.ctx.principal or {}, {}
@@ -19005,6 +19006,20 @@ function H.removed_html(env)
     return #out > 0 and '<ul class="fh-removed fh-muted" role="list">' .. table.concat(out) .. "</ul>" or ""
 end
 
+-- What was skipped today and may take place after all, folded away like what is done: "Skipped today (1)".
+function H.skipped_html(m, data, env)
+    local out = {}
+    for _, off in ipairs(H.called_off(data, m.today, D.add(m.today, 1), env.people)) do
+        if not m.person or off.who == m.person or H.concerns(off.who, m.person, m.owners) then
+            local whose, name = off.who and H.person_in(env, off.who), off.row.name or ""
+            out[#out + 1] = '<li class="fh-item fh-item--off"><span class="fh-item__main"><s>' .. esc(name) .. '</s></span><span class="fh-item__meta">' .. (whose and "<span>" .. esc(whose.short) .. "</span>" or "")
+                .. (env.can_write and U.action("Put back", { op = "put_back", rule = off.rule, id = off.row.id, date = off.date }, { name = name, class = "fh-link" }) or "") .. "</span></li>"
+        end
+    end
+    return #out > 0 and '<details class="fh-reveal" id="skipped-today"><summary class="fh-link">Skipped today (' .. #out .. ")</summary>" .. list(out) .. "</details>" or ""
+end
+
+-- Today and tomorrow, by person, with tonight's dinner on top.
 function H.today_html(m, data, env)
     local err = section_error(data, { "persons", "events", "todos", "trips", "residences" }) or ""
     local cols = {}
@@ -19039,7 +19054,7 @@ function H.today_html(m, data, env)
         cols[#cols + 1] = '<div data-day="' .. day[1] .. '">' .. subheading(day[2] .. D.long(date)) .. (#mine > 3 and jump or "") .. dinner
             .. (list_html ~= "" and list_html or '<p class="fh-muted">Nothing planned.</p>')
             .. (done and ('<details class="fh-reveal" id="done-today"><summary class="fh-link">Done today (' .. count .. ")</summary>" .. done .. "</details>") or "")
-            .. back .. "</div>"
+            .. (i == 1 and H.skipped_html(m, data, env) or "") .. back .. "</div>"
     end
     local ask = ""
     if not env.me_known and env.can_write and not m.person and #env.people > 0 then
@@ -23650,7 +23665,7 @@ local function grid_html(view)
         end
     end
     -- Called off, and not forgotten: what comes every day in one line above, like its rounds.
-    local daily_off = {}
+    local daily_off, paused = {}, {}
     for _, off in ipairs(H.called_off(view.data, view.monday, D.add(view.monday, 7), env.people)) do
         local g, name = groups[off.who] or everyone, off.row.name or ""
         local here = shown(groups[off.who] and off.who)
@@ -23666,9 +23681,21 @@ local function grid_html(view)
         local cell = off.date .. g.key
         cells[cell] = cells[cell] or {}
         local until_text, back = W.pause_html(off, off.date, off.date >= env.today and { off.date } or {}, env, view.data)
-        cells[cell][#cells[cell] + 1] = '<li class="fh-item fh-item--off"><span class="fh-item__main"><s>' .. esc(name) .. '</s></span><span class="fh-item__meta"><span>'
+        local html = '<li class="fh-item fh-item--off"><span class="fh-item__main"><s>' .. esc(name) .. '</s></span><span class="fh-item__meta"><span>'
             .. esc(until_text or "not this time") .. "</span>" .. back .. "</span></li>"
+        if until_text then
+            if not paused[cell] then
+                paused[cell] = { cell = cell, id = "paused-" .. off.date .. "-" .. g.key, names = {}, rows = {} }
+                paused[#paused + 1] = paused[cell]
+            end
+            table.insert(paused[cell].names, name)
+            table.insert(paused[cell].rows, html)
+        else cells[cell][#cells[cell] + 1] = html end
         end
+    end
+    -- What is paused for weeks is one quiet line for each day of a person, and says more on a tap.
+    for _, one in ipairs(paused) do
+        table.insert(cells[one.cell], '<li class="fh-paused"><details class="fh-reveal" id="' .. one.id .. '"><summary>Paused: ' .. esc(table.concat(one.names, ", ")) .. '</summary><ul role="list">' .. table.concat(one.rows) .. "</ul></details></li>")
     end
     -- What is done stays where it was, ticked: otherwise the week looks as if nobody did
     -- anything. What comes every day is said once above, with the days and whose they were.

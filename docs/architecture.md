@@ -152,14 +152,18 @@ with `days_ago`, of a tick that the browser could not send at the time.
 
 A chore ticked late leaves out a round that is close by: `A.next_due` returns that round as
 `near`, for rhythms of 14 days and more, and the message offers "Keep Wed 23 Dec" (op
-`keep_near`). `put_back` takes a date out of `skips` and `called_off` again. `usual` deletes the copy of one round (`round_of`) and puts that date back as well; `not_yet` writes nothing and says why a later round cannot be ticked.
+`keep_near`). `put_back` takes a date out of `skips` and `called_off` again. `usual` deletes the copy of one round (`round_of`) and puts that date back as well; of somebody who stands in for several days (a copy with `repeats` and `repeats_until`) it puts back all rounds still ahead, and a copy with ticked rounds ends instead of being deleted; `not_yet` writes nothing and says why a later round cannot be ticked.
 
 `skip_until` leaves out the rounds of an event or a to-do from `from` (or today) to the day before
 `date`: `pause_part` does it for each part of a series and for its stand-ins (`round_of`), `also` are its
 other weekdays. `K.pauses` in `src/37-asks.lua` reads it from a line, the menu has it as "Pause until …".
 Nothing of its own is stored for a pause: `K.pause_at` finds it again in `called_off`, as several rounds in a row with none
 between them that takes place (a round that was put on another day does, there), and `end_pause` puts back what is left of it. `stop_series` is what "stop football" does (`stops`): the
-`repeats_until` of the menu, for all of its weekdays.
+`repeats_until` of the menu, for all of its weekdays. `remove_days` removes the entries of several weekdays as one line of "Removed".
+
+A line may leave days out ("but not on 28 December"): `without_days` in `src/19-rounds.lua` puts them into `read.left_out`, and
+`C.leave_out` turns those that hit a round into `skips`, once the day and the rhythm are known. A series whose first round is left out begins with the next.
+What is on several weekdays is an entry for each: `each_day` in `src/38-from-now-on.lua` runs a `move` for every one, with one Undo.
 `A.move_too` offers to move what is packed for an event that moved for good.
 
 `one_day` skips or gives away one day of what comes every day.
