@@ -1211,12 +1211,25 @@ function W.leftover(f)
         if not put or not theirs or not f.stock[key] then return put end
         return not Q.vague(theirs) and not Q.vague(f.stock[key]) and Q.least(put, Q.minus(f.stock[key], theirs)) or nil
     end
+    -- Two tins and 400 ml of coconut milk are two lines: what stays and stands on the other one is
+    -- not written on this one.
+    local function stays(line, at)
+        local keep, more = keeps(f, line.key), nil
+        for _, list in ipairs(keep and f.lists or {}) do
+            for _, item in ipairs(list.open) do
+                local q = Q.read(item.label)
+                if q.key == line.key and not (item.id == at.item and list.id == at.list) then more = Q.sum(more, q) end
+            end
+        end
+        if not more or #line.parts == 0 or Q.alike(line, keep) or not Q.alike(more, keep) then return keep end
+        return nil
+    end
     for _, list in ipairs(f.lists) do
         for _, item in ipairs(list.open) do
             local line = Q.read(item.label)
             local put = not done[line.key] and spare(line.key)
             local to, text
-            if put then to, text = Q.lower(line, put, keeps(f, line.key)) end
+            if put then to, text = Q.lower(line, put, stays(line, { item = item.id, list = list.id })) end
             -- Garlic is bought by the bulb: one clove less is no news.
             if to and to ~= "" and line.label:find("clove", 1, true) then to = nil end
             if to then
@@ -1342,9 +1355,11 @@ function W.offer_next(result, env, all, w)
         result.message = result.message .. " Nothing is missing for tonight. " .. (which or lacking(#short) .. " for the other dinners of this week.")
         local add = { op = "week_add", from = from, to = to }
         result.offer = which and { label = #short == 1 and "Add it" or "Add all " .. #short, op = add } or W.look_through(monday, "Add all " .. #short, add)
-    elseif others and #tonight > 0 and FH.shopping.host_ok() then
+    elseif (others or #tonight < #short) and #tonight > 0 and FH.shopping.host_ok() then
         local which = named(tonight, nil, " for tonight")
+        -- Tonight's takes what was there for a later one: the page says the same two numbers.
         result.message = result.message .. " " .. (which or lacking(#tonight) .. " for tonight.")
+            .. (#short > #tonight and " " .. (#short - #tonight) .. " more for the other dinners of this week." or "")
         result.offer = not which and W.look_through(monday, "Add those for tonight", { op = "week_add", from = env.today, to = env.today }, "Look through the week's") or { choices = { { label = "Add ingredients", op = { op = "week_add", from = env.today, to = env.today } },
             { label = "Add all of this week", op = { op = "week_add", from = from, to = to } } } }
     elseif new and FH.shopping.host_ok() then
@@ -1396,7 +1411,7 @@ function W.add_offer(env, week, name)
         for _, item in ipairs(its and day.items or {}) do own[FH.amounts.read(item).key] = true end
     end
     for _, need in ipairs(W.short(f, from, to)) do others = others or not own[need.key] end
-    return { label = others and "Add all of this week" or "Add ingredients", op = { op = "week_add", from = from, to = to } }
+    return W.look_through(monday, others and (monday > env.today and "Add all of that week" or "Add all of this week") or "Add ingredients", { op = "week_add", from = from, to = to })
 end
 
 -- Gives the dinners of a week that are `was` another name, and returns the undo.
@@ -2082,11 +2097,12 @@ end
 -- { [key] = quantity }, how much of it they wait for. What is in the basket is there for the
 -- first of them. Third, which day that is: { [key] = { ["Vegetable curry"] = "Thu" } }. Fourth,
 -- how much of it is for tonight, where the rest is for later: { [key] = "1" }. Fifth, whether there
--- are later dinners than those named: { [key] = true }.
+-- are later dinners than those named: { [key] = true }. Sixth, how much each dinner lacks:
+-- { [key] = { ["Vegetable curry"] = quantity } }.
 function W.for_dinner(env)
     local Q, all = FH.amounts, weeks_shown(env)
     local out, amounts, weeks, basket, at, when = {}, {}, all.weeks, FH.util.copy(all.basket), {}, {}
-    local tonight = {}
+    local tonight, each = {}, {}
     for _, monday in ipairs(FH.util.sorted_keys(weeks)) do
         local w = weeks[monday]
         for _, line in ipairs(w.lines) do
@@ -2109,6 +2125,8 @@ function W.for_dinner(env)
             if lack[env.today] then tonight[key] = Q.whole(lack[env.today]) end
             for _, dish in ipairs(dishes or {}) do
                 out[key], at[key] = out[key] or {}, at[key] or {}
+                each[key] = each[key] or {}
+                for _, iso in ipairs(days[dish] or {}) do each[key][dish] = Q.sum(each[key][dish], lack[iso]) end
                 if not at[key][dish] then table.insert(out[key], dish) end
                 -- The same dish in two weeks is for two days.
                 at[key][dish] = at[key][dish] or {}
@@ -2141,7 +2159,7 @@ function W.for_dinner(env)
     for key, q in pairs(tonight) do
         tonight[key] = amounts[key] and Q.alike(q, amounts[key]) and Q.minus(amounts[key], q) and Q.amounts(q) or nil
     end
-    return out, amounts, when, tonight, later
+    return out, amounts, when, tonight, later, each
 end
 
 local function dinner_input(id, name, value, about, off)
@@ -2942,7 +2960,8 @@ local function change_form(recipe, open)
     if not parts.ingredients then own[1] = "ingredients" end
     if not parts.how then own[#own + 1] = "steps" end
     return '<details class="fh-reveal" id="' .. id .. '"' .. (open and " open" or "") .. '><summary id="' .. id .. '-open" class="fh-btn">' .. (open and "Change " or "") .. esc(recipe.name) .. "</summary>"
-        .. '<form id="' .. form .. '" aria-label="Change ' .. esc(recipe.name) .. '" data-fh-form="recipe_change" autocomplete="off" data-fh-args="' .. esc(FH.json.encode({ id = recipe.id, form = form })) .. '" data-fh-partial data-fh-guard data-fh-closes>'
+        .. '<form id="' .. form .. '" aria-label="Change ' .. esc(recipe.name) .. '" data-fh-form="recipe_change" autocomplete="off" data-fh-args="' .. esc(FH.json.encode({ id = recipe.id, form = form })) .. '" data-fh-partial data-fh-guard data-fh-closes' .. (open and " data-fh-draft>" or ">")
+        .. (open and '<div class="fh-draft" id="' .. id .. '-draft" hidden><p role="status">Your changes are not saved yet.</p><button type="button" class="fh-btn" data-fh-discard>Discard them</button></div>' or "")
         .. U.field(id .. "-name", "Name of the dish", U.input(id .. "-name", "name", "text", recipe.name, 'required maxlength="200"'))
         .. (parts.ingredients == "" and W.recipe_photos(recipe.id, recipe.name) or "")
         .. (parts.ingredients and U.field(id .. "-text", "Ingredients, one per line", text_area(id .. "-text", "ingredients", parts.ingredients ~= "" and INGREDIENTS_HINT or INGREDIENTS_HINT:gsub(" required", ""), parts.ingredients)) or "")
@@ -2961,7 +2980,7 @@ function W.change_html(env, id)
     local head = FH.rules.entity_clause("recipe", env.tax)
     local note = head and fetch("recipes", head .. " AND id = " .. U.int(id)).items[1] and read_recipes({ [id] = true })[id] or nil
     local week = D.parse(env.query.week) and D.week_start(env.query.week) or nil
-    local back = note and U.link(FH.core.entity_url("note", U.int(id)), "Back to the recipe", week and "fh-btn" or "fh-btn fh-btn--main") or ""
+    local back = note and U.link(FH.core.entity_url("note", U.int(id)), "Back to the recipe", "fh-btn") or ""
     local ways = (week and "" or back) .. U.link(W.url(week or env.today, "dinners"), week and week ~= D.week_start(env.today) and "Back to the dinners of " .. W.span(week, env.today) or "Dinners of the week", week and "fh-btn fh-btn--main" or "fh-btn")
         .. (week and back or "") .. U.link(W.PATH .. "?recipes=1", "All recipes", "fh-btn")
         .. (note and U.action("Delete this recipe", { op = "delete", carrier = "recipe", id = note.id }, { name = note.name }) or "")
@@ -3147,7 +3166,7 @@ local function pick_html(view)
             local dish = view.dinners[day.iso]
             days[#days + 1] = U.action(day_label(day.iso), { op = "dinners", week = view.monday, [day.key] = row.name, ["was_" .. day.key] = dish or "" }, {
                 name = dish and (row.name .. " in place of " .. dish) or row.name, pressed = dish ~= nil and dish:lower() == row.name:lower(),
-                html = "<span>" .. esc(day_label(day.iso)) .. "</span>" .. (dish and (" <small>" .. esc(dish) .. "</small>") or ""),
+                html = "<span>" .. esc(day_label(day.iso)) .. "</span>" .. (dish and (" <small>" .. (dish:lower() ~= row.name:lower() and "instead of " or "") .. esc(dish) .. "</small>") or ""),
             })
         end
     end

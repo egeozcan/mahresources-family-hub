@@ -20253,7 +20253,7 @@ function W.no_guarantee(env)
     for _, one in ipairs(env.allergies) do
         for _, name in ipairs(one.who) do if not FH.util.contains(who, name) then who[#who + 1] = name end end
     end
-    return #who > 0 and '<p class="fh-muted">What ' .. FH.util.esc(FH.shopping.names(who)) .. " must not have is found by comparing words: no mark is no guarantee.</p>" or ""
+    return #who > 0 and '<p class="fh-muted">Allergies (' .. FH.util.esc(FH.shopping.names(who)) .. "): no mark is no guarantee, only words are compared.</p>" or ""
 end
 end
 
@@ -21118,15 +21118,16 @@ A.op("recipe_add", function(args, env)
     W.tie(env, note.id, name, written)
     offer = offer or W.offer_saved(env, args.week, name, note.id)
     -- Its name was on the list in place of what it takes.
-    local stand_in = #items > 0 and offer.op.op == "week_add" and W.stand_in(env, args.week, name) or nil
+    local shops = offer ~= nil and offer.choices ~= nil
+    local stand_in = #items > 0 and shops and W.stand_in(env, args.week, name) or nil
     if stand_in then
         undo = { op = "undo_all", ops = { FH.shopping.change(env, { stand_in })[1], undo } }
         planned = planned .. " “" .. stand_in.label .. "” is off the shopping list, for its ingredients can go there now."
     end
     -- A cake is not planned for a dinner, but its ingredients are bought.
-    if #items > 0 and args.meal == "other" and offer.op.op ~= "week_add" then offer = { label = "Put its ingredients on the list", op = { op = "recipe_shop", id = note.id } } end
+    if #items > 0 and args.meal == "other" and offer and not shops then offer = { label = "Put its ingredients on the list", op = { op = "recipe_shop", id = note.id } } end
     -- There is nothing to put on the list yet.
-    if #items == 0 and offer.op.op == "week_add" then offer = nil end
+    if #items == 0 and shops then offer = nil end
     return {
         message = "Recipe saved: " .. name .. (with and with.text or "") .. ". " .. (#items > 0 and counted(items) or "No ingredients yet.") .. ((range or many) and servings and " It is for " .. servings .. "." or "") .. (steps and " The steps are under “How to make it”." or "") .. (with and with.after or "") .. planned .. warned(env, name, items, how),
         url = FH.core.entity_url("note", U.int(note.id)), undo = undo, offer = offer, drop = with and with.drop,
@@ -21456,17 +21457,19 @@ local UNITS = {}
 for word in ([[g kg mg ml cl dl l el tl tbsp tsp cup cups tin tins can cans jar jars pack packs packet packets
     pinch pinches clove cloves slice slices bunch bunches piece pieces stick sticks handful handfuls tablespoon
     tablespoons teaspoon teaspoons litre litres liter liters gram grams oz lb lbs bag bags bottle bottles head heads
-    ball balls block blocks tub tubs punnet punnets box boxes carton cartons sachet sachets tube tubes bulb bulbs sprig sprigs stalk stalks
+    ball balls block blocks tub tubs punnet punnets box boxes carton cartons sachet sachets tube tubes bulb bulbs sprig sprigs stalk stalks knob knobs splash dash drizzle glug
     kugel kugeln beutel stange stangen zweig zweige knolle knollen dose dosen prise prisen zehe zehen packung packungen becher bund glas scheibe scheiben]]):gmatch("%S+") do
     UNITS[word] = true
 end
 function W.is_unit(word) return UNITS[word:lower()] == true end
+local A_BIT = { knob = true, splash = true, dash = true, drizzle = true, glug = true, pinch = true, handful = true, clove = true }
 local TIN = { tin = true, tins = true, can = true, cans = true, dose = true, dosen = true }
 local FRACTION = { ["\194\188"] = true, ["\194\189"] = true, ["\194\190"] = true, ["\226\133\147"] = true, ["\226\133\148"] = true }
 
 local ENDS_IN_I = { zucchinis = true, kiwis = true, chillis = true, paninis = true, salamis = true }
 local function singular(word)
     if ENDS_IN_I[word:lower()] then return word:sub(1, -2) end
+    if word:lower() == "chillies" or word:lower() == "chilies" then return word:sub(1, -3) end
     if #word < 4 or word:match("[siu]s$") then return word end
     if word:match("ies$") then return (word:gsub("ies$", "y")) end
     if word:match("[osx]es$") or word:match("[cs]hes$") then return (word:gsub("es$", "")) end
@@ -21596,6 +21599,10 @@ function W.split_amount(text)
         if whole then rest = rest:sub(whole):gsub("^an?%s", "1 ") end
     end
     for _, word in ipairs({ "heaped", "level", "rounded", "scant", "generous" }) do rest = rest:gsub("^([%d%./\194-\195\226\128-\191]+)%s+" .. word .. "%s+", "%1 ") end
+    -- "A knob of butter" is an amount, and "3 garlic cloves" are three cloves of garlic.
+    rest = rest:gsub("^[aA]n?%s+(%a+)%s+of%s+", function(unit) return A_BIT[unit:lower()] and ("1 " .. unit .. " of ") or nil end)
+    local many, behind = rest:lower():match("^([^%a]*)garlic%s+cloves?()")
+    if many and not rest:sub(behind):find("^%a") then rest = many .. (many:find("%S") and "cloves of " or "") .. "garlic" .. rest:sub(behind) end
     rest = rest:gsub("^(%d+) and a half%s", "%1.5 "):gsub("^([%d%.,]+)%s*\195\151%s+", "%1 "):gsub("^(%d+)%s*[xX]%s+", "%1 ")
     -- "2 x 400 g tins of tomatoes" are two tins, and "400 g tin of tomatoes" is one.
     rest = rest:gsub("^(%d+)%s+%d+%s*m?[gGlL]%s+(%a+%s)", function(n, unit) return TIN[unit:lower():sub(1, -2)] and (n .. " " .. unit) or nil end)
@@ -22940,12 +22947,25 @@ function W.leftover(f)
         if not put or not theirs or not f.stock[key] then return put end
         return not Q.vague(theirs) and not Q.vague(f.stock[key]) and Q.least(put, Q.minus(f.stock[key], theirs)) or nil
     end
+    -- Two tins and 400 ml of coconut milk are two lines: what stays and stands on the other one is
+    -- not written on this one.
+    local function stays(line, at)
+        local keep, more = keeps(f, line.key), nil
+        for _, list in ipairs(keep and f.lists or {}) do
+            for _, item in ipairs(list.open) do
+                local q = Q.read(item.label)
+                if q.key == line.key and not (item.id == at.item and list.id == at.list) then more = Q.sum(more, q) end
+            end
+        end
+        if not more or #line.parts == 0 or Q.alike(line, keep) or not Q.alike(more, keep) then return keep end
+        return nil
+    end
     for _, list in ipairs(f.lists) do
         for _, item in ipairs(list.open) do
             local line = Q.read(item.label)
             local put = not done[line.key] and spare(line.key)
             local to, text
-            if put then to, text = Q.lower(line, put, keeps(f, line.key)) end
+            if put then to, text = Q.lower(line, put, stays(line, { item = item.id, list = list.id })) end
             -- Garlic is bought by the bulb: one clove less is no news.
             if to and to ~= "" and line.label:find("clove", 1, true) then to = nil end
             if to then
@@ -23071,9 +23091,11 @@ function W.offer_next(result, env, all, w)
         result.message = result.message .. " Nothing is missing for tonight. " .. (which or lacking(#short) .. " for the other dinners of this week.")
         local add = { op = "week_add", from = from, to = to }
         result.offer = which and { label = #short == 1 and "Add it" or "Add all " .. #short, op = add } or W.look_through(monday, "Add all " .. #short, add)
-    elseif others and #tonight > 0 and FH.shopping.host_ok() then
+    elseif (others or #tonight < #short) and #tonight > 0 and FH.shopping.host_ok() then
         local which = named(tonight, nil, " for tonight")
+        -- Tonight's takes what was there for a later one: the page says the same two numbers.
         result.message = result.message .. " " .. (which or lacking(#tonight) .. " for tonight.")
+            .. (#short > #tonight and " " .. (#short - #tonight) .. " more for the other dinners of this week." or "")
         result.offer = not which and W.look_through(monday, "Add those for tonight", { op = "week_add", from = env.today, to = env.today }, "Look through the week's") or { choices = { { label = "Add ingredients", op = { op = "week_add", from = env.today, to = env.today } },
             { label = "Add all of this week", op = { op = "week_add", from = from, to = to } } } }
     elseif new and FH.shopping.host_ok() then
@@ -23125,7 +23147,7 @@ function W.add_offer(env, week, name)
         for _, item in ipairs(its and day.items or {}) do own[FH.amounts.read(item).key] = true end
     end
     for _, need in ipairs(W.short(f, from, to)) do others = others or not own[need.key] end
-    return { label = others and "Add all of this week" or "Add ingredients", op = { op = "week_add", from = from, to = to } }
+    return W.look_through(monday, others and (monday > env.today and "Add all of that week" or "Add all of this week") or "Add ingredients", { op = "week_add", from = from, to = to })
 end
 
 -- Gives the dinners of a week that are `was` another name, and returns the undo.
@@ -23811,11 +23833,12 @@ end
 -- { [key] = quantity }, how much of it they wait for. What is in the basket is there for the
 -- first of them. Third, which day that is: { [key] = { ["Vegetable curry"] = "Thu" } }. Fourth,
 -- how much of it is for tonight, where the rest is for later: { [key] = "1" }. Fifth, whether there
--- are later dinners than those named: { [key] = true }.
+-- are later dinners than those named: { [key] = true }. Sixth, how much each dinner lacks:
+-- { [key] = { ["Vegetable curry"] = quantity } }.
 function W.for_dinner(env)
     local Q, all = FH.amounts, weeks_shown(env)
     local out, amounts, weeks, basket, at, when = {}, {}, all.weeks, FH.util.copy(all.basket), {}, {}
-    local tonight = {}
+    local tonight, each = {}, {}
     for _, monday in ipairs(FH.util.sorted_keys(weeks)) do
         local w = weeks[monday]
         for _, line in ipairs(w.lines) do
@@ -23838,6 +23861,8 @@ function W.for_dinner(env)
             if lack[env.today] then tonight[key] = Q.whole(lack[env.today]) end
             for _, dish in ipairs(dishes or {}) do
                 out[key], at[key] = out[key] or {}, at[key] or {}
+                each[key] = each[key] or {}
+                for _, iso in ipairs(days[dish] or {}) do each[key][dish] = Q.sum(each[key][dish], lack[iso]) end
                 if not at[key][dish] then table.insert(out[key], dish) end
                 -- The same dish in two weeks is for two days.
                 at[key][dish] = at[key][dish] or {}
@@ -23870,7 +23895,7 @@ function W.for_dinner(env)
     for key, q in pairs(tonight) do
         tonight[key] = amounts[key] and Q.alike(q, amounts[key]) and Q.minus(amounts[key], q) and Q.amounts(q) or nil
     end
-    return out, amounts, when, tonight, later
+    return out, amounts, when, tonight, later, each
 end
 
 local function dinner_input(id, name, value, about, off)
@@ -24671,7 +24696,8 @@ local function change_form(recipe, open)
     if not parts.ingredients then own[1] = "ingredients" end
     if not parts.how then own[#own + 1] = "steps" end
     return '<details class="fh-reveal" id="' .. id .. '"' .. (open and " open" or "") .. '><summary id="' .. id .. '-open" class="fh-btn">' .. (open and "Change " or "") .. esc(recipe.name) .. "</summary>"
-        .. '<form id="' .. form .. '" aria-label="Change ' .. esc(recipe.name) .. '" data-fh-form="recipe_change" autocomplete="off" data-fh-args="' .. esc(FH.json.encode({ id = recipe.id, form = form })) .. '" data-fh-partial data-fh-guard data-fh-closes>'
+        .. '<form id="' .. form .. '" aria-label="Change ' .. esc(recipe.name) .. '" data-fh-form="recipe_change" autocomplete="off" data-fh-args="' .. esc(FH.json.encode({ id = recipe.id, form = form })) .. '" data-fh-partial data-fh-guard data-fh-closes' .. (open and " data-fh-draft>" or ">")
+        .. (open and '<div class="fh-draft" id="' .. id .. '-draft" hidden><p role="status">Your changes are not saved yet.</p><button type="button" class="fh-btn" data-fh-discard>Discard them</button></div>' or "")
         .. U.field(id .. "-name", "Name of the dish", U.input(id .. "-name", "name", "text", recipe.name, 'required maxlength="200"'))
         .. (parts.ingredients == "" and W.recipe_photos(recipe.id, recipe.name) or "")
         .. (parts.ingredients and U.field(id .. "-text", "Ingredients, one per line", text_area(id .. "-text", "ingredients", parts.ingredients ~= "" and INGREDIENTS_HINT or INGREDIENTS_HINT:gsub(" required", ""), parts.ingredients)) or "")
@@ -24690,7 +24716,7 @@ function W.change_html(env, id)
     local head = FH.rules.entity_clause("recipe", env.tax)
     local note = head and fetch("recipes", head .. " AND id = " .. U.int(id)).items[1] and read_recipes({ [id] = true })[id] or nil
     local week = D.parse(env.query.week) and D.week_start(env.query.week) or nil
-    local back = note and U.link(FH.core.entity_url("note", U.int(id)), "Back to the recipe", week and "fh-btn" or "fh-btn fh-btn--main") or ""
+    local back = note and U.link(FH.core.entity_url("note", U.int(id)), "Back to the recipe", "fh-btn") or ""
     local ways = (week and "" or back) .. U.link(W.url(week or env.today, "dinners"), week and week ~= D.week_start(env.today) and "Back to the dinners of " .. W.span(week, env.today) or "Dinners of the week", week and "fh-btn fh-btn--main" or "fh-btn")
         .. (week and back or "") .. U.link(W.PATH .. "?recipes=1", "All recipes", "fh-btn")
         .. (note and U.action("Delete this recipe", { op = "delete", carrier = "recipe", id = note.id }, { name = note.name }) or "")
@@ -24876,7 +24902,7 @@ local function pick_html(view)
             local dish = view.dinners[day.iso]
             days[#days + 1] = U.action(day_label(day.iso), { op = "dinners", week = view.monday, [day.key] = row.name, ["was_" .. day.key] = dish or "" }, {
                 name = dish and (row.name .. " in place of " .. dish) or row.name, pressed = dish ~= nil and dish:lower() == row.name:lower(),
-                html = "<span>" .. esc(day_label(day.iso)) .. "</span>" .. (dish and (" <small>" .. esc(dish) .. "</small>") or ""),
+                html = "<span>" .. esc(day_label(day.iso)) .. "</span>" .. (dish and (" <small>" .. (dish:lower() ~= row.name:lower() and "instead of " or "") .. esc(dish) .. "</small>") or ""),
             })
         end
     end
@@ -25230,7 +25256,7 @@ local SIZE = {
 }
 -- Measures of the kitchen, not of the shop: any olive oil will do for two spoons of it.
 local SPOON = {}
-for word in ("tbsp tsp pinch handful clove"):gmatch("%S+") do SPOON[word] = true end
+for word in ("tbsp tsp pinch handful clove knob splash dash drizzle glug"):gmatch("%S+") do SPOON[word] = true end
 -- Two words for one measure.
 local SAME = {}
 for word, unit in pairs({ can = "tin", dose = "tin", dosen = "tin", tablespoon = "tbsp", el = "tbsp", teaspoon = "tsp", tl = "tsp", prise = "pinch", prisen = "pinch",
@@ -27062,6 +27088,27 @@ function W.who_cooks(dish, people)
     return dish, nil
 end
 
+-- Why somebody can hardly cook that evening: "13:30 Late shift", "17:00 Judo", "away", or nil. `items` are the
+-- entries of the page, which reads some around the day.
+local FROM, UNTIL = "17:00", "19:00"
+function W.busy_cook(env, items, iso, p)
+    if (FH.away.gone(env, iso))[p.id] then return "away" end
+    for _, item in ipairs(items or {}) do
+        local going = item.rule == "event_date" and item.date == iso and not item.skipped and item.owner_id
+            and FH.hub.travellers({ with = item.company_text or item.with }, item.owner_id, env.people)
+        if going and FH.util.contains(going, p.id) then
+            local at, to = item.time, item.time_to
+            local shift = C.only_shift(FH.when.words_of(item.title), env.people)
+            -- One local each: the host's Lua keeps an old value where one is set to false.
+            local all_day = not at and shift and item.title:lower():find("late", 1, true)
+            local from_to = at and to and at < UNTIL and (to > FROM or to < at)
+            local open_end = at and not to and at < UNTIL and (at >= FROM or shift and at >= "11:00")
+            if all_day or from_to or open_end then return (at and at .. " " or "") .. A.brief(item.title) end
+        end
+    end
+    return nil
+end
+
 -- One tap says who it is, and one on the same name that it is open again.
 function W.cook_html(view, day, dish)
     local env, bare = view.env, (dish:gsub("%s*%([^%(%)]*%s[cC]ooks?[%s%.!]*%)[%s%.!]*$", ""))
@@ -27069,8 +27116,10 @@ function W.cook_html(view, day, dish)
     if day.iso < env.today or #home < 2 or #home > 6 or bare == "" or W.link_of(dish) or W.cooked(bare) == false then return "" end
     local _, now = W.who_cooks(dish, env.people)
     for i, p in ipairs(home) do
+        local busy = W.busy_cook(env, view.items or env.agenda, day.iso, p)
         out[i] = U.action(p.short, { op = "dinners", week = view.monday, [day.key] = p.short == now and bare or bare .. " (" .. p.short .. " cooks)", ["was_" .. day.key] = dish }, {
-            name = "cooks " .. bare, pressed = p.short == now })
+            name = "cooks " .. bare, pressed = p.short == now,
+            html = FH.util.esc(p.short) .. (busy and " <small>" .. FH.util.esc(busy) .. "</small>" or "") })
     end
     return '<div class="fh-ideas fh-cooks" role="group" aria-label="Who cooks?"><p class="fh-muted">Who cooks?</p>' .. table.concat(out) .. "</div>"
 end
@@ -29229,10 +29278,10 @@ local function dish_html(dish)
 end
 
 -- { [item] = { "Vegetable curry Thu" } }, as markup. Of two lines of milk one is for the dinner: that with an
--- amount like the one it waits for, or else the first.
+-- amount like the one it waits for, or else the first. Of 400 ml and two tins each says its own dinners.
 -- `tonight` beside the dishes says how much of it is for today, where the rest is for later.
 local function for_dinners(env, open)
-    local dishes, amounts, days, tonight, later = FH.week.for_dinner(env)
+    local dishes, amounts, days, tonight, later, each = FH.week.for_dinner(env)
     local at, out = {}, {}
     for _, item in ipairs(open) do
         local key = key_of(item.label)
@@ -29240,12 +29289,23 @@ local function for_dinners(env, open)
         if dishes[key] and (not at[key] or fits and not at[key].fits) then at[key] = { item = item, fits = fits } end
     end
     for key, line in pairs(at) do
-        local said = {}
-        -- "Fish fingers, for Fish fingers" says nothing but the day.
-        for i, dish in ipairs(dishes[key]) do said[i] = (norm(dish) ~= norm(line.item.label) and (dish_html(dish) .. " ") or "") .. esc(days[key][dish] or "") end
-        if later[key] and #said > 1 then said[#said + 1] = "later" end
-        said.tonight = tonight[key]
+        local said, elsewhere = {}, false
         out[line.item] = said
+        for _, dish in ipairs(dishes[key]) do
+            local into, need = said, each[key] and each[key][dish]
+            if need and not FH.amounts.alike(FH.amounts.read(line.item.label), need) then
+                for _, item in ipairs(open) do
+                    if into == said and item ~= line.item and key_of(item.label) == key and FH.amounts.alike(FH.amounts.read(item.label), need) then
+                        out[item] = out[item] or {}
+                        into, elsewhere = out[item], true
+                    end
+                end
+            end
+            -- "Fish fingers, for Fish fingers" says nothing but the day.
+            into[#into + 1] = (norm(dish) ~= norm(line.item.label) and (dish_html(dish) .. " ") or "") .. esc(days[key][dish] or "")
+        end
+        if later[key] and #said > 1 then said[#said + 1] = "later" end
+        said.tonight = not elsewhere and tonight[key] or nil
     end
     return out
 end
@@ -29586,6 +29646,8 @@ end
 function L.of(label)
     local split = FH.week.split_amount((FH.week.lower(label):gsub("[,;].*$", "")))
     if split.unit and TINNED[split.unit:match("^%a+")] then return 4 end
+    -- By weight they are what is in the tins.
+    if split.name:find("chopped tomato", 1, true) then return 4 end
     return by_name(split.name)
 end
 

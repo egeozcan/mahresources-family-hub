@@ -264,5 +264,5 @@ function W.no_guarantee(env)
     for _, one in ipairs(env.allergies) do
         for _, name in ipairs(one.who) do if not FH.util.contains(who, name) then who[#who + 1] = name end end
     end
-    return #who > 0 and '<p class="fh-muted">What ' .. FH.util.esc(FH.shopping.names(who)) .. " must not have is found by comparing words: no mark is no guarantee.</p>" or ""
+    return #who > 0 and '<p class="fh-muted">Allergies (' .. FH.util.esc(FH.shopping.names(who)) .. "): no mark is no guarantee, only words are compared.</p>" or ""
 end

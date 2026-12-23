@@ -662,7 +662,8 @@ test('a nearly right name asks for the recipe it is meant for, or offers to writ
   await expect(page.locator('#recipe-form').getByLabel('Name of the dish')).toHaveValue('Goulash');
   await page.locator('#recipe-form').getByLabel('Ingredients, one per line').fill('500 g goulash meat');
   await page.locator('#recipe-save').click();
-  await page.locator('#fh-toast').getByRole('button', { name: 'Add all of this week' }).click();
+  await expect(page.locator('#fh-toast').getByRole('button', { name: 'Look through them' })).toBeVisible();
+  await page.locator('#fh-toast').getByRole('button', { name: /^Add all of th(is|at) week$/ }).click();
   await expect(status()).toContainText('Added 500 g goulash meat');
 
   // The box says and offers the same.
@@ -2945,4 +2946,29 @@ test('two people on one day, typed under it, are two entries, and the card of ne
   await expect(day.getByRole('link', { name: /bouldering/ })).toHaveCount(1);
   await expect(day.getByRole('link', { name: /fencing/ })).toHaveCount(1);
   await expect(page.locator('#hovercard-popover')).toBeHidden();
+});
+
+test('a recipe half changed is still so when she comes back, and can be discarded', async () => {
+  const id = await createNote(hub.admin, { name: 'Marrow bake', noteTypeId: tax!.notes.recipe, description: '## Ingredients\n\n- 1 marrow\n\n## How to make it\n\nBake it.' });
+  await page.goto(`${WEEK}?change=${id}`);
+  const steps = page.getByLabel('How to make it (optional)');
+  await expect(page.locator('.fh-draft').first()).toBeHidden();
+  await steps.fill('Bake it for 40 minutes.');
+  await page.getByRole('link', { name: 'Back to the recipe' }).click();
+  await expect(page).toHaveURL(/\/note\?id=/);
+  await page.goto(`${WEEK}?change=${id}`);
+  await expect(steps).toHaveValue('Bake it for 40 minutes.');
+  await expect(page.locator('#change')).toContainText('You had begun to change this. It is not saved yet.');
+  await page.getByRole('button', { name: 'Discard them' }).click();
+  await expect(steps).toHaveValue('Bake it.');
+  await steps.fill('Bake it for 50 minutes.');
+  await page.reload();
+  await expect(steps).toHaveValue('Bake it for 50 minutes.');
+  await page.getByRole('button', { name: 'Save the recipe' }).click();
+  await expect(status()).toContainText('Marrow bake');
+  // What was saved is no draft any more.
+  await page.goto(`${WEEK}?change=${id}`);
+  await expect(steps).toHaveValue('Bake it for 50 minutes.');
+  await expect(page.locator('#change')).not.toContainText('You had begun');
+  await hub.admin.postForm(`/v1/note/delete?Id=${id}`, {});
 });

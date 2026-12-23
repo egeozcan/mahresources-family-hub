@@ -18,7 +18,7 @@ local SIZE = {
 }
 -- Measures of the kitchen, not of the shop: any olive oil will do for two spoons of it.
 local SPOON = {}
-for word in ("tbsp tsp pinch handful clove"):gmatch("%S+") do SPOON[word] = true end
+for word in ("tbsp tsp pinch handful clove knob splash dash drizzle glug"):gmatch("%S+") do SPOON[word] = true end
 -- Two words for one measure.
 local SAME = {}
 for word, unit in pairs({ can = "tin", dose = "tin", dosen = "tin", tablespoon = "tbsp", el = "tbsp", teaspoon = "tsp", tl = "tsp", prise = "pinch", prisen = "pinch",

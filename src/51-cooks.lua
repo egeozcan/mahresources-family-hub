@@ -38,6 +38,27 @@ function W.who_cooks(dish, people)
     return dish, nil
 end
 
+-- Why somebody can hardly cook that evening: "13:30 Late shift", "17:00 Judo", "away", or nil. `items` are the
+-- entries of the page, which reads some around the day.
+local FROM, UNTIL = "17:00", "19:00"
+function W.busy_cook(env, items, iso, p)
+    if (FH.away.gone(env, iso))[p.id] then return "away" end
+    for _, item in ipairs(items or {}) do
+        local going = item.rule == "event_date" and item.date == iso and not item.skipped and item.owner_id
+            and FH.hub.travellers({ with = item.company_text or item.with }, item.owner_id, env.people)
+        if going and FH.util.contains(going, p.id) then
+            local at, to = item.time, item.time_to
+            local shift = C.only_shift(FH.when.words_of(item.title), env.people)
+            -- One local each: the host's Lua keeps an old value where one is set to false.
+            local all_day = not at and shift and item.title:lower():find("late", 1, true)
+            local from_to = at and to and at < UNTIL and (to > FROM or to < at)
+            local open_end = at and not to and at < UNTIL and (at >= FROM or shift and at >= "11:00")
+            if all_day or from_to or open_end then return (at and at .. " " or "") .. A.brief(item.title) end
+        end
+    end
+    return nil
+end
+
 -- One tap says who it is, and one on the same name that it is open again.
 function W.cook_html(view, day, dish)
     local env, bare = view.env, (dish:gsub("%s*%([^%(%)]*%s[cC]ooks?[%s%.!]*%)[%s%.!]*$", ""))
@@ -45,8 +66,10 @@ function W.cook_html(view, day, dish)
     if day.iso < env.today or #home < 2 or #home > 6 or bare == "" or W.link_of(dish) or W.cooked(bare) == false then return "" end
     local _, now = W.who_cooks(dish, env.people)
     for i, p in ipairs(home) do
+        local busy = W.busy_cook(env, view.items or env.agenda, day.iso, p)
         out[i] = U.action(p.short, { op = "dinners", week = view.monday, [day.key] = p.short == now and bare or bare .. " (" .. p.short .. " cooks)", ["was_" .. day.key] = dish }, {
-            name = "cooks " .. bare, pressed = p.short == now })
+            name = "cooks " .. bare, pressed = p.short == now,
+            html = FH.util.esc(p.short) .. (busy and " <small>" .. FH.util.esc(busy) .. "</small>" or "") })
     end
     return '<div class="fh-ideas fh-cooks" role="group" aria-label="Who cooks?"><p class="fh-muted">Who cooks?</p>' .. table.concat(out) .. "</div>"
 end

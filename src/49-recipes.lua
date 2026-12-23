@@ -515,15 +515,16 @@ A.op("recipe_add", function(args, env)
     W.tie(env, note.id, name, written)
     offer = offer or W.offer_saved(env, args.week, name, note.id)
     -- Its name was on the list in place of what it takes.
-    local stand_in = #items > 0 and offer.op.op == "week_add" and W.stand_in(env, args.week, name) or nil
+    local shops = offer ~= nil and offer.choices ~= nil
+    local stand_in = #items > 0 and shops and W.stand_in(env, args.week, name) or nil
     if stand_in then
         undo = { op = "undo_all", ops = { FH.shopping.change(env, { stand_in })[1], undo } }
         planned = planned .. " “" .. stand_in.label .. "” is off the shopping list, for its ingredients can go there now."
     end
     -- A cake is not planned for a dinner, but its ingredients are bought.
-    if #items > 0 and args.meal == "other" and offer.op.op ~= "week_add" then offer = { label = "Put its ingredients on the list", op = { op = "recipe_shop", id = note.id } } end
+    if #items > 0 and args.meal == "other" and offer and not shops then offer = { label = "Put its ingredients on the list", op = { op = "recipe_shop", id = note.id } } end
     -- There is nothing to put on the list yet.
-    if #items == 0 and offer.op.op == "week_add" then offer = nil end
+    if #items == 0 and shops then offer = nil end
     return {
         message = "Recipe saved: " .. name .. (with and with.text or "") .. ". " .. (#items > 0 and counted(items) or "No ingredients yet.") .. ((range or many) and servings and " It is for " .. servings .. "." or "") .. (steps and " The steps are under “How to make it”." or "") .. (with and with.after or "") .. planned .. warned(env, name, items, how),
         url = FH.core.entity_url("note", U.int(note.id)), undo = undo, offer = offer, drop = with and with.drop,
@@ -853,17 +854,19 @@ local UNITS = {}
 for word in ([[g kg mg ml cl dl l el tl tbsp tsp cup cups tin tins can cans jar jars pack packs packet packets
     pinch pinches clove cloves slice slices bunch bunches piece pieces stick sticks handful handfuls tablespoon
     tablespoons teaspoon teaspoons litre litres liter liters gram grams oz lb lbs bag bags bottle bottles head heads
-    ball balls block blocks tub tubs punnet punnets box boxes carton cartons sachet sachets tube tubes bulb bulbs sprig sprigs stalk stalks
+    ball balls block blocks tub tubs punnet punnets box boxes carton cartons sachet sachets tube tubes bulb bulbs sprig sprigs stalk stalks knob knobs splash dash drizzle glug
     kugel kugeln beutel stange stangen zweig zweige knolle knollen dose dosen prise prisen zehe zehen packung packungen becher bund glas scheibe scheiben]]):gmatch("%S+") do
     UNITS[word] = true
 end
 function W.is_unit(word) return UNITS[word:lower()] == true end
+local A_BIT = { knob = true, splash = true, dash = true, drizzle = true, glug = true, pinch = true, handful = true, clove = true }
 local TIN = { tin = true, tins = true, can = true, cans = true, dose = true, dosen = true }
 local FRACTION = { ["\194\188"] = true, ["\194\189"] = true, ["\194\190"] = true, ["\226\133\147"] = true, ["\226\133\148"] = true }
 
 local ENDS_IN_I = { zucchinis = true, kiwis = true, chillis = true, paninis = true, salamis = true }
 local function singular(word)
     if ENDS_IN_I[word:lower()] then return word:sub(1, -2) end
+    if word:lower() == "chillies" or word:lower() == "chilies" then return word:sub(1, -3) end
     if #word < 4 or word:match("[siu]s$") then return word end
     if word:match("ies$") then return (word:gsub("ies$", "y")) end
     if word:match("[osx]es$") or word:match("[cs]hes$") then return (word:gsub("es$", "")) end
@@ -993,6 +996,10 @@ function W.split_amount(text)
         if whole then rest = rest:sub(whole):gsub("^an?%s", "1 ") end
     end
     for _, word in ipairs({ "heaped", "level", "rounded", "scant", "generous" }) do rest = rest:gsub("^([%d%./\194-\195\226\128-\191]+)%s+" .. word .. "%s+", "%1 ") end
+    -- "A knob of butter" is an amount, and "3 garlic cloves" are three cloves of garlic.
+    rest = rest:gsub("^[aA]n?%s+(%a+)%s+of%s+", function(unit) return A_BIT[unit:lower()] and ("1 " .. unit .. " of ") or nil end)
+    local many, behind = rest:lower():match("^([^%a]*)garlic%s+cloves?()")
+    if many and not rest:sub(behind):find("^%a") then rest = many .. (many:find("%S") and "cloves of " or "") .. "garlic" .. rest:sub(behind) end
     rest = rest:gsub("^(%d+) and a half%s", "%1.5 "):gsub("^([%d%.,]+)%s*\195\151%s+", "%1 "):gsub("^(%d+)%s*[xX]%s+", "%1 ")
     -- "2 x 400 g tins of tomatoes" are two tins, and "400 g tin of tomatoes" is one.
     rest = rest:gsub("^(%d+)%s+%d+%s*m?[gGlL]%s+(%a+%s)", function(n, unit) return TIN[unit:lower():sub(1, -2)] and (n .. " " .. unit) or nil end)

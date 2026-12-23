@@ -91,6 +91,8 @@ end
 function L.of(label)
     local split = FH.week.split_amount((FH.week.lower(label):gsub("[,;].*$", "")))
     if split.unit and TINNED[split.unit:match("^%a+")] then return 4 end
+    -- By weight they are what is in the tins.
+    if split.name:find("chopped tomato", 1, true) then return 4 end
     return by_name(split.name)
 end
 

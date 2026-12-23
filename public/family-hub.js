@@ -2172,13 +2172,18 @@
   // The words of its fields stay on this device until they are saved or discarded.
   const draftOf = (form) => `family-hub-draft:${form.id}`;
   const fieldsOf = (form) => [...form.elements].filter((el) => el.matches('textarea, input[type=text]'));
+  const textBefore = (form) => JSON.stringify(fieldsOf(form).map((el) => el.defaultValue));
   function keepForm(form) {
     const words = Object.fromEntries(fieldsOf(form).map((el) => [el.name, el.value]));
+    // What is changed goes back only over the text it was changed from.
+    const begun = form.dataset.fhPartial !== undefined;
+    const changes = !begun || fieldsOf(form).some(changed);
+    if (begun) words.was = textBefore(form);
     // Photos are not kept, but that there were some.
     const photos = photosOf(form).reduce((sum, input) => sum + input.files.length, 0);
     if (photos) words.photos = String(photos);
     try {
-      if (Object.values(words).some((text) => text.trim())) localStorage.setItem(draftOf(form), JSON.stringify(words));
+      if (changes && Object.values(words).some((text) => text.trim())) localStorage.setItem(draftOf(form), JSON.stringify(words));
       else localStorage.removeItem(draftOf(form));
     } catch { /* a browser that keeps nothing */ }
   }
@@ -2192,14 +2197,14 @@
       let words = null;
       try { words = JSON.parse(localStorage.getItem(draftOf(form))); } catch { /* none that can be read */ }
       // A form that was opened for another dish starts with that one.
-      const other = ['name', 'link'].some((field) => form.elements[field]?.defaultValue && form.elements[field].defaultValue !== words?.[field]);
+      const other = words?.was !== undefined ? words.was !== textBefore(form) : ['name', 'link'].some((field) => form.elements[field]?.defaultValue && form.elements[field].defaultValue !== words?.[field]);
       if (!words || form.dataset.dirty || other) continue;
       fieldsOf(form).forEach((el) => { el.value = words[el.name] ?? el.value; });
       form.dataset.dirty = '1';
       form.closest('details').open = true;
       for (const fold of form.querySelectorAll('details')) fold.open = !!words.photos || fieldsOf(form).some((el) => el.value && fold.contains(el));
       const told = form.querySelector('.fh-draft');
-      told.querySelector('p').textContent = `You had begun this one. It is not saved yet.${words.photos ? ` Add the ${words.photos === '1' ? 'photo' : 'photos'} again.` : ''}`;
+      told.querySelector('p').textContent = `${words.was === undefined ? 'You had begun this one. It is' : 'You had begun to change this. It is'} not saved yet.${words.photos ? ` Add the ${words.photos === '1' ? 'photo' : 'photos'} again.` : ''}`;
       told.hidden = false;
     }
   }

@@ -765,7 +765,7 @@ local function week_panel(week, want) return panel(want, week) end
   run("dinners", { week = monday, thursday = "Pancakes" })
   local entered = run("capture", { text = "recipe pancakes: 200 g flour, 2 eggs" })
   eq(entered.message, "Recipe saved: pancakes. 2 ingredients: 200 g flour and 2 eggs.", "is a recipe")
-  eq(entered.offer and entered.offer.label, "Add ingredients", "and leads on when it is planned")
+  eq(entered.offer and entered.offer.choices[2].label, "Add ingredients", "and leads on when it is planned")
   local kept = mrql("noteType = " .. tax.notes.recipe .. " ")
   local written
   for _, n in ipairs(kept.items) do if n.name == "pancakes" then written = n.description end end
@@ -985,7 +985,7 @@ local function week_panel(week, want) return panel(want, week) end
   run("dinners", { week = monday, thursday = "", friday = "", saturday = "" })
   run("recipe_add", { name = "Pie", ingredients = "4 apples", week = monday })
   run("dinners", { week = monday, friday = "Pie and cream" })
-  eq(W.offer_saved(env("2026-12-22"), monday, "Pie").label, "Add ingredients", "after writing the recipe of a part")
+  eq(W.offer_saved(env("2026-12-22"), monday, "Pie").choices[2].label, "Add ingredients", "after writing the recipe of a part")
 
   -- A dish that is bought as it is.
   start()
@@ -1109,7 +1109,7 @@ local function week_panel(week, want) return panel(want, week) end
   eq(saved.offer.label .. " " .. run("dinner_page", saved.offer.op).goto_url, "Plan it /plugins/family-hub/week?week=" .. monday .. "&recipe=" .. saved.undo.id .. "#pick", "planned for no day, so she can choose one")
   run("dinners", { week = monday, friday = "crumble" })
   saved.next = run("recipe_add", { name = "Crumble", ingredients = "4 apples", week = monday })
-  eq(run("week_add", saved.next.offer.op).message, "Added 4 apples to the shopping list.", "for a planned dish, the ingredients are next")
+  eq(run("week_add", saved.next.offer.choices[2].op).message, "Added 4 apples to the shopping list.", "for a planned dish, the ingredients are next")
   local note = host.stores.note[saved.undo.id]
   eq(note.note_type_id, tax.notes.recipe, "an ordinary recipe note")
   eq(note.description, "## Ingredients\n\n- 4 fish fingers\n- 1 lime, juiced\n\nFor the sauce:\n\n- salt and pepper\n- yoghurt\n\n## How to make it\n\nFry.\nFold.", "as a recipe is written")

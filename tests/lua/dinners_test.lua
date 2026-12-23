@@ -364,13 +364,13 @@ do
   local named = run("recipe_add", { name = "Satay noodles", ingredients = "200 g noodles\nServes 4", week = NEXT, dinner = link })
   eq(friday(), "Satay noodles", "the dinner is called so")
   truthy(named.message:find("1 ingredient: 200 g noodles.", 1, true), named.message)
-  eq(named.offer.label, "Add ingredients", "and its ingredients are next")
+  eq(named.offer.choices[2].label, "Add ingredients", "and its ingredients are next")
   take(named.undo)
   eq(friday(), link, "one Undo for both")
   eq(run("recipe_add", { name = "Tart", ingredients = "4 pears", week = "2026-12-14" }).offer.op.week, THIS, "never a week gone by")
   eq(run("recipe_add", { name = "Compote", ingredients = "4 pears" }).offer.op.week, THIS, "from the box, this week")
   run("dinners", { week = THIS, friday = "Jelly" })
-  eq(run("recipe_add", { name = "Jelly", ingredients = "4 pears", week = THIS }).offer.label, "Add ingredients", "one that is planned goes on with its ingredients")
+  eq(run("recipe_add", { name = "Jelly", ingredients = "4 pears", week = THIS }).offer.choices[2].label, "Add ingredients", "one that is planned goes on with its ingredients")
 end
 
 -- What is for dinner tonight -----------------------------------------------------------
@@ -671,7 +671,7 @@ do
   take(adding(all))
   eq(select(2, shown():gsub("[^|]+", "")), 4, "and that is what it adds")
   run("dinners", { week = NEXT, wednesday = "Pie", thursday = "Soup" })
-  eq(run("recipe_add", { name = "Pie", ingredients = "4 apples", week = NEXT }).offer.label, "Add all of this week", "after writing down a recipe as well")
+  eq(run("recipe_add", { name = "Pie", ingredients = "4 apples", week = NEXT }).offer.choices[2].label, "Add all of that week", "after writing down a recipe as well")
 end
 
 -- "from Sunday" is a rest only of what was cooked then --------------------------------------------
@@ -796,7 +796,8 @@ do
   local melted = run("recipe_add", { name = "Raclette", ingredients = "800 g cheese\n1 kg potatoes", week = THIS })
   truthy(melted.message:find("“Raclette” is off the shopping list", 1, true), melted.message)
   eq(shown(), "", "in its place is what it takes")
-  run(melted.offer.op.op, melted.offer.op)
+  eq(melted.offer.choices[1].label, "Look through them", "or a look at them first")
+  run(melted.offer.choices[2].op.op, melted.offer.choices[2].op)
   eq(shown(), "1 kg potatoes | 800 g cheese", "one tap later")
 
   for label, want in pairs({ ["juice of 1 lime"] = "1 lime", ["4 heaped tbsp crunchy satay paste"] = "crunchy satay paste", ["600g chicken breast, cut into strips"] = "600g chicken breast", ["300 g basmati rice, to serve"] = "300 g basmati rice" }) do
@@ -1732,3 +1733,57 @@ do -- "Kellers for dinner Saturday": a dish, or who comes?
 end
 
 H.finish()
+
+-- Two tins and 400 ml of one thing are two lines, each for its own dinner -------------------------
+do
+  start({ ["Vegetable curry"] = "- 400 ml coconut milk", ["Thai curry"] = "- 2 tins of coconut milk" })
+  run("dinners", { week = THIS, thursday = "Vegetable curry" })
+  run("week_add", { week = THIS, from = TODAY, to = "2026-12-27" })
+  run("dinners", { week = THIS, friday = "Thai curry" })
+  run("week_add", { week = THIS, from = TODAY, to = "2026-12-27" })
+  local said, page = {}, S.body_html(env())
+  for li in page:gmatch("<li.-</li>") do
+    local what, dish = li:match('fh%-buy__label">(.-)<'), li:match('fh%-buy__for">(.-)</span>')
+    if what then said[#said + 1] = what .. " = " .. tostring(dish) end
+  end
+  table.sort(said)
+  eq(table.concat(said, " | "), "2 tins of coconut milk = Thai curry Fri | 400 ml coconut milk = Vegetable curry Thu", "each line says its dinner")
+  take(run("dinners", { week = THIS, friday = "" }).offer.op)
+  eq(shown(), "400 ml coconut milk", "the tins go, and do not become a second 400 ml")
+end
+
+-- Tonight's soup takes the carrots of a later curry: both numbers are said ------------------------
+do
+  start({ ["Vegetable curry"] = "- 2 carrots", ["Lentil soup"] = "- 250 g red lentils\n- 2 carrots" })
+  run("dinners", { week = THIS, thursday = "Vegetable curry" })
+  run("week_add", { week = THIS, from = TODAY, to = "2026-12-27" })
+  local soup = run("dinners", { week = THIS, tuesday = "Lentil soup" })
+  truthy(soup.message:find("Not on the list for tonight: 250 g red lentils. 1 more for the other dinners of this week.", 1, true), soup.message)
+end
+
+-- The words of recipes from everywhere -------------------------------------------------------------
+do
+  local Q, L = FH.amounts, FH.shelves
+  for _, one in ipairs({ { "3 garlic cloves", "garlic", 1 }, { "1 clove of garlic", "garlic", 1 }, { "2 garlic cloves, crushed", "garlic", 1 }, { "a knob of butter", "butter", 3 },
+    { "a pinch of salt", "salt", 4 }, { "1-2 chillies", "chilli", 1 }, { "400 g chopped tomatoes", "chopped tomato", 4 }, { "3 tomatoes, chopped", "tomato", 1 } }) do
+    eq(Q.read(one[1]).key .. " " .. L.of(one[1]), one[2] .. " " .. one[3], one[1])
+  end
+end
+
+-- Who can hardly cook that evening ---------------------------------------------------------------
+do
+  local p = env().people[3]
+  local function busy(title, from, to, extra)
+    local item = { rule = "event_date", date = TODAY, title = title, time = from, time_to = to, owner_id = 503 }
+    for k, v in pairs(extra or {}) do item[k] = v end
+    return W.busy_cook(env(), { item }, TODAY, p)
+  end
+  eq(busy("Late shift", "13:30"), "13:30 Late shift", "at work")
+  eq(busy("Judo", "17:00", "18:00"), "17:00 Judo", "at a course")
+  eq(busy("Late shift"), "Late shift", "without a time")
+  eq(busy("Early shift", "06:00"), nil, "home by then")
+  eq(busy("Night shift", "21:00", "06:00"), nil, "eats before it")
+  eq(busy("Dentist", "15:00", "15:30"), nil, "back in time")
+  eq(busy("Judo", "17:00", "18:00", { owner_id = 502 }), nil, "somebody else's")
+  eq(busy("Judo", "17:00", "18:00", { skipped = true }), nil, "not this time")
+end

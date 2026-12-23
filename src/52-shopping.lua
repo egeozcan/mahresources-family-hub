@@ -1054,10 +1054,10 @@ local function dish_html(dish)
 end
 
 -- { [item] = { "Vegetable curry Thu" } }, as markup. Of two lines of milk one is for the dinner: that with an
--- amount like the one it waits for, or else the first.
+-- amount like the one it waits for, or else the first. Of 400 ml and two tins each says its own dinners.
 -- `tonight` beside the dishes says how much of it is for today, where the rest is for later.
 local function for_dinners(env, open)
-    local dishes, amounts, days, tonight, later = FH.week.for_dinner(env)
+    local dishes, amounts, days, tonight, later, each = FH.week.for_dinner(env)
     local at, out = {}, {}
     for _, item in ipairs(open) do
         local key = key_of(item.label)
@@ -1065,12 +1065,23 @@ local function for_dinners(env, open)
         if dishes[key] and (not at[key] or fits and not at[key].fits) then at[key] = { item = item, fits = fits } end
     end
     for key, line in pairs(at) do
-        local said = {}
-        -- "Fish fingers, for Fish fingers" says nothing but the day.
-        for i, dish in ipairs(dishes[key]) do said[i] = (norm(dish) ~= norm(line.item.label) and (dish_html(dish) .. " ") or "") .. esc(days[key][dish] or "") end
-        if later[key] and #said > 1 then said[#said + 1] = "later" end
-        said.tonight = tonight[key]
+        local said, elsewhere = {}, false
         out[line.item] = said
+        for _, dish in ipairs(dishes[key]) do
+            local into, need = said, each[key] and each[key][dish]
+            if need and not FH.amounts.alike(FH.amounts.read(line.item.label), need) then
+                for _, item in ipairs(open) do
+                    if into == said and item ~= line.item and key_of(item.label) == key and FH.amounts.alike(FH.amounts.read(item.label), need) then
+                        out[item] = out[item] or {}
+                        into, elsewhere = out[item], true
+                    end
+                end
+            end
+            -- "Fish fingers, for Fish fingers" says nothing but the day.
+            into[#into + 1] = (norm(dish) ~= norm(line.item.label) and (dish_html(dish) .. " ") or "") .. esc(days[key][dish] or "")
+        end
+        if later[key] and #said > 1 then said[#said + 1] = "later" end
+        said.tonight = not elsewhere and tonight[key] or nil
     end
     return out
 end
