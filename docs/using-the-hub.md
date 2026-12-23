@@ -230,6 +230,8 @@ Seven days side by side, one row per person, with every appointment and to-do on
 
 - What comes every day, such as feeding the cat, is not ticked at first, and neither is what comes once a month or less, such as the rent. Bin day goes on.
 - `Lena and Theo take turns walking the dog every Monday and Thursday` goes one by one, and the preview says who begins: "Thu Lena, Mon Theo". "A week each instead", or `, a week each` behind it, gives both days of a week to one of them.
+- `homework Lena mon to thu` is every week, as are the school run, the dishes and practice. Of anything else the hub asks: `gym mon to wed` is once, with "Every Mon to Wed" beside it. `dishes weekdays Lena, weekends Theo` is one entry for each.
+- When a holiday takes somebody's turn, so that the other one has it twice in a row, "Theo does Mop the hall on Mon 18 Jan instead" is offered after "Save".
 - One day of a repeating week, such as `Jonas early shift Monday to Friday 6:00 every 3 weeks from 11 January`: "⋯" on that day has "Take out Wed 13 Jan" beside "Skip all 5 days", and the form saves "Only Wed 13 Jan", "All 5 days this time" or "From now on". `no early shift on 13 January` takes out that day.
 - `Italy 14 to 24 May` asks "Are you all away then?", for the list of what to skip. What comes every two weeks or less often is not ticked in it: it waits until you are back.
 - `Pick up Theo` is off when Theo is ill or away, whoever does it, and when there is no school. It is ticked in the list, and its row says why.

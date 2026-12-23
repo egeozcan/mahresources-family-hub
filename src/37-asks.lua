@@ -1631,6 +1631,10 @@ function K.preview(read, args, env)
         return { text = read.vague.text, choices = choices }
     end
     if read.both and open("both") then return { text = "Read as one entry.", choices = { { label = "Make it two", set = { both = "1" } } } } end
+    local again, days = K.for_every_week(read, env, text)
+    if again and open("repeats") then
+        return { text = "One entry over " .. (D.diff(read.date, read.ends_on) + 1) .. " days, once.", choices = { { label = days, op = { op = "capture", text = again, kind = "event", touched = "kind" }, clears = true } } }
+    end
     if read.week == "weekdays" and read.ends_on and read.time and open("repeats") then
         return { text = "One entry over 5 days.", choices = { { label = "Every weekday", set = { repeats = "weekdays" } } } }
     end

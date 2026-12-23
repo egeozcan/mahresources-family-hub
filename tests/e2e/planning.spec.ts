@@ -1545,3 +1545,30 @@ test('taking turns on two weekdays says who has which day, and a week each is on
   expect(made.length).toBe(2);
   for (const one of made) await hub.admin.postForm(`/v1/note/delete?Id=${one.ID}`, {});
 });
+
+test('days from one to another are once or every week, and nobody has the floor twice because of a holiday', async () => {
+  await page.goto(HUB_PATH);
+  await box().fill('pottery tue to thu');
+  await page.locator('#fh-capture').getByRole('button', { name: 'Every Tue to Thu' }).click();
+  await expect(status()).toContainText('3 events added');
+  const pottery = (await (await hub.admin.get('/v1/groups', { name: 'pottery' })).json()) as { ID: number }[];
+  expect(pottery.length).toBe(3);
+  for (const one of pottery) await hub.admin.postForm(`/v1/group/delete?Id=${one.ID}`, {});
+  // The Monday of the week after next is Jonas's, and they are away then.
+  const monday = addDays(seeded!.today, 14 - ((new Date(`${seeded!.today}T12:00:00Z`).getUTCDay() + 6) % 7));
+  const polish = await createNote(hub.admin, { name: 'Polish the banister', noteTypeId: tax!.notes.todo, ownerId: seeded!.ids.jonas, meta: { status: 'open', due: monday, repeats: 'weekly', with: 'in turns with Lena' } });
+  const away = await createGroup(hub.admin, { name: 'Trip to Norway', categoryId: tax!.groups.event, meta: { date: monday, ends_on: addDays(monday, 2), with: 'all of us' } });
+  await page.goto(`${HUB_PATH}/week?week=${monday}&skip=${away}#away-${away}`);
+  const list = page.locator('.fh-away', { hasText: 'Trip to Norway' });
+  await list.locator('details').evaluateAll((all) => all.forEach((el) => { (el as HTMLDetailsElement).open = true; }));
+  await expect(list.getByRole('checkbox', { name: /^Polish the banister/ })).toBeChecked();
+  await list.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.locator('#fh-toast').getByRole('button', { name: /^Jonas does Polish the banister on Mon .* instead/ }).click();
+  await expect(status()).toContainText('Polish the banister');
+  await expect.poll(async () => {
+    const note = await (await hub.admin.get('/v1/note', { id: polish })).json();
+    return `${note.OwnerId ?? note.Owner?.ID} ${note.Meta.due} ${note.Meta.with}`;
+  }).toBe(`${seeded!.ids.jonas} ${addDays(monday, 7)} in turns with Lena`);
+  await hub.admin.postForm(`/v1/note/delete?Id=${polish}`, {});
+  await hub.admin.postForm(`/v1/group/delete?Id=${away}`, {});
+});

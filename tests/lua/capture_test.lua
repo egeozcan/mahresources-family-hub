@@ -1102,7 +1102,8 @@ do
     local r = read(text)
     eq(r.title .. " " .. r.date .. " " .. r.repeats, want, text)
   end
-  truthy(read("school run Mon-Fri 7:45").hint:find("one entry over 5 days", 1, true), "a stretch with a time may be meant for every day")
+  truthy(read("kita Mon-Fri 7:45").hint:find("one entry over 5 days", 1, true), "a stretch with a time may be meant for every day")
+  eq(read("school run Mon-Fri 7:45").repeats, "weekdays", "and the school run is")
   eq(read("holiday Mon-Fri").hint, nil, "without one it is a stretch")
   for _, text in ipairs({ "swimming every Tuesday 16:00 except holidays", "swimming every Tuesday except in the school holidays 16:00" }) do
     local r = read(text)

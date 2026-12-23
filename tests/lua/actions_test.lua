@@ -2398,10 +2398,10 @@ do
   truthy(cell("museum 14:00", lena):find("· Lena", 1, true), "and nobody named is hers")
   truthy(cell("Helga drives her to climbing 9:30", lena):find("Lena, with Helga", 1, true), "she goes, and Helga drives: " .. cell("Helga drives her to climbing 9:30", lena))
   -- One entry over a week of school runs, or each day.
-  ask = parse("school run Mon-Fri 7:45").ask
+  ask = parse("kita Mon-Fri 7:45").ask
   eq(ask.choices[1].label, "Every weekday", "asked")
-  truthy(parse("school run Mon-Fri 7:45", { touched = "repeats", repeats = "weekdays" }).says:find("Mon 28 Dec 07:45, every weekday", 1, true) ~= nil, "each of them is a day")
-  r = send(send({ op = "capture", text = "school run Mon-Fri 7:45" }).offer.op)
+  truthy(parse("kita Mon-Fri 7:45", { touched = "repeats", repeats = "weekdays" }).says:find("Mon 28 Dec 07:45, every weekday", 1, true) ~= nil, "each of them is a day")
+  r = send(send({ op = "capture", text = "kita Mon-Fri 7:45" }).offer.op)
   made = lib.group[r.undo.ops[1].id]
   eq(made.meta.repeats .. tostring(made.meta.ends_on), "weekdaysnil", "after saving as well")
 
@@ -4962,6 +4962,37 @@ do
   r = send({ op = "move", rule = "event_date", id = other_hour.id, span = "always", time = "16:30" })
   eq(rowing.meta.time .. " " .. r.message:match("now at 16:30"), "16:30 now at 16:30", "her last word")
   for id, row in pairs(lib.group) do if row.name == "rowing" then lib.group[id] = nil end end
+  -- From one weekday to another, for once or every week.
+  for words, want in pairs({ ["homework Lena mon to thu"] = "homework weekly 3", ["school run mon to fri 7:40 Mira"] = "school run weekdays 0", ["gym mon to wed"] = "gym nil 0", ["empty the dishwasher weekdays Lena, weekends Theo"] = "empty the dishwasher weekdays 0", ["Lena does the dishes on weekdays, Theo on weekends"] = "dishes weekdays 0" }) do
+    local got = FH.capture.parse(words, { today = TODAY, people = env().people })
+    eq(got.title .. " " .. tostring(got.repeats) .. " " .. #(got.also or {}), want, words)
+  end
+  eq(FH.capture.parse("empty the dishwasher weekdays Lena, weekends Theo", { today = TODAY, people = env().people }).more[1], "empty the dishwasher every saturday and sunday Theo", "and the other two days")
+  local gym = parse("gym mon to wed").ask
+  eq(gym.choices[1].label .. ": " .. gym.choices[1].op.text, "Every Mon to Wed: gym every monday, tuesday and wednesday", "asked")
+  r = send(send({ op = "capture", text = "gym mon to wed" }).offer.op)
+  eq(r.message:match("^3 [%a%-]+ added"), "3 events added", "after saving as well: " .. r.message)
+  send(r.undo)
+  for id, row in pairs(lib.group) do if row.name == "gym" then lib.group[id] = nil end end
+  eq((parse("painters mon to wed").ask or {}).text, nil, "painters come once")
+  eq((parse("Lena away mon to wed").ask or {}).text, nil, "and so is she away")
+  -- One that would be over before its first time.
+  local never, refused = post({ op = "capture", text = "Lena guitar every Wednesday 17:00 until 22 December" })
+  eq(refused, 400, tostring(never.error))
+  -- "Skip" and the name of a chore; and the holiday that took Theo's turn.
+  local mop = add("note", "todo", "Mop the hall", { status = "open", due = "2027-01-04", repeats = "weekly", with = "in turns with Theo" }, lena)
+  calendar()
+  local skip = parse("skip mop the hall").ask.choices[1]
+  eq(skip.label .. " " .. skip.op.date, "Skip Mop the hall on Mon 4 Jan 2027-01-04", "the next one")
+  send({ op = "capture", text = "Family holiday in Italy 9 to 13 January", person_id = "all" })
+  local italy2 = named("group", "Family holiday in Italy")
+  r = send({ op = "away", carrier = "event", id = italy2.id, starts = "2027-01-09", ends = "2027-01-13", items = { "note:" .. mop } })
+  eq((r.offer or {}).label, "Theo does Mop the hall on Mon 18 Jan instead", r.message)
+  r = send(r.offer.op)
+  local hall = lib.note[mop]
+  eq(tostring(hall.ownerId == theo) .. " " .. hall.meta.due .. " " .. hall.meta.with, "true 2027-01-18 in turns with Lena", r.message)
+  lib.group[italy2.id] = nil
+  clear("Mop the hall")
   -- What comes every ten days, and is nine days late.
   local filter = add("note", "todo", "Rinse the filter", { status = "open", due = "2026-12-13", repeats = "ten_day" }, mira)
   r = send({ op = "done", rule = "todo_due", id = filter, due = "2026-12-13" })

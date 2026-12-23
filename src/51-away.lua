@@ -131,6 +131,14 @@ function Y.sort_of(name, people, owner, with)
     if in_a_place(name, people, owner) or theirs and stays_at(name, people) then return "away", "place" end
     return nil
 end
+-- What takes several days, and that once: a camp, a course, visitors, shifts.
+function Y.at_once(name)
+    local text = " " .. tostring(name):lower():gsub("[%-%p]", " ") .. " "
+    for word in ("camp course shift shifts conference seminar training painters builders visitors visit guests festival fair duty exam exams test tests trip holiday holidays nights workshop project fever open closed sale on call"):gmatch("%a+") do
+        if #word > 2 and text:find(" " .. word .. " ", 1, true) then return true end
+    end
+    return text:find(" on call ", 1, true) ~= nil or text:find(" at %a") ~= nil
+end
 local function sort_of(env, row) return Y.sort_of(row.name, env.people, row.ownerId, type(row.meta) == "table" and row.meta.with or nil) end
 
 -- What an event leaves undone at home on its days, as the sort above, or nil when it is none of those. Of one
@@ -1128,7 +1136,23 @@ local function bin_chores(one, ops, env)
     return parts
 end
 
+-- They take turns, and with Jonas's Saturday in the holiday Lena has the one before it and the one after it: his is put
+-- off until then with one tap. `one` as it is before anything is skipped; nil where nobody has it twice.
+local function twice_in_a_row(one, env)
+    local meta, row = one.row.meta, one.row
+    if one.kind ~= "note" or #one.rounds == 0 or tostring(meta.with):find(FH.rules.TURNS, 1, true) ~= 1 or FH.rules.by_week(meta) or FH.hub.DAILY[meta.repeats] then return nil end
+    local _, others = tostring(meta.with):gsub(",", ",")
+    if (#one.rounds + 1) % (others + 2) ~= 0 then return nil end
+    local anchor = FH.rules.todo_series(meta)
+    local nxt = anchor and D.next_round(anchor, meta.repeats, D.add(one.rounds[#one.rounds], 1), meta.skips, meta.repeats_until)
+    local holder, with = A.whose_round(row, one.rounds[1], env)
+    local who = nxt and holder and H.person_in(env, holder)
+    if not who or not with then return nil end
+    return { label = who.short .. " does " .. A.brief(row.name) .. " on " .. D.short(nxt, env.today) .. " instead", op = { op = "move", rule = "todo_due", id = row.id, span = "every", first_on = nxt, only = nxt, person_id = tostring(holder), with = with } }
+end
+
 A.op("away", function(args, env)
+    local fair = {}
     local event = args.carrier == "event"
     local trip = A.entry("group", args.id, event and "event" or "trip", env.tax)
     if args.starts ~= first_day(trip.meta) or args.ends ~= (day(trip.meta.ends_on) or args.starts) then
@@ -1178,6 +1202,7 @@ A.op("away", function(args, env)
                     note_down(out_now, Y.key(part), part.rounds)
                 end
             else
+                fair[#fair + 1] = twice_in_a_row(one, env)
                 ops[#ops + 1] = Y.skip(one, list.from, list.to, env)
                 note_down(out_now, Y.key(one), one.rounds)
             end
@@ -1189,6 +1214,7 @@ A.op("away", function(args, env)
         end
     end
     if #ops == 0 and not next(dinner) then A.fail("That is skipped already. Reload the page.") end
+    local offer = #fair > 0 and (#fair == 1 and fair[1] or { choices = { fair[1], fair[2] } }) or nil
     local left = #stay > 0 and table.concat(stay, "; ") or nil
     ops[#ops + 1] = A.set_meta("group", trip, { goes_on = left or A.NONE, skipped = written(out_now) })
     env.away_now = trip
@@ -1197,6 +1223,7 @@ A.op("away", function(args, env)
     local out = next(dinner) and W.set_days(env, message, dinner) or { message = message }
     for _, op in ipairs(out.undo and (out.undo.op == "undo_all" and out.undo.ops or { out.undo }) or {}) do ops[#ops + 1] = op end
     out.undo = { op = "undo_all", ops = ops }
+    out.offer = out.offer or offer
     return out
 end)
 
@@ -1427,7 +1454,7 @@ function Y.week_html(view)
         local gone = list and stale(trip, list, env.today) or {}
         if list and not (event and trip.id ~= view.skip and #list.rows + #list.off + #list.given + #list.apart + #gone == 0) then
             local id, first = "away-" .. U.int(trip.id), first_day(trip.meta)
-            local off = #list.off > 0 and ('<p class="fh-muted">Skipped already: ' .. esc(FH.shopping.names(list.off)) .. ". It stands crossed out on its day of the week, or there under “Paused”, with a way back.</p>") or ""
+            local off = #list.off > 0 and ('<p class="fh-muted">Skipped already: ' .. esc(FH.shopping.names(list.off)) .. ". “Put back” is on its day of the week.</p>") or ""
             if #list.given > 0 then off = off .. '<p class="fh-muted">Somebody does it meanwhile: ' .. esc(FH.shopping.names(list.given)) .. ".</p>" end
             if #list.apart > 0 then off = off .. '<p class="fh-muted">Changed for one time, and still on: ' .. esc(FH.shopping.names(list.apart)) .. ". Skip it on its day if it is off.</p>" end
             local done = #list.off + #list.given

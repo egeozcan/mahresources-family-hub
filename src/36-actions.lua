@@ -752,6 +752,9 @@ local function save(read, args, env, alone)
             if others then read.with = others end
             if others and read.kind == "todo" then read.person_id = next_one end
         end
+        if (read.kind == "event" or read.kind == "todo") and read.repeats and read.until_day and read.date and read.until_day < read.date then
+            A.fail("It would end before it begins, so there would be none. Check the days.")
+        end
         entity, row, message = CREATE[read.kind](read, args, env)
         read.person_id, read.with = whose, along
         undo[#undo + 1] = read.undo or { op = "remove", kind = entity, id = row.id, carrier = read.kind }
@@ -1991,6 +1994,7 @@ local function whose_round(row, round, env)
     local turn, with = FH.rules.turn(meta.with, holder, env.people, first and FH.rules.turns_between(meta, first, meta.due, round) or 0)
     return turn or holder, with
 end
+A.whose_round = whose_round
 
 -- One round on another day, at another time or for somebody else: that round is left
 -- out, and an entry of its own takes its place. The same for one day (args.day) of an
@@ -3212,6 +3216,7 @@ function A.parse(ctx)
                 .. (second and (" “" .. second .. "” only goes along in the name. Give it a line of its own.") or "")
                 .. (r.also and not r.repeats and r.date and not (weekly and ask) and (" These are " .. (#r.also + 1) .. " single days. For every week choose it under Repeats.") or "")
                 .. (r.no_day and " No day is named, so it is today." or "")
+                .. (r.repeats and r.until_day and r.date and r.until_day < r.date and not tostring(r.hint):find("before it begins", 1, true) and " It would end before it begins. Check the days." or "")
                 .. FH.hub.clash_text(env, r))
         end
         if r.kind == "dinner" and not r.stop then r.hint = FH.asks.taken(r, env) end
