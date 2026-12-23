@@ -873,7 +873,7 @@ test('pizza every Friday is one line, and one Undo', async () => {
   const form = page.locator('#plan-form');
   await form.getByLabel('Friday').fill('Flammkuchen every Friday');
   await page.keyboard.press('Tab');
-  await expect(status()).toContainText(/^Flammkuchen is the dinner every Friday until \d+ \w+( \d+)?\. Fri .+ keeps Lentil soup\./);
+  await expect(status()).toContainText(/^Flammkuchen is the dinner every Friday until \d+ \w+( \d+)? \(you are asked before it ends\)\. Fri .+ keeps Lentil soup\./);
   await expect(form.getByLabel('Friday')).toHaveValue('Flammkuchen');
   await page.goto(`${WEEK}?week=${addDays(week, 77)}`);
   await expect(form.getByLabel('Friday')).toHaveValue('Flammkuchen');
