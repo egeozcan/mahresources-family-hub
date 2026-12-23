@@ -435,7 +435,7 @@ test('a dish becomes a recipe in place, and brings its ingredients', async () =>
   await expect(form.getByLabel('Name of the dish')).toHaveValue('Pizza');
   await expect(form.getByLabel('Ingredients, one per line')).toBeFocused();
   await page.keyboard.type('500 g flour\n2 balls of mozzarella\nsalt and pepper');
-  await form.getByText('How to make it, link, photos').click();
+  await form.getByText('More: steps, link, photos, or a cake').click();
   await form.getByLabel(/How to make it/).fill('Bake it.');
   await form.getByRole('button', { name: 'Save the recipe' }).click();
   await expect(status()).toContainText('Recipe saved: Pizza.');
@@ -2495,6 +2495,7 @@ test('a long dinner name stays inside the panels, and all recipes can be read on
   await page.locator('#week-recipe-open').click();
   const form = page.locator('#recipe-form');
   await form.getByLabel('Name of the dish').fill('Walnut loaf');
+  await page.locator('#recipe-more-open').click();
   await form.getByLabel('What it is').selectOption('other');
   await form.getByLabel('For how many').fill('a few');
   await form.getByRole('button', { name: 'Save the recipe' }).click();

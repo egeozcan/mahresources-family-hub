@@ -2816,7 +2816,7 @@ local function recipe_form(view, other)
         .. U.field("recipe-ingredients", "Ingredients, one per line (now or later)", text_area("recipe-ingredients", "ingredients", (INGREDIENTS_HINT:gsub(" required", ""))))
         .. W.recipe_fields("recipe", nil, guess and U.int(guess) or nil, nil, "many")
         -- What can wait is folded: on a phone the button stands right below.
-        .. '<details class="fh-fold" id="recipe-more"><summary id="recipe-more-open">' .. (link and "How to make it, photos" or "How to make it, link, photos") .. "</summary>"
+        .. '<details class="fh-fold" id="recipe-more"><summary id="recipe-more-open">' .. (link and "More: steps, photos, or a cake" or "More: steps, link, photos, or a cake") .. "</summary>"
         .. U.field("recipe-how", "How to make it (optional)", text_area("recipe-how", "how", 'rows="3" maxlength="15000"'))
         .. (link and "" or W.recipe_fields("recipe", "", nil, nil, "link"))
         .. '<div class="fh-field">' .. U.photos_input("recipe-photos", "") .. "</div>"
