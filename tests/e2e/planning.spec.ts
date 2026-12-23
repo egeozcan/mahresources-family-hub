@@ -247,7 +247,7 @@ test('an event with company stands under both, and one person sees what is every
   const { ids } = seeded!;
   await page.getByLabel('Change: Dentist').click();
   const panel = page.locator('.fh-pop[open]');
-  await panel.getByLabel('With').selectOption({ label: 'Mira' });
+  await panel.getByLabel('With', { exact: true }).selectOption({ label: 'Mira' });
   await panel.getByRole('button', { name: 'Save' }).click();
   await expect(status()).toContainText('Dentist: with Mira');
   const day = page.locator('[data-day="today"]');
@@ -378,7 +378,7 @@ test('somebody who would be in two places at once is named before it is saved, a
   // Theo is seven: his dentist needs somebody, and Jonas works.
   await page.getByLabel('Change: Dentist').first().click();
   const panel = page.locator('.fh-pop[open]');
-  await panel.getByLabel('With').selectOption('');
+  await panel.getByLabel('With', { exact: true }).selectOption('');
   await panel.getByRole('button', { name: 'Save' }).click();
   await expect(status()).toContainText('Dentist');
   const dentist = row('today', `event:${seeded!.ids.dentist}`);
@@ -396,7 +396,7 @@ test('her own row of an appointment with a child can be changed and keeps her on
   await expect(status()).toContainText(/Event “[^”]*” added for Theo/);
   const hers = who(page.locator('#today [data-day="tomorrow"]'), 'mira').locator('li', { hasText: 'eye test' });
   await hers.getByLabel(/^Change: /).click();
-  await expect(hers.getByLabel('With')).toHaveValue('Mira');
+  await expect(hers.getByLabel('With', { exact: true })).toHaveValue('Mira');
   await hers.getByLabel('Time').fill('11:15');
   await hers.getByRole('button', { name: 'Save' }).click();
   await expect(status()).toContainText('now at 11:15');
@@ -430,7 +430,7 @@ test('two forms of one entry keep what the other has changed', async () => {
   await expect(other.locator('#fh-status')).toContainText('until 18:45');
   await other.close();
   await unfold(page);
-  await line(page).getByLabel('With').selectOption('Mira');
+  await line(page).getByLabel('With', { exact: true }).selectOption('Mira');
   await line(page).getByRole('button', { name: 'Save from now on' }).click();
   await expect(status()).toContainText('with Mira');
   expect((await meta('group', seeded!.ids.climbing)).time_to).toBe('18:45');

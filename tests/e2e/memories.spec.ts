@@ -526,16 +526,16 @@ test('Today: a begun line comes back with what she chose and its photos, or says
   await expect(text).toHaveValue('');
   await expect(draft).toBeHidden();
   // A kind and a day set by hand stay as well.
-  await text.fill('Sort the cellar');
-  await expect(page.locator('#fh-capture-says')).toContainText('To-do: Sort the cellar');
+  await text.fill('Oil the workbench');
+  await expect(page.locator('#fh-capture-says')).toContainText('To-do: Oil the workbench');
   await page.getByRole('radio', { name: 'Gift idea' }).check();
   await expect(page.locator('#fh-capture-says')).toContainText('Gift idea');
   await page.reload();
   await expect(page.getByRole('radio', { name: 'Gift idea' })).toBeChecked();
   await expect(draft).toContainText('Not saved yet.');
   // They are of that line: they stay while she goes on with it, and not for another one.
-  await text.fill('Sort the cellar shelves');
-  await expect(page.locator('#fh-capture-says')).toContainText('Gift idea: Sort the cellar shelves');
+  await text.fill('Oil the workbench shelves');
+  await expect(page.locator('#fh-capture-says')).toContainText('Gift idea: Oil the workbench shelves');
   await text.fill('mend bike');
   await expect(draft).toBeHidden();
   await expect(page.locator('#fh-capture-says')).toContainText('To-do: mend bike');
