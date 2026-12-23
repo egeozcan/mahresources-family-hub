@@ -766,7 +766,8 @@ test('"sat" is the day, and where it may be one the box asks', async () => {
   await box().fill('swimming sat with Helga');
   await ask().getByRole('button', { name: /^Yes, Sat / }).click();
   await expect(says()).toHaveText(/ · Sat /);
-  await expect(ask()).toBeHidden();
+  // On a Saturday it may be this one.
+  if (new Date(`${seeded!.today}T00:00:00Z`).getUTCDay() !== 6) await expect(ask()).toBeHidden();
   await box().press('Enter');
   await expect(status()).toContainText(/ Sat /);
   await undo();

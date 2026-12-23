@@ -475,7 +475,7 @@ test('"dinner <day>: <dish>" in the box plans the dinner, and says what it repla
 
 test('tonight\'s dinner stands on the hub, and an empty evening leads to the plan', async () => {
   await page.goto(HUB_PATH);
-  await page.locator('#today').getByRole('link', { name: 'Plan dinners' }).click();
+  await page.locator('#today').getByRole('link', { name: /^Plan (dinners|next week's dinners)$/ }).click();
   await expect(page.locator('#dinners')).toBeVisible();
   await page.goto(`/note?id=${ids.pasta}`);
   await page.getByRole('link', { name: 'Plan it or shop for it' }).click();
@@ -1250,7 +1250,7 @@ test('a trip skips what repeats while they are away, and one Undo takes it back'
   }
   await expect(page.locator('.fh-item--off', { hasText: 'Climbing' }).or(page.locator('.fh-away', { hasText: 'Climbing' })).first()).toBeVisible();
   await expect(daily).toContainText('paused until ');
-  await daily.getByRole('button', { name: 'Do it on these days: Clean the litter box' }).click();
+  await daily.getByRole('button', { name: /^Do it on .+: Clean the litter box$/ }).click();
   await expect(status()).toContainText('Clean the litter box: back on');
   await expect(daily.locator('s')).toHaveCount(0);
   // A name has come to where the button was, and the card the host shows for it would lie over Undo.
@@ -1372,7 +1372,7 @@ test('on a phone the week of one person can be seen, and what comes every day is
   await expect(page.locator('.fh-who__name', { hasText: 'Mira' }).filter({ visible: true }).first()).toBeVisible();
   await expect(page.locator('.fh-who__name', { hasText: 'Lena' })).toHaveCount(0);
   // It holds for the next week as well.
-  await page.getByRole('link', { name: 'Next week', exact: true }).click();
+  await page.getByRole('link', { name: /^(Next week|Plan next week)$/ }).click();
   await expect(page.getByRole('navigation', { name: 'Filter by person' }).locator('[aria-current]')).toContainText('Mira');
   for (const id of chores) await hub.admin.postForm(`/v1/note/delete?Id=${id}`, {});
 });
@@ -2428,7 +2428,7 @@ test('while Jonas is away only what is his waits, and Mira has his turn', async 
 test('Grandma has the bins while all of them are away, and a deleted trip gives back what it had skipped', async () => {
   const at = (n: number) => addDays(monday, 266 + n);
   const club = await createGroup(hub.admin, { name: 'Chess club', categoryId: tax!.groups.event, ownerId: ids.lena, meta: { date: at(2), time: '16:00', repeats: 'weekly' } });
-  const trip = await createGroup(hub.admin, { name: 'Forest cabin', categoryId: tax!.groups.trip, meta: { starts_on: at(0), ends_on: at(6) } });
+  const trip = await createGroup(hub.admin, { name: 'Forest cabin', categoryId: tax!.groups.trip, meta: { starts_on: at(0), ends_on: at(7) } });
   await page.goto(`${WEEK}?week=${at(0)}`);
   // On these days only she is offered for the one time.
   await page.getByLabel(/^whose job\?: Bins out/).first().click();
