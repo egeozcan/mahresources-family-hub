@@ -492,17 +492,41 @@ local function gives(text, env, date)
         if not D.parse(meta.due) or date < meta.due or D.next_round(FH.rules.todo_series(meta), meta.repeats, date, meta.skips, meta.repeats_until) ~= date then return nil end
         return { p = p, label = "Give " .. name .. " on " .. D.short(date, env.today) .. " to " .. p.short, op = { op = "move", rule = "todo_due", id = row.id, person_id = tostring(p.id), only = date, span = "once" } }
     end
-    if row.ownerId == p.id and not in_turns and (meta.usually or "") == "" then return { p = p, there = name .. " is " .. p.short .. "'s already, " .. often .. ".", name = row.name } end
+    if row.ownerId == p.id and not in_turns and (meta.usually or "") == "" then return { p = p, there = name .. " is " .. p.short .. "'s already, " .. often .. ".", name = row.name, row = row } end
     local company = FH.util.contains(FH.rules.company(meta.with, env.people), p.id)
-    return { p = p, label = "Give " .. name .. " to " .. p.short, often = often,
+    return { p = p, label = "Give " .. name .. " to " .. p.short, often = often, row = row,
         op = { op = "move", rule = "todo_due", id = row.id, person_id = tostring(p.id), span = "every", with = (in_turns or company or meta.with == FH.rules.ALL_OF_US) and "" or nil } }
 end
 
+K.plain_verb = plain
 K.gives, K.chore_named, K.telling = gives, chore_named, telling
 
 -- ---------------------------------------------------------------------------
 -- From now on
 -- ---------------------------------------------------------------------------
+
+-- "Climbing at 18:00 from now on" while one climbing was moved to Friday: that one stays, and what comes every week is meant.
+local function that_lasts(there, env)
+    if not there or there.op or not there.choices then return there end
+    local left, name = {}, nil
+    for _, one in ipairs(there.choices) do
+        local op = one.op
+        local rule = op and op.op == "move" and op.id and FH.rules.get(op.rule) or nil
+        if not rule then
+            -- "Climbing is on Friday already" is the one that was moved.
+            if op then return there end
+        else
+            local row = A.entry(rule.id == "todo_due" and "note" or "group", op.id, rule.carrier, env.tax)
+            if name and row.name ~= name then return there end
+            name = row.name
+            if (row.meta.repeats or "") ~= "" then left[#left + 1] = one end
+        end
+    end
+    if #left ~= 1 or #there.choices == 1 then return there end
+    local op = left[1].op
+    local label = left[1].label:gsub(", only this time.*$", "")
+    return { kind = "move", title = name, op = op, says = label:find("from then on", 1, true) and label or label .. ", from then on" }
+end
 
 function K.move(text, env, day, office, this_week)
     if office or this_week then return move(text, env, day, office, this_week) end
@@ -527,7 +551,7 @@ function K.move(text, env, day, office, this_week)
         for before, behind in bare:gmatch("()%s+()") do
             local one, two = bare:sub(1, before - 1), bare:sub(behind)
             if turned then one, two = two, one end
-            there = move(one .. " moved to " .. two, env, day)
+            there = that_lasts(move(one .. " moved to " .. two, env, day), env)
             if there and there.op and there.op.only then
                 return K.for_good(there, env)
             end

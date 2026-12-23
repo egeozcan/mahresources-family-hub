@@ -3428,6 +3428,13 @@ test('somebody else drives this once, a whole week of dishes changes hands, and 
   await expect(page.locator('.fh-capture__read')).toContainText('Give “Scour the pots” to Jonas');
   await page.locator('#fh-capture-text').press('Enter');
   await expect(status()).toContainText('Jonas has it Mon');
+  // Added in haste as a second one: the way back stands in the message.
+  await page.locator('#fh-capture-text').fill('Mira sweeps the porch every day');
+  await expect(page.locator('.fh-capture')).toContainText('“Sweep the porch” is there already, every day.');
+  await page.locator('#fh-capture-text').press('Enter');
+  await expect(status()).toContainText('was there already, every day');
+  await page.locator('#fh-toast').getByRole('button', { name: /^Give “Sweep the porch” to Mira/ }).click();
+  await expect.poll(async () => (await listAll(hub.admin, '/v1/notes')).filter((row: any) => /porch/i.test(row.Name)).map((row: any) => row.OwnerId === ids.mira)).toEqual([true]);
   await page.goto(`${WEEK}?week=${monday}`);
   await expect(page.locator('.fh-week__daily li', { hasText: 'Scour the pots' })).toContainText('Jonas');
 
@@ -3437,11 +3444,15 @@ test('somebody else drives this once, a whole week of dishes changes hands, and 
   for (const name of ['Scour the pots', 'Sweep the porch']) await list.locator('li', { hasText: name }).getByRole('checkbox').check();
   await list.getByRole('button', { name: 'Skip what is ticked' }).click();
   await expect(status()).toContainText('Skipped from');
-  await expect(list.locator('summary').first()).toContainText(/^Skipped: \d+(, \d+ goe?s? on)?, change$/);
+  await expect(list.locator('summary').first()).toContainText(/^\d+ skipped · See list$/);
   const fold = page.locator('#week-off');
   await expect(fold.getByRole('button', { name: /^Put back/ }).first()).toBeHidden();
   await fold.locator('summary').click();
   await expect(fold.locator('li')).toContainText(['Scour the pots', 'Sweep the porch']);
+  // A week longer: his next lesson is in it, and nobody has said yet whether it is on.
+  await hub.admin.postForm('/v1/group', { ID: String(made[1]), Name: 'School holidays', categoryId: String(tax!.groups.event), Meta: JSON.stringify({ ...(await (await hub.admin.get('/v1/group', { id: made[1] })).json()).Meta, ends_on: at(20) }) });
+  await page.reload();
+  await expect(list.locator('summary').first()).toContainText(/^\d+ skipped, \d+ to decide · See list$/);
   expect((await new AxeBuilder({ page }).include('#week').analyze()).violations).toEqual([]);
   expect(errors).toEqual([]);
   for (const id of made) await hub.admin.postForm(`/v1/group/delete?Id=${id}`, {});

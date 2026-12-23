@@ -1636,7 +1636,7 @@ local function move_form(item, id, env)
     for i, other in ipairs(ids) do ids[i] = U.int(other) end
     local paused = only and not stand and H.paused(item, env)
     if paused then
-        table.insert(first, 1, '<p class="fh-muted fh-pop__paused">Paused until ' .. esc(D.short(paused.on, env.today)) .. ".</p>"
+        table.insert(first, 1, '<p class="fh-muted fh-pop__paused">' .. (paused.on == item.date and "Paused until this one" or "Paused until " .. esc(D.short(paused.on, env.today))) .. ".</p>"
             .. U.action("Go on now", { op = "end_pause", rule = item.rule, id = item.id, date = paused.days[1], days = names and table.concat(ids, " ") or nil }, { name = item.title }))
     end
     local pause = series and starts and not stand and '<details class="fh-pause"><summary class="fh-btn" aria-label="' .. esc("Pause until …: " .. item.title) .. '">Pause until …</summary>'

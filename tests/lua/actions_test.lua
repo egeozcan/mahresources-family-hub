@@ -4351,7 +4351,7 @@ do
   end
   eq((link()), "Skip or give away what Lena has then", "something to skip")
   send({ op = "away", carrier = "event", id = away, starts = "2026-12-28", ends = "2026-12-30", items = { "group:" .. scouts } })
-  eq((link()), "Skipped: 1, change", "and then what is done")
+  eq((link()), "1 skipped · See list", "and then what is done")
   r = send({ op = "move", rule = "event_date", id = away, day = "2026-12-28", ends_on = "2027-01-05", span = "every" })
   eq(r.offer and r.offer.label, "Skip or give away what Lena has then", "longer: the days that are new")
   lib.group[scouts] = nil
@@ -4684,7 +4684,7 @@ do
   send({ op = "skip_until", rule = "todo_due", id = cat.id, date = "2027-01-11" })
   local html = shown(cat)
   truthy(html:find("every day, paused until Mon 11 Jan", 1, true), "in the list of what comes")
-  truthy(html:find("Paused until Mon 11 Jan.", 1, true) and html:find(">Go on now</button>", 1, true), "and in its menu")
+  truthy(html:find("Paused until this one.", 1, true) and html:find(">Go on now</button>", 1, true), "and in its menu")
   truthy(shown(cat, "week"):find(">Go on now</button>", 1, true), "of the week as well")
   truthy(FH.hub.skipped_html({ today = TODAY, owners = {} }, { events = { items = {} }, todos = { items = { cat } } }, env()):find("<span>paused until Mon 11 Jan</span>.*>Do it today</button>.*>Go on now</button>"), "and under what is skipped today")
   -- From the week she looks at, and not from tomorrow on.
@@ -4845,6 +4845,39 @@ do
   eq(rounds("pay the piper"), "2027-01-03 monthly", "that one")
   clear("pay the piper")
 
+  -- A chore that is nobody's, and now said again with whose it is.
+  local tray = add("note", "todo", "Clean the litter box", { status = "open", due = TODAY, repeats = "daily" })
+  for _, words in ipairs({ "Lena cleans the litter box every day", "Lena empties the litter box every day", "clean the litter box Lena every day" }) do
+    local ask = parse(words).ask
+    eq(ask and ask.choices[1].label, "Give “Clean the litter box” to Lena, from now on", words)
+    eq(ask and ask.choices[2].label, "Don't add it again", words)
+  end
+  for _, words in ipairs({ "Lena cleans the litter box every Monday", "Lena cleans the shed every day" }) do
+    local ask = parse(words).ask
+    truthy(not (ask and tostring(ask.choices[1].label):find("Give", 1, true)), words .. " is another one")
+  end
+  eq(parse("Mira and Lena take turns with the litter box every day").says, "Clean the litter box: Mira and Lena in turns, from Tue 22 Dec on", "in turns")
+  send(parse("Lena cleans the litter box every day").ask.choices[1].op)
+  eq(lib.note[tray].ownerId, lena, "it is hers")
+  eq(parse("Lena cleans the litter box every day").ask.text, "“Clean the litter box” is Lena's already, every day.", "and once more")
+  lib.note[tray] = nil
+
+  -- One lesson was moved once: what comes every week is meant all the same.
+  send({ op = "capture", text = "Theo kayaking Mondays 17:00" })
+  send({ op = "capture", text = "kayaking moves to Tuesday 29 December" })
+  eq(parse("kayaking is at 18:00 from now on").kind, "move", "it is read")
+  send({ op = "capture", text = "kayaking is at 18:00 from now on" })
+  local every, once
+  for _, row in pairs(lib.group) do if row.name == "kayaking" then if row.meta.repeats then every = row.meta.time else once = row.meta.time end end end
+  eq(tostring(every) .. " " .. tostring(once), "18:00 17:00", "the one that was moved stays")
+  clear("kayaking")
+  -- The same in other words.
+  send({ op = "capture", text = "Theo kayaking Mondays 17:00" })
+  eq(parse("pause kayaking for 2 weeks").says, parse("pause kayaking until 5 January").says, "for so long")
+  eq(parse("kayaking not this Monday").says, parse("no kayaking this Monday").says, "not then")
+  truthy(tostring(parse("kayaking on Wednesdays instead of Mondays").says):find("Wed", 1, true), "instead of")
+  truthy(tostring(parse("kayaking starts at 17:30 from February").says):find("17:30, from Mon 1 Feb on", 1, true), tostring(parse("kayaking starts at 17:30 from February").says))
+  clear("kayaking")
   -- "Off until" is a pause, and no end.
   send({ op = "capture", text = "Theo kayaking Mondays 17:00" })
   for _, words in ipairs({ "kayaking off until 10 January", "kayaking is off until 10 January" }) do

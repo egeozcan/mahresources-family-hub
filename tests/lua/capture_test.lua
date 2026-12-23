@@ -1912,6 +1912,10 @@ do -- What somebody says: "we need to buy milk", two people on one day, medicine
   end
   eq(parse("Bins alternate weeks").repeats, "biweekly", "alternate weeks, of nobody")
   eq(parse("Cooking every day Mira, Jonas, Lena, Theo take turns").with, "in turns with Jonas, Lena, Theo", "four, without an and")
+  eq(parse("Car service every 12 months").repeats, "yearly", "a year")
+  local fridge = parse("Clean the fridge every 2 months on the first Saturday")
+  eq(fridge.title .. " " .. FH.dates.weekday(fridge.date) .. " " .. tostring(tonumber(fridge.date:sub(9)) < 8), "Clean the fridge 6 true", "its first time")
+  truthy(tostring(fridge.hint):find("Only the first time is on a Saturday", 1, true), "and that is said")
   -- In the order that the list under Repeats has.
   for line, want in pairs({ ["Tidy room Lena every month on the first Saturday"] = "Tidy room month_weekday 2027-01-02", ["Cut claws monthly on the last Sunday"] = "Cut claws month_last 2026-12-27" }) do
     local read = parse(line)

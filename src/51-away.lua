@@ -1204,6 +1204,15 @@ function Y.event_label(env, name, owner_id, meta)
     return Y.label(env, owner_id, { with = meta.company_text or meta.with }, label_then(meta))
 end
 
+-- What would be ticked in the list, by its name: she has not said yet that it goes on.
+local function undecided(list)
+    local n, seen = 0, {}
+    for _, one in ipairs(list.rows) do
+        if one.on and not seen[one.row.name or ""] then n, seen[one.row.name or ""] = n + 1, true end
+    end
+    return n
+end
+
 -- What the box behind the link has in it, by what the page has read (H.leave_away): "rows" to skip, how many are
 -- "off" already, or false. nil when that is not known.
 local function has_rows(env, id)
@@ -1215,15 +1224,15 @@ local function has_rows(env, id)
             local off = list and #list.off + #list.given or 0
             -- Dinner and the bins, which the page has not read, are looked up only where nothing else is left.
             if list and not list.some and #list.rows + off == 0 then list = Y.list(env, row, nil, nil, env.away_data) end
-            env.away_has[id] = list and (off > 0 and { off = off, given = #list.off == 0, on = #list.rows } or #list.rows > 0 and "rows") or false
+            env.away_has[id] = list and (off > 0 and { off = off, given = #list.off == 0, new = undecided(list) } or #list.rows > 0 and "rows") or false
         end
     end
     return env.away_has[id]
 end
 
--- What was done with it, and how much goes on: "Skipped: 6, 2 go on, change".
+-- What was done with it: "6 skipped · See list". `new` came to it later, such as the lessons of a week that was added.
 local function done_already(has)
-    return (has.given and "Given away: " or "Skipped: ") .. has.off .. (has.on > 0 and ", " .. has.on .. (has.on == 1 and " goes on" or " go on") or "") .. ", change"
+    return has.off .. (has.given and " given away" or " skipped") .. (has.new > 0 and ", " .. has.new .. " to decide" or "") .. " · See list"
 end
 
 -- The way to the list: `label` as long as there is something to skip, and then what is done. nil without either.
@@ -1352,7 +1361,7 @@ function Y.week_html(view)
             if #list.given > 0 then off = off .. '<p class="fh-muted">Somebody does it meanwhile: ' .. esc(FH.shopping.names(list.given)) .. ".</p>" end
             if #list.apart > 0 then off = off .. '<p class="fh-muted">Changed for one time, and still on: ' .. esc(FH.shopping.names(list.apart)) .. ". Skip it on its day if it is off.</p>" end
             local done = #list.off + #list.given
-            local open = '<details class="fh-reveal" id="' .. id .. '"><summary class="fh-btn">' .. (done > 0 and done_already({ off = done, given = #list.off == 0, on = #list.rows }) or list.some and Y.label(env, trip.ownerId, trip.meta) or event and label_then(trip.meta) or Y.LABEL) .. "</summary>"
+            local open = '<details class="fh-reveal" id="' .. id .. '"><summary class="fh-btn">' .. (done > 0 and done_already({ off = done, given = #list.off == 0, new = undecided(list) }) or list.some and Y.label(env, trip.ownerId, trip.meta) or event and label_then(trip.meta) or Y.LABEL) .. "</summary>"
             out[#out + 1] = '<div class="fh-away"><p><strong>' .. U.link(FH.core.entity_url("group", U.int(trip.id)), trip.name or "") .. "</strong> "
                 .. esc(D.short(first, env.today) .. (to ~= first and (" to " .. D.short(to, env.today)) or "")) .. "</p>"
                 .. (#gone > 0 and ('<p class="fh-away__moved">Its days have changed. ' .. U.action("Put back " .. some(gone, env), { op = "away_back", id = trip.id, carrier = event and "event" or nil }) .. "</p>") or "")

@@ -118,6 +118,12 @@ local function same_chore(title, env, loose)
     return nil
 end
 
+function K.names_in(names)
+    local all = {}
+    for name in names:gmatch("[^,]+") do all[#all + 1] = FH.util.trim(name) end
+    return all
+end
+
 local move = K.move
 function K.move(text, env, day, office, this_week)
     local said = FH.util.trim(tostring(text or ""))
@@ -131,10 +137,19 @@ function K.move(text, env, day, office, this_week)
     local line, other, added = C.without_week(bare, env.people, env.me)
     local read = C.parse(bare, opts)
     local names = read.kind == "todo" and not (read.more or read.also or read.until_day or read.time) and read.person_id and tostring(read.with):sub(1, #FH.rules.TURNS) == FH.rules.TURNS and read.with:sub(#FH.rules.TURNS + 1)
-    local row = names and same_chore(read.title, env, n > 0) or nil
+    local row = names and same_chore(read.title, env, n > 0 or not C.begins_job(FH.when.words_of(read.title:lower()))) or nil
+    -- Bin day, which is nobody's chore yet.
+    if names and not row and not line and (not read.repeats or added) then
+        local first = FH.hub.person_in(env, read.person_id)
+        local bins = first and K.gives(first.short .. " does " .. read.title:gsub("^%a+ing%s+", ""), env)
+        if bins and bins.op and bins.op.op == "bins" then
+            local one, rest = names:match("^([^,]+),?%s*(.*)$")
+            bins.op.with, bins.op.third = FH.rules.TURNS .. one, rest ~= "" and rest or nil
+            return { kind = "move", title = read.title, op = bins.op, says = "Bins out: " .. FH.shopping.names({ first.short, unpack(K.names_in(names)) }) .. " in turns" }
+        end
+    end
     if not row or read.repeats and not added and read.repeats ~= row.meta.repeats then return move(text, env, day, office, this_week) end
-    local all = {}
-    for name in names:gmatch("[^,]+") do all[#all + 1] = FH.util.trim(name) end
+    local all = K.names_in(names)
     local by = line and not other and FH.rules.by_week({ turns_by = "week", repeats = row.meta.repeats }) or false
     local round = row.meta.due:sub(1, 10)
     local first = FH.hub.person_in(env, read.person_id)

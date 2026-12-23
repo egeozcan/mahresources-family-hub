@@ -48,6 +48,7 @@ notice, so `compat_test.lua` looks for it.
 | 49-recipes | C | `FH.week`: reading and writing the ingredients of a recipe, one shopping line per ingredient |
 | 50-week | C | `FH.week`: the Week page and dinners |
 | 51-away | C | `FH.away`: what repeats is skipped while a trip or the holidays last |
+| 51-give-days | C | The op `give_days`: every day of a daily chore from one day to another is somebody else's. `K.along`: "gym on 9 January with Mira" |
 | 51-no-school | C | `FH.away`: single days without school, what is for school, and what is off then by itself |
 | 51-amounts | C | `FH.amounts`: reading, comparing and adding amounts ("2 on the list, 6 more, 8 in total") |
 | 51-said | C | `FH.week`: sentences about dinners: none, eating out, "instead of", swaps, "for 8", `recipe ...`, `ingredients for ...`, "what is for dinner", and "Make it the dinner" for what became something else |
@@ -56,6 +57,7 @@ notice, so `compat_test.lua` looks for it.
 | 51-missed | C | Wraps `FH.capture.parse`: what is packed for something is let go when it was missed (`let_go`) |
 | 51-rounds | C | `FH.week`: a dinner that comes back every week: said, stopped, gone on with |
 | 51-turns-by-week | C | Wraps `FH.capture.parse` and `K.move`: "one week Lena, one week Theo" (`turns_by`), also for a chore that is there already |
+| 51-who-does | C | Wraps `FH.capture.parse`, `K.move`, `K.cancelled`, `K.preview` and `K.saved`: a chore that is there already and is said again with whose it is, and a few other words for a change |
 | 52-shopping | C | `FH.shopping`: the Shopping page, the hub section, ingredients |
 | 53-shelves | C | `FH.shelves`: where a thing probably stands in the shop, by its word |
 | 54-memories | C | `FH.memories`: the Memories page, On this day |
