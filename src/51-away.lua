@@ -37,6 +37,12 @@ end
 -- "Jonas in Berlin", of an event that is his. Not "Lena in bed", "Theo in school" or "Helga in January".
 local HERE = {}
 for word in ("a an bed quarantine isolation charge pain class year grade court town person two three spring summer autumn fall winter"):gmatch("%a+") do HERE[word] = true end
+local function is_place(place)
+    local word = place:gsub("^[tT]he%s+(%u)", "%1"):lower():match("^[%a\128-\255]+") or "a"
+    local known = HERE[word] or word == "the" or FH.capture.OFFICES[word] or FH.capture.is_event(word) or FH.capture.is_event((word:gsub("s$", ""))) or false
+    for _, month in ipairs(D.MONTH_NAMES) do known = known or #word > 2 and month:lower():sub(1, #word) == word or false end
+    return not known
+end
 local function in_a_place(name, people, owner)
     local who, between, place = tostring(name):match("^(%S+)(.-)%s+in%s+(.+)$")
     for word in (between or ""):lower():gmatch("%S+") do
@@ -44,10 +50,7 @@ local function in_a_place(name, people, owner)
     end
     for _, p in ipairs(owner and who and people or {}) do
         if p.id == owner and who:lower() == U.first_name(p.name):lower() then
-            local word = place:gsub("^[tT]he%s+(%u)", "%1"):lower():match("^[%a\128-\255]+") or "a"
-            local known = HERE[word] or word == "the" or FH.capture.OFFICES[word] or FH.capture.is_event(word) or FH.capture.is_event((word:gsub("s$", ""))) or false
-            for _, month in ipairs(D.MONTH_NAMES) do known = known or #word > 2 and month:lower():sub(1, #word) == word or false end
-            return not known
+            return is_place(place)
         end
     end
     return false
@@ -102,6 +105,13 @@ function Y.sort_of(name, people, owner, with)
     if any("away,trip,travelling,traveling,abroad,camping") then return "away", "word" end
     if theirs and any("camp,excursion,sleepover") then return "away", "word" end
     if any("holiday,holidays,vacation,urlaub") then return "away" end
+    if theirs and any("not here,not home,not at home,out of town,out of the country") then return "away", "word" end
+    -- "We are in Italy"
+    local where = with == FH.rules.ALL_OF_US and (tostring(name):match("^[iI]n%s+(.+)$") or tostring(name):match("^[wW]e%s+are%s+in%s+(.+)$") or tostring(name):match("^[wW]e're%s+in%s+(.+)$"))
+    if where and is_place(where) then return "away", "place" end
+    -- Several days of a course or a conference, of somebody grown: not there in the evening either, as far as anybody knows.
+    local at_work = " " .. tostring(name):lower() .. " "
+    if owner and not H.is_child(people, owner) and (any("conference,seminar,trade fair,on training,training in,on a course,on course") or at_work:find("%son%s+an?%s+[%a%s]-course%s") or at_work:find("%son%s+an?%s+[%a%s]-training%s")) then return "away" end
     if in_a_place(name, people, owner) or theirs and stays_at(name, people) then return "away", "place" end
     return nil
 end
@@ -488,7 +498,8 @@ function Y.list(env, trip, plans, homes, data)
                 end
                 one.who = who
                 -- The bins are there, whoever is not.
-                one.on = ours(kind, row) and Y.routine(freq) and not (kind == "note" and Y.daily(freq) and not school and not (sort == "away" and not out.one and not some and Y.needs_them(row.name))) and not meta.bins_of and not (ill and kind == "note") and not stays[(row.name or ""):lower()] or false
+                one.on = ours(kind, row) and Y.routine(freq) and not (kind == "note" and Y.daily(freq) and not school and not (sort == "away" and not out.one and not some and Y.needs_them(row.name)))
+                    and not (kind == "note" and not school and not out.one and Y.house_needs(row.name)) and not meta.bins_of and not (ill and kind == "note") and not stays[(row.name or ""):lower()] or false
                 if #rounds > 0 then out.rows[#out.rows + 1] = one end
             end
         end
@@ -556,6 +567,14 @@ local ONLY_THERE = {}
 for word in ("table dishes dishwasher homework lunchbox lunchboxes lunch breakfast cook cooking bed beds teeth toys satchel schoolbag bags reading piano violin practise practice bath"):gmatch("%a+") do ONLY_THERE[word] = true end
 function Y.needs_them(name)
     for word in tostring(name):lower():gmatch("%a+") do if ONLY_THERE[word] then return true end end
+    return false
+end
+
+-- The plants want water and the bins are collected, whoever is there.
+local THE_HOUSE = {}
+for word in ("water watering plants plant flowers garden lawn greenhouse rubbish bin bins trash garbage recycling mail mailbox letterbox feed fish hamster rabbit rabbits chickens hens guinea"):gmatch("%a+") do THE_HOUSE[word] = true end
+function Y.house_needs(name)
+    for word in tostring(name):lower():gmatch("%a+") do if THE_HOUSE[word] then return true end end
     return false
 end
 

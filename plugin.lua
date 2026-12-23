@@ -9645,6 +9645,7 @@ end
 
 -- "Paint the fence on Friday this week" is on Friday, where that is still to come.
 local function this_week(text, today)
+    if text:lower():find("%sinstead%s") then return text end
     return (text:gsub("(%s)(%a+)%s+[tT]his%s+[wW]eek(%p*)$", function(gap, day, rest)
         local n = R.WEEKDAYS[day:lower()]
         return n and (n + 6) % 7 >= (D.weekday(today) + 6) % 7 and gap .. day .. rest or nil
@@ -9672,7 +9673,8 @@ local function last_time(text, opts)
                 if not on and w[1] and (w[1].key == "yesterday" or w[1].key == "today") then on, used = D.add(opts.today, w[1].key == "today" and 0 or -1), 1 end
                 if on and on > opts.today and w[1] and R.WEEKDAYS[w[1].key] and used == 1 then on = D.add(on, -7) end
                 local digits = w[1] and w[1].key:match("^%d+$") or "0"
-                local count, unit = tonumber(digits), w[2] and w[2].key:match("^(week)s?$") or w[2] and w[2].key:match("^(day)s?$") or w[2] and w[2].key:match("^(month)s?$")
+                local count = tonumber(digits)
+                local unit = w[2] and w[2].key:match("^(week)s?$") or w[2] and w[2].key:match("^(day)s?$") or w[2] and w[2].key:match("^(month)s?$")
                 if not on and count > 0 and count < 100 and unit and w[3] and w[3].key == "ago" then on, used = D.add(opts.today, -count * (unit == "day" and 1 or unit == "week" and 7 or 30)), 3 end
             end
             while on and on > opts.today do on = string.format("%04d", tonumber(on:sub(1, 4)) - 1) .. on:sub(5) end
@@ -9716,10 +9718,44 @@ local function two_hours(text)
     return one and two and one ~= two and { lead .. " " .. one, lead .. " " .. two } or nil
 end
 
+-- "Lena practises piano every day", "Theo's packed lunch every school day" want a tick.
+local DOES = set_of("packs practises practices tidies empties feeds cleans brushes reads learns waters sets makes")
+local PACKED = { "packed lunch", "lunch box", "lunchbox", "lunch bag", "school bag", "schoolbag", "gym bag", "snack box" }
+local function is_job(text, opts)
+    local w = words_of(text)
+    if w[3] and DOES[w[2].key] and C.person_named(opts.people, w[1].key) then return true end
+    local line = text:lower()
+    for _, words in ipairs(PACKED) do if line:find(words, 1, true) then return true end end
+    return false
+end
+
+-- "Judo Tuesday 17:00 every week from 5 January" is every Tuesday from then on.
+local function day_first(text)
+    local from = text:lower():match("%s(every%s+week)%s+from%s") or text:lower():match("%s(weekly)%s+from%s") or text:lower():match("%s(every%s+week)%s+starting%s")
+    if not from then return text end
+    local w, day = words_of(text), nil
+    for i, word in ipairs(w) do
+        if R.WEEKDAYS[word.key] or R.plural_day(word.key) then
+            if day or i == 1 or EVERY[w[i - 1].key] or w[i - 1].key == "next" or w[i + 1] and (w[i + 1].key == "and" or w[i + 1].key == "to") then return text end
+            day = i
+        end
+    end
+    local start = text:lower():find("%s" .. from .. "%s")
+    if not day or #words_of(text:sub(1, start)) < day then return text end
+    local out, at = {}, w[day - 1].key == "on" and day - 1 or day
+    for i, word in ipairs(w) do
+        if i == at then out[#out + 1] = "every" end
+        if i ~= at or at == day then out[#out + 1] = word.raw end
+    end
+    local line = table.concat(out, " ")
+    local a, b = line:lower():find("%s" .. from .. "%s")
+    return a and line:sub(1, a) .. line:sub(b + 1) or text
+end
+
 function C.parse(text, opts)
     text = tostring(text or "")
     if not opts.people or opts.photos or #text > 200 or text:find("\n") then return before(text, opts) end
-    local line = this_week(said(text), opts.today)
+    local line = day_first(this_week(said(text), opts.today))
     local bare, on = nil, nil
     if rhythm_at(words_of(line)) then bare, on = last_time(line, opts) end
     if on then
@@ -9742,7 +9778,13 @@ function C.parse(text, opts)
             return read
         end
     end
-    return not (opts.single or opts.kind) and two_rhythms(line, opts) or before(line, opts)
+    local read = not (opts.single or opts.kind) and two_rhythms(line, opts) or before(line, opts)
+    if read.kind == "event" and not (opts.kind or read.explicit or read.more or read.time_to) and read.repeats and is_job(line, opts) then
+        local job = before(line, with(opts, { kind = "todo" }))
+        job.no_verb = nil
+        return job
+    end
+    return read
 end
 end
 
@@ -14083,8 +14125,9 @@ function A.may_do(id, read, env)
     local whose, gets, takers = {}, FH.capture.receivers(read, env.people), FH.hub.takers(env)
     -- Who types it is asked for first.
     for i, p in ipairs(takers) do if env.me and p.id == env.me.id then table.insert(takers, 1, table.remove(takers, i)) end end
-    for _, p in ipairs(takers) do
-        if not gets[p.id] then whose[#whose + 1] = { label = p.short, op = { op = "move", rule = "todo_due", id = id, person_id = p.id, span = "every" } } end
+    local named = FH.hub.does_it(read.title, env)
+    for _, p in ipairs(FH.hub.takers_of(read.title, env, takers)) do
+        if not gets[p.id] or named and named.id == p.id then whose[#whose + 1] = { label = p.short, op = { op = "move", rule = "todo_due", id = id, person_id = p.id, span = "every" } } end
     end
     if #whose == 0 then return nil end
     if not next(gets) then whose[#whose + 1] = { label = "All of us", op = { op = "move", rule = "todo_due", id = id, with = FH.rules.ALL_OF_US, span = "every" } } end
@@ -16126,7 +16169,7 @@ function A.swap(rule, row, args, env)
     for _ = 1, had and had.id ~= taker and 9 or 0 do
         next_one = D.next_round(FH.rules.todo_series(row.meta), row.meta.repeats, D.add(next_one, 1), row.meta.skips, row.meta.repeats_until)
         if not next_one then return nil end
-        if whose_round(row, next_one, env) == taker then
+        if next_one >= env.today and whose_round(row, next_one, env) == taker then
             return { label = had.short .. " takes " .. D.short(next_one, env.today) .. " instead", op = { op = "move", rule = rule.id, id = row.id, person_id = tostring(had.id), only = next_one, swapped = true } }
         end
     end
@@ -18862,6 +18905,9 @@ end
 local function ends(text, env)
     text = FH.util.trim(text):gsub("[%.!]+$", "")
     text = text:gsub("(%s[eE]nds?)%s+in%s+(%a+)$", "%1 %2")
+    -- "At the end of March" is after March, for what stops then.
+    text = text:gsub("(%s[sS]tops?%s.-)%s*[aA]t%s+[tT]he%s+[eE]nd%s+of%s+(%a+)$", "%1 after %2"):gsub("(%s[eEfF][ni][dn]i?s?h?e?s)%s+[aA]t%s+[tT]he%s+[eE]nd%s+of%s+(%a+)$", "%1 %2")
+    text = text:gsub("%s+", " ")
     local lower, what, how, on = text:lower(), nil, nil, nil
     local function part(from, to) return from and text:sub(from, to - 1) end
     for _, words in ipairs({ "^no%s+more%s+()(.-)()%s+(after)%s+()(.+)$", "^no%s+more%s+()(.-)()%s+(from)%s+()(.+)$", "^no%s+more%s+()(.-)()%s+(as%s+of)%s+()(.+)$", "^stop%s+()(.-)()%s+(after)%s+()(.+)$", "^%a+%s+stops%s+()(.-)()%s+(after)%s+()(.+)$",
@@ -18869,9 +18915,19 @@ local function ends(text, env)
         local from, _, to, lead, at = lower:match(words)
         if from and not what then what, how, on = part(from, to), lead, text:sub(at) end
     end
+    -- "Choir stops at the end of March", and not "Jonas stops smoking".
+    if not what then
+        local thing, rest = text:match("^(.-%S)%s+[sS]tops%s+(.+)$")
+        if not thing then thing, rest = text:match("^(.-%S)%s+[fF]inishes%s+(.+)$") end
+        if thing and not C.person_named(env.people, thing:lower()) then
+            what, on = thing, rest:gsub("^[oO]n%s+", ""):gsub("^[iI]n%s+", ""):gsub("^[aA]fter%s+", "")
+        end
+    end
+    if on then on = on:gsub("^[aA]t%s+", ""):gsub("^[tT]he%s+", ""):gsub("^[eE]nd%s+of%s+", "") end
     if not what or #what < 3 then return nil end
     -- Whose it is stays with it: "Lena stops climbing after 4 Feb".
-    local stop = (text:match("^(%a+)%s+[sS]tops%s") or "") .. " stops "
+    local whose = text:match("^(%a+)%s+[sS]tops%s")
+    local stop = (whose and whose:lower() ~= what:lower() and whose or "") .. " stops "
     local first = how == "from" or tostring(how):find("^as") ~= nil
     for i, name in ipairs(D.MONTH_NAMES) do
         if on:lower() == name:lower() or #on > 2 and #on < 5 and name:lower():sub(1, #on) == on:lower() then
@@ -20979,7 +21035,7 @@ local function move_form(item, id, env)
         -- What stands on the calendar may want a tick, and what waits for one may only take place.
         if round and not item.usual and not stand and not item.last and not item.turns and not (item.with or ""):find(FH.rules.TURNS, 1, true) and not (item.carrier == "todo" and item.title:find("^Bins out: ")) then
             local turn = U.action(event and "Make it a to-do" or "Make it an event", { op = "turn_into", carrier = item.carrier, id = item.id }, { name = item.title })
-            if only then more[#more + 1] = turn elseif event or item.repeats then foot[#foot + 1] = turn else other[1] = turn end
+            if event or item.repeats then foot[#foot + 1] = turn else other[1] = turn end
         end
         -- What was taken for a to-do. A chore that comes back is no moment, and nothing to buy.
         if item.carrier == "todo" and not item.repeats then
@@ -21036,7 +21092,7 @@ local function move_form(item, id, env)
     local fold, stop = only and '<details class="fh-change"><summary class="fh-btn">Time, who or how often</summary>' or "", only and "</details>" or ""
     return picks .. (#first > 0 and '<div class="fh-actions fh-first">' .. table.concat(first) .. "</div>" or "") .. (#days > 0 and '<div class="fh-actions" role="group" aria-label="' .. (only and "Move this one to" or "Move to") .. '">' or "") .. (only and #days > 0 and '<span class="fh-muted fh-this-time">' .. "This time, move it to:" .. "</span>" or "") .. table.concat(days) .. (#days > 0 and "</div>" or "")
         .. (#give > 0 and ('<div class="fh-actions" role="group" aria-label="' .. (only and "Give this one to" or "Give it to") .. '"><span class="fh-muted fh-this-time">' .. (only and "Give this one to:" or "Give it to:") .. "</span>" .. table.concat(give) .. "</div>") or "")
-        .. (rota and ('<details class="fh-about"><summary>' .. ((item.turns or H.in_turns(item)) and "Change the turns" or "Take turns from now on") .. "</summary>" .. H.turns_html(item, env, id) .. "</details>") or "")
+        .. (rota and ('<details class="fh-about"><summary>' .. ((item.turns or H.in_turns(item)) and "Change the turns" or event and "Take turns going along from now on" or "Take turns from now on") .. "</summary>" .. H.turns_html(item, env, id) .. "</details>") or "")
         .. fold .. U.form(id .. "-move", "move", { rule = item.rule, id = item.id, only = only, day = night, also_was = also_was }):gsub(">$", " data-fh-partial>")
         .. '<div class="fh-pair">' .. table.concat(fields) .. "</div>" .. rhythm .. about .. save .. "</form>" .. stop
         .. (#foot > 0 and ('<div class="fh-actions fh-pop__foot">' .. table.concat(foot) .. "</div>") or "")
@@ -21140,6 +21196,26 @@ function H.takers(env)
     return out
 end
 
+-- "Theo feeds Oskar every day": he does it himself, however small, where the line says so. Not what he needs.
+local NEEDS = { needs = true, is = true, has = true, was = true, wants = true, wishes = true, goes = true, gets = true, starts = true }
+function H.does_it(title, env)
+    local who, verb = tostring(title):match("^([%a\128-\255]+)%s+(%l+s)%s")
+    if not who or NEEDS[verb] then return nil end
+    local p = FH.capture.person_named(env.people, who:lower())
+    return p and p.home and p or nil
+end
+-- Those who can be given this job, with the one it names first.
+function H.takers_of(title, env, some)
+    local out, named = {}, H.does_it(title, env)
+    if named then out[1] = named end
+    for _, p in ipairs(some or H.takers(env)) do if not (named and p.id == named.id) then out[#out + 1] = p end end
+    return out
+end
+function H.is_child(people, id)
+    for _, p in ipairs(people or {}) do if p.id == id then return p.role == "child" end end
+    return false
+end
+
 -- The child an appointment is about, when it is too young to go alone and nobody is
 -- down for it.
 H.GOES_ALONE, H.IS_GROWN = 10, 16
@@ -21216,9 +21292,12 @@ function H.whose_html(item, env, id)
     local function give(p, span, said)
         return U.action(p.short, { op = "move", rule = item.rule, id = item.id, person_id = p.id, only = span == "once" and round or nil, span = span ~= "once" and span or nil }, { name = item.title .. said })
     end
-    for i, p in ipairs(again and H.takers(env) or {}) do always[i] = give(p, "every", ", from now on") end
+    for i, p in ipairs(again and H.takers_of(item.title, env) or {}) do always[i] = give(p, "every", ", from now on") end
     -- On a day on which they are away: whoever is at home.
-    for i, p in ipairs(FH.away.takers(env, round)) do once[i] = give(p, again and "once" or nil, again and ", this time" or "") end
+    local free, _, gone = FH.away.takers(env, round)
+    local named = H.does_it(item.title, env)
+    if not (named and gone and gone[named.id]) then free = H.takers_of(item.title, env, free) end
+    for i, p in ipairs(free) do once[i] = give(p, again and "once" or nil, again and ", this time" or "") end
     if #once == 0 then return nil end
     local all = U.action("All of us", { op = "move", rule = item.rule, id = item.id, with = H.ALL_OF_US, span = again and "every" or nil }, { name = item.title })
     if again then always[#always + 1] = all else once[#once + 1] = all end
@@ -27870,6 +27949,12 @@ end
 -- "Jonas in Berlin", of an event that is his. Not "Lena in bed", "Theo in school" or "Helga in January".
 local HERE = {}
 for word in ("a an bed quarantine isolation charge pain class year grade court town person two three spring summer autumn fall winter"):gmatch("%a+") do HERE[word] = true end
+local function is_place(place)
+    local word = place:gsub("^[tT]he%s+(%u)", "%1"):lower():match("^[%a\128-\255]+") or "a"
+    local known = HERE[word] or word == "the" or FH.capture.OFFICES[word] or FH.capture.is_event(word) or FH.capture.is_event((word:gsub("s$", ""))) or false
+    for _, month in ipairs(D.MONTH_NAMES) do known = known or #word > 2 and month:lower():sub(1, #word) == word or false end
+    return not known
+end
 local function in_a_place(name, people, owner)
     local who, between, place = tostring(name):match("^(%S+)(.-)%s+in%s+(.+)$")
     for word in (between or ""):lower():gmatch("%S+") do
@@ -27877,10 +27962,7 @@ local function in_a_place(name, people, owner)
     end
     for _, p in ipairs(owner and who and people or {}) do
         if p.id == owner and who:lower() == U.first_name(p.name):lower() then
-            local word = place:gsub("^[tT]he%s+(%u)", "%1"):lower():match("^[%a\128-\255]+") or "a"
-            local known = HERE[word] or word == "the" or FH.capture.OFFICES[word] or FH.capture.is_event(word) or FH.capture.is_event((word:gsub("s$", ""))) or false
-            for _, month in ipairs(D.MONTH_NAMES) do known = known or #word > 2 and month:lower():sub(1, #word) == word or false end
-            return not known
+            return is_place(place)
         end
     end
     return false
@@ -27935,6 +28017,13 @@ function Y.sort_of(name, people, owner, with)
     if any("away,trip,travelling,traveling,abroad,camping") then return "away", "word" end
     if theirs and any("camp,excursion,sleepover") then return "away", "word" end
     if any("holiday,holidays,vacation,urlaub") then return "away" end
+    if theirs and any("not here,not home,not at home,out of town,out of the country") then return "away", "word" end
+    -- "We are in Italy"
+    local where = with == FH.rules.ALL_OF_US and (tostring(name):match("^[iI]n%s+(.+)$") or tostring(name):match("^[wW]e%s+are%s+in%s+(.+)$") or tostring(name):match("^[wW]e're%s+in%s+(.+)$"))
+    if where and is_place(where) then return "away", "place" end
+    -- Several days of a course or a conference, of somebody grown: not there in the evening either, as far as anybody knows.
+    local at_work = " " .. tostring(name):lower() .. " "
+    if owner and not H.is_child(people, owner) and (any("conference,seminar,trade fair,on training,training in,on a course,on course") or at_work:find("%son%s+an?%s+[%a%s]-course%s") or at_work:find("%son%s+an?%s+[%a%s]-training%s")) then return "away" end
     if in_a_place(name, people, owner) or theirs and stays_at(name, people) then return "away", "place" end
     return nil
 end
@@ -28321,7 +28410,8 @@ function Y.list(env, trip, plans, homes, data)
                 end
                 one.who = who
                 -- The bins are there, whoever is not.
-                one.on = ours(kind, row) and Y.routine(freq) and not (kind == "note" and Y.daily(freq) and not school and not (sort == "away" and not out.one and not some and Y.needs_them(row.name))) and not meta.bins_of and not (ill and kind == "note") and not stays[(row.name or ""):lower()] or false
+                one.on = ours(kind, row) and Y.routine(freq) and not (kind == "note" and Y.daily(freq) and not school and not (sort == "away" and not out.one and not some and Y.needs_them(row.name)))
+                    and not (kind == "note" and not school and not out.one and Y.house_needs(row.name)) and not meta.bins_of and not (ill and kind == "note") and not stays[(row.name or ""):lower()] or false
                 if #rounds > 0 then out.rows[#out.rows + 1] = one end
             end
         end
@@ -28389,6 +28479,14 @@ local ONLY_THERE = {}
 for word in ("table dishes dishwasher homework lunchbox lunchboxes lunch breakfast cook cooking bed beds teeth toys satchel schoolbag bags reading piano violin practise practice bath"):gmatch("%a+") do ONLY_THERE[word] = true end
 function Y.needs_them(name)
     for word in tostring(name):lower():gmatch("%a+") do if ONLY_THERE[word] then return true end end
+    return false
+end
+
+-- The plants want water and the bins are collected, whoever is there.
+local THE_HOUSE = {}
+for word in ("water watering plants plant flowers garden lawn greenhouse rubbish bin bins trash garbage recycling mail mailbox letterbox feed fish hamster rabbit rabbits chickens hens guinea"):gmatch("%a+") do THE_HOUSE[word] = true end
+function Y.house_needs(name)
+    for word in tostring(name):lower():gmatch("%a+") do if THE_HOUSE[word] then return true end end
     return false
 end
 

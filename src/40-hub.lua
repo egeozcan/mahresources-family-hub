@@ -1634,7 +1634,7 @@ local function move_form(item, id, env)
         -- What stands on the calendar may want a tick, and what waits for one may only take place.
         if round and not item.usual and not stand and not item.last and not item.turns and not (item.with or ""):find(FH.rules.TURNS, 1, true) and not (item.carrier == "todo" and item.title:find("^Bins out: ")) then
             local turn = U.action(event and "Make it a to-do" or "Make it an event", { op = "turn_into", carrier = item.carrier, id = item.id }, { name = item.title })
-            if only then more[#more + 1] = turn elseif event or item.repeats then foot[#foot + 1] = turn else other[1] = turn end
+            if event or item.repeats then foot[#foot + 1] = turn else other[1] = turn end
         end
         -- What was taken for a to-do. A chore that comes back is no moment, and nothing to buy.
         if item.carrier == "todo" and not item.repeats then
@@ -1691,7 +1691,7 @@ local function move_form(item, id, env)
     local fold, stop = only and '<details class="fh-change"><summary class="fh-btn">Time, who or how often</summary>' or "", only and "</details>" or ""
     return picks .. (#first > 0 and '<div class="fh-actions fh-first">' .. table.concat(first) .. "</div>" or "") .. (#days > 0 and '<div class="fh-actions" role="group" aria-label="' .. (only and "Move this one to" or "Move to") .. '">' or "") .. (only and #days > 0 and '<span class="fh-muted fh-this-time">' .. "This time, move it to:" .. "</span>" or "") .. table.concat(days) .. (#days > 0 and "</div>" or "")
         .. (#give > 0 and ('<div class="fh-actions" role="group" aria-label="' .. (only and "Give this one to" or "Give it to") .. '"><span class="fh-muted fh-this-time">' .. (only and "Give this one to:" or "Give it to:") .. "</span>" .. table.concat(give) .. "</div>") or "")
-        .. (rota and ('<details class="fh-about"><summary>' .. ((item.turns or H.in_turns(item)) and "Change the turns" or "Take turns from now on") .. "</summary>" .. H.turns_html(item, env, id) .. "</details>") or "")
+        .. (rota and ('<details class="fh-about"><summary>' .. ((item.turns or H.in_turns(item)) and "Change the turns" or event and "Take turns going along from now on" or "Take turns from now on") .. "</summary>" .. H.turns_html(item, env, id) .. "</details>") or "")
         .. fold .. U.form(id .. "-move", "move", { rule = item.rule, id = item.id, only = only, day = night, also_was = also_was }):gsub(">$", " data-fh-partial>")
         .. '<div class="fh-pair">' .. table.concat(fields) .. "</div>" .. rhythm .. about .. save .. "</form>" .. stop
         .. (#foot > 0 and ('<div class="fh-actions fh-pop__foot">' .. table.concat(foot) .. "</div>") or "")
@@ -1795,6 +1795,26 @@ function H.takers(env)
     return out
 end
 
+-- "Theo feeds Oskar every day": he does it himself, however small, where the line says so. Not what he needs.
+local NEEDS = { needs = true, is = true, has = true, was = true, wants = true, wishes = true, goes = true, gets = true, starts = true }
+function H.does_it(title, env)
+    local who, verb = tostring(title):match("^([%a\128-\255]+)%s+(%l+s)%s")
+    if not who or NEEDS[verb] then return nil end
+    local p = FH.capture.person_named(env.people, who:lower())
+    return p and p.home and p or nil
+end
+-- Those who can be given this job, with the one it names first.
+function H.takers_of(title, env, some)
+    local out, named = {}, H.does_it(title, env)
+    if named then out[1] = named end
+    for _, p in ipairs(some or H.takers(env)) do if not (named and p.id == named.id) then out[#out + 1] = p end end
+    return out
+end
+function H.is_child(people, id)
+    for _, p in ipairs(people or {}) do if p.id == id then return p.role == "child" end end
+    return false
+end
+
 -- The child an appointment is about, when it is too young to go alone and nobody is
 -- down for it.
 H.GOES_ALONE, H.IS_GROWN = 10, 16
@@ -1871,9 +1891,12 @@ function H.whose_html(item, env, id)
     local function give(p, span, said)
         return U.action(p.short, { op = "move", rule = item.rule, id = item.id, person_id = p.id, only = span == "once" and round or nil, span = span ~= "once" and span or nil }, { name = item.title .. said })
     end
-    for i, p in ipairs(again and H.takers(env) or {}) do always[i] = give(p, "every", ", from now on") end
+    for i, p in ipairs(again and H.takers_of(item.title, env) or {}) do always[i] = give(p, "every", ", from now on") end
     -- On a day on which they are away: whoever is at home.
-    for i, p in ipairs(FH.away.takers(env, round)) do once[i] = give(p, again and "once" or nil, again and ", this time" or "") end
+    local free, _, gone = FH.away.takers(env, round)
+    local named = H.does_it(item.title, env)
+    if not (named and gone and gone[named.id]) then free = H.takers_of(item.title, env, free) end
+    for i, p in ipairs(free) do once[i] = give(p, again and "once" or nil, again and ", this time" or "") end
     if #once == 0 then return nil end
     local all = U.action("All of us", { op = "move", rule = item.rule, id = item.id, with = H.ALL_OF_US, span = again and "every" or nil }, { name = item.title })
     if again then always[#always + 1] = all else once[#once + 1] = all end

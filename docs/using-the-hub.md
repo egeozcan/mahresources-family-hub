@@ -97,7 +97,7 @@ A letter or a message can be pasted as it is. The greeting and "Kind regards, Mr
 - `Theo football Friday 4pm, Helga drives` is Theo's football with Helga. `Cinema Friday 20:15 Mira Jonas` is for both.
 - `Jonas early Mon Tue, late Wed, nights Fri-Sun`, or `Jonas: Mon early, Tue late, Wed off`, is a whole roster: one entry for each kind of shift, each later than the one before.
 - `Lena climbing tomorrow, Mira picks her up 18:30` and `Jonas early tomorrow, I pick up Theo` are the entry and who fetches, both on that day. So is `Jonas late today, I do bedtime`. `Pizza Friday, Theo swimming at 4` is the dinner and the swimming.
-- `Theo is at grandma's until Sunday`, `Jonas in Berlin tomorrow` and `Lena has a stomach bug until Thursday` say how it is with somebody: an event from today, and one tap skips or gives away what they have then.
+- `Theo is at grandma's until Sunday`, `Jonas in Berlin tomorrow` and `Lena has a stomach bug until Thursday` say how it is with somebody: an event from today, and one tap skips or gives away what they have then. `Jonas on a course 13 to 21 February`, `Jonas not here 3 to 5 February` and `we are in Italy 1 to 14 August` are read the same way.
 - What somebody cannot do, `Helga can't pick up Theo Wednesday`, is an event of that day, and the message asks who does it then.
 - When something of the same day and time with the same words is there already, the box asks whether it is that one.
 - `Passport Theo expires 3 March` offers to put the day on his passport among the ID documents.
@@ -152,7 +152,7 @@ For something that repeats there are two buttons. The first changes this one tim
 - What ends within two months says so ("every Thu, until Thu 7 Jan").
 - Under "Stop or remove", "Stop now, without this one" ends a series that is over, "Stop after this one" ends it after one more time, and both keep its past weeks ("Keep going after this one" takes that back); "Remove every Tuesday" (or "every one of them") does not. With several weekdays the buttons name them: "Stop Mon and Wed after this one" or "Stop only Wed after this one", "Remove Mon and Wed" or "Remove every Wed", "Pause Mon and Wed" or "Pause only Wed". `Stop football` in the box ends it after its next time, or now, `stop football in March` before the first of March, and `no more football after 4 February` after that day. `Climbing ends in March` and `climbing ends on 28 January` work, too.
 - A series that was removed is offered again until the next day is over: "Removed: Football, every Wed · Put it back", under Today and under the week.
-- `Judo at 17:00 from now on` and `climbing on Wednesdays from now on` change the series; when it is on several weekdays, the box asks for all of them or one. "From now on" may stand anywhere (`football moved to 18:00 from now on`, `from now on football at 18:00`), and a name that is known never makes a new entry by itself. `Football only on Tuesdays from now on` and `no football on Thursdays from now on` end the other days, with one Undo. `Judo is now at 18:00` is from now on, too, with "Only Wed 23 Dec" beside it.
+- `Judo at 17:00 from now on` and `climbing on Wednesdays from now on` change the series; when it is on several weekdays, the box asks for all of them or one. "From now on" may stand anywhere (`football moved to 18:00 from now on`, `from now on football at 18:00`), and a name that is known never makes a new entry by itself. `Football only on Tuesdays from now on` and `no football on Thursdays from now on` end the other days, with one Undo. `Choir stops at the end of March` ends it after its last time in March. `Judo is now at 18:00` is from now on, too, with "Only Wed 23 Dec" beside it.
 - For one time the box reads `change climbing to Friday`, `climbing on Friday this week`, `no swimming 29 Dec and 5 Jan`, `bins on Friday this week` for a collection that a public holiday moves, and `Mira does the bins this week`.
 - `Scouts moved to Friday` moves the next round, and says which: "instead of Mon 28 Dec". The Friday of that week is a button beside it, "Fri 1 Jan instead". When the next rounds are skipped, it is the Friday of the week in which it takes place again.
 - `Judo on Saturday 16 January instead of Friday` moves the Friday beside that Saturday, for once.
@@ -180,7 +180,7 @@ For something that repeats there are two buttons. The first changes this one tim
 
 ## Whose job it is
 
-- A to-do that is nobody's asks "whose job?" on its row, also without a date and in the weeks ahead. An appointment that is nobody's asks "who goes?". "All of us" settles either.
+- A to-do that is nobody's asks "whose job?" on its row, also without a date and in the weeks ahead. An appointment that is nobody's asks "who goes?". "All of us" settles either. Where a line names the child who does it, as in `Theo feeds Oskar every day`, Theo is the first name offered.
 - When it repeats, "whose job?" asks whether the name is meant from now on or only this time, for bin day as well.
 - "Give this one to: Mira" gives one round away, and next time it is Jonas again; the row says "instead of Jonas". In turns, "Jonas takes Tue 9 Feb instead" swaps it for the next one of hers. On a day on which people are away, only those who are not are offered, and when everybody is, those who live elsewhere, such as Grandma. Whoever ticks off what was somebody else's turn is offered the same swap.
 - Two or three can take turns: `Lena and Jonas take turns emptying the dishwasher every day`, `clean the bathroom weekly, me and Jonas alternate`, "In turns" under "whose job?", or "Take turns from now on" in the panel. You say who has the round you look at: the turns begin there, and the rounds before it stay as they are. Of bin day the hub works out the ones before it. Each tick hands the chore to the next. "Change the turns" shows them as they are.
@@ -208,7 +208,7 @@ Seven days side by side, one row per person, with every appointment and to-do on
 
 ## Going away
 
-"Skip what repeats while we are away" stands with the trip on Today, in Coming up and above its week. It lists the chores and events that come back in those days, a line each, and what is ticked is skipped with one Undo.
+"Skip what repeats while we are away" stands with the trip on Today, in Coming up and above its week. It lists the chores and events that come back in those days, a line each, and what is ticked is skipped with one Undo. Pets, plants, the garden and the bins are not ticked: they need somebody, whoever is away.
 
 - What comes every day, such as feeding the cat, is not ticked at first, and neither is what comes once a month or less, such as the rent. Bin day goes on.
 - "Meanwhile" beside a chore gives it to somebody who stays at home, or lives elsewhere, for these days. They have it as a chore of their own that ends with the trip. Bin day that is nobody's stands in the list as well: whoever has it meanwhile makes it a chore, and after the trip it is nobody's again.

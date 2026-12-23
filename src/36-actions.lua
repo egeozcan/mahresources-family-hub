@@ -657,8 +657,9 @@ function A.may_do(id, read, env)
     local whose, gets, takers = {}, FH.capture.receivers(read, env.people), FH.hub.takers(env)
     -- Who types it is asked for first.
     for i, p in ipairs(takers) do if env.me and p.id == env.me.id then table.insert(takers, 1, table.remove(takers, i)) end end
-    for _, p in ipairs(takers) do
-        if not gets[p.id] then whose[#whose + 1] = { label = p.short, op = { op = "move", rule = "todo_due", id = id, person_id = p.id, span = "every" } } end
+    local named = FH.hub.does_it(read.title, env)
+    for _, p in ipairs(FH.hub.takers_of(read.title, env, takers)) do
+        if not gets[p.id] or named and named.id == p.id then whose[#whose + 1] = { label = p.short, op = { op = "move", rule = "todo_due", id = id, person_id = p.id, span = "every" } } end
     end
     if #whose == 0 then return nil end
     if not next(gets) then whose[#whose + 1] = { label = "All of us", op = { op = "move", rule = "todo_due", id = id, with = FH.rules.ALL_OF_US, span = "every" } } end
@@ -2700,7 +2701,7 @@ function A.swap(rule, row, args, env)
     for _ = 1, had and had.id ~= taker and 9 or 0 do
         next_one = D.next_round(FH.rules.todo_series(row.meta), row.meta.repeats, D.add(next_one, 1), row.meta.skips, row.meta.repeats_until)
         if not next_one then return nil end
-        if whose_round(row, next_one, env) == taker then
+        if next_one >= env.today and whose_round(row, next_one, env) == taker then
             return { label = had.short .. " takes " .. D.short(next_one, env.today) .. " instead", op = { op = "move", rule = rule.id, id = row.id, person_id = tostring(had.id), only = next_one, swapped = true } }
         end
     end

@@ -1291,6 +1291,18 @@ do
   end
 
   setup()
+  for name, on in pairs({ ["water the plants"] = false, ["Recycling bin"] = false, ["Vacuum"] = true }) do
+    local id = add("note", "todo", name, { status = "open", due = "2026-12-29", repeats = "weekly" }, mira)
+    for _, one in ipairs(FH.away.list(env, lib.group[trip]).rows) do if one.row.id == id then eq(one.on, on, "skipped by itself on a trip: " .. name) end end
+    lib.note[id] = nil
+  end
+  eq(FH.hub.takers_of("Lena feeds the cat", env)[1].id, lena, "whom the chore names comes first")
+  eq(FH.hub.does_it("Lena needs new gloves", env), nil, "and not for what she needs")
+  local JONAS = { { id = 6, name = "Jonas Example", short = "Jonas", role = "parent" }, { id = 2, name = "Lena Example", short = "Lena", role = "child" } }
+  for _, name in ipairs({ "Jonas on a course", "Jonas conference in Hamburg", "not here", "Jonas training in Munich" }) do eq(FH.away.sort_of(name, JONAS, 6), "away", name) end
+  eq(FH.away.sort_of("in Italy", JONAS, nil, FH.rules.ALL_OF_US), "away", "all of them")
+  for _, name in ipairs({ "in March", "in the garden" }) do eq(FH.away.sort_of(name, JONAS, nil, FH.rules.ALL_OF_US), nil, name) end
+  eq(FH.away.sort_of("Lena on a course", JONAS, 2), nil, "a child comes home in the evening")
   eq(listed(), "+Choir 2, +Climbing 1, -Litter box 8, -Plants 3, -Bins out 1, -Pay the rent 1", "a line for each, the routines ticked, the bins, the rent and what comes every day not")
   local html = FH.away.form_html(lib.group[trip], FH.away.list(env, lib.group[trip]))
   truthy(html:find('value="note:' .. litter .. '"> <span>Litter box</span> <span class="fh-muted">every day · 8 times<', 1, true), "a daily chore is one line")
@@ -2453,6 +2465,7 @@ do
   eq(labels(parse("cancel judo tomorrow").ask), "Skip Judo on Wed 23 Dec", "one round of it")
   eq(parse("no judo next week").says, "Skip Judo, Wed 30 Dec 17:00, only this time", "the one of that week")
   eq(labels(parse("judo wednesday 18:00").ask), "Move Judo 17:00 → 18:00, only this time", "one round moves")
+  eq(parse("judo stops at the end of March").says, "Stop Judo after Wed 31 Mar", "its end, as its own word")
   -- For one time, in other words.
   eq(parse("change judo to friday").says, "Move Judo to Fri 25 Dec 17:00, only this time, instead of Wed 23 Dec 17:00", "changed is moved")
   eq(parse("judo on friday this week").says, "Move Judo to Fri 25 Dec 17:00, only this time, instead of Wed 23 Dec 17:00", "on Friday this week")

@@ -475,6 +475,9 @@ end
 local function ends(text, env)
     text = FH.util.trim(text):gsub("[%.!]+$", "")
     text = text:gsub("(%s[eE]nds?)%s+in%s+(%a+)$", "%1 %2")
+    -- "At the end of March" is after March, for what stops then.
+    text = text:gsub("(%s[sS]tops?%s.-)%s*[aA]t%s+[tT]he%s+[eE]nd%s+of%s+(%a+)$", "%1 after %2"):gsub("(%s[eEfF][ni][dn]i?s?h?e?s)%s+[aA]t%s+[tT]he%s+[eE]nd%s+of%s+(%a+)$", "%1 %2")
+    text = text:gsub("%s+", " ")
     local lower, what, how, on = text:lower(), nil, nil, nil
     local function part(from, to) return from and text:sub(from, to - 1) end
     for _, words in ipairs({ "^no%s+more%s+()(.-)()%s+(after)%s+()(.+)$", "^no%s+more%s+()(.-)()%s+(from)%s+()(.+)$", "^no%s+more%s+()(.-)()%s+(as%s+of)%s+()(.+)$", "^stop%s+()(.-)()%s+(after)%s+()(.+)$", "^%a+%s+stops%s+()(.-)()%s+(after)%s+()(.+)$",
@@ -482,9 +485,19 @@ local function ends(text, env)
         local from, _, to, lead, at = lower:match(words)
         if from and not what then what, how, on = part(from, to), lead, text:sub(at) end
     end
+    -- "Choir stops at the end of March", and not "Jonas stops smoking".
+    if not what then
+        local thing, rest = text:match("^(.-%S)%s+[sS]tops%s+(.+)$")
+        if not thing then thing, rest = text:match("^(.-%S)%s+[fF]inishes%s+(.+)$") end
+        if thing and not C.person_named(env.people, thing:lower()) then
+            what, on = thing, rest:gsub("^[oO]n%s+", ""):gsub("^[iI]n%s+", ""):gsub("^[aA]fter%s+", "")
+        end
+    end
+    if on then on = on:gsub("^[aA]t%s+", ""):gsub("^[tT]he%s+", ""):gsub("^[eE]nd%s+of%s+", "") end
     if not what or #what < 3 then return nil end
     -- Whose it is stays with it: "Lena stops climbing after 4 Feb".
-    local stop = (text:match("^(%a+)%s+[sS]tops%s") or "") .. " stops "
+    local whose = text:match("^(%a+)%s+[sS]tops%s")
+    local stop = (whose and whose:lower() ~= what:lower() and whose or "") .. " stops "
     local first = how == "from" or tostring(how):find("^as") ~= nil
     for i, name in ipairs(D.MONTH_NAMES) do
         if on:lower() == name:lower() or #on > 2 and #on < 5 and name:lower():sub(1, #on) == on:lower() then

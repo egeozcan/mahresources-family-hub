@@ -33,6 +33,7 @@ end
 
 -- "Paint the fence on Friday this week" is on Friday, where that is still to come.
 local function this_week(text, today)
+    if text:lower():find("%sinstead%s") then return text end
     return (text:gsub("(%s)(%a+)%s+[tT]his%s+[wW]eek(%p*)$", function(gap, day, rest)
         local n = R.WEEKDAYS[day:lower()]
         return n and (n + 6) % 7 >= (D.weekday(today) + 6) % 7 and gap .. day .. rest or nil
@@ -60,7 +61,8 @@ local function last_time(text, opts)
                 if not on and w[1] and (w[1].key == "yesterday" or w[1].key == "today") then on, used = D.add(opts.today, w[1].key == "today" and 0 or -1), 1 end
                 if on and on > opts.today and w[1] and R.WEEKDAYS[w[1].key] and used == 1 then on = D.add(on, -7) end
                 local digits = w[1] and w[1].key:match("^%d+$") or "0"
-                local count, unit = tonumber(digits), w[2] and w[2].key:match("^(week)s?$") or w[2] and w[2].key:match("^(day)s?$") or w[2] and w[2].key:match("^(month)s?$")
+                local count = tonumber(digits)
+                local unit = w[2] and w[2].key:match("^(week)s?$") or w[2] and w[2].key:match("^(day)s?$") or w[2] and w[2].key:match("^(month)s?$")
                 if not on and count > 0 and count < 100 and unit and w[3] and w[3].key == "ago" then on, used = D.add(opts.today, -count * (unit == "day" and 1 or unit == "week" and 7 or 30)), 3 end
             end
             while on and on > opts.today do on = string.format("%04d", tonumber(on:sub(1, 4)) - 1) .. on:sub(5) end
@@ -104,10 +106,44 @@ local function two_hours(text)
     return one and two and one ~= two and { lead .. " " .. one, lead .. " " .. two } or nil
 end
 
+-- "Lena practises piano every day", "Theo's packed lunch every school day" want a tick.
+local DOES = set_of("packs practises practices tidies empties feeds cleans brushes reads learns waters sets makes")
+local PACKED = { "packed lunch", "lunch box", "lunchbox", "lunch bag", "school bag", "schoolbag", "gym bag", "snack box" }
+local function is_job(text, opts)
+    local w = words_of(text)
+    if w[3] and DOES[w[2].key] and C.person_named(opts.people, w[1].key) then return true end
+    local line = text:lower()
+    for _, words in ipairs(PACKED) do if line:find(words, 1, true) then return true end end
+    return false
+end
+
+-- "Judo Tuesday 17:00 every week from 5 January" is every Tuesday from then on.
+local function day_first(text)
+    local from = text:lower():match("%s(every%s+week)%s+from%s") or text:lower():match("%s(weekly)%s+from%s") or text:lower():match("%s(every%s+week)%s+starting%s")
+    if not from then return text end
+    local w, day = words_of(text), nil
+    for i, word in ipairs(w) do
+        if R.WEEKDAYS[word.key] or R.plural_day(word.key) then
+            if day or i == 1 or EVERY[w[i - 1].key] or w[i - 1].key == "next" or w[i + 1] and (w[i + 1].key == "and" or w[i + 1].key == "to") then return text end
+            day = i
+        end
+    end
+    local start = text:lower():find("%s" .. from .. "%s")
+    if not day or #words_of(text:sub(1, start)) < day then return text end
+    local out, at = {}, w[day - 1].key == "on" and day - 1 or day
+    for i, word in ipairs(w) do
+        if i == at then out[#out + 1] = "every" end
+        if i ~= at or at == day then out[#out + 1] = word.raw end
+    end
+    local line = table.concat(out, " ")
+    local a, b = line:lower():find("%s" .. from .. "%s")
+    return a and line:sub(1, a) .. line:sub(b + 1) or text
+end
+
 function C.parse(text, opts)
     text = tostring(text or "")
     if not opts.people or opts.photos or #text > 200 or text:find("\n") then return before(text, opts) end
-    local line = this_week(said(text), opts.today)
+    local line = day_first(this_week(said(text), opts.today))
     local bare, on = nil, nil
     if rhythm_at(words_of(line)) then bare, on = last_time(line, opts) end
     if on then
@@ -130,5 +166,11 @@ function C.parse(text, opts)
             return read
         end
     end
-    return not (opts.single or opts.kind) and two_rhythms(line, opts) or before(line, opts)
+    local read = not (opts.single or opts.kind) and two_rhythms(line, opts) or before(line, opts)
+    if read.kind == "event" and not (opts.kind or read.explicit or read.more or read.time_to) and read.repeats and is_job(line, opts) then
+        local job = before(line, with(opts, { kind = "todo" }))
+        job.no_verb = nil
+        return job
+    end
+    return read
 end
