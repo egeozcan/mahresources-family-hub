@@ -136,6 +136,17 @@ function C.parse(text, opts)
             end
         end
     end
+    -- "Theo has a temperature", "Jonas off work Friday": how it is with somebody that day, like "Theo is sick".
+    if not (read.time or read.also) and C.person_named(opts.people, w[1].key) then
+        local rest = {}
+        for i, word in ipairs(words_of(read.title)) do if not (i == 1 and C.person_named(opts.people, word.key)) then rest[#rest + 1] = word.key end end
+        rest = table.concat(rest, " "):gsub("^is ", ""):gsub("%p+$", "")
+        if C.UNWELL[rest] or C.UNWELL[(rest:gsub("^at ", ""))] then
+            local seen = as("event", text, opts)
+            seen.date = seen.date or opts.today
+            return seen
+        end
+    end
     if opts.day and read.date ~= opts.today then return read end
     if told(w, opts.people) and not (read.date and read.date > opts.today) then return as("memory", text, opts) end
     if read.date or read.time then return read end
@@ -147,3 +158,5 @@ function C.parse(text, opts)
     return read
 end
 C.HELPS = set_of("babysitter sitter nanny lady cleaner childminder gardener tutor visitors guests au-pair")
+C.UNWELL = {}
+for state in ("has a temperature,has temperature,has a fever,has fever,has the flu,has a cold,has a stomach bug,has chickenpox,has a tummy bug,off school,off work,off nursery,off kita,home from school"):gmatch("[^,]+") do C.UNWELL[state] = true end

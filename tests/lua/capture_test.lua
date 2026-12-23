@@ -312,7 +312,7 @@ end
 
 -- A to-do that nothing in the line speaks for is offered as a memory.
 for text, want in pairs({
-  ["Theo has a fever"] = true, ["Theo has a new best friend"] = true, ["Jonas works from home"] = true,
+  ["Theo has a new best friend"] = true, ["Jonas works from home"] = true,
   ["Sort the cellar"] = false, ["Jonas: the tap in the bathroom drips"] = false, ["Lena's bike needs air"] = false, ["take the bins out"] = false,
   ["new school shoes for Theo"] = false, ["Jonas pick up the parcel"] = false, ["cellar key"] = false, ["Mum: call the bank"] = false,
   ["to-do: the moon is following us"] = false, ["the wall in the hall tomorrow"] = false, ["the lift is out of order every day"] = false,
@@ -838,7 +838,7 @@ do
   end
   for text, want in pairs({
     ["Theo needs new shoes"] = "todo | Theo needs new shoes | - | - | - | -", ["Theo needs rain boots by today"] = "todo | Theo needs rain boots | - | 2026-12-22 | - | -",
-    ["Theo has a fever"] = "todo | Theo has a fever | - | - | - | -", ["Lena needs new laces"] = "todo | Lena needs new laces | - | - | - | -",
+    ["Theo has a fever"] = "event | Theo has a fever | Theo | 2026-12-22 | - | -", ["Lena needs new laces"] = "todo | Lena needs new laces | - | - | - | -",
     ["Theo gym bag Mondays"] = "todo | Theo gym bag | - | 2026-12-28 | weekly | -", ["bring fruit Friday Theo"] = "todo | bring fruit Theo | - | 2026-12-25 | - | -",
     ["Theo: tidy your room"] = "todo | tidy your room | Theo | - | - | -", ["Theo spelling test Thursday"] = "event | Theo spelling test | Theo | 2026-12-24 | - | -",
     ["Lena pack the climbing bag"] = "todo | pack the climbing bag | Lena | - | - | -",
@@ -1640,6 +1640,7 @@ do
     ["Pick up cake Saturday 10"] = "todo Pick up cake 2026-12-26 10:00", ["pick up milk"] = "shopping milk nil",
     ["Theo called broccoli tiny trees at dinner"] = "memory Theo called broccoli tiny trees at dinner 2026-12-22", ["quote Theo: clouds are sky pillows"] = "memory quote Theo: clouds are sky pillows 2026-12-22",
     ["Lena got a B in maths"] = "memory Lena got a B in maths 2026-12-22", ["Oskar caught a mouse today"] = "memory Oskar caught a mouse today 2026-12-22",
+    ["Theo has a temperature"] = "event Theo has a temperature 2026-12-22", ["Theo off school today"] = "event Theo off school 2026-12-22", ["Jonas off work Friday"] = "event Jonas off work 2026-12-25",
     ["Theo lost his jacket"] = "todo Theo lost his jacket nil", ["Jonas called the insurance about the car"] = "todo Jonas called the insurance about the car nil",
   }) do eq((read(text)), want, text) end
   local function hints(text)

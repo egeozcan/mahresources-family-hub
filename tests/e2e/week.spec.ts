@@ -590,7 +590,7 @@ test('a postponed dinner takes its shopping along to the next week', async () =>
   const form = page.locator('#plan-form');
   await form.getByLabel('Tuesday').fill('Potato pancakes');
   await page.keyboard.press('Tab');
-  await page.locator('#fh-toast').getByRole('button', { name: 'Add ingredients' }).click();
+  await page.locator('#fh-toast').getByRole('button', { name: /^Add (ingredients|all \d+)$/ }).click();
   await expect(page.locator('#week-shop > summary')).toHaveText('Ingredients: nothing is missing');
   const cell = col(addDays(week, 1));
   await cell.locator('.fh-dinner-pop, .fh-pop').filter({ hasText: 'No dinner' }).locator('> summary').click();
@@ -654,7 +654,7 @@ test('a nearly right name asks for the recipe it is meant for, or offers to writ
   await expect(page.locator('#week-bare li', { hasText: 'Did you mean' }).getByRole('button', { name: 'Pasta with tomato sauce: in place of pasta' })).toBeVisible();
   await page.locator('#fh-toast').getByRole('button', { name: 'Use that recipe' }).click();
   await expect(form.getByLabel('Thursday')).toHaveValue('Pasta with tomato sauce');
-  await expect(page.locator('#fh-toast').getByRole('button', { name: 'Add ingredients' })).toBeVisible();
+  await expect(page.locator('#fh-toast').getByRole('button', { name: /^Add (ingredients|all \d+)$/ })).toBeVisible();
   await form.getByLabel('Friday').fill('Goulash');
   await page.keyboard.press('Enter');
   await expect(status()).toContainText('No recipe yet.');
@@ -673,7 +673,7 @@ test('a nearly right name asks for the recipe it is meant for, or offers to writ
   await expect(status()).toContainText('Did you mean Barley stew?');
   await page.locator('#fh-toast').getByRole('button', { name: 'Use that recipe' }).click();
   await expect(status()).toContainText('Barley stew. Not on the list: 200 g barley and 1 celeriac.');
-  await expect(page.locator('#fh-toast').getByRole('button', { name: 'Add ingredients' })).toBeVisible();
+  await expect(page.locator('#fh-toast').getByRole('button', { name: /^Add (ingredients|all \d+)$/ })).toBeVisible();
   await undo();
   await expect(page.locator('[data-day="tomorrow"]')).toContainText('barely stew');
 });
@@ -721,7 +721,7 @@ test('what is ticked for one dinner is asked for again by the next, everywhere',
   await form.getByLabel('Wednesday').fill('Lentil soup');
   await page.keyboard.press('Enter');
   await expect(status()).toContainText('Lentil soup');
-  await page.locator('#fh-toast').getByRole('button', { name: 'Add ingredients' }).click();
+  await page.locator('#fh-toast').getByRole('button', { name: /^Add (ingredients|all \d+)$/ }).click();
   await expect(status()).toContainText(/2 carrots|instead of|and \d+ more/);
   await page.goto(`${HUB_PATH}/shopping`);
   for (const box of await page.locator('#to-buy [data-fh-set]').all()) await box.click();
@@ -1000,7 +1000,7 @@ test('a recipe that was just written gets its day, and its amounts go into the b
 
   // The line without an amount counts as missing, and one tap gives it the amount and the dinner.
   await expect(status()).toContainText('Parsnip bake. Not on the list: 4 turnips. On the list without the amount: 2 kg parsnips.');
-  await page.locator('#fh-toast').getByRole('button', { name: 'Add ingredients' }).click();
+  await page.locator('#fh-toast').getByRole('button', { name: /^Add (ingredients|all \d+)$/ }).click();
   await expect(status()).toContainText('Now 2 kg parsnips instead of parsnips.');
   await undo();
 
