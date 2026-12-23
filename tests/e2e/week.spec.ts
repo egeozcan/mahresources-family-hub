@@ -2498,14 +2498,14 @@ test('one series is paused from its menu on a phone, and its kit with it', async
 
 test('a page that is out of date brings itself up to date', async () => {
   const at = (n: number) => addDays(monday, 308 + n);
-  const id = await createGroup(hub.admin, { name: 'Trampoline', categoryId: tax!.groups.event, ownerId: ids.lena, meta: { date: at(2), time: '16:00', repeats: 'weekly' } });
+  const id = await createGroup(hub.admin, { name: 'Aikido', categoryId: tax!.groups.event, ownerId: ids.lena, meta: { date: at(2), time: '16:00', repeats: 'weekly' } });
   await page.goto(`${WEEK}?week=${at(0)}`);
-  const pop = await openPop('Change: Trampoline');
+  const pop = await openPop('Change: Aikido');
   // Somebody else skips it meanwhile.
   expect((await hub.admin.postJSON('/v1/plugins/family-hub/api/do', { op: 'skip', rule: 'event_date', id, date: at(2) })).ok()).toBe(true);
   await pop.getByRole('button', { name: 'Skip it this time' }).click();
   await expect(status()).toHaveText('That one was moved or skipped already. The page is up to date now.');
-  await expect(col(at(2)).locator('.fh-item--off', { hasText: 'Trampoline' })).toHaveCount(1);
+  await expect(col(at(2)).locator('.fh-item--off', { hasText: 'Aikido' })).toHaveCount(1);
   expect(errors).toEqual([]);
 });
 
