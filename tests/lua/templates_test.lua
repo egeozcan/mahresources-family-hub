@@ -39,6 +39,14 @@ do
   truthy(yearly:find("fh-due--", 1, true), "a yearly Feb 29 still counts down")
   local trip = T.due_render({ attrs = { path = "s", ["until"] = "e" }, value = { s = "2026-02-29", e = "2026-03-02" } })
   eq(trip:find("fh-due--", 1, true), nil, "a trip starting on an impossible date has no badge")
+  -- A chore of every day is due today, whenever it was ticked last; and over once its end day is.
+  local day = mah.util.today()
+  local function chore(more)
+    local value = { due = FH.dates.add(day, -3), repeats = "daily", status = "open" }
+    for k, v in pairs(more or {}) do value[k] = v end
+    return T.due_render({ attrs = { path = "due", warn = "7" }, value = value }):match('data%-fh%-due="(%a+)"')
+  end
+  eq(chore() .. " " .. chore({ repeats = "weekly" }) .. " " .. chore({ repeats_until = FH.dates.add(day, -1) }), "today overdue ended", "no countdown to a day gone by")
   local function series(value) return T.due_render({ attrs = { path = "date", ["repeat-path"] = "repeats" }, value = value }) end
   truthy(series({ date = "2020-01-01", repeats = "weekly" }):find("The date is the first time.", 1, true), "a series says that its date is the first one")
   eq(series({ date = "2099-01-01", repeats = "weekly" }):find("first time", 1, true), nil, "not before it began")

@@ -136,6 +136,14 @@ is one note that moves on when it is ticked, so it stores more:
 | `with` of an event | "in turns with Mira, Jonas" names all who take turns, the first for its first date: its owner is the child. `FH.rules.goes_along` counts the rounds since then (`rounds_since`), skipped ones too, and gives who has a round; `H.with_of` puts that person into `item.with` and the list as it goes on into `item.turns`. `split_series` turns the list along when a series gets a new first date |
 | `called_off` | The `skips` that were skipped and not moved; the Week page shows them (`H.called_off`), also for events |
 
+What comes every day (`FH.rules.EVERY_DAY`: daily and weekdays) lapses at midnight. `due` in the note stays the
+day of its last tick, and `FH.rules.as_of(row, today, people)` works out on reading what holds today: the
+first round from today on, whoever's turn that is, and `lapsed.missed` for "not ticked yesterday"; after `repeats_until` it is
+over. `H.lapse` does it for the to-dos of a page (`H.agenda` and `H.model` begin with it), `A.entry` for
+the ops, and the first write of an op (`A.set_meta`) writes the day and the owner with it. No page view writes.
+`done` takes an older `due` for today's round, and with `on` writes down the round of that day (`done_before`):
+the browser sends `on` with a tick that it could not send the day before.
+
 A chore ticked late leaves out a round that is close by: `A.next_due` returns that round as
 `near`, for rhythms of 14 days and more, and the message offers "Keep Wed 23 Dec" (op
 `keep_near`). `put_back` takes a date out of `skips` and `called_off` again. `usual` deletes the copy of one round (`round_of`) and puts that date back as well; `not_yet` writes nothing and says why a later round cannot be ticked.
@@ -143,15 +151,17 @@ A chore ticked late leaves out a round that is close by: `A.next_due` returns th
 `skip_until` leaves out the rounds of an event or a to-do from `from` (or today) to the day before
 `date`: `pause_part` does it for each part of a series and for its stand-ins (`round_of`), `also` are its
 other weekdays. `K.pauses` in `src/37-asks.lua` reads it from a line, the menu has it as "Pause until …".
+Nothing of its own is stored for a pause: `K.pause_at` finds it again in `called_off`, as several rounds in a row with none
+between them that takes place, and `end_pause` puts back what is left of it.
 `A.move_too` offers to move what is packed for an event that moved for good.
 
-`one_day` skips or gives away one day of what comes every day; of a late one, today is the round that waits.
+`one_day` skips or gives away one day of what comes every day.
 
 `turn_into` writes an event again as a to-do, or the other way round, and deletes the first.
 
 `away` (`src/51-away.lua`) skips the rounds of several entries for the days of a trip, or of an event
-of several days (`carrier = "event"`; `Y.sort_of` tells from its name whether it is "school", "away" or the break of "one" thing, for
-which only the series it names is ticked (`Y.is_of`), and `?skip=<id>` on the Week page shows the list of any). Each row is
+of several days (`carrier = "event"`; `Y.sort_of` tells from its name whether it is "school", "away", "ill" or the break of "one" thing, and
+`Y.absence` whether that goes for an event of a single day as well; for "one" only the series it names is ticked (`Y.is_of`), and `?skip=<id>` on the Week page shows the list of any). Each row is
 written once: `skips` and `called_off` get all of its rounds, and a to-do that is due in those days
 moves on to its first round after them, by `next_round`. Of "every 3 days" the days between are left
 out too, because its count shifts with the day it is done. The trip keeps in `goes_on` what was

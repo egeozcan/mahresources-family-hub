@@ -167,6 +167,7 @@ function Y.left_over(event, date, env)
     if FH.rules.event_repeats(event.meta) and day(event.meta.date) then lessons = D.occurrences(day(event.meta.date), FH.rules.event_repeats(event.meta), D.add(date, -3), date, event.meta.skips) end
     if lessons[#lessons] ~= date then lessons[#lessons + 1] = date end
     for _, row in ipairs(found and found.items or {}) do
+        row = FH.rules.as_of(row, env.today, env.people)
         for _, iso in ipairs(type(row.meta) == "table" and not Y.daily(row.meta.repeats) and Y.goes_with(row.name, event.name) and Y.rounds("note", row.meta, D.add(date, -3), date, env.today) or {}) do
             if iso >= env.today and Y.lesson_for(iso, lessons) == date then return row, iso end
         end
@@ -369,10 +370,12 @@ end
 -- Everything that repeats, and what stands in for a round of it: { events, todos }.
 function Y.repeating(env)
     local event, todo = FH.rules.entity_clause("event", env.tax), FH.rules.entity_clause("todo", env.tax)
-    return event and todo and H.fetch({
+    local data = event and todo and H.fetch({
         { key = "events", kind = "items", complete = true, query = event .. ' AND (meta.repeats != "" OR meta.yearly = true OR meta.round_of > 0) ORDER BY name ASC' },
         { key = "todos", kind = "items", complete = true, query = todo .. ' AND (meta.repeats != "" OR meta.round_of > 0) AND ' .. FH.rules.TODO_OPEN .. " ORDER BY name ASC" },
     }) or nil
+    for i, row in ipairs(data and data.todos.items or {}) do data.todos.items[i] = FH.rules.as_of(row, env.today, env.people) end
+    return data
 end
 
 -- What repeats while they are away: { from, to, rows, off }. `rows` are { kind, row, rounds,

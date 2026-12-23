@@ -1613,6 +1613,49 @@ function FH.rules.turned(with, k)
     return out[1], FH.rules.TURNS .. table.concat(out, ", ")
 end
 
+-- What comes every day waits until midnight and no longer: yesterday's table was laid or it was not. So a round of an
+-- earlier day that nobody ticked is over, and the one of today is there, for whoever's turn today is. That is
+-- worked out here whenever a to-do is read, and nothing is written for it. Returns the row as it stands
+-- `today`, or the row itself when nothing has lapsed. `lapsed` in the copy keeps what is written down:
+-- { due, owner, missed }, with the last round that was missed, unless that is a week ago already. After the last
+-- of its rounds it is over: its status is "done" then. `people` ({ { id, name } }, or a function that
+-- returns them) are only asked for where they take turns.
+FH.rules.EVERY_DAY = { daily = true, weekdays = true }
+-- Whether such a to-do was there on a day, however long ago (counted from that Monday).
+function FH.rules.was_on(meta, iso) return D.next_round(D.week_start(iso), meta.repeats, iso, meta.skips) == iso end
+function FH.rules.as_of(row, today, people)
+    local meta = row.meta
+    if type(meta) ~= "table" or meta.status == "done" or not FH.rules.EVERY_DAY[meta.repeats or ""] or not D.parse(meta.due) or meta.due:sub(1, 10) >= today then return row end
+    local now, copy, due = {}, {}, meta.due:sub(1, 10)
+    for k, v in pairs(meta) do now[k] = v end
+    for k, v in pairs(row) do copy[k] = v end
+    copy.meta, copy.lapsed = now, { due = due, owner = row.ownerId }
+    local anchor, round = FH.rules.todo_series(meta)
+    local nxt = D.next_round(anchor, meta.repeats, today, meta.skips, meta.repeats_until)
+    if not nxt then
+        now.status = "done"
+        return copy
+    end
+    for i = 1, D.diff(due, today) <= 7 and 7 or 0 do
+        local iso = D.add(today, -i)
+        if not copy.lapsed.missed and iso >= due and FH.rules.was_on(meta, iso) then copy.lapsed.missed = iso end
+    end
+    now.due, now.moved, now.repeat_from = nxt, nil, nil
+    local usually, turns = (meta.usually or "") ~= "", type(meta.with) == "string" and meta.with:sub(1, #FH.rules.TURNS) == FH.rules.TURNS
+    if usually or turns then
+        people = type(people) == "function" and people() or people or {}
+        -- Whoever had that one round instead has no other.
+        if usually then
+            now.usually = nil
+            if meta.usually == "Everyone" then copy.ownerId = nil end
+            for _, p in ipairs(people) do if p.name == meta.usually then copy.ownerId = p.id end end
+        end
+        local id, with = FH.rules.turn(meta.with, copy.ownerId, people, FH.rules.rounds_since({ repeats = meta.repeats, date = round }, nxt))
+        if id then copy.ownerId, now.with = id, with end
+    end
+    return copy
+end
+
 function FH.rules.goes_along(meta, date) return FH.rules.turned(meta.with, FH.rules.rounds_since(meta, date)) end
 
 -- Rule fields:
@@ -9842,6 +9885,12 @@ function H.due_render(ctx)
         raw = H.lookup(ctx.value or {}, attrs.path or "")
     end
     if type(raw) ~= "string" or raw == "" then return "" end
+    -- A chore of every day is due today, whatever day it was last ticked for.
+    if attrs.path == "due" and type(ctx.value) == "table" then
+        local now = FH.rules.as_of({ meta = ctx.value }, today).meta
+        if now.status ~= ctx.value.status then return '<span class="fh-due fh-due--none" data-fh-due="ended">ended</span>' end
+        raw = now.due
+    end
     local date = raw:sub(1, 10)
     if not FH.dates.parse(date, true) then return "" end
 
@@ -10104,6 +10153,15 @@ end
 function H.rule_section(spec, rule, tax, today, items, err)
     if not items then return H.notice(rule.label .. " unavailable: " .. tostring(err)) end
     local rows = {}
+    if rule.id == "todo_due" then
+        local open = {}
+        for _, item in ipairs(items) do
+            item = FH.rules.as_of(item, today)
+            if (item.meta or {}).status ~= "done" then open[#open + 1] = item end
+        end
+        table.sort(open, function(x, y) return tostring(H.row_date(rule, x)) .. tostring(x.name) < tostring(H.row_date(rule, y)) .. tostring(y.name) end)
+        items = open
+    end
     for i = 1, math.min(#items, 8) do
         local item = items[i]
         local date = H.row_date(rule, item)
@@ -10641,8 +10699,9 @@ end
 local WRITERS = { note = "patch_note", group = "patch_group", resource = "patch_resource" }
 
 -- The entry with this id when it is one of `carrier`'s, or a refusal. `carrier`
--- may be nil for ops that take any note, group or file.
-function A.entry(kind, id, carrier, tax)
+-- may be nil for ops that take any note, group or file. What comes every day is as it stands today
+-- (FH.rules.as_of), but not with `raw`, nor once its last round has passed.
+function A.entry(kind, id, carrier, tax, raw)
     id = U.positive_int(id)
     if not id or not WRITERS[kind] then A.fail("That entry is missing. Reload the page.") end
     local result = mah.db.mrql_query("type = " .. kind .. " AND id = " .. U.int(id), { limit = 1, scope = "global" })
@@ -10655,6 +10714,10 @@ function A.entry(kind, id, carrier, tax)
         end
     end
     if type(row.meta) ~= "table" then row.meta = {} end
+    if carrier == "todo" and not raw and FH.rules.EVERY_DAY[row.meta.repeats or ""] then
+        local now = FH.rules.as_of(row, mah.util.today(), function() return U.people(tax) end)
+        if now.meta.status == row.meta.status then row = now end
+    end
     return row
 end
 
@@ -10695,6 +10758,9 @@ function A.set_meta(kind, row, changes)
     end
     A.must(mah.db[WRITERS[kind]](row.id, { meta = A.encode_meta(meta) }))
     row.meta = meta
+    -- With the day it stands on by now goes whose turn that is.
+    if row.lapsed and row.lapsed.owner ~= row.ownerId then A.must(mah.db[WRITERS[kind]](row.id, { owner_id = row.ownerId or A.nobody() or 0 })) end
+    row.lapsed = nil
     if kind == "group" and changes.skipped ~= nil then FH.away.remember(row.id, row.name, meta) end
     return { op = "restore", kind = kind, id = row.id, set = set, unset = unset, now = now }
 end
@@ -11739,7 +11805,8 @@ end)
 -- Takes back a tick, at once or days later from the list of what was done. What the
 -- to-do was before stands in the note (`done_undo`); args.at says which tick is meant.
 A.op("undone", function(args, env)
-    local row = A.entry("note", args.id, "todo", env.tax)
+    -- As it was written down: Monday's tick may be taken back on Wednesday.
+    local row = A.entry("note", args.id, "todo", env.tax, true)
     local ok, before = pcall(mah.json.decode, row.meta.done_undo or "")
     if ok and type(before) == "table" and type(before.undo) == "table" then
         if args.at ~= before.at then A.fail("That was changed again in the meantime, so it was not undone.") end
@@ -11918,9 +11985,43 @@ local function tick(row, rule_id, env)
     return message, { op = "undone", id = row.id, at = at }
 end
 
+-- A round of an earlier day of what comes every day, which was done and not ticked: it is written down, and
+-- today's is still to do.
+local function done_before(row, on, env)
+    local meta, rounds = row.meta, FH.rules.rounds(row.meta)
+    for _, one in ipairs(rounds) do if one.due == on then return { message = A.brief(row.name) .. " was ticked off already on " .. D.short(on, env.today) .. "." } end end
+    local whose = FH.rules.turn(meta.with, A.person_id_of(meta.usually, env) or row.ownerId, env.people, -FH.rules.rounds_since({ repeats = meta.repeats, date = on }, meta.due))
+    local text, out = FH.rules.round_text(on, on, A.person_named(whose or row.ownerId, env) or env.me and env.me.name or nil), {}
+    for one in tostring(meta.rounds or ""):gmatch("[^,]+") do
+        one = FH.util.trim(one)
+        if text and one < on then
+            out[#out + 1] = text
+            text = nil
+        end
+        out[#out + 1] = one
+    end
+    out[#out + 1] = text
+    if #out > FH.rules.ROUNDS then out[#out] = nil end
+    local changes = { rounds = table.concat(out, ", ") }
+    if not D.parse(meta.done_on) or meta.done_on < on then
+        changes.done_on, changes.done_by, changes.done_undo = on, env.me and env.me.name or meta.done_by and A.NONE or nil, meta.done_undo and A.NONE or nil
+    end
+    return { message = A.brief(row.name) .. ": done on " .. D.short(on, env.today) .. ". " .. (meta.due == env.today and "Today's is still to do." or "Next time " .. D.short(meta.due, env.today) .. "."),
+        undo = A.set_meta("note", row, changes) }
+end
+
 A.op("done", function(args, env)
     local rule, _, kind = rule_of(args, "done")
     local row = A.entry(kind, args.id, rule.carrier, env.tax)
+    if rule.id == "todo_due" and FH.rules.EVERY_DAY[row.meta.repeats or ""] and row.meta.status ~= "done" and D.parse(args.due) and D.parse(row.meta.due) and args.due < row.meta.due then
+        -- A tap of yesterday that is only sent now, or "It was done yesterday": args.on is the day it was done.
+        local on, late = D.parse(args.on) and args.on < env.today and args.on or nil, row.lapsed
+        -- On Saturday, Friday's is the one that is meant.
+        if not on and late and row.meta.due > env.today then on = late.missed end
+        if on and FH.rules.was_on(row.meta, on) then return done_before(row, on, env) end
+        -- A page that was left open overnight, or the page of the to-do: today's.
+        if late and args.due >= late.due then args.due = row.meta.due end
+    end
     -- A second tap, or a second person, on the same job or the same occurrence of one: it is
     -- done, which is good news.
     if row.meta.status == "done" or args.due and row.meta.due ~= args.due then
@@ -12168,7 +12269,7 @@ end
 
 -- "Not this time", for a repeating event or to-do. `today_too`: it is late, and the round of today
 -- goes with what was missed.
-function A.skip_item(rule, kind, row, round, env, today_too)
+function A.skip_item(rule, kind, row, round, env)
     if rule.id == "event_date" and not FH.rules.event_repeats(row.meta) and D.parse(row.meta.ends_on) then
         local ops, back = cut_day(row, round, env)
         return { message = A.brief(row.name) .. ": not on " .. D.short(round, env.today) .. ". The other days stay." .. back, undo = { op = "undo_all", ops = ops } }
@@ -12181,10 +12282,10 @@ function A.skip_item(rule, kind, row, round, env, today_too)
     local nxt, changes
     if rule.id == "todo_due" and row.meta.due == round then
         -- What was missed is left out, and today's is still to do.
-        local late = D.diff(round, env.today) > 0 and not A.EVERY_N[row.meta.repeats] and not today_too
+        local late = D.diff(round, env.today) > 0 and not A.EVERY_N[row.meta.repeats]
         nxt, changes = A.next_due(row.meta, late and D.add(env.today, -1) or env.today)
         if nxt then
-            local function with(list) return (type(list) == "string" and list ~= "" and (list .. ", ") or "") .. round .. (today_too and ", " .. env.today or "") end
+            local function with(list) return (type(list) == "string" and list ~= "" and (list .. ", ") or "") .. round end
             changes.skips, changes.called_off = with(row.meta.skips), with(row.meta.called_off)
         end
         if not nxt and row.meta.repeats_until then
@@ -12210,14 +12311,11 @@ A.op("skip", function(args, env)
     return A.skip_item(rule, kind, A.entry(kind, args.id, rule.carrier, env.tax), A.need_date(args.date), env)
 end)
 
--- One day of what comes every day: skipped, or given to somebody (args.to). Of a late one, today
--- is the round that waits.
+-- One day of what comes every day: skipped, or given to somebody (args.to).
 A.op("one_day", function(args, env)
     local date, rule, _, kind = A.need_date(args.date), rule_of(args, "move")
     local row = A.entry(kind, args.id, rule.carrier, env.tax)
-    local late = rule.id == "todo_due" and D.parse(row.meta.due) and date == env.today and row.meta.due < date
-    if late then date = row.meta.due end
-    if args.to == "skip" then return A.skip_item(rule, kind, row, date, env, late) end
+    if args.to == "skip" then return A.skip_item(rule, kind, row, date, env) end
     return A.OPS.move({ rule = rule.id, id = row.id, only = date, span = "once", person_id = args.to }, env)
 end)
 
@@ -12504,7 +12602,7 @@ local function move(rule, kind, row, args, env)
         back = FH.away.settle(env, row, { { id = row.id, meta = { date = changes.date or meta.date, ends_on = last ~= A.NONE and last or nil } } })
         changes.skipped = back.skipped
     end
-    local undo = next(changes) and A.set_meta(kind, row, changes) or { op = "restore", kind = kind, id = row.id, set = {}, unset = {}, now = {} }
+    local undo = (next(changes) or row.lapsed) and A.set_meta(kind, row, changes) or { op = "restore", kind = kind, id = row.id, set = {}, unset = {}, now = {} }
     if owner then
         undo.owner_id, undo.owner_now = row.ownerId or 0, owner
         A.must(mah.db[WRITERS[kind]](row.id, { owner_id = owner }))
@@ -12572,7 +12670,7 @@ local function about(rule, kind, row, args, env)
         and D.next_round(first:sub(1, 10), freq, D.add(env.today, 1), nil, last)
     -- The one of today, or a late one, is still there.
     local open = nxt and rule.id == "todo_due" and D.diff(first, env.today) >= 0 and D.short(first, env.today)
-    local undo = next(changes) and A.set_meta(kind, row, changes) or { op = "restore", kind = kind, id = row.id }
+    local undo = (next(changes) or row.lapsed) and A.set_meta(kind, row, changes) or { op = "restore", kind = kind, id = row.id }
     if name ~= row.name then
         undo.name, undo.name_now = row.name, name
         A.must(mah.db[WRITERS[kind]](row.id, { name = name }))
@@ -12875,6 +12973,10 @@ function A.later_parts(carrier, kind, row, from, env, ahead)
     local out, found = {}, mah.db.mrql_query(FH.rules.entity_clause(carrier, env.tax) .. ' AND meta.series = "' .. series .. '"', { limit = 50, scope = "global" })
     for _, other in ipairs(found and found.items or {}) do
         local at = type(other.meta) == "table" and other.meta[field]
+        if carrier == "todo" then
+            other = FH.rules.as_of(other, env.today, env.people)
+            at = other.meta[field]
+        end
         if other.id ~= row.id and other.meta.series == series and D.parse(at) and (D.diff(from, at) > 0
             or ahead and other.meta.status ~= "done" and not (D.parse(other.meta.repeats_until) and D.diff(env.today, other.meta.repeats_until) < 0)) then out[#out + 1] = other end
     end
@@ -15029,6 +15131,20 @@ local function run_whole(q)
     return all
 end
 
+-- What comes every day stands on today, in place of the row that says yesterday (FH.rules.as_of). Every page that
+-- shows to-dos asks the agenda or the model first, which begin with this.
+function H.lapse(data, today)
+    local todos, people = data.todos, nil
+    local function named()
+        if not people then
+            people = {}
+            for _, row in ipairs(data.persons and data.persons.items or {}) do people[#people + 1] = { id = row.id, name = row.name or "" } end
+        end
+        return people
+    end
+    for i, row in ipairs(todos and todos.items or {}) do todos.items[i] = FH.rules.as_of(row, today, named) end
+end
+
 function H.fetch(list)
     local data = {}
     for _, q in ipairs(list) do
@@ -15175,7 +15291,8 @@ function H.make_item(rule, row, date, days, owners)
         item.usually = type(usually) == "string" and usually ~= "" and usually or nil
         item.done_on = iso_day(meta_of(row).done_on)
         -- Its first round, which nobody has seen yet.
-        item.starts = item.repeats and not item.done_on and iso_day(meta_of(row).due) == date and not meta_of(row).repeat_from
+        item.missed = row.lapsed and row.lapsed.missed or nil
+        item.starts = item.repeats and not item.done_on and not row.lapsed and iso_day(meta_of(row).due) == date and not meta_of(row).repeat_from
         H.stands_in(item, meta_of(row))
         H.with_of(item, meta_of(row), owners)
         if owner and owner.kind == "persons" then item.owner_label = first_word(owner.name) end
@@ -15416,6 +15533,7 @@ end
 function H.agenda(today, data, from, to, opts)
     local as_dated = opts and opts.as_dated
     local function rows(key) return data[key] and data[key].items or {} end
+    H.lapse(data, today)
     local owners, out = H.owners(data), {}
 
     local function put(item, date)
@@ -15480,7 +15598,7 @@ function H.agenda(today, data, from, to, opts)
                         if D.diff(today, date) > 0 then turn = turn + 1 end
                         if D.diff(today, date) > 0 and D.next_round(date, meta.repeats, date, meta.skips) == date then
                             local later = H.make_item(rule, row, date, 0, owners)
-                            later.projected, later.due = true, nil
+                            later.projected, later.due, later.missed = true, nil, nil
                             -- Somebody covers the round that is due; this one is as usual.
                             if meta.usually and meta.usually ~= "" then
                                 later.owner_id = nil
@@ -16259,9 +16377,12 @@ local function move_form(item, id, env)
     if item.usual and item.usual_day then
         table.insert(days, 1, U.action("Back to " .. (item.usual_day ~= item.date and D.short(item.usual_day, env.today) or "how it usually is"), { op = "usual", rule = item.rule, id = item.id }, { name = item.title }))
     end
-    if only and not (item.days_ahead and not item.late) then
+    if item.missed then
+        days[#days + 1] = U.action("It was done " .. (D.diff(item.missed, env.today) == 1 and "yesterday" or "on " .. D.short(item.missed)), { op = "done", rule = item.rule, id = item.id, due = item.missed, on = item.missed }, { name = item.title })
+    end
+    if only and not item.days_ahead then
         -- The commonest exception stands with the days.
-        days[#days + 1] = U.action(daily and D.diff(round, env.today) > 1 and "Skip what was missed" or daily and ("Skip " .. D.short(round)) or "Skip it this time", { op = "skip", rule = item.rule, id = item.id, date = round }, { name = item.title })
+        days[#days + 1] = U.action(daily and ("Skip " .. D.short(round)) or "Skip it this time", { op = "skip", rule = item.rule, id = item.id, date = round }, { name = item.title })
     end
     -- For longer than once: until a day she chooses. From a round that was moved it is the same series.
     local series, starts = only and item.id or item.round_of, only and round or item.date
@@ -16524,6 +16645,11 @@ end
 
 -- One dated row. scope: "up" (Coming up), "due" (Needs attention), "today" or
 -- "tomorrow" (a day of its own, so the date is left out) or "week".
+-- "not ticked yesterday", of what comes every day: no more than that, for today's is there by now.
+function H.missed_text(item, today)
+    return "not ticked " .. (D.diff(item.missed, today) == 1 and "yesterday" or D.short(item.missed):match("^%a+"))
+end
+
 function H.item_html(item, env, scope)
     scope = scope or "up"
     local by_day = scope ~= "up" and scope ~= "due"
@@ -16599,12 +16725,12 @@ function H.item_html(item, env, scope)
         again = again .. ", from " .. D.short(on.from, today) .. ((on.time or "") ~= (item.time or "") and on.time and " at " .. on.time or on.from and D.weekday(on.from) == D.weekday(item.date) and " changed" or " on") .. ""
     end
     if again then meta[#meta + 1] = "<span>" .. esc(again) .. "</span>" end
+    if item.missed then meta[#meta + 1] = "<span>" .. esc(H.missed_text(item, today)) .. "</span>" end
     if not by_day then
         local when = D.short(item.date, today) .. (item.last and (" to " .. D.short(item.last, today)) or "")
             .. (item.time and (", " .. item.time .. (item.time_to and ("–" .. item.time_to) or "")) or "")
         meta[#meta + 1] = '<time datetime="' .. item.date .. '">' .. esc((label and (label .. " ") or "") .. when) .. "</time>"
-        -- Yesterday's table is laid or not: of what comes every day only since when it waits.
-        meta[#meta + 1] = item.days < 0 and (item.repeats == "daily" or item.repeats == "weekdays") and '<span class="fh-due">since ' .. esc(D.short(item.date, today)) .. "</span>" or H.due_badge(item.days)
+        meta[#meta + 1] = H.due_badge(item.days)
     end
     if scope ~= "week" then meta[#meta + 1] = FH.away.link(env, item, scope) end
     local clock = by_day and item.time and ('<span class="fh-clock">' .. esc(item.time) .. "</span> ") or ""
@@ -21130,7 +21256,7 @@ local function add_pop(view, day)
     return '<div class="fh-week__add">' .. U.pop(id, "Add", D.long(day.iso), body) .. "</div>"
 end
 
-function W.every_day(repeats) return repeats == "daily" or repeats == "weekdays" end
+function W.every_day(repeats) return FH.rules.EVERY_DAY[repeats or ""] == true end
 
 -- "Thu 21 Jan to Sun 24 Jan" for days without a gap, or each of them.
 function W.days_text(dates)
@@ -21204,7 +21330,7 @@ function W.jump_html(view, counts)
 end
 
 -- On a phone what comes every day is one line, which opens; on a laptop it stands open.
--- `tally` counts the rounds of today: open, done, late.
+-- `tally` counts the rounds of today: open, done.
 function W.daily_html(lines, tally)
     if #lines == 0 then return "" end
     local all, said = tally.open + tally.done, table.concat(tally.names, ", ")
@@ -21212,7 +21338,7 @@ function W.daily_html(lines, tally)
         said = tally.open == 0 and (all == 1 and "done for today" or "all " .. all .. " done for today") or tally.open .. " of " .. all .. " open"
     end
     return '<details class="fh-everyday" id="week-every" data-fh-wide="64rem"><summary><strong>Every day:</strong> <span>' .. esc(said) .. "</span>"
-        .. (tally.late > 0 and ' <span class="fh-due fh-due--overdue">' .. tally.late .. " late</span>" or "") .. "</summary>"
+        .. "</summary>"
         .. '<div class="fh-week__daily"><strong>Every day:</strong> <ul role="list"><li>' .. table.concat(lines, "</li><li>") .. "</li></ul></div></details>"
 end
 
@@ -21360,7 +21486,7 @@ local function grid_html(view)
             .. table.concat(parts) .. "</div>"
     end
     local earlier = past > 0 and past < 7 and ('<details class="fh-fold fh-week__earlier" id="week-earlier"><summary>Earlier this week</summary></details>') or ""
-    local always, tally = {}, { open = 0, done = 0, late = 0, names = {} }
+    local always, tally = {}, { open = 0, done = 0, names = {} }
     for i = view.person and #daily or 0, 1, -1 do
         local theirs = FH.util.contains(daily[i].company or {}, view.person)
         for _, one in ipairs(daily_days[daily[i].key]) do theirs = theirs or shown(one.owner_id) end
@@ -21417,10 +21543,7 @@ local function grid_html(view)
         if not FH.util.contains(tally.names, item.title) then tally.names[#tally.names + 1] = item.title end
         if due then
             tally.open = tally.open + 1
-            if item.late then
-                tally.late = tally.late + 1
-                table.insert(said, 1, '<span class="fh-due fh-due--overdue">' .. (item.late == 1 and "1 day late" or item.late .. " days late") .. "</span>")
-            end
+            if item.missed then said[#said + 1] = H.missed_text(item, env.today) end
         elseif did and did.today then
             tally.done = tally.done + 1
         end
@@ -22696,6 +22819,7 @@ function Y.left_over(event, date, env)
     if FH.rules.event_repeats(event.meta) and day(event.meta.date) then lessons = D.occurrences(day(event.meta.date), FH.rules.event_repeats(event.meta), D.add(date, -3), date, event.meta.skips) end
     if lessons[#lessons] ~= date then lessons[#lessons + 1] = date end
     for _, row in ipairs(found and found.items or {}) do
+        row = FH.rules.as_of(row, env.today, env.people)
         for _, iso in ipairs(type(row.meta) == "table" and not Y.daily(row.meta.repeats) and Y.goes_with(row.name, event.name) and Y.rounds("note", row.meta, D.add(date, -3), date, env.today) or {}) do
             if iso >= env.today and Y.lesson_for(iso, lessons) == date then return row, iso end
         end
@@ -22898,10 +23022,12 @@ end
 -- Everything that repeats, and what stands in for a round of it: { events, todos }.
 function Y.repeating(env)
     local event, todo = FH.rules.entity_clause("event", env.tax), FH.rules.entity_clause("todo", env.tax)
-    return event and todo and H.fetch({
+    local data = event and todo and H.fetch({
         { key = "events", kind = "items", complete = true, query = event .. ' AND (meta.repeats != "" OR meta.yearly = true OR meta.round_of > 0) ORDER BY name ASC' },
         { key = "todos", kind = "items", complete = true, query = todo .. ' AND (meta.repeats != "" OR meta.round_of > 0) AND ' .. FH.rules.TODO_OPEN .. " ORDER BY name ASC" },
     }) or nil
+    for i, row in ipairs(data and data.todos.items or {}) do data.todos.items[i] = FH.rules.as_of(row, env.today, env.people) end
+    return data
 end
 
 -- What repeats while they are away: { from, to, rows, off }. `rows` are { kind, row, rounds,

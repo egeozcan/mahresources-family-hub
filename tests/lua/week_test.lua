@@ -303,6 +303,11 @@ do
   html = W.body(env("2026-12-25"))
   truthy(html:find("&quot;dates&quot;:[&quot;2026-12-25&quot;,&quot;2026-12-26&quot;]", 1, true), "only what is still to come")
   eq(W.days_text({ "2026-12-24", "2026-12-26" }), "Thu 24 Dec, Sat 26 Dec", "with a gap, each day")
+  -- Three days without a tick: today's is open, and the line says no more than that yesterday's was not.
+  litter.meta = { status = "open", due = "2026-12-19", repeats = "daily" }
+  local line = W.body(env("2026-12-22")):match('id="week%-every".-</details>')
+  truthy(line:find("not ticked yesterday", 1, true) and line:find("&quot;due&quot;:&quot;2026-12-22&quot;", 1, true), "today's has the tick")
+  falsy(line:find("late", 1, true), "nothing is late")
   litter.meta = meta
 
   -- A trip stands above the weeks it touches, with the list of what repeats.

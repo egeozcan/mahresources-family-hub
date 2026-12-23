@@ -197,6 +197,20 @@ local function run_whole(q)
     return all
 end
 
+-- What comes every day stands on today, in place of the row that says yesterday (FH.rules.as_of). Every page that
+-- shows to-dos asks the agenda or the model first, which begin with this.
+function H.lapse(data, today)
+    local todos, people = data.todos, nil
+    local function named()
+        if not people then
+            people = {}
+            for _, row in ipairs(data.persons and data.persons.items or {}) do people[#people + 1] = { id = row.id, name = row.name or "" } end
+        end
+        return people
+    end
+    for i, row in ipairs(todos and todos.items or {}) do todos.items[i] = FH.rules.as_of(row, today, named) end
+end
+
 function H.fetch(list)
     local data = {}
     for _, q in ipairs(list) do
@@ -343,7 +357,8 @@ function H.make_item(rule, row, date, days, owners)
         item.usually = type(usually) == "string" and usually ~= "" and usually or nil
         item.done_on = iso_day(meta_of(row).done_on)
         -- Its first round, which nobody has seen yet.
-        item.starts = item.repeats and not item.done_on and iso_day(meta_of(row).due) == date and not meta_of(row).repeat_from
+        item.missed = row.lapsed and row.lapsed.missed or nil
+        item.starts = item.repeats and not item.done_on and not row.lapsed and iso_day(meta_of(row).due) == date and not meta_of(row).repeat_from
         H.stands_in(item, meta_of(row))
         H.with_of(item, meta_of(row), owners)
         if owner and owner.kind == "persons" then item.owner_label = first_word(owner.name) end
@@ -584,6 +599,7 @@ end
 function H.agenda(today, data, from, to, opts)
     local as_dated = opts and opts.as_dated
     local function rows(key) return data[key] and data[key].items or {} end
+    H.lapse(data, today)
     local owners, out = H.owners(data), {}
 
     local function put(item, date)
@@ -648,7 +664,7 @@ function H.agenda(today, data, from, to, opts)
                         if D.diff(today, date) > 0 then turn = turn + 1 end
                         if D.diff(today, date) > 0 and D.next_round(date, meta.repeats, date, meta.skips) == date then
                             local later = H.make_item(rule, row, date, 0, owners)
-                            later.projected, later.due = true, nil
+                            later.projected, later.due, later.missed = true, nil, nil
                             -- Somebody covers the round that is due; this one is as usual.
                             if meta.usually and meta.usually ~= "" then
                                 later.owner_id = nil
@@ -1427,9 +1443,12 @@ local function move_form(item, id, env)
     if item.usual and item.usual_day then
         table.insert(days, 1, U.action("Back to " .. (item.usual_day ~= item.date and D.short(item.usual_day, env.today) or "how it usually is"), { op = "usual", rule = item.rule, id = item.id }, { name = item.title }))
     end
-    if only and not (item.days_ahead and not item.late) then
+    if item.missed then
+        days[#days + 1] = U.action("It was done " .. (D.diff(item.missed, env.today) == 1 and "yesterday" or "on " .. D.short(item.missed)), { op = "done", rule = item.rule, id = item.id, due = item.missed, on = item.missed }, { name = item.title })
+    end
+    if only and not item.days_ahead then
         -- The commonest exception stands with the days.
-        days[#days + 1] = U.action(daily and D.diff(round, env.today) > 1 and "Skip what was missed" or daily and ("Skip " .. D.short(round)) or "Skip it this time", { op = "skip", rule = item.rule, id = item.id, date = round }, { name = item.title })
+        days[#days + 1] = U.action(daily and ("Skip " .. D.short(round)) or "Skip it this time", { op = "skip", rule = item.rule, id = item.id, date = round }, { name = item.title })
     end
     -- For longer than once: until a day she chooses. From a round that was moved it is the same series.
     local series, starts = only and item.id or item.round_of, only and round or item.date
@@ -1692,6 +1711,11 @@ end
 
 -- One dated row. scope: "up" (Coming up), "due" (Needs attention), "today" or
 -- "tomorrow" (a day of its own, so the date is left out) or "week".
+-- "not ticked yesterday", of what comes every day: no more than that, for today's is there by now.
+function H.missed_text(item, today)
+    return "not ticked " .. (D.diff(item.missed, today) == 1 and "yesterday" or D.short(item.missed):match("^%a+"))
+end
+
 function H.item_html(item, env, scope)
     scope = scope or "up"
     local by_day = scope ~= "up" and scope ~= "due"
@@ -1767,12 +1791,12 @@ function H.item_html(item, env, scope)
         again = again .. ", from " .. D.short(on.from, today) .. ((on.time or "") ~= (item.time or "") and on.time and " at " .. on.time or on.from and D.weekday(on.from) == D.weekday(item.date) and " changed" or " on") .. ""
     end
     if again then meta[#meta + 1] = "<span>" .. esc(again) .. "</span>" end
+    if item.missed then meta[#meta + 1] = "<span>" .. esc(H.missed_text(item, today)) .. "</span>" end
     if not by_day then
         local when = D.short(item.date, today) .. (item.last and (" to " .. D.short(item.last, today)) or "")
             .. (item.time and (", " .. item.time .. (item.time_to and ("–" .. item.time_to) or "")) or "")
         meta[#meta + 1] = '<time datetime="' .. item.date .. '">' .. esc((label and (label .. " ") or "") .. when) .. "</time>"
-        -- Yesterday's table is laid or not: of what comes every day only since when it waits.
-        meta[#meta + 1] = item.days < 0 and (item.repeats == "daily" or item.repeats == "weekdays") and '<span class="fh-due">since ' .. esc(D.short(item.date, today)) .. "</span>" or H.due_badge(item.days)
+        meta[#meta + 1] = H.due_badge(item.days)
     end
     if scope ~= "week" then meta[#meta + 1] = FH.away.link(env, item, scope) end
     local clock = by_day and item.time and ('<span class="fh-clock">' .. esc(item.time) .. "</span> ") or ""

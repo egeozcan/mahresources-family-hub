@@ -129,6 +129,49 @@ function FH.rules.turned(with, k)
     return out[1], FH.rules.TURNS .. table.concat(out, ", ")
 end
 
+-- What comes every day waits until midnight and no longer: yesterday's table was laid or it was not. So a round of an
+-- earlier day that nobody ticked is over, and the one of today is there, for whoever's turn today is. That is
+-- worked out here whenever a to-do is read, and nothing is written for it. Returns the row as it stands
+-- `today`, or the row itself when nothing has lapsed. `lapsed` in the copy keeps what is written down:
+-- { due, owner, missed }, with the last round that was missed, unless that is a week ago already. After the last
+-- of its rounds it is over: its status is "done" then. `people` ({ { id, name } }, or a function that
+-- returns them) are only asked for where they take turns.
+FH.rules.EVERY_DAY = { daily = true, weekdays = true }
+-- Whether such a to-do was there on a day, however long ago (counted from that Monday).
+function FH.rules.was_on(meta, iso) return D.next_round(D.week_start(iso), meta.repeats, iso, meta.skips) == iso end
+function FH.rules.as_of(row, today, people)
+    local meta = row.meta
+    if type(meta) ~= "table" or meta.status == "done" or not FH.rules.EVERY_DAY[meta.repeats or ""] or not D.parse(meta.due) or meta.due:sub(1, 10) >= today then return row end
+    local now, copy, due = {}, {}, meta.due:sub(1, 10)
+    for k, v in pairs(meta) do now[k] = v end
+    for k, v in pairs(row) do copy[k] = v end
+    copy.meta, copy.lapsed = now, { due = due, owner = row.ownerId }
+    local anchor, round = FH.rules.todo_series(meta)
+    local nxt = D.next_round(anchor, meta.repeats, today, meta.skips, meta.repeats_until)
+    if not nxt then
+        now.status = "done"
+        return copy
+    end
+    for i = 1, D.diff(due, today) <= 7 and 7 or 0 do
+        local iso = D.add(today, -i)
+        if not copy.lapsed.missed and iso >= due and FH.rules.was_on(meta, iso) then copy.lapsed.missed = iso end
+    end
+    now.due, now.moved, now.repeat_from = nxt, nil, nil
+    local usually, turns = (meta.usually or "") ~= "", type(meta.with) == "string" and meta.with:sub(1, #FH.rules.TURNS) == FH.rules.TURNS
+    if usually or turns then
+        people = type(people) == "function" and people() or people or {}
+        -- Whoever had that one round instead has no other.
+        if usually then
+            now.usually = nil
+            if meta.usually == "Everyone" then copy.ownerId = nil end
+            for _, p in ipairs(people) do if p.name == meta.usually then copy.ownerId = p.id end end
+        end
+        local id, with = FH.rules.turn(meta.with, copy.ownerId, people, FH.rules.rounds_since({ repeats = meta.repeats, date = round }, nxt))
+        if id then copy.ownerId, now.with = id, with end
+    end
+    return copy
+end
+
 function FH.rules.goes_along(meta, date) return FH.rules.turned(meta.with, FH.rules.rounds_since(meta, date)) end
 
 -- Rule fields:

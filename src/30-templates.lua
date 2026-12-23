@@ -839,6 +839,12 @@ function H.due_render(ctx)
         raw = H.lookup(ctx.value or {}, attrs.path or "")
     end
     if type(raw) ~= "string" or raw == "" then return "" end
+    -- A chore of every day is due today, whatever day it was last ticked for.
+    if attrs.path == "due" and type(ctx.value) == "table" then
+        local now = FH.rules.as_of({ meta = ctx.value }, today).meta
+        if now.status ~= ctx.value.status then return '<span class="fh-due fh-due--none" data-fh-due="ended">ended</span>' end
+        raw = now.due
+    end
     local date = raw:sub(1, 10)
     if not FH.dates.parse(date, true) then return "" end
 
@@ -1101,6 +1107,15 @@ end
 function H.rule_section(spec, rule, tax, today, items, err)
     if not items then return H.notice(rule.label .. " unavailable: " .. tostring(err)) end
     local rows = {}
+    if rule.id == "todo_due" then
+        local open = {}
+        for _, item in ipairs(items) do
+            item = FH.rules.as_of(item, today)
+            if (item.meta or {}).status ~= "done" then open[#open + 1] = item end
+        end
+        table.sort(open, function(x, y) return tostring(H.row_date(rule, x)) .. tostring(x.name) < tostring(H.row_date(rule, y)) .. tostring(y.name) end)
+        items = open
+    end
     for i = 1, math.min(#items, 8) do
         local item = items[i]
         local date = H.row_date(rule, item)

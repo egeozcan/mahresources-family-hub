@@ -1282,7 +1282,8 @@
     let jobs = [];
     try {
       jobs = waiting().map((key) => JSON.parse(localStorage.getItem(key)))
-        .map((kept) => ({ op: kept.op, kept, late: kept.lost || Date.now() - kept.at > 15000 }));
+        // What was ticked yesterday was done yesterday: today's is still to do.
+        .map((kept) => ({ op: kept.op.op === 'done' && localDay(new Date(kept.at)) < localDay(new Date()) ? { ...kept.op, on: localDay(new Date(kept.at)) } : kept.op, kept, late: kept.lost || Date.now() - kept.at > 15000 }));
       // Behind one that did not arrive, nothing else did.
       jobs.forEach((job, i) => { job.late ||= jobs[i - 1]?.late; });
     } catch { /* a browser that keeps nothing */ }

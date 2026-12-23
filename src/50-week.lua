@@ -2083,7 +2083,7 @@ local function add_pop(view, day)
     return '<div class="fh-week__add">' .. U.pop(id, "Add", D.long(day.iso), body) .. "</div>"
 end
 
-function W.every_day(repeats) return repeats == "daily" or repeats == "weekdays" end
+function W.every_day(repeats) return FH.rules.EVERY_DAY[repeats or ""] == true end
 
 -- "Thu 21 Jan to Sun 24 Jan" for days without a gap, or each of them.
 function W.days_text(dates)
@@ -2157,7 +2157,7 @@ function W.jump_html(view, counts)
 end
 
 -- On a phone what comes every day is one line, which opens; on a laptop it stands open.
--- `tally` counts the rounds of today: open, done, late.
+-- `tally` counts the rounds of today: open, done.
 function W.daily_html(lines, tally)
     if #lines == 0 then return "" end
     local all, said = tally.open + tally.done, table.concat(tally.names, ", ")
@@ -2165,7 +2165,7 @@ function W.daily_html(lines, tally)
         said = tally.open == 0 and (all == 1 and "done for today" or "all " .. all .. " done for today") or tally.open .. " of " .. all .. " open"
     end
     return '<details class="fh-everyday" id="week-every" data-fh-wide="64rem"><summary><strong>Every day:</strong> <span>' .. esc(said) .. "</span>"
-        .. (tally.late > 0 and ' <span class="fh-due fh-due--overdue">' .. tally.late .. " late</span>" or "") .. "</summary>"
+        .. "</summary>"
         .. '<div class="fh-week__daily"><strong>Every day:</strong> <ul role="list"><li>' .. table.concat(lines, "</li><li>") .. "</li></ul></div></details>"
 end
 
@@ -2313,7 +2313,7 @@ local function grid_html(view)
             .. table.concat(parts) .. "</div>"
     end
     local earlier = past > 0 and past < 7 and ('<details class="fh-fold fh-week__earlier" id="week-earlier"><summary>Earlier this week</summary></details>') or ""
-    local always, tally = {}, { open = 0, done = 0, late = 0, names = {} }
+    local always, tally = {}, { open = 0, done = 0, names = {} }
     for i = view.person and #daily or 0, 1, -1 do
         local theirs = FH.util.contains(daily[i].company or {}, view.person)
         for _, one in ipairs(daily_days[daily[i].key]) do theirs = theirs or shown(one.owner_id) end
@@ -2370,10 +2370,7 @@ local function grid_html(view)
         if not FH.util.contains(tally.names, item.title) then tally.names[#tally.names + 1] = item.title end
         if due then
             tally.open = tally.open + 1
-            if item.late then
-                tally.late = tally.late + 1
-                table.insert(said, 1, '<span class="fh-due fh-due--overdue">' .. (item.late == 1 and "1 day late" or item.late .. " days late") .. "</span>")
-            end
+            if item.missed then said[#said + 1] = H.missed_text(item, env.today) end
         elseif did and did.today then
             tally.done = tally.done + 1
         end

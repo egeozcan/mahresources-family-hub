@@ -906,10 +906,9 @@ do
   local _, status = post({ op = "move", rule = "todo_due", id = plants, also = { "4" }, span = "every" })
   eq(status, 400, "only for what is weekly")
 
-  -- Two days late, and skipped: today's stays to be done.
+  -- Not ticked for two days: these are over, and today's is skipped.
   local cat = add("note", "todo", "Clean the litter box", { status = "open", due = "2026-12-20", repeats = "daily" })
-  r = post({ op = "skip", rule = "todo_due", id = cat, date = "2026-12-20" })
-  eq(r.message .. " " .. lib.note[cat].meta.due, "Clean the litter box: what was missed is skipped. Today's is still to do. 2026-12-22", "only what was missed")
+  eq(select(2, post({ op = "skip", rule = "todo_due", id = cat, date = "2026-12-20" })), 400, "that one is no more")
   r = post({ op = "skip", rule = "todo_due", id = cat, date = "2026-12-22" })
   eq(r.message .. " " .. lib.note[cat].meta.due, "Clean the litter box: skipped. Next time Wed 23 Dec. 2026-12-23", "and then today's")
 
@@ -2968,16 +2967,16 @@ do
   eq(send(r.undo).message .. state(), "Undone." .. before, "undone, the moved one as well")
   eq(select(2, send({ op = "skip_until", id = climbing, date = TODAY })), 400, "not until today")
 
-  -- A to-do that is late: what was missed is not waiting any more.
+  -- A to-do of every school day that was not ticked yesterday: that one is over, and it is off from today.
   eq(parse("no homework check until 11 January").says, "Skip Homework check until Mon 11 Jan: 14 times", "a to-do")
   r = send({ op = "capture", text = "no homework check until 11 January" })
-  eq(r.message .. " " .. lib.note[homework].meta.due, "Homework check: off from Mon 21 Dec to Fri 8 Jan. It goes on Mon 11 Jan. 2027-01-11", "with the one of yesterday")
-  eq(send(r.undo).message .. state(), "Undone." .. before, "undone")
+  eq(r.message .. " " .. lib.note[homework].meta.due, "Homework check: off from Tue 22 Dec to Fri 8 Jan. It goes on Mon 11 Jan. 2027-01-11", "from today")
+  eq(send(r.undo).message .. state(), "Undone." .. before:gsub("2026%-12%-21", TODAY), "undone, and there today")
   seen = parse("no homework until 11 January")
   eq(seen.kind .. " " .. seen.ask.choices[1].label, "todo Skip Homework check until then", "that may be something else, so it is asked")
   -- From the menu of a later round: those before it take place.
   r = send({ op = "skip_until", rule = "todo_due", id = homework, from = "2027-01-04", date = "2027-01-07" })
-  eq(r.message .. " " .. lib.note[homework].meta.due, "Homework check: not on Mon 4 Jan, Tue 5 Jan and Wed 6 Jan. It goes on Thu 7 Jan. 2026-12-21", "from the one she looks at")
+  eq(r.message .. " " .. lib.note[homework].meta.due, "Homework check: not on Mon 4 Jan, Tue 5 Jan and Wed 6 Jan. It goes on Thu 7 Jan. 2026-12-22", "from the one she looks at")
   send(r.undo)
 
   -- After a change from some day on it is in two parts, and pauses in both.
@@ -3323,6 +3322,107 @@ do
   post({ op = "skip_until", rule = "event_date", id = football, date = "2027-02-01" })
   post({ op = "end_pause", rule = "event_date", id = football, date = "2026-12-23" })
   eq((state()), before, "both parts are back")
+end
+
+-- What comes every day lapses at midnight, and the turns go on ----------------------------------
+do
+  local env, lena, theo, mira, toys
+  local function setup(more)
+    reset()
+    mira = add("group", "person", "Mira Example", { role = "parent" })
+    lena, theo = add("group", "person", "Lena Example", { role = "child", birthday = "2015-05-02" }), add("group", "person", "Theo Example", { role = "child", birthday = "2020-05-02" })
+    -- Three days ago it was Lena's turn, and nobody has ticked it since.
+    local meta = { status = "open", due = "2026-12-19", repeats = "daily", with = "in turns with Theo" }
+    for k, v in pairs(more or {}) do meta[k] = v end
+    toys = add("note", "todo", "Tidy the toys", meta, lena)
+    env = { tax = tax, today = TODAY, people = FH.ui.people(tax), can_write = true, ctx = {} }
+  end
+  local function data(id) return { persons = { items = { lib.group[mira], lib.group[lena], lib.group[theo] } }, todos = { items = { lib.note[id or toys] } } } end
+  -- The days of it as the pages show them: day, whose, and what is said of a missed one.
+  local function days(id, today, to)
+    local out = {}
+    for _, item in ipairs(FH.hub.agenda(today or TODAY, data(id), today or TODAY, to or "2026-12-25")) do
+      local who = FH.hub.person_in(env, item.owner_id)
+      out[#out + 1] = item.date:sub(9) .. (who and who.short:sub(1, 1) or "-") .. (item.late and "!" or "") .. (item.missed and " (" .. FH.hub.missed_text(item, today or TODAY) .. ")" or "")
+    end
+    return table.concat(out, " ")
+  end
+  local function row() return lib.note[toys].meta.due .. " " .. FH.hub.person_in(env, lib.note[toys].ownerId).short .. " " .. lib.note[toys].meta.with end
+
+  setup()
+  eq(days(), "22T (not ticked yesterday) 23L 24T", "today's is Theo's, tomorrow's Lena's, and nothing is late")
+  eq(row(), "2026-12-19 Lena in turns with Theo", "a look at it writes nothing")
+  local model = FH.hub.model(tax, TODAY, data(), {})
+  eq(#model.overdue .. " " .. model.coming[1].date, "0 2026-12-22", "nor is it overdue anywhere")
+  eq(#FH.hub.agenda(TODAY, data(), "2026-12-14", "2026-12-21"), 0, "last week has nothing left of it")
+  local html = FH.hub.item_html(FH.hub.agenda(TODAY, data(), TODAY, "2026-12-23")[1], env, "today")
+  truthy(html:find("<span>not ticked yesterday</span>", 1, true) and not html:find("fh-due--overdue", 1, true), "said quietly")
+  truthy(html:find(">It was done yesterday</button>", 1, true) and not html:find("what was missed", 1, true), "with the way to say that it was done")
+
+  -- Ticked: today's, by a page that knows it, by one left open overnight, and by the page of the to-do.
+  for _, due in ipairs({ TODAY, "2026-12-21", "2026-12-19" }) do
+    setup()
+    local r = post({ op = "done", rule = "todo_due", id = toys, due = due })
+    eq(r.message .. " " .. row() .. " / " .. lib.note[toys].meta.rounds, "Done: Tidy the toys. Next: Lena, Wed 23 Dec. 2026-12-23 Lena in turns with Theo / 2026-12-22 Theo Example", "today's is done, " .. due)
+    eq(post({ op = "done", rule = "todo_due", id = toys, due = due }).message, "Tidy the toys was ticked off already.", "once")
+    post(r.undo)
+    eq(row() .. tostring(lib.note[toys].meta.rounds), "2026-12-22 Theo in turns with Lenanil", "opened again, it is Theo's of today")
+  end
+
+  -- Yesterday's was done, and only not ticked: it was Lena's, and today's is still Theo's.
+  setup()
+  local r = post({ op = "done", rule = "todo_due", id = toys, due = "2026-12-21", on = "2026-12-21" })
+  eq(r.message .. " " .. row() .. " / " .. lib.note[toys].meta.rounds, "Tidy the toys: done on Mon 21 Dec. Today's is still to do. 2026-12-22 Theo in turns with Lena / 2026-12-21 Lena Example", "written down")
+  eq(days(), "22T 23L 24T", "and no word of it any more")
+  eq(post({ op = "done", rule = "todo_due", id = toys, due = "2026-12-21", on = "2026-12-21" }).message, "Tidy the toys was ticked off already on Mon 21 Dec.", "once")
+  post(r.undo)
+  eq(tostring(lib.note[toys].meta.rounds) .. tostring(lib.note[toys].meta.done_on), "nilnil", "undone")
+  -- Sent late, after somebody has ticked today's.
+  post({ op = "done", rule = "todo_due", id = toys, due = TODAY })
+  post({ op = "done", rule = "todo_due", id = toys, due = "2026-12-21", on = "2026-12-21" })
+  eq(lib.note[toys].meta.rounds .. " " .. lib.note[toys].meta.done_on .. " " .. row(), "2026-12-22 Theo Example, 2026-12-21 Lena Example 2026-12-22 2026-12-23 Lena in turns with Theo", "in their order, and the next is tomorrow's as before")
+
+  -- Whatever else is done to it, the day and the turn it stands on by now are written with it.
+  setup()
+  post({ op = "move", rule = "todo_due", id = toys, name = "Tidy up" })
+  eq(row(), "2026-12-22 Theo in turns with Lena", "a new name")
+  setup()
+  r = post({ op = "one_day", rule = "todo_due", id = toys, date = TODAY, to = "skip" })
+  eq(r.message .. " " .. row(), "Tidy the toys: skipped. Next time Wed 23 Dec, Lena's turn. 2026-12-23 Lena in turns with Theo", "today is skipped")
+  setup()
+  post({ op = "skip_until", rule = "todo_due", id = toys, date = "2027-01-01" })
+  eq(row(), "2027-01-01 Theo in turns with Lena", "paused, and everybody keeps the days they had")
+  setup()
+  post({ op = "one_day", rule = "todo_due", id = toys, date = TODAY, to = tostring(mira) })
+  eq(days(), "22M 23L 24T", "given away for today")
+
+  -- Of what somebody else had for once, the next is as usual again.
+  setup({ usually = "Lena Example", with = "" })
+  lib.note[toys].ownerId = mira
+  eq(days(), "22L (not ticked yesterday) 23L 24L", "Lena's again")
+
+  -- Medicine for some days: its last day stays its last day, and after it nothing is left over.
+  setup({ due = "2026-12-20", repeats_until = "2026-12-23", with = "" })
+  eq(days(), "22L (not ticked yesterday) 23L", "two are left")
+  setup({ due = "2026-12-20", repeats_until = "2026-12-21", with = "" })
+  eq(days(), "", "none is left, and none is late")
+  eq(#FH.hub.model(tax, TODAY, data(), {}).overdue, 0, "nor overdue")
+  eq(post({ op = "done", rule = "todo_due", id = toys, due = "2026-12-20" }).message, "Done: Tidy the toys. That was the last time.", "its page can still end it")
+
+  -- School days: Friday's is over at the weekend, and the next is Monday's.
+  setup({ repeats = "weekdays", due = "2026-12-25" })
+  eq(days(toys, "2026-12-27", "2026-12-30"), "28T (not ticked Fri) 29L", "over the weekend")
+  -- Nobody ticks the cat: that is no news after a week. A skipped day was not missed either.
+  setup({ due = "2026-12-01" })
+  eq(days(), "22T 23L 24T", "nothing is said")
+  setup({ skips = "2026-12-21" })
+  eq(days(), "22T (not ticked Sun) 23L 24T", "Sunday was the last one")
+
+  -- "Late" stays for the rest.
+  setup({ repeats = "weekly", due = "2026-12-20" })
+  eq(days(), "22L!", "what comes every week")
+  setup({ repeats = "third_day" })
+  eq(days(), "22L!", "and every third day, which is counted from the day it is done")
 end
 
 -- Metadata survives a round trip through Lua -------------------------------------------------
