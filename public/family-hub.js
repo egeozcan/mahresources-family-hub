@@ -942,7 +942,7 @@
     const picked = [...live().querySelectorAll('form[data-dirty] [data-picked]')].map((e) => e.id);
     const anchor = !own && inSight();
     // The dinners stay under her thumb when the week above them grows by one.
-    const held = own && at && document.activeElement.closest('#dinners') && document.activeElement;
+    const held = own && at && document.activeElement.closest('#dinners') ? document.activeElement : null;
     const top = held?.getBoundingClientRect().top;
     if (keeps) keepRows(next);
     parked = keeps;
