@@ -1046,6 +1046,8 @@ local function third(does)
     end))
 end
 
+K.third = third
+
 -- Who does it now: asked where somebody has to be picked up or brought, or where it stands on the
 -- calendar of whoever cannot. The answer is a to-do of that day.
 local function who_then(read, env)

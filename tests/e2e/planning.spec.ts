@@ -1648,3 +1648,28 @@ test('"instead of" gives one round to somebody else, and a week of shifts offers
   await hub.admin.postForm(`/v1/group/delete?Id=${shift}`, {});
   await hub.admin.postForm(`/v1/note/delete?Id=${job}`, {});
 });
+
+test('what I do myself, and what somebody does every week, changes the entry that is there', async () => {
+  const today = seeded!.today;
+  const day = addDays(today, 3);
+  const named = new Date(`${day}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
+  const walk = await createGroup(hub.admin, { name: 'Pick up Theo', categoryId: tax!.groups.event, ownerId: seeded!.ids.theo, meta: { date: day, time: '12:10', repeats: 'weekly', with: 'Helga' } });
+  await page.goto(HUB_PATH);
+  await box().fill(`Jonas picks up Theo every ${named}`);
+  await expect(says()).toHaveText('Jonas does “Pick up Theo”, instead of Helga, from now on');
+  await box().fill(`Jonas picks up Theo on ${named}`);
+  await expect(says()).toHaveText(/^Jonas does “Pick up Theo”, .+ 12:10, instead of Helga, only this time$/);
+  await expect(ask().getByRole('button', { name: 'From now on' })).toBeVisible();
+  await box().press('Enter');
+  await expect(status()).toContainText('with Jonas');
+  await undo();
+  await page.goto(HUB_PATH);
+  const who = page.getByRole('group', { name: 'Who are you?' });
+  if (await who.count()) await who.getByRole('button', { name: 'Mira' }).click();
+  await box().fill(`I'm picking up Theo on ${named}`);
+  await expect(says()).toHaveText(/^Mira does “Pick up Theo”, .+ 12:10, instead of Helga, only this time$/);
+  await ask().getByRole('button', { name: 'Make a new entry' }).click();
+  await expect(says()).not.toContainText('instead of Helga');
+  await box().fill('');
+  await hub.admin.postForm(`/v1/group/delete?Id=${walk}`, {});
+});

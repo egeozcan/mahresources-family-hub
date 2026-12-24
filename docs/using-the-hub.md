@@ -231,6 +231,8 @@ Seven days side by side, one row per person, with every appointment and to-do on
 - What comes every day, such as feeding the cat, is not ticked at first, and neither is what comes once a month or less, such as the rent. Bin day goes on.
 - `Lena and Theo take turns walking the dog every Monday and Thursday` goes one by one, and the preview says who begins: "Thu Lena, Mon Theo". "A week each instead", or `, a week each` behind it, gives both days of a week to one of them.
 - When nothing is off in the holidays, save the list with nothing ticked: the hub does not ask again.
+- `Jonas picks up Theo on Wednesday` and `I'm picking up Theo on Wednesday`, where Helga does so every week, change that one time, and `Jonas picks up Theo every Wednesday` changes it from now on. No second entry is made, unless you tap "Make a new entry".
+- `Bedding every other Tuesday` starts on the next Tuesday; one tap starts it a week later.
 - `Jonas picks up Theo on Wednesday instead of Helga` gives him that one time. What Jonas has during several days of shifts, or when "Helga can't on Wednesday", is offered to skip or give away.
 - A chore on three or more days a week that was missed says "not ticked yesterday" for a day, and then the next one is up.
 - `Climbing every Friday instead of Thursday` changes the one that is there, for good.

@@ -1963,6 +1963,12 @@ function A.skip_item(rule, kind, row, round, env)
     if rule.id == "event_date" or (rule.id == "todo_due" and D.parse(row.meta.due) and D.diff(row.meta.due, round) > 0) then
         local out = { message = A.brief(row.name) .. ": not on " .. D.short(round, env.today) .. ".", undo = skip_round(kind, row, round, true) }
         if rule.id == "event_date" then out.offer = A.skip_too(row, round, env) end
+        -- They take turns: whose it was, who may have the one after it.
+        local had = rule.id == "todo_due" and tostring(row.meta.with):find(FH.rules.TURNS, 1, true) == 1 and not FH.rules.by_week(row.meta) and FH.hub.person_in(env, (A.whose_round(row, round, env))) or nil
+        local nxt = had and D.next_round(FH.rules.todo_series(row.meta), row.meta.repeats, D.add(round, 1), row.meta.skips, row.meta.repeats_until) or nil
+        local gets = nxt and FH.hub.person_in(env, (A.whose_round(row, nxt, env))) or nil
+        if had then out.message = A.brief(row.name) .. ": not on " .. D.short(round, env.today) .. ", " .. had.short .. "'s turn." .. (gets and gets.id ~= had.id and " Next: " .. gets.short .. ", " .. D.short(nxt, env.today) .. "." or "") end
+        if gets and gets.id ~= had.id then out.offer = { label = had.short .. " does " .. D.short(nxt, env.today), op = { op = "move", rule = "todo_due", id = row.id, person_id = tostring(had.id), only = nxt, span = "once" } } end
         return out
     end
     local nxt, changes

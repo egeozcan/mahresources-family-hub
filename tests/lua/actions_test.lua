@@ -5099,6 +5099,44 @@ do
   clear("Sort the socks")
   clear("night shift")
   clear("Mira can't")
+  -- What "I" do, and what somebody does every week from now on, is about the entry that is there.
+  local fetch_it = add("group", "event", "Pick up Theo", { date = "2026-12-23", time = "15:30", repeats = "weekly", with = "Lena" }, theo)
+  local mine = nil
+  for _, p in ipairs(env().people) do if p.id == mira then mine = p end end
+  local function i_say(text)
+    calendar()
+    local e = env()
+    e.me = mine
+    return FH.asks.move(text, e) or {}
+  end
+  for _, words in ipairs({ "I pick up Theo on Wednesday", "I'll pick up Theo on Wednesday", "I am picking up Theo on Wednesday", "I'm picking up Theo on Wednesday" }) do
+    eq(i_say(words).says, "Mira does “Pick up Theo”, Wed 23 Dec 15:30, instead of Lena, only this time", words)
+  end
+  eq(tostring(i_say("I have a headache on Wednesday").says), "nil", "no job")
+  r = i_say("Mira picks up Theo every Wednesday")
+  eq(r.says .. " " .. r.op.id .. " " .. r.op.span, "Mira does “Pick up Theo”, instead of Lena, from now on " .. fetch_it .. " every", "no second one")
+  eq(tostring(i_say("Mira picks up Theo every Thursday").says), "nil", "on another day it is another one")
+  clear("Pick up Theo")
+  local beds = add("note", "todo", "Air the beds", { status = "open", due = "2026-12-25", repeats = "weekly" }, theo)
+  r = i_say("Mira airs the beds every Friday")
+  eq(tostring(r.op and r.op.id) .. " " .. tostring(r.says), beds .. " Give “Air the beds” to Mira, from now on", "a chore as well")
+  clear("Air the beds")
+  -- Of two Tuesdays only she knows which.
+  r = parse("Blue bin liner every other Tuesday")
+  eq(r.ask.text .. " " .. r.ask.choices[1].label .. " " .. r.ask.choices[1].set.date, "Is it the other week? Start Tue 29 Dec 2026-12-29", "the other week")
+  eq(tostring(parse("Blue bin liner every other Tuesday from 5 January").ask), "nil", "when it is said, it is not asked")
+  -- A turn that is skipped ahead of time: whose it was, and who has the next one.
+  local stairs = add("note", "todo", "Sweep the stairs", { status = "open", due = "2026-12-26", repeats = "weekly", with = "in turns with Lena" }, theo)
+  calendar()
+  r = send({ op = "skip", rule = "todo_due", id = stairs, date = "2027-01-02" })
+  eq(r.message .. " " .. (r.offer or {}).label, "Sweep the stairs: not on Sat 2 Jan, Lena's turn. Next: Theo, Sat 9 Jan. Lena does Sat 9 Jan", "whose turn is gone")
+  calendar()
+  eq(send(r.offer.op).error, nil, "and she can have the next one")
+  clear("Sweep the stairs")
+  -- Off already, said of a whole week.
+  local flute = add("group", "event", "Flute", { date = "2026-12-22", time = "16:00", repeats = "weekly", skips = "2026-12-29", called_off = "2026-12-29" }, lena)
+  eq(parse("skip flute next week").says .. " " .. parse("no flute next week").says, "Flute is off on Tue 29 Dec already. Flute is off on Tue 29 Dec already.", "and nothing is written")
+  lib.group[flute] = nil
   -- What comes every ten days, and is nine days late.
   local filter = add("note", "todo", "Rinse the filter", { status = "open", due = "2026-12-13", repeats = "ten_day" }, mira)
   r = send({ op = "done", rule = "todo_due", id = filter, due = "2026-12-13" })
@@ -5153,7 +5191,7 @@ do
   send({ op = "capture", text = "pick up Theo every school day 15:00 Mira" })
   for _, words in ipairs({ "Lena picks up Theo tomorrow", "Lena picks Theo up tomorrow", "Lena collects Theo tomorrow", "Lena picks up Theo tomorrow at 15:00" }) do
     local got = parse(words)
-    eq(got.ask and got.ask.choices[1].label or "", "Lena does “pick up Theo”, Wed 23 Dec 15:00, instead of Mira, this time", words)
+    eq(got.says .. " | " .. got.ask.choices[1].label .. ", " .. got.ask.choices[2].label, "Lena does “pick up Theo”, Wed 23 Dec 15:00, instead of Mira, only this time | From now on, Make a new entry", words)
   end
   eq(parse("Lena picks up Theo tomorrow at 18:00").ask, nil, "another hour is another one")
   clear("pick up Theo")
@@ -5231,7 +5269,7 @@ do
   send(r.undo)
   local none = send({ op = "capture", text = "Mira can't pick up Theo tomorrow" })
   eq(tostring(none.error or none.message), "Pick up Theo, Wed 23 Dec 13:00, without Mira: who does it then?", "sent without an answer")
-  eq(parse("Lena picks up Theo tomorrow").ask.choices[1].label, "Lena does “Pick up Theo”, Wed 23 Dec 13:00, instead of Mira, this time", "in other words")
+  eq(parse("Lena picks up Theo tomorrow").says, "Lena does “Pick up Theo”, Wed 23 Dec 13:00, instead of Mira, only this time", "in other words")
   for id, row in pairs(lib.group) do if row.name == "Pick up Theo" then lib.group[id] = nil end end
 
   -- One day of a week of shifts that comes again and again.
