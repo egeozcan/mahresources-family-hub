@@ -1899,7 +1899,7 @@ test('turns taken over for somebody away stand on their days, and one tick is fo
   const { mira, lena, theo } = seeded!.ids as Record<string, number>;
   // A week in which nothing else is.
   const from = addDays(today, 84 - ((new Date(`${today}T00:00`).getDay() + 6) % 7));
-  const lunch = await createGroup(hub.admin, { name: 'Lunch duty', categoryId: tax!.groups.event, ownerId: theo, meta: { date: from, time: '12:15', repeats: 'weekdays', with: 'in turns with Mira and Jonas', skips: addDays(from, 1) } });
+  const lunch = await createGroup(hub.admin, { name: 'Lunch duty', categoryId: tax!.groups.event, ownerId: theo, meta: { date: from, time: '12:15', repeats: 'weekdays', with: 'in turns with Mira, Jonas', skips: addDays(from, 1) } });
   const stand = await createGroup(hub.admin, { name: 'Lunch duty', categoryId: tax!.groups.event, ownerId: theo, meta: { date: addDays(from, 1), time: '12:15', repeats: 'weekdays', repeats_until: addDays(from, 1), with: 'Mira', round_of: lunch } });
   await page.goto(`${HUB_PATH}/week?week=${from}`);
   await expect(page.locator('li.fh-item', { hasText: 'Lunch duty' }).filter({ hasText: 'instead of' }).first()).toBeAttached();
@@ -1913,7 +1913,10 @@ test('turns taken over for somebody away stand on their days, and one tick is fo
   await expect(row).toContainText('not ticked since');
   await row.getByRole('button', { name: /^Done|Mark/ }).first().click();
   await expect(status()).toContainText('Mist the orchids');
-  await expect(row).toHaveCount(0);
+  // It stands with what is done, and the late one waits for its next day.
+  await expect(page.locator('#done-today li', { hasText: 'Mist the orchids' })).toHaveCount(1);
+  await expect(row).toHaveCount(1);
+  expect((await (await hub.admin.get('/v1/note', { id: late })).json()).Meta.due > today).toBe(true);
   for (const id of [does, late]) await hub.admin.postForm(`/v1/note/delete?Id=${id}`, {});
 });
 
