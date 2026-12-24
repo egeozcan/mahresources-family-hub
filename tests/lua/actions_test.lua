@@ -5706,6 +5706,37 @@ do
   end
   one_round()
 
+  local function days_and_ends()
+    -- Whoever stands between two weekdays and the end has both of them.
+    for text, want in pairs({
+      ["croquet every Tue and Thu 16:30 Lena until July"] = "2 events: croquet · starting Tue 22 Dec and Thu 24 Dec 16:30, every week until Sat 31 Jul 2027 · Lena",
+      ["croquet every Monday and Wednesday 17:00-18:00 for Lena until June"] = "2 events: croquet · Wed 23 Dec and Mon 28 Dec 17:00–18:00, every week until Wed 30 Jun 2027 · Lena",
+      ["croquet every Mon and Wed 17:00 for Lena"] = "2 events: croquet · Wed 23 Dec and Mon 28 Dec 17:00, every week · Lena",
+      ["croquet Mon and Wed 18:00 Theo from 3 May"] = "2 events: croquet · Mon 3 May and Wed 5 May 18:00, every week · Theo",
+      ["croquet every Tue 16:30 and Thu 17:00 Lena until July"] = "Event: croquet · starting Tue 22 Dec 16:30, every week until Sat 31 Jul 2027 · Lena. And event: croquet · Thu 24 Dec 17:00, every week until Sat 31 Jul 2027 · Lena",
+      ["sweep the hall every 1st and 3rd Friday Mira"] = "2 to-dos: sweep the hall · Fri 1 Jan and Fri 15 Jan, first and third Friday of the month · Mira",
+    }) do eq(parse(text).says, want, text) end
+
+    -- A series of which nothing is left is removed, and what took place on another day stays.
+    local banjo = add("group", "event", "banjo", { date = "2026-12-16", repeats = "weekly", time = "18:00", skips = "2026-12-16", called_off = "2026-12-16" }, mira)
+    local seventeenth = add("group", "event", "banjo", { date = "2026-12-17", round = "2026-12-16", round_of = banjo, time = "18:00" }, mira)
+    local res = send({ op = "stop_series", rule = "event_date", id = banjo, date = TODAY })
+    eq(res.message .. tostring(lib.group[banjo]) .. " " .. lib.group[seventeenth].meta.date, "Removed banjo.nil 2026-12-17", "removed")
+    send(res.undo)
+    truthy(named("group", "banjo"), "undone")
+    clear("banjo")
+
+    -- The school is closed for a week more.
+    local inset = add("group", "event", "Inset days", { date = "2027-03-29", ends_on = "2027-04-09" })
+    local longer = parse("inset days until 16 April")
+    eq(longer.says .. " " .. longer.ask.choices[1].label, "Inset days until Fri 16 Apr, instead of Fri 9 Apr Make a new entry", "its last day")
+    line("inset days until 16 April")
+    eq(lib.group[inset].meta.date .. " " .. lib.group[inset].meta.ends_on, "2027-03-29 2027-04-16", "moved")
+    truthy(parse("inset days until 30 June").kind ~= "move", "months later are others")
+    lib.group[inset] = nil
+  end
+  days_and_ends()
+
   -- (A function of its own: the host's engine has room for so many locals in one.)
   local function some_months()
     -- Somebody takes over the bedding while Jonas is away, and does not get to it: it is late, until its next round comes.

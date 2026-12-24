@@ -178,7 +178,7 @@ end
 -- ---------------------------------------------------------------------------
 
 -- "Plumber comes Tuesday 8-12": nobody goes there, and somebody has to be in.
-local CALLERS = set_of("plumber electrician handyman babysitter cleaner technician delivery engineer painter carpenter gardener chimney boiler gasman")
+local CALLERS = set_of("plumber electrician handyman babysitter sitter nanny cleaner technician delivery engineer painter carpenter gardener chimney boiler gasman")
 function C.comes_home(title)
     local w = words_of(title)
     for i = 1, math.min(#w, 3) do if CALLERS[w[i].key] then return true end end

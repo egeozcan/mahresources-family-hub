@@ -10802,7 +10802,7 @@ end
 -- ---------------------------------------------------------------------------
 
 -- "Plumber comes Tuesday 8-12": nobody goes there, and somebody has to be in.
-local CALLERS = set_of("plumber electrician handyman babysitter cleaner technician delivery engineer painter carpenter gardener chimney boiler gasman")
+local CALLERS = set_of("plumber electrician handyman babysitter sitter nanny cleaner technician delivery engineer painter carpenter gardener chimney boiler gasman")
 function C.comes_home(title)
     local w = words_of(title)
     for i = 1, math.min(#w, 3) do if CALLERS[w[i].key] then return true end end
@@ -14216,6 +14216,14 @@ local function when_text(read, env)
     if read.ends_on then out = out .. " to " .. D.short(read.ends_on, env.today) end
     if read.time then out = out .. " " .. read.time .. (read.time_to and ("–" .. read.time_to .. (read.time_to <= read.time and " the next day" or "")) or "") end
     local again = read.repeats and FH.hub.repeats_label(read.repeats, read.repeats:find("^month_") and read.date, read.school_days)
+    -- "The first and third Friday of the month" are two entries, and one line says both.
+    if again and read.repeats == "month_weekday" and #days > 1 then
+        local nth = {}
+        for i, iso in ipairs({ read.date, unpack(read.also) }) do nth[i] = D.weekday(iso) == D.weekday(read.date) and math.ceil(tonumber(iso:sub(9, 10)) / 7) or nil end
+        table.sort(nth)
+        for i, n in ipairs(nth) do nth[i] = FH.hub.NTH[n] end
+        if #nth == #days then again = again:gsub("^%a+", function() return FH.shopping.names(nth) end) end
+    end
     if again then out = out .. ", " .. again .. (read.until_day and (" until " .. D.short(read.until_day, env.today)) or "") end
     if again and read.skips and not read.school_off then out = out .. ", " .. FH.capture.skips_text(read, env.today) end
     return out
@@ -17695,7 +17703,7 @@ A.op("stop_series", function(args, env)
     for _, id in ipairs(ids) do
         local row = A.entry(kind, id, rule.carrier, env.tax)
         local last, undo = last_round(rule, row, A.date(args.date), env), nil
-        before = before or { id = row.id, name = row.name, ownerId = row.ownerId, meta = { date = row.meta.date, repeats = row.meta.repeats, skips = row.meta.skips } }
+        before = before or { id = row.id, name = row.name, ownerId = row.ownerId, meta = { date = row.meta.date, due = row.meta.due, repeats = row.meta.repeats, skips = row.meta.skips } }
         -- A lesson that was put on another day or hour is one as well: the last one may be that.
         local shown = last
         for _, one in ipairs(args.date and A.stand_ins(rule.carrier, kind, row, env) or {}) do
@@ -17719,7 +17727,14 @@ A.op("stop_series", function(args, env)
         for _, op in ipairs(undo and (undo.op == "undo_all" and undo.ops or { undo }) or {}) do ops[#ops + 1] = op end
         name = row.name
     end
-    if #days == 0 then A.fail(A.brief(name) .. " has not begun by then. Remove it instead.") end
+    if #days == 0 then
+        -- All that came before that day was skipped, or put on another day: nothing is left of the series itself.
+        if not (args.date and before and D.parse(before.meta.date) and before.meta.date < args.date) then A.fail(A.brief(name) .. " has not begun by then. Remove it instead.") end
+        if #ops == 0 then return A.OPS.delete({ carrier = rule.carrier, id = args.id }, env) end
+        local undo = #ops == 1 and ops[1] or { op = "undo_all", ops = ops }
+        A.remember_removed(args.id, A.brief(name) .. ", every week", ops[1], undo, env)
+        return { message = "Removed " .. A.brief(name) .. ".", undo = undo }
+    end
     table.sort(days)
     if args.soon then
         -- Of two weekdays only the next one is still to come.
@@ -22577,6 +22592,7 @@ function H.name_link(url, title, pop)
     return ((link(url, title):gsub("^<a ", '<a data-fh-opens="' .. pop .. '" ')))
 end
 
+H.NTH = { "first", "second", "third", "fourth", "fifth" }
 -- "every Tue" for what is weekly, when its day is known: two entries of one name, for
 -- Tuesday and Thursday, are told apart.
 function H.repeats_label(freq, iso, school)
@@ -22585,7 +22601,7 @@ function H.repeats_label(freq, iso, school)
     if freq == "weekly" and iso then return "every " .. D.short(iso):match("^%a+") end
     if iso and (freq == "month_weekday" or freq == "month_last") then
         local _, _, day = D.parse(iso)
-        return (freq == "month_last" and "last" or ({ "first", "second", "third", "fourth", "fifth" })[math.ceil(day / 7)]) .. " " .. D.long(iso):match("^%a+") .. " of the month"
+        return (freq == "month_last" and "last" or H.NTH[math.ceil(day / 7)]) .. " " .. D.long(iso):match("^%a+") .. " of the month"
     end
     for _, o in ipairs(FH.REPEAT_OPTIONS) do
         if o.value == freq then return o.label:lower() end
@@ -35378,6 +35394,27 @@ local function or_all(there, said, env)
     return there
 end
 
+-- "School holidays until 16 April", which are on the calendar until the 9th: their last day.
+local function lasts_until(said, env)
+    local name, till = said:match("^(.-%S)%s+[uU]ntil%s+(.+)$")
+    local head = name and #name > 2 and not K.says_day(name, env.today) and FH.rules.entity_clause("event", env.tax)
+    if not head then return nil end
+    name = name:gsub("%s+[iI]s$", ""):gsub("%s+[aA]re$", ""):gsub("%s+[lL]asts?$", ""):gsub("%s+[gG]oe?s?%s+on$", ""):lower()
+    local read = C.parse("School holidays until " .. till, opts_of(env))
+    local last = read.kind == "event" and read.title == "School holidays" and read.ends_on or nil
+    if not last or last < env.today then return nil end
+    local found, one = mah.db.mrql_query(head .. " AND meta.ends_on >= " .. D.lit(env.today) .. " ORDER BY meta.ends_on ASC", { limit = 100, scope = "global" }), nil
+    for _, row in ipairs(found and found.items or {}) do
+        -- The last one that has begun by then, and not Christmas for a day in April.
+        if (row.name or ""):lower() == name and type(row.meta) == "table" and D.parse(row.meta.ends_on) and D.parse(row.meta.date) and not FH.rules.event_repeats(row.meta)
+            and row.meta.date <= last and D.diff(row.meta.ends_on, last) < 22 and (not one or row.meta.date > one.meta.date) then one = row end
+    end
+    local was = one and one.meta.ends_on:sub(1, 10)
+    if not was or was == last then return nil end
+    return { kind = "move", title = one.name, says = A.brief(one.name) .. " until " .. D.short(last, env.today) .. ", instead of " .. D.short(was, env.today), asks = "Or:",
+        op = { op = "move", rule = "event_date", id = one.id, ends_on = last }, choices = { { label = "Make a new entry", set = { kind = "event" } } } }
+end
+
 local move = K.move
 function K.move(text, env, day, office, this_week)
     -- "Piano until June" is with June, as in "piano every Monday until June".
@@ -35385,7 +35422,7 @@ function K.move(text, env, day, office, this_week)
     local said = not day and not office and not this_week and #tostring(text) < 100 and U.trim(tostring(text or "")):gsub("[%.!]+$", "") or nil
     if said and said:find("[\n%?]") then said = nil end
     -- (The step before reads "until 30 March" of what ends on 5 January as that day.)
-    local there = said and goes_on(said, env) or nil
+    local there = said and (lasts_until(said, env) or goes_on(said, env)) or nil
     if there then return there end
     there = move(text, env, day, office, this_week)
     if there and said then return or_all(there, said, env) end
@@ -35431,9 +35468,52 @@ function K.cancelled(read, env, text)
     return there
 end
 
+-- "Ballet every Tue and Thu 16:30 Lena until July": whoever stands between the days and the end of it has both days.
+local ENDS_AT = R.set_of("until till til")
+local ENDS = R.set_of("until till til from starting since")
+local BETWEEN = R.set_of("with at and in the turns term time")
+local function who_last(text, people, today)
+    local at = 1
+    while at do
+        local from_here, one, two, stop = text:match("()(%a+)%s+[aA&][nN]?[dD]?%s+(%a+)()", at)
+        if not from_here then return text end
+        at = from_here
+        if R.WEEKDAYS[one:lower()] and R.WEEKDAYS[two:lower()] then
+            local first, tail = nil, nil
+            for from, word in text:gmatch("()(%S+)") do
+                if from >= stop and ENDS[word:lower()] and not first and not text:sub(stop, from):find("%d%s+$") then first, tail = from, text:sub(from) end
+            end
+            local bare = not first and text:sub(stop):lower():find("%sfor%s+%a+%s*$")
+            if bare then first, tail = #text + 1, "" elseif not first or not (C.names_day(tail, today) or R.MONTHS[tail:lower():match("(%a+)%s*%d*%s*$") or ""]) then return text end
+            if tail:find(",") or (" " .. tail:lower() .. " "):find("%sand%s") then return text end
+            -- What begins in May is no single Monday.
+            if not (" " .. text:sub(1, at):lower()):find("%s[e][av][ce][rh]") and not bare and not ENDS_AT[tail:lower():match("^%a+")] then text, stop, first = text:sub(1, at - 1) .. "every " .. text:sub(at), stop + 6, first + 6 end
+            local kept, who, named = {}, {}, false
+            for word in text:sub(stop, first - 1):gsub("%s[fF]or%s", " "):gmatch("%S+") do
+                local plain = word:lower()
+                if word:find("%d") or plain == "at" or plain == "am" or plain == "pm" then
+                    if #who > 0 then return text end
+                    kept[#kept + 1] = word
+                elseif BETWEEN[plain] then who[#who + 1] = word
+                else
+                    local known = plain == "me" or plain == "us"
+                    for _, p in ipairs(people) do if tostring(p.name):lower():match("^%S+") == plain then known = true end end
+                    if not known then return text end
+                    who[#who + 1], named = word, true
+                end
+            end
+            if not named then return text end
+            return U.trim(text:sub(1, stop - 1) .. " " .. (#kept > 0 and table.concat(kept, " ") .. " " or "") .. tail .. " " .. table.concat(who, " "))
+        end
+        at = stop - #two
+    end
+    return text
+end
+
 local parse = C.parse
 function C.parse(text, opts)
     text = tostring(text or "")
+    if opts.people and not text:find("\n") then text = who_last(text, opts.people, opts.today) end
     -- "Lena is ill today and tomorrow" is one absence.
     if opts.people and not text:find("\n") then
         local before, behind = (" " .. text .. " "):match("^(.-)%s+[tT]oday%s+and%s+[tT]omorrow%s*[%.!]?(.-)$")

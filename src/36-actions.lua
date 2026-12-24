@@ -508,6 +508,14 @@ local function when_text(read, env)
     if read.ends_on then out = out .. " to " .. D.short(read.ends_on, env.today) end
     if read.time then out = out .. " " .. read.time .. (read.time_to and ("–" .. read.time_to .. (read.time_to <= read.time and " the next day" or "")) or "") end
     local again = read.repeats and FH.hub.repeats_label(read.repeats, read.repeats:find("^month_") and read.date, read.school_days)
+    -- "The first and third Friday of the month" are two entries, and one line says both.
+    if again and read.repeats == "month_weekday" and #days > 1 then
+        local nth = {}
+        for i, iso in ipairs({ read.date, unpack(read.also) }) do nth[i] = D.weekday(iso) == D.weekday(read.date) and math.ceil(tonumber(iso:sub(9, 10)) / 7) or nil end
+        table.sort(nth)
+        for i, n in ipairs(nth) do nth[i] = FH.hub.NTH[n] end
+        if #nth == #days then again = again:gsub("^%a+", function() return FH.shopping.names(nth) end) end
+    end
     if again then out = out .. ", " .. again .. (read.until_day and (" until " .. D.short(read.until_day, env.today)) or "") end
     if again and read.skips and not read.school_off then out = out .. ", " .. FH.capture.skips_text(read, env.today) end
     return out

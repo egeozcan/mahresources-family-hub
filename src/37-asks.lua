@@ -608,7 +608,7 @@ A.op("stop_series", function(args, env)
     for _, id in ipairs(ids) do
         local row = A.entry(kind, id, rule.carrier, env.tax)
         local last, undo = last_round(rule, row, A.date(args.date), env), nil
-        before = before or { id = row.id, name = row.name, ownerId = row.ownerId, meta = { date = row.meta.date, repeats = row.meta.repeats, skips = row.meta.skips } }
+        before = before or { id = row.id, name = row.name, ownerId = row.ownerId, meta = { date = row.meta.date, due = row.meta.due, repeats = row.meta.repeats, skips = row.meta.skips } }
         -- A lesson that was put on another day or hour is one as well: the last one may be that.
         local shown = last
         for _, one in ipairs(args.date and A.stand_ins(rule.carrier, kind, row, env) or {}) do
@@ -632,7 +632,14 @@ A.op("stop_series", function(args, env)
         for _, op in ipairs(undo and (undo.op == "undo_all" and undo.ops or { undo }) or {}) do ops[#ops + 1] = op end
         name = row.name
     end
-    if #days == 0 then A.fail(A.brief(name) .. " has not begun by then. Remove it instead.") end
+    if #days == 0 then
+        -- All that came before that day was skipped, or put on another day: nothing is left of the series itself.
+        if not (args.date and before and D.parse(before.meta.date) and before.meta.date < args.date) then A.fail(A.brief(name) .. " has not begun by then. Remove it instead.") end
+        if #ops == 0 then return A.OPS.delete({ carrier = rule.carrier, id = args.id }, env) end
+        local undo = #ops == 1 and ops[1] or { op = "undo_all", ops = ops }
+        A.remember_removed(args.id, A.brief(name) .. ", every week", ops[1], undo, env)
+        return { message = "Removed " .. A.brief(name) .. ".", undo = undo }
+    end
     table.sort(days)
     if args.soon then
         -- Of two weekdays only the next one is still to come.

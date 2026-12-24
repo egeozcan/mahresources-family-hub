@@ -1862,6 +1862,7 @@ function H.name_link(url, title, pop)
     return ((link(url, title):gsub("^<a ", '<a data-fh-opens="' .. pop .. '" ')))
 end
 
+H.NTH = { "first", "second", "third", "fourth", "fifth" }
 -- "every Tue" for what is weekly, when its day is known: two entries of one name, for
 -- Tuesday and Thursday, are told apart.
 function H.repeats_label(freq, iso, school)
@@ -1870,7 +1871,7 @@ function H.repeats_label(freq, iso, school)
     if freq == "weekly" and iso then return "every " .. D.short(iso):match("^%a+") end
     if iso and (freq == "month_weekday" or freq == "month_last") then
         local _, _, day = D.parse(iso)
-        return (freq == "month_last" and "last" or ({ "first", "second", "third", "fourth", "fifth" })[math.ceil(day / 7)]) .. " " .. D.long(iso):match("^%a+") .. " of the month"
+        return (freq == "month_last" and "last" or H.NTH[math.ceil(day / 7)]) .. " " .. D.long(iso):match("^%a+") .. " of the month"
     end
     for _, o in ipairs(FH.REPEAT_OPTIONS) do
         if o.value == freq then return o.label:lower() end
