@@ -719,7 +719,10 @@
       // "Every Fri" once the day in the form is a Friday: that one needs no box.
       const date = form.elements.date;
       const own = date?.value && date.value !== date.defaultValue ? String(new Date(`${date.value}T00:00`).getDay()) : days.dataset.fhWeekly;
-      for (const day of days.querySelectorAll('input')) {
+      // Of what came every day each weekday has a box, and she says which of them stay.
+      const all = days.dataset.fhWeekly === 'all';
+      if (all) for (const input of days.querySelectorAll('input')) input.disabled = days.hidden;
+      for (const day of all ? [] : days.querySelectorAll('input')) {
         const label = day.closest('label');
         label.hidden = day.value === own;
         // One that is on that day already stays as it is.
@@ -1502,7 +1505,7 @@
         const all = [...form.elements].filter((el) => el.name === name);
         op[`was_${name.replace('[]', '')}`] = name.endsWith('[]') ? all.filter((el) => el.defaultChecked).map((el) => el.value) : all[0].defaultValue;
       }
-      for (const { name, type } of [...form.elements].filter((el) => el.name && el.type !== 'file')) {
+      for (const { name, type } of [...form.elements].filter((el) => el.name && el.type !== 'file' && el.dataset.fhKeep === undefined)) {
         const key = name.replace('[]', '');
         if (!kept.has(name)) delete op[key];
         // Nobody ticked any more is a change too.
@@ -3101,7 +3104,12 @@
       if (assumed && !touched.has('kind')) Object.assign(hand, { kind: assumed, touched: `${hand.touched} kind` });
       const response = await fetch(`${api}/parse?${new URLSearchParams({ text: line, ...hand, photos: count || '', photo_days: known.join(), week: weekShown(), clock: clockNow() })}`).catch(() => null);
       const seen = response?.ok && await response.json();
-      if (!seen || turn !== asked) return;
+      if (turn !== asked) return;
+      if (!seen) {
+        // What was read of the line before says nothing about this one.
+        if (response) { more.hidden = true; showAsk(null); }
+        return;
+      }
       // A recipe is none of them.
       for (const radio of capture.elements.kind) radio.checked = radio.value === seen.kind;
       showAsk(seen.ask);

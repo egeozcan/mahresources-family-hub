@@ -358,6 +358,11 @@ local function reading(args, env)
     if done then return done end
     local there = not (moves or kind or opts.photos or opts.day or args.touched and args.touched ~= "") and FH.asks.there_already(read, env, text)
     if there then return there end
+    -- A change of something that is there, in words the hub does not know: it asks, before that is there twice.
+    if not (moves or kind or opts.photos or opts.day or args.touched and args.touched ~= "") and (read.kind == "todo" or read.kind == "event" or read.kind == "note") then
+        local known = FH.asks.not_understood(text, env)
+        if known and not FH.asks.preview(read, args, env) then return known end
+    end
     if not (kind or opts.photos or opts.day) and FH.asks.sounds_done(read, text) then read.may_be_past = true end
     if moves and not read.hint then read.hint = moves.hint end
     if opts.day and read.kind == "memory" and opts.day > env.today then
@@ -2465,7 +2470,8 @@ local function move(rule, kind, row, args, env)
             end
         end
     end
-    if #parts == 0 then return nil end
+    -- (That a weekday is somebody else's from now on is written on the others, too, and said by whoever asked for it.)
+    if #parts == 0 and not (changes.shares and changes.shares ~= A.NONE) then return nil end
     if changes.time and changes.time ~= A.NONE and rule.carrier == "todo" and not D.parse(meta.due) and not changes.due then changes.due = env.today end
     -- Holidays that take place on other days, or end sooner.
     local back = nil

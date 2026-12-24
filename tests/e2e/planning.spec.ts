@@ -1859,6 +1859,41 @@ test('turns end where one of them gets the chore, its own page leads to its menu
   for (const id of made) await hub.admin.postForm(`/v1/note/delete?Id=${id}`, {});
 });
 
+test('a chore of every day keeps the weekdays that are ticked, and a change in unknown words is asked about', async () => {
+  const today = seeded!.today;
+  const note = async () => (await (await hub.admin.get('/v1/notes?name=Polish%20the%20lamps', {})).json()) as { ID: number; Meta: { due: string; repeats: string } }[];
+  await createNote(hub.admin, { name: 'Polish the lamps', noteTypeId: tax!.notes.todo, ownerId: seeded!.ids.lena, meta: { status: 'open', due: today, repeats: 'daily' } });
+  await page.goto(HUB_PATH);
+  const row = page.locator('[data-day="today"] li.fh-item', { hasText: 'Polish the lamps' }).first();
+  await row.locator('.fh-pop summary').first().click();
+  await row.getByText('Time, who or how often', { exact: true }).click();
+  const days = row.getByRole('group', { name: 'On which days?' });
+  await expect(days).toBeHidden();
+  await row.getByLabel('Repeats').selectOption('weekly');
+  await expect(days.getByRole('checkbox')).toHaveCount(7);
+  expect((await new AxeBuilder({ page }).include('details.fh-pop[open]').analyze()).violations).toEqual([]);
+  await days.getByText('Sat', { exact: true }).click();
+  await days.getByText('Sun', { exact: true }).click();
+  await row.getByRole('button', { name: 'Save from now on' }).click();
+  await expect(status()).toContainText('only on Sat and Sun from now on');
+  const both = await note();
+  expect(both.map((one) => [new Date(`${one.Meta.due}T00:00`).getDay(), one.Meta.repeats].join(' ')).sort()).toEqual(['0 weekly', '6 weekly']);
+  await undo();
+  await expect(status()).toContainText('Undone');
+  expect((await note()).map((one) => one.Meta.repeats)).toEqual(['daily']);
+  // The box knows it, whatever is said about it.
+  await box().fill('polish the lamps less often');
+  await expect(says()).toContainText('is there already, next on');
+  await expect(ask()).toContainText('Make a new entry');
+  // What was read says nothing about a line that could not be.
+  await page.route('**/api/parse', (route) => route.fulfill({ status: 500, body: '{}' }));
+  await box().fill('polish the lamps on some other day');
+  await expect(ask()).toBeHidden();
+  await page.unroute('**/api/parse');
+  await box().fill('');
+  for (const one of await note()) await hub.admin.postForm(`/v1/note/delete?Id=${one.ID}`, {});
+});
+
 test('after a bad stretch the late chores are let go at once, and a missed collection is ticked for its own day', async () => {
   const today = seeded!.today;
   const made: number[] = [];

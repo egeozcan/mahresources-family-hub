@@ -687,7 +687,16 @@ local function off_so_long(said, env)
     return "pause " .. what .. " " .. long
 end
 
-local move = K.move
+local move, asking = K.move, false
+-- (A step before this one takes "from now on" off again and begins anew: once is enough.)
+local function from_now_on(line, env, day, office, this_week)
+    if asking then return nil end
+    asking = true
+    local fine, out = pcall(move, line, env, day, office, this_week)
+    asking = false
+    if not fine then error(out, 0) end
+    return out
+end
 function K.move(text, env, day, office, this_week)
     -- "Piano until June" is with June, as in "piano every Monday until June".
     text = tostring(text or ""):gsub("^(%S.-%s[uU]ntil%s+)(%a+)[%.!]*$", function(lead, month) return R.MONTHS[month:lower()] and #month > 2 and lead .. "end of " .. month or nil end)
@@ -712,13 +721,13 @@ function K.move(text, env, day, office, this_week)
     if said then what, days = said:match("^(.-%S)%s+[iI]s%s+[eE]very%s+(.+)%s+[nN]ow$") end
     if said and not what then what, days = said:match("^(.-%S)%s+[iI]s%s+[nN]ow%s+[eE]very%s+(.+)$") end
     if what and R.WEEKDAYS[days:lower():match("^%a+")] and the_one(what, env) then
-        local change = move(what .. " only on " .. days .. " from now on", env, day, office, this_week)
+        local change = from_now_on(what .. " only on " .. days .. " from now on", env, day, office, this_week)
         if change then return change end
     end
     -- "Gym only on Mondays", which is there on Mondays and Wednesdays: said of what comes again it is for good.
     local bare = said and (said:match("^(.-%S)%s+[oO]nly%s+[oO]n%s+%a+$") or said:match("^(.-%S)%s+[oO]n%s+%a+%s+[oO]nly$"))
     if bare and the_one(bare, env) then
-        local change = move(bare .. " only on " .. (said:match("[oO]n%s+(%a+)$") or said:match("[oO]n%s+(%a+)%s+[oO]nly$")) .. " from now on", env, day, office, this_week)
+        local change = from_now_on(bare .. " only on " .. (said:match("[oO]n%s+(%a+)$") or said:match("[oO]n%s+(%a+)%s+[oO]nly$")) .. " from now on", env, day, office, this_week)
         if change then return change end
     end
     -- (The step before reads "until 30 March" of what ends on 5 January as that day.)

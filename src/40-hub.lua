@@ -1378,10 +1378,18 @@ end
 
 -- "Tuesday, and Thursday as well": the other days of something weekly. In the form of anything else
 -- they wait until "Every week" is chosen, and its own day follows the date (family-hub.js).
-local function also_on(item, id, round)
+-- What comes every day keeps those of its days that stay ticked: its own has a box, too, and none is given (`week_days`).
+local function also_on(item, id, round, daily)
     if item.bins then return "" end
     local weekly, days = item.repeats == "weekly", {}
     local own = D.weekday(item.round or round)
+    if daily then
+        for i = 1, 7 do
+            days[i] = '<label class="fh-btn"><input type="checkbox" name="also[]" id="' .. id .. "-also-" .. (i % 7) .. '" value="' .. (i % 7) .. '" disabled> ' .. D.short(D.add("2024-01-07", i)):match("^%a+") .. "</label>"
+        end
+        return '<div class="fh-also" role="group" data-fh-weekly="all" aria-labelledby="' .. id .. '-also" hidden><p id="' .. id .. '-also">On which days?</p><input type="hidden" name="week_days" value="1" data-fh-keep disabled>'
+            .. '<div class="fh-actions">' .. table.concat(days) .. "</div></div>"
+    end
     for i = 1, 7 do
         days[i] = '<label class="fh-btn"' .. (i % 7 == own and " hidden" or "") .. '><input type="checkbox" name="also[]" id="' .. id .. "-also-" .. (i % 7) .. '" value="' .. (i % 7) .. '"' .. (item.also_days and item.also_days[i % 7] and " checked" or "")
             .. ((i % 7 == own or not weekly) and " disabled" or "") .. "> " .. D.short(D.add("2024-01-07", i)):match("^%a+") .. "</label>"
@@ -1732,7 +1740,8 @@ local function move_form(item, id, env)
         -- What is about the series and seldom asked for stands with its name, folded.
         local seldom, weekdays = "", ""
         if rhythm ~= "" then
-            weekdays = also_on(item, id, round or env.today)
+            local all = only and (item.repeats == "daily" or item.repeats == "weekdays") and also_on(item, id, round or env.today, true) or nil
+            if all then rhythm = rhythm .. all else weekdays = also_on(item, id, round or env.today) end
             seldom = '<div class="fh-pair fh-every">' .. U.field(id .. "-until-day", "Until", U.input(id .. "-until-day", "repeats_until", "date", item.until_day)) .. weekdays
             -- What a child goes to is off in the holidays, for good.
             .. (only and item.repeats ~= "daily" and item.repeats ~= "weekdays" and not item.bins and (item.school_days or H.is_young(env, item.owner_id) or H.about_child(item.title, env.people)) and '<label class="fh-check"><input type="checkbox" name="term" id="' .. id .. '-term" value="1"' .. (item.school_days and " checked" or "") .. "> Not in the school holidays</label>" or "")

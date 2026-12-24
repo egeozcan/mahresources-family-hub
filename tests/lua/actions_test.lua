@@ -5250,7 +5250,7 @@ do
 
   -- What was paused goes on.
   lib.note[vac].meta = { status = "open", due = "2026-12-26", repeats = "weekly" }
-  eq(parse("resume beat the doormats").kind, "todo", "nothing is paused")
+  truthy(parse("resume beat the doormats").says:find("^Beat the doormats is there already"), "nothing is paused")
   send({ op = "skip_until", rule = "todo_due", id = vac, date = "2027-01-31" })
   eq(lib.note[vac].meta.due, "2027-02-06", "paused")
   for words, want in pairs({ ["resume beat the doormats"] = "now", ["beat the doormats starts again"] = "now", ["beat the doormats starts again on 11 January"] = "from Mon 11 Jan", ["beat the doormats is back on from 11 January"] = "from Mon 11 Jan" }) do
@@ -6162,6 +6162,76 @@ do
     for _ = 1, 3 do clear("polish shoes") end
   end
   as_planned() end
+
+  do local function its_days()
+    local function rows_named(name)
+      local lines = {}
+      for _, each in pairs(lib.note) do if each.name == name and each.meta.status == "open" then lines[#lines + 1] = each.meta.due:sub(6) .. " " .. each.meta.repeats .. " " .. tostring(each.ownerId) .. (each.meta.shares and " (" .. each.meta.shares .. ")" or "") end end
+      table.sort(lines)
+      return table.concat(lines, ", ")
+    end
+    line("scour the sink every day Lena")
+    local seen = parse("scour the sink only on weekends")
+    eq(seen.says, "scour the sink only on Sat and Sun from now on", "of what comes every day")
+    eq(parse("scour the sink except Sundays").says, "scour the sink not on Sun from now on", "without one")
+    eq(parse("no scour the sink on weekends").says, "scour the sink not on Sat and Sun from now on", "or two")
+    local said = line("scour the sink only on weekends")
+    eq(said.message, "scour the sink: only on Sat and Sun from now on, next on Sat 26 Dec.", "said")
+    eq(rows_named("scour the sink"), "12-26 weekly 2, 12-27 weekly 2", "an entry each")
+    send(said.undo)
+    eq(rows_named("scour the sink"), "12-22 daily 2", "one undo")
+    said = line("scour the sink only on weekdays")
+    eq(rows_named("scour the sink"), "12-22 weekdays 2", "the working days are one entry")
+    send(said.undo)
+    -- One weekday is somebody's for good.
+    seen = parse("Theo does scour the sink every Monday")
+    eq(seen.says, "“scour the sink” on Mondays: Theo, from now on. Lena the other days", "the others stay")
+    said = line("Theo does scour the sink every Monday")
+    eq(said.message, "scour the sink: Theo every Mon, the other days as before from now on, next on Tue 22 Dec.", "said")
+    local rows_now = rows_named("scour the sink")
+    truthy(rows_now:find("12-28 weekly 3 (Lena, Theo)", 1, true) and rows_now:find("12-22 weekly 2 (Lena, Theo)", 1, true) and select(2, rows_now:gsub("weekly", "")) == 7, "as one chore: " .. rows_now)
+    send(said.undo)
+    eq(rows_named("scour the sink"), "12-22 daily 2", "one undo again")
+    -- The boxes of the form.
+    local sink = nil
+    for key, each in pairs(lib.note) do if each.name == "scour the sink" then sink = key end end
+    said = send({ op = "move", rule = "todo_due", id = sink, only = "2026-12-22", span = "every", ["repeats"] = "weekly", also = { "6", "1" }, week_days = "1" })
+    eq(rows_named("scour the sink"), "12-26 weekly 2, 12-28 weekly 2", "without its own day: " .. tostring(said.message or said.error))
+    clear("scour the sink")
+    clear("scour the sink")
+
+    line("Lena ballet every Wednesday 17:00")
+    line("wax the floor every Monday Lena")
+    eq(parse("Theo does wax the floor on Mondays from now on").says, "Give “wax the floor” on Mondays to Theo, from now on", "with its day")
+    clear("wax the floor")
+    -- School days stay school days.
+    line("spelling practice every school day Theo")
+    said = line("no spelling practice on Fridays")
+    truthy(said.message:find("no longer on Fri from now on", 1, true) or said.message:find("only on Mon", 1, true), "said: " .. said.message)
+    local each_off = 0
+    for _, kind in ipairs({ lib.note, lib.group }) do for _, each in pairs(kind) do if each.name == "spelling practice" and each.meta.repeats == "weekly" and each.meta.school_days then each_off = each_off + 1 end end end
+    eq(each_off, 4, "each of them has the holidays off")
+    for _ = 1, 4 do clear("spelling practice") end
+    seen = parse("ballet is paused")
+    eq(seen.says .. " " .. seen.ask.choices[1].label .. " " .. seen.ask.choices[3].label, "Pause ballet: until when? 2 weeks Until I say so", "asked")
+    eq(parse("no ballet for the next 3 weeks").says, parse("no ballet for 3 weeks").says, "however it is said")
+    truthy(parse("ballet less often").says:find("^ballet is there already"), "a change that it does not know is no new entry")
+    eq(parse("buy new ballet shoes").kind, "shopping", "and what only names it is none")
+    local ballet = nil
+    for key, each in pairs(lib.group) do if each.name == "ballet" then ballet = key end end
+    lib.group[ballet].meta.date, lib.group[ballet].meta.repeats_until = "2026-11-04", "2026-12-02"
+    seen = parse("ballet starts again on 13 January")
+    eq(seen.says, "ballet goes on as it was, from Wed 13 Jan on", "after its end")
+    said = line("ballet starts again on 13 January")
+    eq(said.message, "ballet goes on, next on Wed 13 Jan.", "as it was")
+    eq(lib.group[ballet].meta.repeats_until, "2026-12-02", "and its past stays")
+    clear("ballet")
+    clear("ballet")
+    said = line("Lena waters the bonsai every Monday")
+    truthy(said.message:find("“Water the bonsai”", 1, true) or said.message:find("“water the bonsai”", 1, true), "hers, and not in its name: " .. said.message)
+    clear("water the bonsai")
+  end
+  its_days() end
 
   local function some_months()
     -- Somebody takes over the bedding while Jonas is away, and does not get to it: it is late, until its next round comes.

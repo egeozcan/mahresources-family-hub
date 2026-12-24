@@ -582,7 +582,7 @@ function Y.list(env, trip, plans, homes, data)
                     for _, p in ipairs(one.takers) do if p.id == nxt and not one.preset then one.preset = nxt end end
                 end
                 local who = owner and owner.short
-                if turns and kind == "note" and rounds[1] and owner then
+                if (turns or (meta.usually or "") ~= "") and kind == "note" and rounds[1] and owner then
                     -- Whose turn that one is. Of several rounds, who begins and who follows.
                     local has, others = who_has(kind, row, rounds[1], env)
                     local first = H.person_in(env, has[1])
@@ -603,7 +603,9 @@ function Y.list(env, trip, plans, homes, data)
                 local by_phone = out.away and not ill and kind == "note" and Y.from_anywhere(row.name)
                 local same = as_usual(trip.meta)[plain(row.name):lower()] or false
                 if by_phone or same then one.on = false end
-                one.self = owner and owner.short
+                -- (Of a chore that somebody has this once: whose it is on that day.)
+                local whose = kind == "note" and not turns and (meta.usually or "") ~= "" and rounds[1] and H.person_in(env, who_has(kind, row, rounds[1], env)[1]) or owner
+                one.self = whose and whose.short
                 one.usual = owner and one.ask == "job" and (by_phone or same)
                 -- What comes every two weeks or less often is done when they are back, and not half as often.
                 if one.ask and not one.usual and stays[(row.name or ""):lower()] and Y.routine(freq) and not Y.house_needs(row.name) and kind == "note" and out.away and not idle and (D.REPEAT_DAYS[freq] or 0) > 13 then one.waits = true end

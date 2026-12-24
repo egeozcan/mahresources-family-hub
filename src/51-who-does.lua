@@ -13,7 +13,9 @@ local function given_to(read, args, env, but)
     if read.kind ~= "todo" or not read.repeats or not read.person_id or read.also or read.more or read.explicit or read.until_day or read.ends_on or read.time then return nil end
     if (read.with or "") ~= "" or tostring(args.touched or "") ~= "" then return nil end
     local name = R.first_word(read.person_name or "")
-    local title, first = read.title or "", read.title:match("^%S+") or ""
+    -- (As it was typed: src/51-your-weekdays.lua takes the name off "Lena empties the litter box".)
+    local title = read.called or read.title or ""
+    local first = title:match("^%S+") or ""
     local named = first:lower() == name:lower()
     local tries = {}
     if named then
