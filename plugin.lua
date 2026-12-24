@@ -35583,8 +35583,8 @@ end
 -- What is off, and for how long: "swimming pauses until Easter", "no swimming for two weeks", "swimming is cancelled this month".
 local function off_so_long(said, env)
     local low = said:lower()
-    local what, long = low:match("^no%s+(%S.-)%s+(for%s+%w+%s+%a+)$"), nil
-    if what then what, long = low:match("^no%s+(%S.-)%s+(for%s+%w+%s+%a+)$") else what, long = low:match("^skip%s+(%S.-)%s+(for%s+%w+%s+%a+)$") end
+    local what, long = low:match("^no%s+(%S.-)%s+(for%s+%w+%s+%a+)$")
+    if not what then what, long = low:match("^skip%s+(%S.-)%s+(for%s+%w+%s+%a+)$") end
     if not what then what, long = low:match("^pause%s+(%S.-)%s+(for%s+%w+%s+months?)$") end
     if not what then what, long = low:match("^no%s+(%S.-)%s+(this%s+month)$") end
     if not what then what, long = low:match("^skip%s+(%S.-)%s+(this%s+month)$") end
