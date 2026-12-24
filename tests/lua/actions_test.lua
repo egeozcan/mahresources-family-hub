@@ -5631,19 +5631,19 @@ do
   local function one_round()
     -- Another hour this time is one of this time, also for the round that is due now.
     line("mop the hall every Thursday Mira")
-    local mopped = named("note", "mop the hall")
-    local res = send({ op = "move", rule = "todo_due", id = mopped.id, only = "2026-12-24", time = "09:00", span = "once" })
-    eq(res.message .. " " .. tostring(mopped.meta.time) .. " " .. mopped.meta.due, "mop the hall: this time on Thu 24 Dec 09:00. nil 2026-12-31", "the next one is at no time")
+    local hallway = named("note", "mop the hall")
+    local res = send({ op = "move", rule = "todo_due", id = hallway.id, only = "2026-12-24", time = "09:00", span = "once" })
+    eq(res.message .. " " .. tostring(hallway.meta.time) .. " " .. hallway.meta.due, "mop the hall: this time on Thu 24 Dec 09:00. nil 2026-12-31", "the next one is at no time")
     local copy = nil
-    for _, row in pairs(lib.note) do if row.meta.round_of == mopped.id then copy = row end end
+    for _, row in pairs(lib.note) do if row.meta.round_of == hallway.id then copy = row end end
     eq(FH.rules.as_of(copy, "2026-12-30").meta.status .. " " .. FH.rules.as_of(copy, "2026-12-31").meta.status, "open done", "missed, it is over when the next one comes")
     send(res.undo)
-    eq(mopped.meta.due, "2026-12-24", "undone")
-    res = send({ op = "move", rule = "todo_due", id = mopped.id, only = "2026-12-24", date = "2026-12-26", time = "15:00", span = "once" })
-    eq(res.message .. " " .. tostring(mopped.meta.time), "mop the hall: this time on Sat 26 Dec 15:00, instead of Thu 24 Dec. nil", "with its day")
+    eq(hallway.meta.due, "2026-12-24", "undone")
+    res = send({ op = "move", rule = "todo_due", id = hallway.id, only = "2026-12-24", date = "2026-12-26", time = "15:00", span = "once" })
+    eq(res.message .. " " .. tostring(hallway.meta.time), "mop the hall: this time on Sat 26 Dec 15:00, instead of Thu 24 Dec. nil", "with its day")
     send(res.undo)
-    send({ op = "move", rule = "todo_due", id = mopped.id, only = "2026-12-24", time = "09:00", span = "every" })
-    eq(mopped.meta.time .. " " .. mopped.meta.due, "09:00 2026-12-24", "from now on is every one of them")
+    send({ op = "move", rule = "todo_due", id = hallway.id, only = "2026-12-24", time = "09:00", span = "every" })
+    eq(hallway.meta.time .. " " .. hallway.meta.due, "09:00 2026-12-24", "from now on is every one of them")
     clear("mop the hall")
 
     -- Two weekdays are one chore: the last one that came is the one to do.
