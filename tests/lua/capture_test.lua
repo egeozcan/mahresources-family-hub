@@ -1016,7 +1016,7 @@ do
     ["Jonas in the office Thursday"] = "event | Jonas in the office | 2026-12-24 | - | Jonas", ["wifi guest network Blumenwiese"] = "note | wifi guest network Blumenwiese | - | - | -",
     ["descale the kettle every 3 months, last done 1 October"] = "todo | descale the kettle | 2027-01-01 | - | -", ["vacuum every week, last done on Saturday"] = "todo | vacuum | 2026-12-26 | - | -", ["change filter every 3 months (last done 1 June)"] = "todo | change filter | 2026-12-22 | - | -",
     ["judo Theo Tuesday 17-18h every week from 5 January to 30 June"] = "event | judo Theo | 2027-01-05 | 17:00 | Theo", ["change towels every sunday, lena theo in turn"] = "todo | change towels | 2026-12-27 | - | Lena", ["football every tuesday april to october"] = "event | football | 2027-04-06 | - | -", ["swimming lessons jan to june every tuesday 16:00"] = "event | swimming lessons | 2027-01-05 | 16:00 | -",
-    ["descale the kettle every 6 weeks after the last time"] = "todo | descale the kettle | 2026-12-22 | - | -", ["Theo's packed lunch every school day"] = "todo | Theo's packed lunch | 2026-12-22 | - | -", ["Theo brushes his teeth every day"] = "todo | Theo brushes his teeth | 2026-12-22 | - | -",
+    ["descale the kettle every 6 weeks after the last time"] = "todo | descale the kettle | 2026-12-22 | - | -", ["Theo's packed lunch every school day"] = "todo | Theo's packed lunch | 2026-12-22 | - | -", ["Theo brushes his teeth every day"] = "todo | Theo brushes his teeth | 2026-12-22 | - | Theo",
     ["rubbish every monday, recycling every other tuesday"] = "todo | rubbish | 2026-12-28 | - | - + todo | recycling | 2026-12-22 | - | -", ["paint the fence on friday this week"] = "todo | paint the fence | 2026-12-25 | - | -",
     ["take pill every day at 8 and 20"] = "todo | take pill | 2026-12-22 | 08:00 | - + todo | take pill | 2026-12-22 | 20:00 | -", ["dentist check twice a year"] = "todo | dentist check | 2026-12-22 | - | -",
     ["Lena asked me to sign her test"] = "todo | sign her test (Lena asked) | - | - | -", ["Theo asked for new gloves"] = "todo | Theo needs new gloves | - | - | -", ["Theo asked if fish get thirsty"] = "memory | Theo asked if fish get thirsty | 2026-12-22 | - | Theo",
@@ -1798,7 +1798,7 @@ do
   eq((said("bath for Theo every Sunday, Mira and Jonas take turns")), "todo|bath for Theo|Mira|in turns with Jonas|2026-12-27|-|-|weekly|-", "a job for the two")
   eq((said("Mira and Jonas take turns putting Theo to bed every day")), "todo|putting Theo to bed|Mira|in turns with Jonas|2026-12-22|-|-|daily|-", "and another one")
 
-  eq((said("Lena sets the table every day in turns with Theo")), "todo|sets the table|Lena|in turns with Theo|2026-12-22|-|-|daily|-", "named apart")
+  eq((said("Lena sets the table every day in turns with Theo")), "todo|set the table|Lena|in turns with Theo|2026-12-22|-|-|daily|-", "named apart")
 
   -- Blocks of days.
   eq((said("Jonas night duty 4 Jan to 7 Jan every 3 weeks")), "event|Jonas night duty|Jonas|-|2027-01-04|-|2027-01-07|three_weekly|-", "four days every three weeks")

@@ -3628,6 +3628,9 @@ function C.parse(text, opts)
         local small = p and p.birthday and D.age_on(p.birthday, today, false) < FH.hub.GOES_ALONE
         -- "Feed the fish every day Theo" does hand it over; his antibiotics it does not.
         if small and kind == "todo" and out.repeats and last.behind and (starts_job(w, 1) or LIKE_A_JOB[w[1].key] == true) and not C.takes_medicine(w) then small = false end
+        -- "Theo empties the dishwasher every day": so he does.
+        local does = small and kind == "todo" and out.repeats and w[2] and #w > 2 and person_named(people, w[1].key) == p and FH.asks.plain_verb(w[2].key)
+        if does and (VERBS[does] or LIKE_A_JOB[does] == true) and not C.takes_medicine(w) then small = false end
         -- "Pay school trip Lena" is about her: a child pays, signs and books nothing.
         if p and kind == "todo" and #w > 1 and C.GROWN[w[1].key] and person_named(people, last.key) == p and p.birthday and D.age_on(p.birthday, today, false) < 16 then small = true end
         local about = p and w[2] and person_named(people, w[1].key) == p and (w[2].key == "needs" or small and (w[2].key == "has" or w[2].key == "is"))

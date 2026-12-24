@@ -2429,7 +2429,10 @@ function W.daily_html(lines, tally)
     for i, name in ipairs(tally.names) do
         local gone = tally.away and tally.away[name]
         names[i] = name .. (gone and " (" .. table.concat(gone, ", ") .. ")" or "")
-        if gone then waits[#waits + 1] = names[i] end
+        -- Whose week it is is what she plans with.
+        local whose = not gone and tally.weeks and tally.weeks[name]
+        if whose then names[i] = name .. " (" .. whose .. ")" end
+        if gone or whose then waits[#waits + 1] = names[i] end
     end
     local all, said = tally.open + tally.done, table.concat(names, ", ")
     if all > 0 then
@@ -2619,7 +2622,7 @@ local function grid_html(view)
             .. table.concat(parts) .. "</div>"
     end
     local earlier = past > 0 and past < 7 and ('<details class="fh-fold fh-week__earlier" id="week-earlier"><summary>Earlier this week</summary></details>') or ""
-    local always, tally = {}, { open = 0, done = 0, names = {}, away = {} }
+    local always, tally = {}, { open = 0, done = 0, names = {}, away = {}, weeks = {} }
     for i = view.person and #daily or 0, 1, -1 do
         local theirs = FH.util.contains(daily[i].company or {}, view.person)
         for _, one in ipairs(daily_days[daily[i].key]) do theirs = theirs or shown(one.owner_id) end
@@ -2656,6 +2659,7 @@ local function grid_html(view)
                 table.insert(tally.away[item.title], whom .. gone)
             end
         end
+        if item.by_week and #order_of == 1 and order_of[1] ~= everyone.name then tally.weeks[item.title] = order_of[1] end
         if #order_of > 1 then
             said = {}
             for _, whom in ipairs(order_of) do

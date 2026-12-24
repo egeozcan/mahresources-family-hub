@@ -2526,7 +2526,8 @@ do
   local judo = add("group", "event", "Judo", { date = "2026-12-23", time = "17:00", repeats = "weekly" }, theo)
   eq(labels(parse("cancel judo tomorrow").ask), "Skip Judo on Wed 23 Dec", "one round of it")
   eq(parse("no judo next week").says, "Skip Judo, Wed 30 Dec 17:00, only this time", "the one of that week")
-  eq(labels(parse("judo wednesday 18:00").ask), "Move Judo 17:00 → 18:00, only this time", "one round moves")
+  seen = parse("judo wednesday 18:00")
+  eq(seen.says .. "|" .. labels(seen.ask), "Move Judo: Wed 23 Dec 17:00 → Wed 23 Dec 18:00, only this time|From now on Make a new entry", "one round moves")
   eq(parse("judo stops at the end of March").says, "Stop Judo after Wed 31 Mar", "its end, as its own word")
   -- For one time, in other words.
   eq(parse("change judo to friday").says, "Move Judo to Fri 25 Dec 17:00, only this time, instead of Wed 23 Dec 17:00", "changed is moved")
@@ -4827,15 +4828,12 @@ do
   send({ op = "capture", text = "Theo kayaking Mondays 17:00" })
   local function kayak() local list = {} for _, row in pairs(lib.group) do if tostring(row.name):lower() == "kayaking" then list[#list + 1] = row.meta.date .. " " .. row.meta.time .. (row.meta.repeats_until and " to " .. row.meta.repeats_until or "") end end table.sort(list) return table.concat(list, ", ") end
   eq(kayak(), "2026-12-28 17:00", "one")
-  local boat = parse("kayaking Mondays 17:30").ask
-  eq(boat.text .. " " .. boat.choices[1].label, "“kayaking” is there already, every Mon at 17:00. Change it to 17:30", "asked")
-  r = send(boat.choices[1].op)
+  local boat = parse("kayaking Mondays 17:30")
+  eq(boat.says .. " " .. boat.ask.choices[1].label, "kayaking at 17:30 on Mon, from now on Make a new entry", "Add changes it")
+  r = line("kayaking Mondays 17:30")
   eq(kayak(), "2026-12-28 17:30", r.message)
   send(r.undo)
-  r = send({ op = "capture", text = "kayaking Mondays 17:30" })
-  eq(r.offer.label, "Change it to 17:30", r.message)
-  r = send(r.offer.op)
-  eq(kayak(), "2026-12-28 17:30", "and not there twice: " .. r.message)
+  eq(send({ op = "capture", text = "kayaking Mondays 17:30", kind = "event", touched = "kind" }).message:find("Event “kayaking” added", 1, true), 1, "or it is one more")
   clear("kayaking")
   send({ op = "capture", text = "Theo kayaking Mondays 17:00" })
   eq(parse("kayaking Mondays 17:30 from February").says, "kayaking: at 17:30 instead of 17:00, from Mon 1 Feb", "from a day on")
@@ -5555,6 +5553,80 @@ do
   send(r.undo)
   eq(lib.note[ferns].meta.due, "2026-12-19", "undone")
   lib.note[ferns], lib.group[in_bed] = nil, nil
+
+  -- What a line says of something that is there already changes it.
+  local function there_already()
+    line("oboe Lena every Tuesday and Thursday 17:00")
+    line("archery Theo every Wednesday 16:00")
+    line("walking bus every weekday, Mira and Lena take turns weekly")
+    local function on_file(name)
+      local list = {}
+      for _, kind in ipairs({ "group", "note" }) do for _, row in pairs(lib[kind]) do if row.name == name then list[#list + 1] = tostring(row.meta.date or row.meta.due) .. " " .. (row.meta.time or "-") .. (row.meta.repeats and "" or " once") end end end
+      table.sort(list)
+      return table.concat(list, ", ")
+    end
+    local at_first = on_file("oboe")
+    -- One day, a week, and every one.
+    local at_once = parse("archery at 18:00 on Wednesday")
+    eq(at_once.says .. "|" .. at_once.ask.choices[1].label .. "|" .. at_once.ask.choices[2].label, "Move archery: Wed 23 Dec 16:00 → Wed 23 Dec 18:00, only this time|From now on|Make a new entry", "Add moves it")
+    eq(parse("archery is at 6 on Wednesday").says, "Move archery: Wed 23 Dec 16:00 → Wed 23 Dec 18:00, only this time", "six is in the evening")
+    local week = parse("oboe is at 18:00 next week")
+    eq(week.says .. "|" .. week.ask.choices[1].label, "oboe at 18:00 on Tue 29 Dec and Thu 31 Dec, only this time|Only Tue 29 Dec", "both of that week")
+    local res = line("oboe is at 18:00 next week")
+    eq(res.message, "oboe: at 18:00 on Tue 29 Dec and Thu 31 Dec.", "said")
+    eq(on_file("oboe"), at_first .. ", 2026-12-29 18:00 once, 2026-12-31 18:00 once", "these two")
+    send(res.undo)
+    eq(on_file("oboe"), at_first, "undone")
+    eq(parse("oboe every Tuesday and Thursday at 18:00").says, "oboe at 18:00 on Tue and Thu, from now on", "every one of them")
+    eq(parse("oboe every Tuesday at 18:00").says, "oboe at 18:00 on Tue, from now on", "one of its days")
+    eq(parse("Theo oboe every Tuesday at 18:00").op, nil, "of somebody else it is new")
+    eq(parse("oboe concert at 18:00 on Tuesday").title, "oboe concert", "and so is something else")
+    -- One more day.
+    eq(parse("archery also on Fridays").says, "archery on Fridays as well", "as well")
+    res = line("archery on Fridays too")
+    eq(on_file("archery"), "2026-12-23 16:00, 2026-12-25 16:00", res.message)
+    send(res.undo)
+    eq(on_file("archery"), "2026-12-23 16:00", "undone")
+    eq(parse("archery also on Fridays at 18:00").says, "Event: archery · Fri 25 Dec 18:00, every week · Theo", "at another hour it is one of its own, of the same child")
+    eq(parse("yoga also on Fridays").title, "yoga", "what is not there is new")
+    -- What was to end goes on.
+    line("archery stops after 6 January")
+    eq(parse("archery ends on 30 March").says, "archery goes on after Wed 6 Jan, the last one is Wed 24 Mar", "a later end")
+    eq(parse("archery until 30 December").says, "Stop archery after Wed 30 Dec", "an earlier one ends it")
+    eq(line("archery goes on").message, "archery: without an end.", "or none")
+    eq(named("group", "archery").meta.repeats_until, nil, "gone")
+    eq(parse("archery until June").says, "Stop archery after Wed 30 Jun 2027", "with June")
+    -- Holidays.
+    eq(parse("no archery in the school holidays").ask.choices[1].label, "In all school holidays, from now on", "in those on the calendar, or in all")
+    res = line("archery not in the school holidays")
+    eq(tostring(named("group", "archery").meta.school_days), "true", res.message)
+    eq(parse("archery only in term time").says, "archery is off in the school holidays already.", "said once")
+    send(res.undo)
+    local hols = add("group", "event", "Easter holidays", { date = "2027-03-29", ends_on = "2027-04-09" })
+    local items = {}
+    for _, it in ipairs(FH.away.list(env(), lib.group[hols]).rows) do if it.on and it.row.name == "archery" then items[#items + 1] = FH.away.key(it) end end
+    res = send({ op = "away", carrier = "event", id = hols, starts = "2027-03-29", ends = "2027-04-09", items = items })
+    eq(res.offer and res.offer.label, "Always leave out archery in the school holidays", res.message)
+    res = send(res.offer.op)
+    eq(tostring(named("group", "archery").meta.school_days), "true", res.message)
+    lib.group[hols] = nil
+    -- Turns, and a chore that is called like the school.
+    eq(parse("walking bus: Lena and Mira take turns, changing every week").says, "walking bus: Lena and Mira in turns, a week each, from Tue 22 Dec on", "who takes turns")
+    res = line("Lena and Mira take turns with the walking bus")
+    eq(named("note", "walking bus").ownerId .. " " .. named("note", "walking bus").meta.with, lena .. " " .. FH.rules.TURNS .. "Mira", res.message)
+    line("school bus every weekday Mira")
+    eq(parse("no school bus on Wednesday").says, "Skip school bus, Wed 23 Dec, only this time", "no free day of the school")
+    -- Skipped on one page, ticked on another.
+    send({ op = "skip", rule = "todo_due", id = named("note", "school bus").id, date = TODAY })
+    truthy(send({ op = "done", rule = "todo_due", id = named("note", "school bus").id, due = TODAY }).message:find("was skipped on Tue 22 Dec", 1, true), "it was not done")
+    eq(parse("Theo empties the washing basket every day").says:match("[^·]+$"), " Theo", "he does it")
+    eq(parse("Theo takes his tablets every day").says:find("for Theo", 1, true) ~= nil, true, "and somebody gives him these")
+    local both_ill = parse("Lena is ill today and tomorrow")
+    eq(both_ill.says, "Event: Lena is ill · Tue 22 Dec to Wed 23 Dec · Lena", "both days")
+    eq(pcall(A.op, "move", function() end), false, "an op has its name for itself")
+    for _, name in ipairs({ "oboe", "archery", "walking bus", "school bus" }) do clear(name) end
+  end
+  there_already()
 
   -- (A function of its own: the host's engine has room for so many locals in one.)
   local function some_months()

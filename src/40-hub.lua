@@ -1713,7 +1713,7 @@ local function move_form(item, id, env)
         end
         -- What does not repeat yet has its last day beside the rhythm.
         if not only then rhythm, seldom = rhythm .. seldom, "" end
-        about = '<details class="fh-about"><summary>' .. (seldom ~= "" and (weekdays ~= "" and item.repeats == "weekly" and "Other weekdays, last day, name, " or "Last day, name, ") or "Name, ") .. (event and "place" or "") .. (only and (event and "" or "with whom") or (event and "" or "with whom")) .. (event and not only and not starts_on and ", last day" or "") .. (item.repeats and " (every time)" or night and " (all days)" or "") .. '</summary>'
+        about = '<details class="fh-about"><summary>' .. (seldom ~= "" and (weekdays ~= "" and item.repeats == "weekly" and "Other weekdays, holidays, last day, name, " or "Holidays, last day, name, ") or "Name, ") .. (event and "place" or "") .. (only and (event and "" or "with whom") or (event and "" or "with whom")) .. (event and not only and not starts_on and ", last day" or "") .. (item.repeats and " (every time)" or night and " (all days)" or "") .. '</summary>'
             .. seldom .. U.field(id .. "-name", "Name", U.input(id .. "-name", "name", "text", item.title, 'required maxlength="1000"'))
             .. (company or "") .. (event and U.field(id .. "-where", "Where", U.input(id .. "-where", "location", "text", item.location, 'maxlength="200"')) or "")
             .. (event and not only and not starts_on and U.field(id .. "-ends-on", "Last day, if it takes several", U.input(id .. "-ends-on", "ends_on", "date", item.last)) or "")
@@ -1722,6 +1722,7 @@ local function move_form(item, id, env)
         elseif only and H.is_last(item) then
             more[#more + 1] = U.action(names and "Keep going on " .. own or "Keep going after this one", { op = "move", rule = item.rule, id = item.id, repeats_until = "" }, { name = item.title })
         elseif only then
+            if item.until_day then more[#more + 1] = U.action(names and "Don't stop " .. own or "Don't stop after " .. D.short(item.until_day, env.today), { op = "move", rule = item.rule, id = item.id, repeats_until = "" }, { name = item.title }) end
             -- The course is over, and this one does not take place any more either.
             if item.had_some or item.begins and item.begins < round then more[#more + 1] = U.action(named and "Stop before " .. named or "Stop now, without this one", { op = "stop_series", rule = item.rule, id = item.id, also = names and ids or nil, date = round }, { name = item.title }) end
             if names then more[#more + 1] = U.action("Stop " .. names .. " after this one", { op = "stop_series", rule = item.rule, id = item.id, also = ids, date = D.add(round, 1) }, { name = item.title }) end
@@ -1797,7 +1798,7 @@ local function move_form(item, id, env)
         .. fold .. U.form(id .. "-move", "move", { rule = item.rule, id = item.id, only = only, day = night or block and item.date or nil, begins = starts_on, also_was = also_was, all = all_of }):gsub(">$", " data-fh-partial>")
         .. '<div class="fh-pair">' .. table.concat(fields) .. "</div>" .. rhythm .. about .. save .. "</form>" .. into .. stop
         .. (#foot > 0 and ('<div class="fh-actions fh-pop__foot">' .. table.concat(foot) .. "</div>") or "")
-        .. (#more > 0 and ('<details class="fh-more"><summary>Stop or remove</summary>' .. (only and (item.had_some or item.begins and item.begins < round) and '<p class="fh-muted">Stop keeps the past ones on the calendar, and Remove takes them off as well.</p>' or "") .. '<div class="fh-actions">' .. table.concat(more) .. "</div></details>") or "")
+        .. (#more > 0 and ('<details class="fh-more"><summary>' .. (only and (item.until_day or H.is_last(item)) and "Keep going, stop or remove" or "Stop or remove") .. '</summary>' .. (only and (item.had_some or item.begins and item.begins < round) and '<p class="fh-muted">Stop keeps the past ones on the calendar, and Remove takes them off as well.</p>' or "") .. '<div class="fh-actions">' .. table.concat(more) .. "</div></details>") or "")
 end
 
 H.move_form = move_form

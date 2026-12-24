@@ -260,15 +260,17 @@ function Y.term_offer(read, ids, first, env)
 end
 
 A.op("term_only", function(args, env)
-    local ops, name, off = {}, nil, ""
+    local ops, names, off = {}, {}, ""
     for i, one in ipairs(type(args.entries) == "table" and args.entries or {}) do
         if i > 7 or type(one) ~= "table" then A.fail("That cannot be done from here.") end
         local out = A.OPS.move({ op = "move", rule = one.rule, id = one.id, term = "1" }, env)
         A.join_undo(ops, out.undo)
-        name, off = name or out.message:match("^(.-): "), out.message:match(" Off while there is no school: .+$") or off
+        local name = out.message:match("^(.-): ")
+        if name and not FH.util.contains(names, name) then names[#names + 1] = name end
+        off = out.message:match(" Off while there is no school: .+$") or off
     end
     if #ops == 0 then A.fail("That cannot be done from here.") end
-    return { message = (name or "Done") .. ": not in the school holidays." .. off, undo = { op = "undo_all", ops = ops } }
+    return { message = (names[1] and FH.shopping.names(names) or "Done") .. ": not in the school holidays." .. off, undo = { op = "undo_all", ops = ops } }
 end)
 
 -- It was added as `id`: the holidays remember what they left out, so that it comes back with them. Returns the undos.

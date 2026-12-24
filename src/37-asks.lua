@@ -744,7 +744,8 @@ local function skips(read, env, text)
     local item = #found == 1 and theirs and found[1].item
     if #found == 0 and read.date and read.kind == "todo" then return bin_round(words, read.date, env) end
     -- "No climbing" is not about "Pack the climbing kit".
-    if item and item.rule == "todo_due" then for _, word in ipairs(words) do if FH.capture.is_event(word) or FH.capture.GOES[word] then item = nil end end end
+    -- It is about the "School run", where that is all of its name.
+    if item and item.rule == "todo_due" and #K.words_for(item.title, env.people) > #words then for _, word in ipairs(words) do if FH.capture.is_event(word) or FH.capture.GOES[word] then item = nil end end end
     -- One round of a chore can be left out, where the line says which.
     local chore = item and item.rule == "todo_due" and (item.repeats or "") ~= "" and read.date ~= nil
     if not item or item.rule ~= "event_date" and not chore or read.kind == "event" and not read.date then return nil end

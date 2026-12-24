@@ -112,7 +112,7 @@ A.op("each_day", function(args, env)
         if #said == 0 then return { message = called .. ": " .. term .. "." .. off, undo = { op = "undo_all", ops = ops } } end
         clash = " And " .. term .. "." .. off .. clash
     end
-    return { message = called .. ": " .. (#said > 0 and table.concat(said, ", ") or "changed") .. " on " .. A.text(args.days, 100) .. (days[1] ~= "" and ", from " .. D.short(days[1], env.today) .. " on" or "") .. "." .. clash,
+    return { message = called .. ": " .. (#said > 0 and table.concat(said, ", ") or "changed") .. " on " .. A.text(args.days, 100) .. (days[1] ~= "" and first.span ~= "once" and ", from " .. D.short(days[1], env.today) .. " on" or "") .. "." .. clash,
         undo = { op = "undo_all", ops = ops } }
 end)
 

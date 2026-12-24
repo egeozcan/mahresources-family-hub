@@ -22,7 +22,11 @@ A.ANSWERS_KEPT = 30
 -- Of older ones only the ticket is kept: a phone may send a change again days later.
 A.TICKETS_KEPT = 300
 
-function A.op(name, fn) A.OPS[name] = fn end
+function A.op(name, fn)
+    -- Two files with the same name in mind: the second would take the place of the first without a word.
+    if A.OPS[name] then error("The op " .. name .. " is there already.", 2) end
+    A.OPS[name] = fn
+end
 
 -- A number that is another one after every change made in the hub. A page asks for it, to
 -- know whether it has to be drawn again.
@@ -1699,6 +1703,7 @@ A.op("done", function(args, env)
     if row.meta.status == "done" or args.due and row.meta.due ~= args.due then
         local by, who = row.meta.done_by, ""
         for _, p in ipairs(env.people) do if p.name == by then who = " by " .. (env.me and env.me.id == p.id and "you" or p.short) end end
+        if args.due and tostring(row.meta.skips):find(args.due, 1, true) then return { message = A.brief(row.name) .. " was skipped on " .. D.short(args.due, env.today) .. ". Next time " .. D.short(row.meta.due, env.today) .. "." } end
         return { message = A.brief(row.name) .. " was ticked off already" .. who .. "." }
     end
     -- (As it was: what is written changes the row.)
