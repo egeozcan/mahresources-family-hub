@@ -374,12 +374,71 @@ local function lasts_until(said, env)
         op = { op = "move", rule = "event_date", id = one.id, ends_on = last }, choices = { { label = "Make a new entry", set = { kind = "event" } } } }
 end
 
+local OFF = { "pauses", "is%s+paused", "paused", "is%s+pausing", "takes%s+a%s+break", "has%s+a%s+break", "is%s+on%s+hold", "on%s+hold", "is%s+off", "off", "is%s+cancell?ed", "cancell?ed", "is%s+not%s+on", "stops" }
+local AGAIN = { "starts%s+again", "begins%s+again", "is%s+back%s+on", "is%s+on%s+again", "is%s+back", "resumes", "comes%s+back" }
+local MANY = { a = 1, one = 1, two = 2, three = 3, four = 4, five = 5, six = 6 }
+-- "Laundry starts again" and "swap dishwasher with Lena today": how this is said elsewhere, or nil. Only of what is there.
+local function in_other_words(said, env)
+    local low = said:lower()
+    for _, words in ipairs(AGAIN) do
+        local what = low:match("^(%S.-)%s+" .. words .. "$")
+        if what and not K.goes_on(said, env) and (the_one(what, env) or #(A.removed(env.today) or {}) > 0) then return said:sub(1, #what) .. " goes on" end
+    end
+    local thing, whom = said:match("^[sS]wap%s+(%S.-)%s+with%s+(%S.*)$")
+    if thing then
+        local name, on = whom:match("^(%S+)%s*(.*)$")
+        local p = C.person_named(env.people, name:lower())
+        local one = p and env.me and p.id ~= env.me.id and the_one(thing:gsub("^[tT]he%s+", ""):gsub("^[mM]y%s+", ""), env) or nil
+        if not one or one.rule ~= "todo_due" then return nil end
+        if on == "" then return "swap " .. one.title .. " " .. FH.ui.first_name(env.me.name) .. " and " .. FH.ui.first_name(p.name) end
+        local iso = C.parse("x " .. on, opts_of(env)).date
+        local taker = nil
+        for _, at in ipairs(iso and one.rows or {}) do
+            if #D.occurrences(at.begins, at.row.meta.repeats, iso, D.add(iso, 1), at.row.meta.skips, at.row.meta.repeats_until) > 0 then taker = A.whose_round(at.row, iso, env) == p.id and env.me or p end
+        end
+        return taker and FH.ui.first_name(taker.name) .. " does " .. one.title .. " " .. on or nil
+    end
+    return nil
+end
+
+-- What is off, and for how long: "swimming pauses until Easter", "no swimming for two weeks", "swimming is cancelled this month".
+local function off_so_long(said, env)
+    local low = said:lower()
+    local what, long = low:match("^no%s+(%S.-)%s+(for%s+%w+%s+%a+)$"), nil
+    if what then what, long = low:match("^no%s+(%S.-)%s+(for%s+%w+%s+%a+)$") else what, long = low:match("^skip%s+(%S.-)%s+(for%s+%w+%s+%a+)$") end
+    if not what then what, long = low:match("^pause%s+(%S.-)%s+(for%s+%w+%s+months?)$") end
+    if not what then what, long = low:match("^no%s+(%S.-)%s+(this%s+month)$") end
+    if not what then what, long = low:match("^skip%s+(%S.-)%s+(this%s+month)$") end
+    if not what then what, long = low:match("^pause%s+(%S.-)%s+(this%s+month)$") end
+    for _, words in ipairs(OFF) do
+        for _, tail in ipairs({ "until%s+%S.*", "till%s+%S.*", "for%s+%w+%s+%a+", "this%s+month" }) do
+            if not what then what, long = low:match("^(%S.-)%s+" .. words .. "%s+(" .. tail .. ")$") end
+        end
+    end
+    local there = false
+    for _, one in ipairs(what and #what < 60 and K.series_named(what, C.all_mentioned(what, env.people), env, env.today) or {}) do there = there or one.whole or false end
+    if not there then return nil end
+    if long:find("month$") and long:find("^this") then return "no " .. what .. " in " .. D.MONTH_NAMES[tonumber(env.today:sub(6, 7))] end
+    local n = long:match("^for%s+(%w+)%s+months?$")
+    if n then
+        local many = tonumber(n) or MANY[n]
+        if not many or many < 1 or many > 12 then return nil end
+        return "pause " .. what .. " until " .. D.long(D.next_round(env.today, "monthly", D.add(env.today, many * 30 - 3))):gsub("^%a+,?%s+", "")
+    end
+    return "pause " .. what .. " " .. long
+end
+
 local move = K.move
 function K.move(text, env, day, office, this_week)
     -- "Piano until June" is with June, as in "piano every Monday until June".
     text = tostring(text or ""):gsub("^(%S.-%s[uU]ntil%s+)(%a+)[%.!]*$", function(lead, month) return R.MONTHS[month:lower()] and #month > 2 and lead .. "end of " .. month or nil end)
     local said = not day and not office and not this_week and #tostring(text) < 100 and U.trim(tostring(text or "")):gsub("[%.!]+$", "") or nil
     if said and said:find("[\n%?]") then said = nil end
+    local other = said and in_other_words(said, env) or nil
+    if other and other:lower() ~= said:lower() then
+        local there = K.move(other, env, day, office, this_week)
+        if there then return there end
+    end
     -- "Gym only on Mondays", which is there on Mondays and Wednesdays: said of what comes again it is for good.
     local bare = said and (said:match("^(.-%S)%s+[oO]nly%s+[oO]n%s+%a+$") or said:match("^(.-%S)%s+[oO]n%s+%a+%s+[oO]nly$"))
     if bare and the_one(bare, env) then
@@ -423,6 +482,11 @@ end
 -- "No school run on Friday", and it is off then anyway.
 local cancelled = K.cancelled
 function K.cancelled(read, env, text)
+    local so_long = off_so_long((U.trim(tostring(text or "")):gsub("[%.!]+$", "")), env)
+    if so_long and so_long:lower() ~= U.trim(tostring(text)):lower() then
+        local there = K.cancelled(C.parse(so_long, opts_of(env)), env, so_long)
+        if there then return there end
+    end
     local there = cancelled(read, env, text)
     if there then return or_all(there, (U.trim(tostring(text)):gsub("[%.!]+$", "")), env) end
     local name = not there and read.date and (read.title:match("^[nN]o%s+(.+)$") or read.title:match("^[sS]kip%s+(.+)$"))

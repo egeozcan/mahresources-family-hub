@@ -161,6 +161,7 @@ For something that repeats there are two buttons. The first changes this one tim
 - `Judo not in the school holidays` leaves it out in all of them. Once you have settled the list of some school holidays, the message offers the same for the lessons you skipped.
 - A chore on Mondays and Thursdays is one row: on Thursday nobody asks for Monday's any more, one tick settles both, and "Next time" is the sooner of the two. "Save this time" with another hour or day is about that one time, which is over when the next one comes.
 - `Tidy desk every Wednesday Lena and Theo, each their own` (or "Each their own" under the line) is an entry and a tick for each of them, so that you see who has not done it. `No tidy desk next week` is about both, and `tidy desk done` asks whose.
+- A pause can be said in many ways: `no swimming for two weeks`, `swimming pauses until Easter`, `swimming is cancelled this month`. `Laundry starts again` lets go on what was stopped, and `swap dishwasher with Lena today` gives the turn to whichever of you does not have it.
 - `Gym only on Mondays` takes away its Wednesdays, and `Jonas away in April` is the whole month.
 - `Descale the kettle every month after it is done` counts from the day it was ticked. Without these words a monthly chore done more than nine days late offers "Count from today".
 - `School holidays until 16 April` puts off the last day of those that are on the calendar.

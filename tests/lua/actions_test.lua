@@ -5811,6 +5811,28 @@ do
   end
   one_each()
 
+  local function pauses_as_said()
+    line("curling every Thursday 16:00 Lena")
+    for text, want in pairs({
+      ["no curling for two weeks"] = "Pause curling until Tue 5 Jan: Thu 24 Dec and Thu 31 Dec",
+      ["curling is off for two weeks"] = "Pause curling until Tue 5 Jan: Thu 24 Dec and Thu 31 Dec",
+      ["curling is cancelled this month"] = "Skip curling in December: Thu 24 Dec and Thu 31 Dec",
+      ["curling pauses until Easter"] = "Pause curling until Sun 28 Mar: 14 times",
+      ["curling takes a break until February"] = "Pause curling until Mon 1 Feb: 6 times",
+      ["pause curling for a month"] = "Pause curling until Fri 22 Jan: 5 times",
+    }) do eq(parse(text).says, want, text) end
+    clear("curling")
+    truthy(parse("no telly for two weeks").says:find("To-do", 1, true), "nothing of that name is there")
+    eq(parse("luge Mira every Tuesday 8:30 6 times").says, "Event: luge · starting Tue 22 Dec 08:30, every week until Tue 26 Jan · Mira", "it is on its day, whenever the last one was")
+    local pots = add("note", "todo", "scour the pots", { due = "2026-12-22", repeats = "daily", status = "open", with = FH.rules.TURNS .. "Mira" }, lena)
+    eq(parse("swap scour the pots with Lena today").says, "Give “scour the pots” on Tue 22 Dec to Mira, only this time", "her turn is mine")
+    eq(parse("swap scour the pots with Lena tomorrow").says, "Give “scour the pots” on Wed 23 Dec to Lena, only this time", "and mine is hers")
+    lib.note[pots].meta = { due = "2026-12-22", repeats = "weekly", status = "open", repeats_until = "2026-12-29" }
+    for _, text in ipairs({ "scour the pots starts again", "scour the pots is back on" }) do eq(parse(text).says, "scour the pots goes on after Tue 29 Dec", text) end
+    lib.note[pots] = nil
+  end
+  pauses_as_said()
+
   -- (A function of its own: the host's engine has room for so many locals in one.)
   local function some_months()
     -- Somebody takes over the bedding while Jonas is away, and does not get to it: it is late, until its next round comes.

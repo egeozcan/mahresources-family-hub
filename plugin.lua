@@ -17055,7 +17055,7 @@ function says(read, env)
     if read.with == FH.rules.ALL_OF_US then out[#out + 1] = with else out[#out + 1] = (who ~= "" and who or read.kind == "memory" and #env.people > 0 and "about all of you" or child and "for " .. child.short .. ", nobody’s job yet" or "nobody yet") .. (with and (", " .. with) or "") end
     if read.kind == "event" and read.location then out[#out + 1] = read.location end
     if read.let_go and read.repeats and not read.routine then out[#out + 1] = FH.hub.is_lift(read.title) and "over after its day, ticked or not" or "gone after a day if missed" end
-    if read.counted then out[#out + 1] = "counted from the day it was done" end
+    if read.since_done then out[#out + 1] = "counted from the day it was done" end
     if read.bring then out[#out + 1] = "to bring: " .. table.concat(read.bring, ", ", 2) end
     if read.event then out[#out + 1] = FH.memories.event_text(read.event) end
     return table.concat(out, " · ")
@@ -31704,7 +31704,7 @@ C.parse = function(text, opts)
         if since == 0 and line:lower():find("%severy%s") then line, since = line:gsub("%s+" .. words .. "%s*$", "") end
     end
     local read = parse(since > 0 and line or text, opts)
-    if since > 0 and read and read.kind == "todo" and read.repeats then read.from_done, read.counted = true, true end
+    if since > 0 and read and read.kind == "todo" and read.repeats then read.from_done, read.since_done = true, true end
     if read and not read.op then C.a_routine({ read }) end
     -- "School run every weekday 7:40 Mira" is a job: somebody else can have it while she is away.
     if read and read.kind == "event" and not opts.kind and not read.op and read.repeats and not read.more and not read.with and not read.time_to and C.is_run(read.title) and #C.all_mentioned(read.title, opts.people or {}) == 0
@@ -32020,10 +32020,12 @@ end
 function Y.no_school(env, row, was)
     if Y.absence(row.name, env.people, row.ownerId, row.meta) ~= "school" then return nil end
     local data = Y.repeating(env)
-    for _, one in ipairs(data and data.todos.items or {}) do
-        -- What this action has written already.
-        local known = env.settled and env.settled["note" .. one.id]
-        if known then one.meta = known.meta end
+    -- What this action has written already is not read back.
+    for key, kind in pairs({ todos = "note", events = "group" }) do
+        for _, one in ipairs(data and data[key].items or {}) do
+            local known = env.settled and env.settled[kind .. one.id]
+            if known then one.meta = known.meta end
+        end
     end
     local list = data and Y.list(env, row, {}, {}, data)
     local noted, ops, names = Y.left_out(row.meta), {}, {}
@@ -35551,12 +35553,71 @@ local function lasts_until(said, env)
         op = { op = "move", rule = "event_date", id = one.id, ends_on = last }, choices = { { label = "Make a new entry", set = { kind = "event" } } } }
 end
 
+local OFF = { "pauses", "is%s+paused", "paused", "is%s+pausing", "takes%s+a%s+break", "has%s+a%s+break", "is%s+on%s+hold", "on%s+hold", "is%s+off", "off", "is%s+cancell?ed", "cancell?ed", "is%s+not%s+on", "stops" }
+local AGAIN = { "starts%s+again", "begins%s+again", "is%s+back%s+on", "is%s+on%s+again", "is%s+back", "resumes", "comes%s+back" }
+local MANY = { a = 1, one = 1, two = 2, three = 3, four = 4, five = 5, six = 6 }
+-- "Laundry starts again" and "swap dishwasher with Lena today": how this is said elsewhere, or nil. Only of what is there.
+local function in_other_words(said, env)
+    local low = said:lower()
+    for _, words in ipairs(AGAIN) do
+        local what = low:match("^(%S.-)%s+" .. words .. "$")
+        if what and not K.goes_on(said, env) and (the_one(what, env) or #(A.removed(env.today) or {}) > 0) then return said:sub(1, #what) .. " goes on" end
+    end
+    local thing, whom = said:match("^[sS]wap%s+(%S.-)%s+with%s+(%S.*)$")
+    if thing then
+        local name, on = whom:match("^(%S+)%s*(.*)$")
+        local p = C.person_named(env.people, name:lower())
+        local one = p and env.me and p.id ~= env.me.id and the_one(thing:gsub("^[tT]he%s+", ""):gsub("^[mM]y%s+", ""), env) or nil
+        if not one or one.rule ~= "todo_due" then return nil end
+        if on == "" then return "swap " .. one.title .. " " .. FH.ui.first_name(env.me.name) .. " and " .. FH.ui.first_name(p.name) end
+        local iso = C.parse("x " .. on, opts_of(env)).date
+        local taker = nil
+        for _, at in ipairs(iso and one.rows or {}) do
+            if #D.occurrences(at.begins, at.row.meta.repeats, iso, D.add(iso, 1), at.row.meta.skips, at.row.meta.repeats_until) > 0 then taker = A.whose_round(at.row, iso, env) == p.id and env.me or p end
+        end
+        return taker and FH.ui.first_name(taker.name) .. " does " .. one.title .. " " .. on or nil
+    end
+    return nil
+end
+
+-- What is off, and for how long: "swimming pauses until Easter", "no swimming for two weeks", "swimming is cancelled this month".
+local function off_so_long(said, env)
+    local low = said:lower()
+    local what, long = low:match("^no%s+(%S.-)%s+(for%s+%w+%s+%a+)$"), nil
+    if what then what, long = low:match("^no%s+(%S.-)%s+(for%s+%w+%s+%a+)$") else what, long = low:match("^skip%s+(%S.-)%s+(for%s+%w+%s+%a+)$") end
+    if not what then what, long = low:match("^pause%s+(%S.-)%s+(for%s+%w+%s+months?)$") end
+    if not what then what, long = low:match("^no%s+(%S.-)%s+(this%s+month)$") end
+    if not what then what, long = low:match("^skip%s+(%S.-)%s+(this%s+month)$") end
+    if not what then what, long = low:match("^pause%s+(%S.-)%s+(this%s+month)$") end
+    for _, words in ipairs(OFF) do
+        for _, tail in ipairs({ "until%s+%S.*", "till%s+%S.*", "for%s+%w+%s+%a+", "this%s+month" }) do
+            if not what then what, long = low:match("^(%S.-)%s+" .. words .. "%s+(" .. tail .. ")$") end
+        end
+    end
+    local there = false
+    for _, one in ipairs(what and #what < 60 and K.series_named(what, C.all_mentioned(what, env.people), env, env.today) or {}) do there = there or one.whole or false end
+    if not there then return nil end
+    if long:find("month$") and long:find("^this") then return "no " .. what .. " in " .. D.MONTH_NAMES[tonumber(env.today:sub(6, 7))] end
+    local n = long:match("^for%s+(%w+)%s+months?$")
+    if n then
+        local many = tonumber(n) or MANY[n]
+        if not many or many < 1 or many > 12 then return nil end
+        return "pause " .. what .. " until " .. D.long(D.next_round(env.today, "monthly", D.add(env.today, many * 30 - 3))):gsub("^%a+,?%s+", "")
+    end
+    return "pause " .. what .. " " .. long
+end
+
 local move = K.move
 function K.move(text, env, day, office, this_week)
     -- "Piano until June" is with June, as in "piano every Monday until June".
     text = tostring(text or ""):gsub("^(%S.-%s[uU]ntil%s+)(%a+)[%.!]*$", function(lead, month) return R.MONTHS[month:lower()] and #month > 2 and lead .. "end of " .. month or nil end)
     local said = not day and not office and not this_week and #tostring(text) < 100 and U.trim(tostring(text or "")):gsub("[%.!]+$", "") or nil
     if said and said:find("[\n%?]") then said = nil end
+    local other = said and in_other_words(said, env) or nil
+    if other and other:lower() ~= said:lower() then
+        local there = K.move(other, env, day, office, this_week)
+        if there then return there end
+    end
     -- "Gym only on Mondays", which is there on Mondays and Wednesdays: said of what comes again it is for good.
     local bare = said and (said:match("^(.-%S)%s+[oO]nly%s+[oO]n%s+%a+$") or said:match("^(.-%S)%s+[oO]n%s+%a+%s+[oO]nly$"))
     if bare and the_one(bare, env) then
@@ -35600,6 +35661,11 @@ end
 -- "No school run on Friday", and it is off then anyway.
 local cancelled = K.cancelled
 function K.cancelled(read, env, text)
+    local so_long = off_so_long((U.trim(tostring(text or "")):gsub("[%.!]+$", "")), env)
+    if so_long and so_long:lower() ~= U.trim(tostring(text)):lower() then
+        local there = K.cancelled(C.parse(so_long, opts_of(env)), env, so_long)
+        if there then return there end
+    end
     local there = cancelled(read, env, text)
     if there then return or_all(there, (U.trim(tostring(text)):gsub("[%.!]+$", "")), env) end
     local name = not there and read.date and (read.title:match("^[nN]o%s+(.+)$") or read.title:match("^[sS]kip%s+(.+)$"))

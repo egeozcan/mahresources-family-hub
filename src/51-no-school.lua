@@ -299,10 +299,12 @@ end
 function Y.no_school(env, row, was)
     if Y.absence(row.name, env.people, row.ownerId, row.meta) ~= "school" then return nil end
     local data = Y.repeating(env)
-    for _, one in ipairs(data and data.todos.items or {}) do
-        -- What this action has written already.
-        local known = env.settled and env.settled["note" .. one.id]
-        if known then one.meta = known.meta end
+    -- What this action has written already is not read back.
+    for key, kind in pairs({ todos = "note", events = "group" }) do
+        for _, one in ipairs(data and data[key].items or {}) do
+            local known = env.settled and env.settled[kind .. one.id]
+            if known then one.meta = known.meta end
+        end
     end
     local list = data and Y.list(env, row, {}, {}, data)
     local noted, ops, names = Y.left_out(row.meta), {}, {}

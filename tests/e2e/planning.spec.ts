@@ -1744,3 +1744,31 @@ test('what I do myself, and what somebody does every week, changes the entry tha
   await box().fill('');
   await hub.admin.postForm(`/v1/group/delete?Id=${walk}`, {});
 });
+
+test('school holidays that move leave the lessons of the days before on again', async () => {
+  // On days of their own, far from what the other tests put on the calendar.
+  let monday = addDays(seeded!.today, 280);
+  while (new Date(`${monday}T00:00:00Z`).getUTCDay() !== 1) monday = addDays(monday, 1);
+  const lesson = await createGroup(hub.admin, { name: 'Glockenspiel lesson', categoryId: tax!.groups.event, ownerId: seeded!.ids.lena, meta: { date: addDays(monday, -20), time: '15:00', repeats: 'weekly', school_days: true } });
+  const long = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+  await page.goto(HUB_PATH);
+  await box().fill(`school holidays ${long(monday)} to ${long(addDays(monday, 11))}`);
+  await expect(says()).toContainText('School holidays', { ignoreCase: true });
+  await box().press('Enter');
+  await expect(status()).toContainText('Glockenspiel lesson');
+  const meta = async (id: number) => (await (await hub.admin.get('/v1/group', { id })).json()).Meta;
+  expect((await meta(lesson)).skips).toBe(`${addDays(monday, 1)}, ${addDays(monday, 8)}`);
+  await page.goto(`${HUB_PATH}/week?week=${monday}`);
+  // "All days, begin on: … Mon 24", which stands in the menu of the holidays.
+  await page.evaluate(() => {
+    const all = [...document.querySelectorAll('button')];
+    all.find((b) => /All days, begin on/.test(b.closest('[role=group],fieldset,div')?.textContent ?? '') && b.textContent?.trim().startsWith('Mon '))!.click();
+  });
+  await expect(status()).toContainText('moved to');
+  expect((await meta(lesson)).skips).toBe(`${addDays(monday, 8)}, ${addDays(monday, 15)}`);
+  await undo();
+  expect((await meta(lesson)).skips).toBe(`${addDays(monday, 1)}, ${addDays(monday, 8)}`);
+  await hub.admin.postForm(`/v1/group/delete?Id=${lesson}`, {});
+  const about = await (await hub.admin.get('/v1/groups', { name: 'School holidays' })).json();
+  for (const row of about.groups ?? about) if (row.Meta?.date === monday) await hub.admin.postForm(`/v1/group/delete?Id=${row.ID}`, {});
+});

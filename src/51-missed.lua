@@ -65,7 +65,7 @@ C.parse = function(text, opts)
         if since == 0 and line:lower():find("%severy%s") then line, since = line:gsub("%s+" .. words .. "%s*$", "") end
     end
     local read = parse(since > 0 and line or text, opts)
-    if since > 0 and read and read.kind == "todo" and read.repeats then read.from_done, read.counted = true, true end
+    if since > 0 and read and read.kind == "todo" and read.repeats then read.from_done, read.since_done = true, true end
     if read and not read.op then C.a_routine({ read }) end
     -- "School run every weekday 7:40 Mira" is a job: somebody else can have it while she is away.
     if read and read.kind == "event" and not opts.kind and not read.op and read.repeats and not read.more and not read.with and not read.time_to and C.is_run(read.title) and #C.all_mentioned(read.title, opts.people or {}) == 0
