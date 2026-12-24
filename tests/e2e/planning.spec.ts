@@ -1928,7 +1928,7 @@ test('a time that was changed can end the series, and a week of repeating shifts
   const once = await createGroup(hub.admin, { name: 'Marimba', categoryId: tax!.groups.event, ownerId: lena, meta: { date: addDays(from, 1), time: '18:15', with: 'Mira', round: addDays(from, 1), round_of: lesson, usual: 'Tue 18:00' } });
   const shift = await createGroup(hub.admin, { name: 'Mira late shift', categoryId: tax!.groups.event, ownerId: mira, meta: { date: from, ends_on: addDays(from, 4), time: '13:30', kind: 'shift', repeats: 'three_weekly' } });
   await page.goto(`${HUB_PATH}/week?week=${from}`);
-  const row = page.locator('li.fh-item', { hasText: 'Marimba' }).first();
+  const row = page.locator('li.fh-item').filter({ has: page.getByRole('link', { name: 'Marimba', exact: true }) }).first();
   await row.locator('summary', { hasText: '⋯' }).click();
   await row.locator('summary', { hasText: 'Stop or remove' }).click();
   await row.getByRole('button', { name: /^Stop after this one/ }).click();
