@@ -35059,17 +35059,17 @@ local function another_hour(said, env)
     if not one then return nil end
     local name = A.brief(one.title)
     if read.repeats then
-        local left = {}
+        local left, was = {}, nil
         for _, at in ipairs(one.rows) do left[D.weekday(at.begins)] = at.row.meta.repeats == "weekly" and at or nil end
         local parts, time = { rule = one.rule, rows = {} }, nil
         for _, iso in ipairs({ read.date, unpack(read.also or {}) }) do
             local at = left[D.weekday(iso)]
             local new = at and hour_of(read, at.row)
             if not new or time and new ~= time then return nil end
-            time, parts.rows[#parts.rows + 1] = new, at
+            time, was, parts.rows[#parts.rows + 1] = new, was or at.row.meta.time, at
         end
         local op, days = each_part(parts, { time = time, time_to = read.time_to })
-        return { kind = "move", title = one.title, says = name .. " at " .. time .. " on " .. days .. ", from now on", op = op, asks = "Or:", choices = { new_one(one) } }
+        return { kind = "move", title = one.title, says = name .. " at " .. time .. " on " .. days .. ", from now on, instead of " .. was, op = op, asks = "Or:", choices = { new_one(one) } }
     end
     local from, stop = read.date, read.date and D.add(read.date, 1)
     if bare then

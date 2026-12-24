@@ -4829,7 +4829,7 @@ do
   local function kayak() local list = {} for _, row in pairs(lib.group) do if tostring(row.name):lower() == "kayaking" then list[#list + 1] = row.meta.date .. " " .. row.meta.time .. (row.meta.repeats_until and " to " .. row.meta.repeats_until or "") end end table.sort(list) return table.concat(list, ", ") end
   eq(kayak(), "2026-12-28 17:00", "one")
   local boat = parse("kayaking Mondays 17:30")
-  eq(boat.says .. " " .. boat.ask.choices[1].label, "kayaking at 17:30 on Mon, from now on Make a new entry", "Add changes it")
+  eq(boat.says .. " " .. boat.ask.choices[1].label, "kayaking at 17:30 on Mon, from now on, instead of 17:00 Make a new entry", "Add changes it")
   r = line("kayaking Mondays 17:30")
   eq(kayak(), "2026-12-28 17:30", r.message)
   send(r.undo)
@@ -5577,8 +5577,8 @@ do
     eq(on_file("oboe"), at_first .. ", 2026-12-29 18:00 once, 2026-12-31 18:00 once", "these two")
     send(res.undo)
     eq(on_file("oboe"), at_first, "undone")
-    eq(parse("oboe every Tuesday and Thursday at 18:00").says, "oboe at 18:00 on Tue and Thu, from now on", "every one of them")
-    eq(parse("oboe every Tuesday at 18:00").says, "oboe at 18:00 on Tue, from now on", "one of its days")
+    eq(parse("oboe every Tuesday and Thursday at 18:00").says, "oboe at 18:00 on Tue and Thu, from now on, instead of 17:00", "every one of them")
+    eq(parse("oboe every Tuesday at 18:00").says, "oboe at 18:00 on Tue, from now on, instead of 17:00", "one of its days")
     eq(parse("Theo oboe every Tuesday at 18:00").op, nil, "of somebody else it is new")
     eq(parse("oboe concert at 18:00 on Tuesday").title, "oboe concert", "and so is something else")
     -- One more day.

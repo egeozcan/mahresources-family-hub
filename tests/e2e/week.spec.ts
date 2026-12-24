@@ -3394,8 +3394,9 @@ test('another hour for what is there every week is one press, and the panel keep
   await expect(status()).toContainText('Trampoline');
   await box.fill('trampoline Mondays 17:30');
   const ask = page.locator('.fh-capture__ask');
-  await expect(ask).toContainText('is there already, every Mon at 17:00.');
-  await ask.getByRole('button', { name: 'Change it to 17:30' }).click();
+  await expect(ask.getByRole('button', { name: 'Make a new entry' })).toBeVisible();
+  await expect(page.locator('#fh-capture-says')).toContainText('Trampoline at 17:30 on Mon, from now on, instead of 17:00');
+  await box.press('Enter');
   await expect(status()).toContainText('17:30');
   await page.goto(`${WEEK}?week=${at}`);
   const rows = page.locator('#week .fh-week .fh-item', { has: page.getByRole('link', { name: 'Trampoline', exact: true }) });
