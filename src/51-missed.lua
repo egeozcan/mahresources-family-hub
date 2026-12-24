@@ -64,7 +64,9 @@ C.parse = function(text, opts)
     for _, words in ipairs({ "after%s+last%s+time", "after%s+the%s+last%s+time", "from%s+last%s+time", "from%s+the%s+last%s+time", "after%s+the%s+last%s+one", "after%s+it%s+was%s+done", "after%s+it%s+was%s+last%s+done", "after%s+it's%s+done", "after%s+it%s+is%s+done", "after%s+it%s+has%s+been%s+done", "after%s+being%s+done", "after%s+doing%s+it", "from%s+when%s+it%s+was%s+done", "from%s+the%s+day%s+it%s+was%s+done", "since%s+it%s+was%s+done" }) do
         if since == 0 and line:lower():find("%severy%s") then line, since = line:gsub("%s+" .. words .. "%s*$", "") end
     end
-    local read = parse(since > 0 and line or text, opts)
+    -- "On Friday 18:00 next week": Friday of next week.
+    line = line:gsub("(%a+day)%s+(a?t?%s*%d%d?:%d%d)%s+(next%s+week)", "%1 %3 %2"):gsub("(%a+day)%s+(a?t?%s*%d%d?[ap]m)%s+(next%s+week)", "%1 %3 %2")
+    local read = parse(line, opts)
     if since > 0 and read and read.kind == "todo" and read.repeats then read.from_done, read.since_done = true, true end
     if read and not read.op then C.a_routine({ read }) end
     -- "School run every weekday 7:40 Mira" is a job: somebody else can have it while she is away.

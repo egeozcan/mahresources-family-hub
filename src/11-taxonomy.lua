@@ -314,6 +314,7 @@ carrier({
         F.string("series", "Part of", { description = "The same for the parts of one series that changed on the way. The hub fills it in." }),
         F.string("skips", "Not on", { description = "Days on which a repeating event does not take place, for example 2026-12-23, 2026-12-30." }),
         F.string("with", "With", { max_length = 100, key_fact = true, description = "Who comes along or takes them, for example Jonas. The hub shows it to both." }),
+        F.enum("turns_by", "Turns change", { opt("time", "Every time"), opt("week", "Every week") }, { description = "For what comes every day and two or more take turns to go along to. They change every time when this is empty." }),
         F.string("location", "Location", { card = true, key_fact = true }),
         F.integer("round_of", "One time of", { description = "The repeating entry it stands in for once. The hub fills it in." }),
         F.date("round", "In place of", { description = "The day it would have been. The hub fills it in." }),

@@ -48,7 +48,7 @@ notice, so `compat_test.lua` looks for it.
 | 49-recipes | C | `FH.week`: reading and writing the ingredients of a recipe, one shopping line per ingredient |
 | 50-week | C | `FH.week`: the Week page and dinners |
 | 51-away | C | `FH.away`: what repeats is skipped while a trip or the holidays last |
-| 51-give-days | C | The op `give_days`: every day of a daily chore from one day to another is somebody else's. `K.along`: "gym on 9 January with Mira". `K.fetched`: "Jonas picks up Theo on Tuesday" |
+| 51-give-days | C | The op `give_days`: every day of a daily chore from one day to another is somebody else's, or somebody else goes along to these rounds of an event. `K.along`: "gym on 9 January with Mira". `K.fetched`: "Jonas picks up Theo on Tuesday" |
 | 51-no-school | C | `FH.away`: single days without school, what is for school, and what is off then by itself |
 | 51-amounts | C | `FH.amounts`: reading, comparing and adding amounts ("2 on the list, 6 more, 8 in total") |
 | 51-said | C | `FH.week`: sentences about dinners: none, eating out, "instead of", swaps, "for 8", `recipe ...`, `ingredients for ...`, "what is for dinner", and "Make it the dinner" for what became something else |
@@ -61,7 +61,7 @@ notice, so `compat_test.lua` looks for it.
 | 51-turns-by-week | C | Wraps `FH.capture.parse` and `K.move`: "one week Lena, one week Theo" (`turns_by`), also for a chore that is there already |
 | 51-who-does | C | Wraps `FH.capture.parse`, `K.move`, `K.cancelled`, `K.preview` and `K.saved`: a chore that is there already and is said again with whose it is, a few other words for a change, and bin day in the words of any chore (`no_bins`) |
 | 51-written-otherwise | C | Wraps `FH.capture.parse`, `K.preview`, `K.saved`, `K.move` and `K.cancelled`: "until Easter", "until the summer holidays" (`read.until_words`), "rent every 1st and 15th", "bins this week on Saturday", "no more guitar", "swap the bathroom Lena and Theo" (op `swap_turns`), "judo now 17:30", "no chores next week" (op `skip_all`). Wraps `K.done`: "bathroom done". `K.beside` asks about a single thing that has the name of something that comes back |
-| 51-you-have-that | C | Loaded last of these: a line about a series that is there changes it, with "Make a new entry" beside it. Wraps `K.move` ("judo at 18:00 on Tuesday", "is at 18:00 next week", "also on Thursdays", "goes on until June", "not in the school holidays", "school run: Jonas and Mira take turns"), `K.cancelled`, `C.parse` and the op `away` (which then offers `term_only`) |
+| 51-you-have-that | C | Loaded last of these: a line about a series that is there changes it, with "Make a new entry" beside it. Wraps `K.move` ("judo at 18:00 on Tuesday", "is at 18:00 next week", "also on Thursdays", "goes on until June", "not in the school holidays", "school run: Jonas and Mira take turns", "Jonas does the school run next week"), `K.cancelled` ("no judo for two weeks", "delete judo"), `C.parse` and the ops `away` (which then offers `term_only`), `move` and `each_day` (which offer the bag of a lesson as well). The op `for_each` does several changes at once, one write for each row |
 | 51-words-again | C | Wraps `K.move` and `FH.capture.parse`: `K.goes_on` ("resume climbing"), "is Lena's job this week", "Helga can't pick up Theo". Wraps `K.preview`: one of two weekdays is there already. `K.on_calendar` puts the dates of holidays of the calendar in place of their name, before a line is read |
 | 52-shopping | C | `FH.shopping`: the Shopping page, the hub section, ingredients |
 | 53-shelves | C | `FH.shelves`: where a thing probably stands in the shop, by its word |
@@ -183,7 +183,8 @@ A chore typed without a day of its own ("every 6 weeks") has `from_done`: ticked
 counted from today instead of from the day it was due. A day given to it later takes that away.
 
 `turns_by` "week" lets a chore that comes several times a week change hands on Mondays: `FH.rules.turns_between` counts weeks
-then and not rounds, and everything that asks whose a round is goes through it.
+then and not rounds, and everything that asks whose a round is goes through it. On an event it is about who goes along,
+and `FH.rules.rounds_since` counts the weeks.
 
 A chore ticked late leaves out a round that is close by: `A.next_due` returns that round as
 `near`, for rhythms of 14 days and more, and the message offers "Keep Wed 23 Dec" (op

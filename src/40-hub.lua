@@ -492,7 +492,7 @@ end
 -- "with Jonas, in turns with Mira": who goes along to this round of an event, and who else does.
 function H.goes_text(item)
     if not item.turns or item.along then return H.with_text(item.with) .. (item.by_week and H.in_turns(item) and ", a week each" or "") end
-    return H.with_text(item.with) .. ", " .. H.with_text(FH.rules.TURNS .. item.turns:sub(#FH.rules.TURNS + #item.with + 3))
+    return H.with_text(item.with) .. ", " .. H.with_text(FH.rules.TURNS .. item.turns:sub(#FH.rules.TURNS + #item.with + 3)) .. (item.by_week and ", a week each" or "")
 end
 
 -- Whose job it usually is, while somebody has it this once.
@@ -1426,7 +1426,7 @@ function H.turns_html(item, env, id, op)
         .. U.field(id .. "-turns-b", "Then", U.select(id .. "-turns-b", "with", table.concat(second))) .. "</div>"
         .. (#third > 3 and U.field(id .. "-turns-c", "And then", U.select(id .. "-turns-c", "third", table.concat(third))) or "")
         .. (#fourth > 4 and #rest > 0 and U.field(id .. "-turns-d", "After that", U.select(id .. "-turns-d", "fourth", table.concat(fourth))) or "")
-        .. (not event and H.DAILY[item.repeats or ""] and U.field(id .. "-turns-by", "They change", U.select(id .. "-turns-by", "turns_by", U.option("", "every time", not item.by_week) .. U.option("week", "every week, on Mondays", item.by_week))) or "") .. '<button type="submit" class="fh-btn">' .. (turns and "Change the turns" or "Take turns") .. "</button></form>"
+        .. (H.DAILY[item.repeats or ""] and U.field(id .. "-turns-by", "They change", U.select(id .. "-turns-by", "turns_by", U.option("", "every time", not item.by_week) .. U.option("week", "every week, on Mondays", item.by_week))) or "") .. '<button type="submit" class="fh-btn">' .. (turns and "Change the turns" or "Take turns") .. "</button></form>"
 end
 
 function H.in_turns(item) return (item.with or ""):find(FH.rules.TURNS, 1, true) == 1 end

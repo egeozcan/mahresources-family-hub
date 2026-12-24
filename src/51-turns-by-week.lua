@@ -91,7 +91,7 @@ C.parse = function(text, opts)
         if other then return parse(line or text, opts) end
         local read = line and parse(line, opts)
         if read and (read.kind == "todo" or read.kind == "event") and read.repeats and tostring(read.with):find(FH.rules.TURNS, 1, true) == 1 then
-            if read.kind == "todo" and FH.rules.by_week({ turns_by = "week", repeats = read.repeats }) then read.turns_by = "week" end
+            if FH.rules.by_week({ turns_by = "week", repeats = read.repeats }) then read.turns_by = "week" end
             read.week_each = read.also and true or nil
             return read
         end

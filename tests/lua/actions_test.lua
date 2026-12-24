@@ -5833,6 +5833,58 @@ do
   end
   pauses_as_said()
 
+  local function whose_week()
+    -- Who takes a child, a week each. (Lena is the child here.)
+    local id = add("group", "event", "Lena ride to school", { date = "2026-12-21", time = "07:30", repeats = "weekdays", with = FH.rules.TURNS .. "Mira, Theo", turns_by = "week" }, lena)
+    local trip_row = lib.group[id]
+    eq(FH.rules.goes_along(trip_row.meta, "2026-12-25") .. FH.rules.goes_along(trip_row.meta, "2026-12-28") .. FH.rules.goes_along(trip_row.meta, "2027-01-01") .. FH.rules.goes_along(trip_row.meta, "2027-01-04"), "MiraTheoTheoMira", "they change on Mondays")
+    eq(parse("Theo does the ride to school next week").says, "Theo goes along to “Lena ride to school” next week already", "it is his week")
+    eq(parse("Theo does the ride to school tomorrow").says, "Theo does “Lena ride to school”, Wed 23 Dec 07:30, only this time", "one day")
+    local res = line("Mira does the ride to school next week")
+    eq(res.message, "Lena ride to school: with Mira Mon 28 Dec to Fri 1 Jan.", "a whole week")
+    eq(trip_row.meta.skips, "2026-12-28, 2026-12-29, 2026-12-30, 2026-12-31, 2027-01-01", "those days are hers")
+    send(res.undo)
+    eq(trip_row.meta.skips, nil, "one undo")
+    res = line("ride to school: Theo and Mira take turns")
+    eq(trip_row.meta.turns_by, nil, "every time again")
+    send(res.undo)
+    eq(trip_row.meta.turns_by, "week", "and back")
+    lib.group[id] = nil
+
+    -- After a swap the next one is whose it is by now.
+    local shelf = add("note", "todo", "polish the shelf", { due = "2026-12-22", repeats = "weekly", status = "open", with = FH.rules.TURNS .. "Theo, Mira" }, lena)
+    line("swap polish the shelf Lena and Theo")
+    res = send({ op = "done", rule = "todo_due", id = shelf, due = "2026-12-22" })
+    eq(res.message .. tostring(res.offer), "Done: polish the shelf. Next: Lena, Tue 29 Dec.nil", "and nothing is offered to be swapped back")
+    clear("polish the shelf")
+    clear("polish the shelf")
+
+    -- Every day of the week, for both: one write for each.
+    line("water the cress every day Lena and Theo, each their own")
+    line("no water the cress next week")
+    for _, row in pairs(lib.note) do if row.name == "water the cress" then eq(#tostring(row.meta.skips), 7 * 12 - 2, "seven days are off") end end
+    clear("water the cress")
+    clear("water the cress")
+
+    -- The kit goes with the lesson, and other words for what is there.
+    line("Theo rowing every Wednesday 17:00")
+    line("pack the rowing bag every Wednesday Theo")
+    eq(parse("rowing in term time").says, "rowing: not in the school holidays, from now on", "in term time")
+    res = line("rowing not in the school holidays")
+    eq(res.offer.label, "“pack the rowing bag” too", "its bag as well")
+    eq(send(res.offer.op).message:match("^[^.]+"), "pack the rowing bag: not in the school holidays", "one tap")
+    for text, want in pairs({
+      ["delete rowing"] = "Stop rowing", ["Theo quit rowing"] = "Stop rowing", ["rowing last time 24 February"] = "Stop rowing after Wed 24 Feb", ["rowing only until end of March"] = "Stop rowing after Wed 31 Mar",
+      ["rowing moves to Friday 18:00 next week only"] = "Move rowing to Fri 1 Jan 18:00, only this time", ["dentist Friday 15:30 next week"] = "Event: dentist · Fri 1 Jan 15:30",
+      ["Mira gym mon wed fri 7am except holidays"] = "3 events: gym · ",
+    }) do eq(parse(text).says:sub(1, #want), want, text) end
+    line("no rowing on 13 January")
+    eq(parse("rowing on 13 January after all").says, "rowing is on again on Wed 13 Jan, which was skipped", "after all")
+    clear("rowing")
+    clear("pack the rowing bag")
+  end
+  whose_week()
+
   -- (A function of its own: the host's engine has room for so many locals in one.)
   local function some_months()
     -- Somebody takes over the bedding while Jonas is away, and does not get to it: it is late, until its next round comes.

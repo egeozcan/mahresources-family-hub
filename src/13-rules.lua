@@ -116,6 +116,7 @@ end
 function FH.rules.rounds_since(meta, date)
     local freq, first = FH.rules.event_repeats(meta), D.parse(meta.date) and meta.date:sub(1, 10) or nil
     if not freq or not first or not D.parse(date) then return nil end
+    if meta.turns_by == "week" and OFTEN[freq] then return weeks_between(first, date) end
     local step, days = D.REPEAT_DAYS[freq], D.diff(first, date)
     if step then return math.floor(days / step) end
     -- Five in every week, and the rest one by one.

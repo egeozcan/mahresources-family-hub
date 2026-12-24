@@ -308,10 +308,19 @@ function Y.no_school(env, row, was)
     end
     local list = data and Y.list(env, row, {}, {}, data)
     local noted, ops, names = Y.left_out(row.meta), {}, {}
+    local lessons = {}
+    for _, one in ipairs(list and list.rows or {}) do if one.kind == "group" and one.on and one.row.meta and Y.on_school_days(one.row.meta) then lessons[#lessons + 1] = one end end
+    -- The bag that is packed for a lesson: on that day, or up to three before.
+    local function goes_with_one(one, iso)
+        for _, lesson in ipairs(one.kind == "note" and one.row.meta and not Y.daily(one.row.meta.repeats) and lessons or {}) do
+            for _, on in ipairs(Y.goes_with(one.row.name, lesson.row.name) and lesson.rounds or {}) do if on >= iso and D.diff(iso, on) <= 3 then return true end end
+        end
+        return false
+    end
     for _, one in ipairs(list and list.rows or {}) do
-        local rounds = {}
-        for _, iso in ipairs(one.rounds or {}) do if not (was and Y.on_its_days(was, iso)) then rounds[#rounds + 1] = iso end end
-        if one.on and #rounds > 0 and one.row.meta and Y.on_school_days(one.row.meta) and #ops < 60 then
+        local rounds, own = {}, one.row.meta and Y.on_school_days(one.row.meta)
+        for _, iso in ipairs(one.rounds or {}) do if not (was and Y.on_its_days(was, iso)) and (own or goes_with_one(one, iso)) then rounds[#rounds + 1] = iso end end
+        if (one.on or not own) and #rounds > 0 and one.row.meta and #ops < 60 then
             one.now, one.rounds = one.now and rounds[1] == one.rounds[1], rounds
             ops[#ops + 1] = Y.skip(one, list.from, list.to, env)
             Y.note_down(noted, Y.key(one), rounds)

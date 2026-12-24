@@ -587,7 +587,7 @@ function CREATE.event(read, _, env)
     read.time_to = read.time and clock(read.time_to)
     local name, text = A.name_of(read.title)
     local skips = A.left_out(read, read.repeats)
-    read.made = { date = read.date, time = read.time, time_to = read.time_to, ends_on = read.ends_on, with = read.with, location = read.location, repeats_until = read.until_day, repeats = one_of(read.repeats, FH.REPEAT_OPTIONS), skips = skips, called_off = skips, school_days = read.school_days or nil,
+    read.made = { date = read.date, time = read.time, time_to = read.time_to, ends_on = read.ends_on, with = read.with, turns_by = read.turns_by and tostring(read.with):find(FH.rules.TURNS, 1, true) == 1 and FH.rules.by_week({ turns_by = "week", repeats = read.repeats }) and "week" or nil, location = read.location, repeats_until = read.until_day, repeats = one_of(read.repeats, FH.REPEAT_OPTIONS), skips = skips, called_off = skips, school_days = read.school_days or nil,
         kind = read.title:lower():find("shift", 1, true) and "shift" or nil }
     return "group", A.create_group(env.tax, "event", { name = name, description = in_full(read, text), owner_id = read.person_id, meta = read.made }), "Event added"
 end
@@ -919,7 +919,7 @@ local function save(read, args, env, alone)
     asks = (asks or "") .. (planned or "")
     return {
         message = read.message or message .. (who ~= "" and (" for " .. who) or "") .. (read.with and read.kind == "todo" and ((read.with == FH.rules.ALL_OF_US and " for " or who ~= "" and #FH.rules.company(read.with, env.people) > 0 and " and " or ", ") .. read.with .. (read.turns_by and ", a week each" or "")) or "")
-            .. (read.with and read.kind == "event" and (read.with == FH.rules.ALL_OF_US and " for all of us" or ", " .. FH.hub.along_text(read.with)) or "")
+            .. (read.with and read.kind == "event" and (read.with == FH.rules.ALL_OF_US and " for all of us" or ", " .. FH.hub.along_text(read.with) .. (read.turns_by and ", a week each" or "")) or "")
             .. (when ~= "" and (", " .. when) or read.kind == "todo" and #days == 1 and " under “To do, no date yet”" or "") .. (with and with.text or "") .. "." .. (#days > 1 and read.date and (A.turn_days(read, days, env) or {}).said and " In turns: " .. A.turn_days(read, days, env).said .. "." or "") .. (with and with.after or "")
             .. (read.hint and read.hint ~= "" and (" " .. read.hint) or "")
             .. ((read.kind == "event" or read.kind == "todo") and FH.hub.clash_text(env, read) or "")
@@ -1734,8 +1734,17 @@ A.op("done", function(args, env)
     local due, repeats, from_done = row.meta.due, row.meta.repeats, row.meta.from_done
     local nxt, _, near = A.next_due(args.rule == "todo_due" and row.meta or {}, env.today)
     local first, gets = sooner(row, nxt, env)
-    -- It was his turn, and she did it: then he can have her next one.
-    local swap = args.rule == "todo_due" and env.me and nxt and A.swap(FH.rules.get("todo_due"), row, { only = tostring(row.meta.due):sub(1, 10), person_id = env.me.id }, env) or nil
+    -- A round before that one which was moved, or which somebody has this once, is an entry of its own, and comes sooner.
+    local apart = nil
+    if args.rule == "todo_due" and nxt and tostring(row.meta.skips):find("%d") then
+        local found = mah.db.mrql_query(FH.rules.entity_clause("todo", env.tax) .. " AND " .. FH.rules.TODO_OPEN .. " AND meta.round_of = " .. U.int(row.id), { limit = 50, scope = "global" })
+        for _, one in ipairs(found and found.items or {}) do
+            local on = D.parse(one.meta.due) and one.meta.due:sub(1, 10)
+            if on and on > tostring(due):sub(1, 10) and on >= env.today and on <= (first or nxt) and (not apart or on < apart.on) then apart = { on = on, who = one.ownerId and FH.hub.person_in(env, one.ownerId) } end
+        end
+    end
+    -- It was his turn, and she did it: then he can have her next one. (Not of a round that was swapped or given away.)
+    local swap = args.rule == "todo_due" and (row.meta.usually or "") == "" and env.me and nxt and A.swap(FH.rules.get("todo_due"), row, { only = tostring(row.meta.due):sub(1, 10), person_id = env.me.id }, env) or nil
     local had = swap and FH.hub.person_in(env, (A.whose_round(row, tostring(row.meta.due):sub(1, 10), env))) or nil
     local message, undo, next_id = tick(row, args.rule, env)
     -- Counted from the round that is next now: with some that were missed, it is not the one that it was before.
@@ -1744,6 +1753,10 @@ A.op("done", function(args, env)
         -- In turns the other weekday is somebody else's.
         local who = gets and FH.hub.person_in(env, gets)
         if who then message = message:gsub("Next: .-%.$", function() return "Next: " .. (env.me and env.me.id == who.id and "you" or who.short) .. ", " .. D.short(first, env.today) .. "." end) end
+    end
+    if apart then
+        local said = (apart.who and "Next: " .. (env.me and env.me.id == apart.who.id and "you" or apart.who.short) .. ", " or "Next time ") .. D.short(apart.on, env.today) .. "."
+        message = message:gsub("Next time .-%.$", function() return said end):gsub("Next: .-%.$", function() return said end)
     end
     -- It was late, and the usual day is close.
     local offer = near and { label = "Leave out " .. D.short(near, env.today), op = { op = "skip", rule = "todo_due", id = row.id, date = near } } or nil
@@ -2123,7 +2136,7 @@ local function move_round(kind, row, args, env)
     for k, v in pairs(row.meta) do meta[k] = v end
     local last = meta.ends_on
     meta[field] = date
-    for _, k in ipairs({ "repeats", "yearly", "called_off", "skips", "repeats_until", "repeat_from", "from_done", "moved", "usually", "done_on", "rounds", "bins_of", "series", "skipped" }) do meta[k] = nil end
+    for _, k in ipairs({ "repeats", "yearly", "called_off", "skips", "repeats_until", "repeat_from", "from_done", "moved", "usually", "done_on", "rounds", "bins_of", "series", "skipped", "turns_by" }) do meta[k] = nil end
     meta.time, meta.with, meta.time_to = time_and_company(args, meta)
     -- Whoever takes this one round takes no turns in it.
     local turns = tostring(meta.with):find(FH.rules.TURNS, 1, true) == 1
@@ -2376,7 +2389,7 @@ local function move(rule, kind, row, args, env)
         local by, turns = meta.turns_by, tostring(with):find(FH.rules.TURNS, 1, true) == 1
         if args.turns_by ~= nil then by = args.turns_by == "week" and "week" or nil end
         if not turns then by = nil end
-        if rule.id == "todo_due" and by ~= meta.turns_by then
+        if by ~= meta.turns_by and (by or meta.turns_by == "week") then
             changes.turns_by = by or A.NONE
             if turns then parts[#parts + 1] = by and "a week each" or "changing every time" end
         end
@@ -2612,10 +2625,13 @@ local function moved(rule, kind, row, args, env)
     args.starts = split and split.from
     if takes then
         local _, all = FH.rules.turned(args.with, 0)
-        begins = "from now on " .. takes .. " " .. FH.hub.with_text(FH.rules.TURNS .. all:sub(#FH.rules.TURNS + #takes + 3)) .. ". " .. takes .. " has " .. D.short(args.only, env.today) .. "."
+        local weeks = FH.rules.by_week({ repeats = row.meta.repeats, turns_by = args.turns_by == nil and row.meta.turns_by or args.turns_by })
+        begins = "from now on " .. takes .. " " .. FH.hub.with_text(FH.rules.TURNS .. all:sub(#FH.rules.TURNS + #takes + 3)) .. (weeks and ", a week each" or "") .. ". " .. takes .. " has " .. D.short(args.only, env.today) .. "."
         -- They are counted from its first date.
         if not split then
-            _, all = FH.rules.turned(args.with, -(FH.rules.rounds_since(row.meta, args.only) or 0))
+            local by = row.meta.turns_by
+            if args.turns_by ~= nil then by = args.turns_by end
+            _, all = FH.rules.turned(args.with, -(FH.rules.rounds_since({ date = row.meta.date, repeats = row.meta.repeats, yearly = row.meta.yearly, turns_by = by }, args.only) or 0))
             args.with = all
         end
     end

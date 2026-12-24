@@ -36,9 +36,30 @@ function K.gives_days(bare, from, stop, env)
         op = { op = "give_days", id = row.id, person_id = tostring(given.p.id), from = from, to = to } }
 end
 
+-- The rounds of an event from `from` to `to` on which `person` does not go along yet, and all of them.
+function Y.not_along(row, person, from, to, env)
+    local out, all = {}, Y.rounds("group", row.meta, from, to, env.today)
+    for _, iso in ipairs(all) do
+        local with = FH.rules.goes_along(row.meta, iso) or row.meta.with
+        if not U.contains(FH.rules.company(with, env.people), person.id) then out[#out + 1] = iso end
+    end
+    return out, all
+end
+Y.days_said = days_said
+
 A.op("give_days", function(args, env)
-    local row, person = A.entry("note", args.id, "todo", env.tax), A.person(args.person_id, env)
+    local event = args.rule == "event_date"
+    local row, person = A.entry(event and "group" or "note", args.id, event and "event" or "todo", env.tax), A.person(args.person_id, env)
     local from, to = A.need_date(args.from), A.need_date(args.to)
+    if event then
+        if from < env.today then from = env.today end
+        if not person or from > to or D.diff(from, to) > 31 then A.fail("That cannot be done from here.") end
+        local on, any = Y.not_along(row, person, from, to, env)
+        if #on == 0 then A.fail(person.short .. " goes along on those days already. Reload the page.") end
+        local freq = FH.rules.event_repeats(row.meta)
+        local extra, off = Y.give({ kind = "group", row = row, rounds = on, freq = freq, daily = Y.daily(freq), turns = #on < #any }, to, person, env)
+        return { message = A.brief(row.name) .. ": with " .. person.short .. " " .. (#on == 1 and "on " or "") .. days_said(on, env) .. ".", undo = { op = "undo_all", ops = { extra, off } } }
+    end
     if from < env.today then from = env.today end
     local freq = row.meta.repeats or ""
     if not person or not H.DAILY[freq] or from > to or D.diff(from, to) > 31 then A.fail("That cannot be done from here.") end

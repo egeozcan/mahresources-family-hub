@@ -740,7 +740,7 @@ end
 function Y.give(one, to, person, env)
     local event, meta, rounds = one.kind == "group", {}, one.rounds
     for k, v in pairs(event and one.row.meta or { time = one.row.meta.time, status = "open" }) do meta[k] = v end
-    for _, k in ipairs({ "yearly", "called_off", "skips", "series", "skipped", "goes_on" }) do meta[k] = nil end
+    for _, k in ipairs({ "yearly", "called_off", "skips", "series", "skipped", "goes_on", "turns_by" }) do meta[k] = nil end
     meta.repeats, meta.repeats_until, meta.round_of, meta.round = nil, nil, one.row.id, rounds[1]
     meta[event and "date" or "due"] = rounds[1]
     -- Home again, nobody asks any more whether Grandma put the bins out or fed the cat. The bedding that nobody changed

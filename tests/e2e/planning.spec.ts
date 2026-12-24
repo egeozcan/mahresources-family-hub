@@ -1772,3 +1772,30 @@ test('school holidays that move leave the lessons of the days before on again', 
   const about = await (await hub.admin.get('/v1/groups', { name: 'School holidays' })).json();
   for (const row of about.groups ?? about) if (row.Meta?.date === monday) await hub.admin.postForm(`/v1/group/delete?Id=${row.ID}`, {});
 });
+
+test('who takes a child changes a week at a time, and one week goes to somebody else', async () => {
+  let monday = addDays(seeded!.today, 7);
+  while (new Date(`${monday}T00:00:00Z`).getUTCDay() !== 1) monday = addDays(monday, -1);
+  const run = await createGroup(hub.admin, { name: 'Bus to school', categoryId: tax!.groups.event, ownerId: seeded!.ids.theo, meta: { date: addDays(monday, -7), time: '07:30', repeats: 'weekdays', with: 'in turns with Jonas, Mira' } });
+  const meta = async () => (await (await hub.admin.get('/v1/group', { id: run })).json()).Meta;
+  await page.goto(HUB_PATH);
+  await box().fill('Bus to school: Jonas and Mira take turns, a week each');
+  await expect(says()).toContainText('Jonas and Mira in turns, a week each');
+  await box().press('Enter');
+  await expect(status()).toContainText('a week each');
+  expect((await meta()).turns_by).toBe('week');
+  // Helga has all five days of next week in one step.
+  await box().fill('Helga does the bus to school next week');
+  await expect(says()).toContainText('Helga does “Bus to school”');
+  await box().press('Enter');
+  await expect(status()).toContainText('with Helga');
+  expect((await meta()).skips.split(', ')).toHaveLength(5);
+  await page.goto(`${HUB_PATH}/week?week=${monday}`);
+  await expect(page.locator('main')).toContainText('Helga');
+  await page.goto(HUB_PATH);
+  await box().fill('Bus to school: Jonas and Mira take turns');
+  await expect(says()).not.toContainText('a week each');
+  await box().fill('');
+  const all = await (await hub.admin.get('/v1/groups', { name: 'Bus to school' })).json();
+  for (const row of all.groups ?? all) await hub.admin.postForm(`/v1/group/delete?Id=${row.ID}`, {});
+});

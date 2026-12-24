@@ -162,6 +162,9 @@ For something that repeats there are two buttons. The first changes this one tim
 - A chore on Mondays and Thursdays is one row: on Thursday nobody asks for Monday's any more, one tick settles both, and "Next time" is the sooner of the two. "Save this time" with another hour or day is about that one time, which is over when the next one comes.
 - `Tidy desk every Wednesday Lena and Theo, each their own` (or "Each their own" under the line) is an entry and a tick for each of them, so that you see who has not done it. `No tidy desk next week` is about both, and `tidy desk done` asks whose.
 - A pause can be said in many ways: `no swimming for two weeks`, `swimming pauses until Easter`, `swimming is cancelled this month`. `Laundry starts again` lets go on what was stopped, and `swap dishwasher with Lena today` gives the turn to whichever of you does not have it.
+- Who takes a child can go by the week as well: `Theo school run every school day 7:30, Mira and Jonas take turns, a week each`, or "They change: every week, on Mondays" under "Change the turns". `Jonas does the school run next week` gives him all of its days, and `… tomorrow` that one.
+- `Delete judo` and `Lena quit ballet` stop it, `judo last time 24 February` sets its end, and `judo on Friday after all` brings back what was skipped.
+- When a lesson is not in the school holidays, the message offers the same for its bag ("“Pack the hockey bag” too"). A chore that names a lesson is off with it on the days without school.
 - `Gym only on Mondays` takes away its Wednesdays, and `Jonas away in April` is the whole month.
 - `Descale the kettle every month after it is done` counts from the day it was ticked. Without these words a monthly chore done more than nine days late offers "Count from today".
 - `School holidays until 16 April` puts off the last day of those that are on the calendar.
