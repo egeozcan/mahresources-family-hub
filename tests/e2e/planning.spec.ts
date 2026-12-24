@@ -1643,9 +1643,10 @@ test('"instead of" gives one round to somebody else, and a week of shifts offers
   await page.keyboard.press('Enter');
   await page.locator('#fh-toast').getByRole('button', { name: 'Skip or give away what Jonas has then' }).click();
   await expect(page).toHaveURL(/skip=/);
-  const list = page.locator('.fh-away', { hasText: 'night shift' }).first();
-  await expect(list.getByRole('checkbox', { name: /Wind the cuckoo clock/ })).not.toBeChecked();
+  // (Other shifts of his may have a list of their own.)
   const shift = new URL(page.url()).searchParams.get('skip');
+  const list = page.locator(`#away-${shift}`);
+  await expect(list.getByRole('checkbox', { name: /Wind the cuckoo clock/ })).not.toBeChecked();
   await hub.admin.postForm(`/v1/group/delete?Id=${shift}`, {});
   await hub.admin.postForm(`/v1/note/delete?Id=${job}`, {});
 });
