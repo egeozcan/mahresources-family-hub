@@ -31772,7 +31772,7 @@ local function on_those_days(week, env, data)
     for _, one in ipairs(list and list.rows or {}) do
         if not (one.kind == "group" and one.row.id == week.id) then return list end
     end
-    return nil
+    return list and #list.apart > 0 and list or nil
 end
 
 -- The way there from the panel of one of its days, from the week, and from the message once they were added.

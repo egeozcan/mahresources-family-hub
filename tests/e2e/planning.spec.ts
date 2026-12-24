@@ -1935,10 +1935,11 @@ test('a time that was changed can end the series, and a week of repeating shifts
   await expect(status()).toContainText('the last one');
   expect((await (await hub.admin.get('/v1/group', { id: lesson })).json()).Meta.repeats_until).toBe(addDays(from, 1));
 
+  const harp = await createGroup(hub.admin, { name: 'Harp', categoryId: tax!.groups.event, ownerId: lena, meta: { date: addDays(from, -4), time: '17:00', repeats: 'weekly', with: 'Mira' } });
   await page.goto(`${HUB_PATH}/week?week=${from}`);
   await page.locator('.fh-away').getByRole('button', { name: /Skip or give away what Mira has then/ }).click();
   await expect(page).toHaveURL(/skip=\d+/);
-  await expect(page.locator('.fh-away', { hasText: 'Mira late shift' })).toContainText('Marimba');
+  await expect(page.locator('.fh-away', { hasText: 'Mira late shift' })).toContainText('Harp');
   const apart = Number(new URL(page.url()).searchParams.get('skip'));
   expect((await (await hub.admin.get('/v1/group', { id: apart })).json()).Meta.ends_on).toBe(addDays(from, 4));
   // When it was done last stands in the panel of a chore.
@@ -1948,7 +1949,7 @@ test('a time that was changed can end the series, and a week of repeating shifts
   await chore.locator('summary', { hasText: '⋯' }).click();
   await expect(chore).toContainText(/Last done .*, Lena\./);
   await hub.admin.postForm(`/v1/note/delete?Id=${filter}`, {});
-  for (const id of [apart, shift, once, lesson]) await hub.admin.postForm(`/v1/group/delete?Id=${id}`, {});
+  for (const id of [apart, shift, once, lesson, harp]) await hub.admin.postForm(`/v1/group/delete?Id=${id}`, {});
 });
 
 test('after a bad stretch the late chores are let go at once, and a missed collection is ticked for its own day', async () => {
