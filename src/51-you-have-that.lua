@@ -285,6 +285,74 @@ local function or_all(there, said, env)
     return there
 end
 
+-- Several changes at once, which one press takes back.
+A.op("for_each", function(args, env)
+    local undo = {}
+    for i, op in ipairs(type(args.ops) == "table" and args.ops or {}) do
+        if i > 60 or op.op ~= "skip" and op.op ~= "done" then A.fail("That cannot be done from here.") end
+        table.insert(undo, 1, A.OPS[op.op](op, env).undo)
+    end
+    if #undo == 0 then A.fail("Nothing to change yet.") end
+    return { message = A.text(args.says, 300) .. ".", undo = { op = "undo_all", ops = undo } }
+end)
+
+-- "Tidy desk", which Lena and Theo have each for themselves: every one of that name.
+local function of_each(name, env)
+    local out, all = {}, #name > 2 and #name < 60 and K.series_named(name, {}, env, env.today) or {}
+    for _, one in ipairs(all) do if one.whole and one.rule == "todo_due" and one.title == all[1].title then out[#out + 1] = one end end
+    local function who(one)
+        local p = FH.hub.person_in(env, one.owner)
+        return p and p.name or ""
+    end
+    table.sort(out, function(a, b) return who(a) < who(b) end)
+    return #out > 1 and #out == #all and out or nil
+end
+
+-- "No tidy desk next week", "tidy desk done".
+local function for_each(said, env)
+    local name = said:match("^[nN]o%s+(%S.+)$") or said:match("^[sS]kip%s+(%S.+)$")
+    local done = not name and (said:match("^(%S.-)%s+[iI]s%s+[dD]one$") or said:match("^(%S.-)%s+[dD]one$"))
+    if done then
+        local all, choices, ops = of_each(done, env), {}, {}
+        for i, one in ipairs(all or {}) do
+            local who = FH.hub.person_in(env, one.owner)
+            ops[i] = { op = "done", rule = "todo_due", id = one.rows[1].row.id, due = one.rows[1].row.meta.due }
+            choices[i] = { label = who and who.short or "Nobody's", op = ops[i], clears = true }
+        end
+        if #ops == 0 then return nil end
+        choices[#choices + 1] = { label = "All of them", op = { op = "for_each", ops = ops, says = "Done: " .. A.brief(all[1].title) .. ", all of them" }, clears = true }
+        return { kind = "move", title = all[1].title, says = A.brief(all[1].title) .. ": whose is done?", choices = choices, asks = "Tap whose:" }
+    end
+    if not name then return nil end
+    local bare, which = name:match("^(.-%S)%s+([tTnN]%a+)%s+[wW]eek$")
+    which = (which or ""):lower()
+    local from, to = nil, nil
+    if which == "next" or which == "this" then
+        from = D.add(D.week_start(env.today), which == "next" and 7 or 0)
+        to = D.add(from, 6)
+    else
+        local read = C.parse(name, opts_of(env))
+        if read.date and not (read.repeats or read.also or read.ends_on or read.time or read.more) then bare, from, to = read.title, read.date, read.date end
+    end
+    local all = from and of_each(bare, env)
+    if not all then return nil end
+    local ops, names, days = {}, {}, {}
+    for _, one in ipairs(all) do
+        local who, n = FH.hub.person_in(env, one.owner), #ops
+        for _, at in ipairs(one.rows) do
+            for _, iso in ipairs(D.occurrences(at.begins, at.row.meta.repeats, from < at.round and at.round or from, D.add(to, 1), at.row.meta.skips, at.row.meta.repeats_until)) do
+                ops[#ops + 1] = { op = "skip", rule = "todo_due", id = at.row.id, date = iso }
+                if not U.contains(days, iso) then days[#days + 1] = iso end
+            end
+        end
+        if #ops > n then names[#names + 1] = who and who.short or "nobody" end
+    end
+    if #ops == 0 then return nil end
+    table.sort(days)
+    local text = A.brief(all[1].title) .. " on " .. K.days_text(days, env) .. " for " .. FH.shopping.names(names)
+    return { kind = "move", title = all[1].title, says = "Skip " .. text, op = { op = "for_each", ops = ops, says = "Skipped: " .. text }, asks = "Something else?", choices = { { label = "Make a new entry", set = { kind = "todo" } } } }
+end
+
 -- "School holidays until 16 April", which are on the calendar until the 9th: their last day.
 local function lasts_until(said, env)
     local name, till = said:match("^(.-%S)%s+[uU]ntil%s+(.+)$")
@@ -312,8 +380,16 @@ function K.move(text, env, day, office, this_week)
     text = tostring(text or ""):gsub("^(%S.-%s[uU]ntil%s+)(%a+)[%.!]*$", function(lead, month) return R.MONTHS[month:lower()] and #month > 2 and lead .. "end of " .. month or nil end)
     local said = not day and not office and not this_week and #tostring(text) < 100 and U.trim(tostring(text or "")):gsub("[%.!]+$", "") or nil
     if said and said:find("[\n%?]") then said = nil end
+    -- "Gym only on Mondays", which is there on Mondays and Wednesdays: said of what comes again it is for good.
+    local bare = said and (said:match("^(.-%S)%s+[oO]nly%s+[oO]n%s+%a+$") or said:match("^(.-%S)%s+[oO]n%s+%a+%s+[oO]nly$"))
+    if bare and the_one(bare, env) then
+        local change = move(bare .. " only on " .. (said:match("[oO]n%s+(%a+)$") or said:match("[oO]n%s+(%a+)%s+[oO]nly$")) .. " from now on", env, day, office, this_week)
+        if change then return change end
+    end
     -- (The step before reads "until 30 March" of what ends on 5 January as that day.)
     local there = said and (lasts_until(said, env) or goes_on(said, env)) or nil
+    if there then return there end
+    there = said and for_each(said, env) or nil
     if there then return there end
     there = move(text, env, day, office, this_week)
     if there and said then return or_all(there, said, env) end
@@ -375,7 +451,7 @@ local function who_last(text, people, today)
                 if from >= stop and ENDS[word:lower()] and not first and not text:sub(stop, from):find("%d%s+$") then first, tail = from, text:sub(from) end
             end
             local bare = not first and text:sub(stop):lower():find("%sfor%s+%a+%s*$")
-            if bare then first, tail = #text + 1, "" elseif not first or not (C.names_day(tail, today) or R.MONTHS[tail:lower():match("(%a+)%s*%d*%s*$") or ""]) then return text end
+            if bare then first, tail = #text + 1, "" elseif not first or not (C.names_day(tail, today) or R.feast_named(R.words_of(tail), 2) or tail:lower():find("%seaster") or R.MONTHS[tail:lower():match("(%a+)%s*%d*%s*$") or ""]) then return text end
             if tail:find(",") or (" " .. tail:lower() .. " "):find("%sand%s") then return text end
             -- What begins in May is no single Monday.
             if not (" " .. text:sub(1, at):lower()):find("%s[e][av][ce][rh]") and not bare and not ENDS_AT[tail:lower():match("^%a+")] then text, stop, first = text:sub(1, at - 1) .. "every " .. text:sub(at), stop + 6, first + 6 end
@@ -401,9 +477,65 @@ local function who_last(text, people, today)
     return text
 end
 
+-- "Tidy desk every Wednesday Lena and Theo, each their own", "Lena and Theo each tidy their desk every Wednesday": one
+-- for each of them, as lines of their own, or nil.
+local function each_own(text, people)
+    local line, own = U.trim((text:gsub("[%.!]+%s*$", ""))), 0
+    for _, tail in ipairs({ ",?%s+[eE]ach%s+of%s+them%s*$", ",?%s+[eE]ach%s+on%s+their%s+own%s*$", ",?%s+[eE]ach%s+their%s+own%s*$", ",?%s+[eE]ach%s+for%s+themselves%s*$", ",?%s+[eE]ach%s*$" }) do
+        if own == 0 then line, own = line:gsub(tail, "") end
+    end
+    local function known(word)
+        for _, p in ipairs(people) do if tostring(p.name):lower():match("^%S+") == word:lower() then return true end end
+        return false
+    end
+    local names, rest = {}, nil
+    if own > 0 then
+        -- From the end: "Lena, Mira and Theo".
+        local left, last = line:match("^(.*%S)%s+(%S+)$")
+        while last and known(last) do
+            table.insert(names, 1, last)
+            rest = left
+            local more = left:match("^(.*%S)%s+[aA]nd$") or left:match("^(.*%S)%s+&$") or left:match("^(.*%S),$")
+            if not more then break end
+            left, last = more:match("^(.*%S)%s+(%S+)$")
+        end
+        if rest then rest = (rest:gsub("%s+[fF]or$", "")) end
+    else
+        local who, job = line:match("^(%S.-)%s+each%s+(%S.+)$")
+        for word in (who or ""):gmatch("[^%s,]+") do
+            if known(word) then names[#names + 1] = word elseif word ~= "and" and word ~= "&" then return nil end
+        end
+        rest = job
+    end
+    if #names < 2 or not rest then return nil end
+    local out = {}
+    for i, name in ipairs(names) do out[i] = rest .. " " .. name end
+    return out
+end
+
+-- "Jonas away in April" is all of April.
+local function whole_month(text, today)
+    local head, month, tail = text:match("^(.-%s[aA]way)%s+[iI]n%s+(%a+)([%.!]*)$")
+    if not head then head, month, tail = text:match("^(.-%s[aA]way)%s+all%s+of%s+(%a+)([%.!]*)$") end
+    local m = month and #month > 2 and R.MONTHS[month:lower()]
+    if not m then return text end
+    local y, now, day = D.parse(today)
+    local year = m < now and y + 1 or y
+    return head .. " " .. (m == now and day or 1) .. " " .. month .. " to " .. D.days_in_month(year, m) .. " " .. month .. tail
+end
+
 local parse = C.parse
 function C.parse(text, opts)
     text = tostring(text or "")
+    if opts.people and not opts.kind and not text:find("\n") and text:lower():find("%seach") then
+        local lines = each_own(text, opts.people)
+        local read = lines and parse(lines[1], opts) or nil
+        if read and read.kind == "todo" and read.person_id and not read.more then
+            read.more = { unpack(lines, 2) }
+            return read
+        end
+    end
+    if opts.people and not text:find("\n") then text = whole_month(text, opts.today) end
     if opts.people and not text:find("\n") then text = who_last(text, opts.people, opts.today) end
     -- "Lena is ill today and tomorrow" is one absence.
     if opts.people and not text:find("\n") then

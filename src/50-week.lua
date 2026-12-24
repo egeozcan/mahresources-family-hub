@@ -2428,7 +2428,10 @@ function W.daily_html(lines, tally)
     local names, waits = {}, {}
     for i, name in ipairs(tally.names) do
         local gone = tally.away and tally.away[name]
-        names[i] = name .. (gone and " (" .. table.concat(gone, ", ") .. ")" or "")
+        -- Skipped on some days, which nobody has to do then: "make the beds (off Tue to Sat)".
+        local off = tally.off and tally.off[name]
+        if off then gone = { "off " .. off } end
+        names[i] = name .. (gone and " (" .. table.concat(gone, "; ") .. ")" or "")
         -- Whose week it is is what she plans with.
         local whose = not gone and tally.weeks and tally.weeks[name]
         if whose then names[i] = name .. " (" .. whose .. ")" end
@@ -2622,7 +2625,7 @@ local function grid_html(view)
             .. table.concat(parts) .. "</div>"
     end
     local earlier = past > 0 and past < 7 and ('<details class="fh-fold fh-week__earlier" id="week-earlier"><summary>Earlier this week</summary></details>') or ""
-    local always, tally = {}, { open = 0, done = 0, names = {}, away = {}, weeks = {} }
+    local always, tally = {}, { open = 0, done = 0, names = {}, away = {}, weeks = {}, off = {} }
     for i = view.person and #daily or 0, 1, -1 do
         local theirs = FH.util.contains(daily[i].company or {}, view.person)
         for _, one in ipairs(daily_days[daily[i].key]) do theirs = theirs or shown(one.owner_id) end
@@ -2655,6 +2658,7 @@ local function grid_html(view)
         for _, whom in ipairs(order_of) do
             local gone = W.away_html(off[whom], #by[whom]):gsub("<[^>]*>", ""):gsub("^, ", " ")
             if gone ~= "" then
+                if #order_of > 1 and #off[whom] == #by[whom] then gone = gone .. " " .. table.concat(by[whom], ", ") end
                 tally.away[item.title] = tally.away[item.title] or {}
                 table.insert(tally.away[item.title], whom .. gone)
             end
@@ -2698,6 +2702,7 @@ local function grid_html(view)
             local on = until_text and D.weekday(partly.dates[#partly.dates]) == 0 and ", " .. esc(until_text) or ""
             said[#said + 1] = "not " .. esc(W.days_text(partly.dates)) .. on
             partly.said = true
+            tally.off[item.title] = (W.days_text(partly.dates):gsub("%s%d+%s%u%l%l", ""))
             back = '<span class="fh-week__back">' .. ways .. "</span>"
         end
         local did = item.rule == TODO and done_of[item.id] or nil

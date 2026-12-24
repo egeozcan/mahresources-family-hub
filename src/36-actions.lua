@@ -1551,7 +1551,11 @@ A.RULES = {
 
 -- The round of a repeating to-do after the one that is due, and the changes that
 -- make it the due one. nil when it does not repeat.
-function A.well_off(repeats) return (D.REPEAT_MONTHS[repeats] or 0) > 1 and 13 or (D.REPEAT_DAYS[repeats] or 0) > 9 and 4 or 1e6 end
+-- (`name`: a month is well off its plan as well, but for the rent.)
+function A.well_off(repeats, name)
+    if D.REPEAT_MONTHS[repeats] == 1 and name and not FH.capture.has_its_day(name) then return 9 end
+    return (D.REPEAT_MONTHS[repeats] or 0) > 1 and 13 or (D.REPEAT_DAYS[repeats] or 0) > 9 and 4 or 1e6
+end
 A.EVERY_N = { other_day = true, third_day = true, four_day = true, five_day = true, six_day = true }
 function A.next_due(meta, today)
     if not meta.repeats or meta.repeats == "" then return nil end
@@ -1564,7 +1568,7 @@ function A.next_due(meta, today)
     -- "Every 3 days" is counted from the day it was done; "every Tuesday" stays a Tuesday.
     if A.EVERY_N[meta.repeats] and D.diff(anchor, after) > 0 then anchor = after end
     -- So is the kettle, which has no day of its own, when it was well off its plan.
-    if meta.from_done and D.diff(meta.due:sub(1, 10), today) > A.well_off(meta.repeats) then anchor = today end
+    if meta.from_done and D.diff(meta.due:sub(1, 10), today) > A.well_off(meta.repeats, "") then anchor = today end
     local nxt = D.next_round(anchor, meta.repeats, D.add(after, 1), meta.skips, meta.repeats_until)
     if not nxt then return nil end
     -- Done two weeks late, and the next one is close by then: it stays, for the rent does not wait. That it may be
@@ -1746,7 +1750,7 @@ A.op("done", function(args, env)
     -- The freezer is defrosted three months from now, whatever the plan was; the rent is not.
     -- So is the bedding, when it was a week late; the bins that went out a day later are not.
     local off = D.parse(due) and args.rule == "todo_due" and math.abs(D.diff(due, env.today)) or 0
-    local again = off > A.well_off(repeats) and D.next_round(env.today, repeats, D.add(env.today, 1), row.meta.skips, row.meta.repeats_until)
+    local again = off > A.well_off(repeats, row.name) and D.next_round(env.today, repeats, D.add(env.today, 1), row.meta.skips, row.meta.repeats_until)
     if again and again ~= nxt then
         local count = { label = "Count from today (" .. D.short(again, env.today) .. ")", op = { op = "count_from", id = row.id, date = again } }
         offer = offer and { choices = { offer, count } } or count
@@ -3318,6 +3322,7 @@ function says(read, env)
     if read.with == FH.rules.ALL_OF_US then out[#out + 1] = with else out[#out + 1] = (who ~= "" and who or read.kind == "memory" and #env.people > 0 and "about all of you" or child and "for " .. child.short .. ", nobody’s job yet" or "nobody yet") .. (with and (", " .. with) or "") end
     if read.kind == "event" and read.location then out[#out + 1] = read.location end
     if read.let_go and read.repeats and not read.routine then out[#out + 1] = FH.hub.is_lift(read.title) and "over after its day, ticked or not" or "gone after a day if missed" end
+    if read.counted then out[#out + 1] = "counted from the day it was done" end
     if read.bring then out[#out + 1] = "to bring: " .. table.concat(read.bring, ", ", 2) end
     if read.event then out[#out + 1] = FH.memories.event_text(read.event) end
     return table.concat(out, " · ")

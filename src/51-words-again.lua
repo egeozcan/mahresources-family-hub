@@ -645,7 +645,9 @@ function K.both_or_turns(read, args)
     if read.kind ~= "todo" or not read.repeats or not read.person_id or not read.with or read.with == FH.rules.ALL_OF_US or read.more or (args.touched or "") ~= "" or tostring(args.day or "") ~= "" then return nil end
     local line = U.trim(tostring(args.text or ""))
     if line:lower():find("turn", 1, true) or tostring(read.with):find(FH.rules.TURNS, 1, true) == 1 or tostring(read.with):find(",", 1, true) or line:lower():find("%swith%s") or not line:lower():find("%a%s+and%s+%a") then return nil end
-    return { text = "Both of them, each time?", choices = { { label = "In turns", op = { op = "capture", text = (line:gsub("[%.!]+$", "")) .. " in turns" }, clears = true } } }
+    return { text = "Both of them, each time?", choices = { { label = "In turns", op = { op = "capture", text = (line:gsub("[%.!]+$", "")) .. " in turns" }, clears = true },
+        -- One entry and one tick for each: who has not done it yet is seen.
+        { label = "Each their own", op = { op = "capture", text = (line:gsub("[%.!]+$", "")) .. ", each their own" }, clears = true } } }
 end
 
 -- "Early shift Monday to Friday from 11 January": the line without its start, and the start.

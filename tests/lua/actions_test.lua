@@ -5765,6 +5765,52 @@ do
   end
   turns_on_days()
 
+  local function one_each()
+    -- A chore that two have, each for themselves: an entry and a tick for each.
+    local shared = parse("sort the socks every Wednesday Lena and Theo")
+    eq(shared.ask.choices[2].label .. ": " .. shared.ask.choices[2].op.text, "Each their own: sort the socks every Wednesday Lena and Theo, each their own", "offered")
+    for _, text in ipairs({ "sort the socks every Wednesday Lena and Theo, each their own", "sort the socks every Wednesday Lena, Theo each", "Lena and Theo each sort the socks every Wednesday" }) do
+      eq(parse(text).says, "To-do: sort the socks · Wed 23 Dec, every week · Lena. And to-do: sort the socks · Wed 23 Dec, every week · Theo", text)
+    end
+    line("sort the socks every Wednesday Lena and Theo, each their own")
+    local hers, his = nil, nil
+    for id, row in pairs(lib.note) do if row.name == "sort the socks" then if row.ownerId == lena then hers = id else his = id end end end
+    eq(lib.note[his].meta.with, nil, "his alone")
+    local res = line("no sort the socks next week")
+    eq(res.message .. " " .. tostring(lib.note[hers].meta.skips) .. " " .. tostring(lib.note[his].meta.skips), "Skipped: sort the socks on Wed 30 Dec for Lena and Theo. 2026-12-30 2026-12-30", "both are off")
+    send(res.undo)
+    eq(tostring(lib.note[hers].meta.skips) .. tostring(lib.note[his].meta.skips), "nilnil", "one undo")
+    local asks_whose = parse("sort the socks done")
+    eq(asks_whose.says .. " " .. asks_whose.ask.choices[1].label .. " " .. asks_whose.ask.choices[2].label .. " " .. asks_whose.ask.choices[3].label, "sort the socks: whose is done? Lena Theo All of them", "whose")
+    res = send(asks_whose.ask.choices[3].op)
+    eq(res.message .. " " .. lib.note[hers].meta.due .. " " .. lib.note[his].meta.due, "Done: sort the socks, all of them. 2026-12-30 2026-12-30", "both at once")
+    send(res.undo)
+    eq(lib.note[hers].meta.due .. " " .. lib.note[his].meta.due, "2026-12-23 2026-12-23", "undone")
+    lib.note[hers], lib.note[his] = nil, nil
+
+    -- Only on Mondays, of what comes on Wednesdays as well.
+    line("hockey every Mon and Wed 18:00 Mira")
+    for _, text in ipairs({ "hockey only on Mondays", "hockey on Mondays only", "hockey only on Monday" }) do eq(parse(text).says, "hockey only on Mon from now on, no longer on Wed", text) end
+    clear("hockey")
+    clear("hockey")
+    eq(parse("draughts every Monday and Thursday 16:00 Lena until Easter").says:match("^[^·]+"), "2 events: draughts ", "until Easter")
+
+    -- All of a month.
+    eq(parse("Lena away in April").says, "Event: Lena away · Thu 1 Apr to Fri 30 Apr · Lena", "all of April")
+    eq(parse("Theo is away in December").says:match("· (.-) ·"), "Tue 22 Dec to Thu 31 Dec", "the rest of this one")
+
+    -- What comes once a month and was done weeks late.
+    local kettle = add("note", "todo", "scrub the kettle", { due = "2026-11-23", repeats = "monthly", status = "open" }, mira)
+    res = send({ op = "done", rule = "todo_due", id = kettle, due = "2026-11-23" })
+    eq(res.message .. " " .. res.offer.choices[2].label, "Done: scrub the kettle. Next time Wed 23 Dec. Count from today (Fri 22 Jan)", "not again tomorrow")
+    lib.note[kettle].name, lib.note[kettle].meta = "pay the rent", { due = "2026-11-23", repeats = "monthly", status = "open" }
+    res = send({ op = "done", rule = "todo_due", id = kettle, due = "2026-11-23" })
+    truthy(not A.encode_meta(res.offer or {}):find("Count from today", 1, true), "the rent has its day")
+    lib.note[kettle] = nil
+    eq(parse("scrub the kettle every month after it is done").says:match("counted.*$"), "counted from the day it was done", "said")
+  end
+  one_each()
+
   -- (A function of its own: the host's engine has room for so many locals in one.)
   local function some_months()
     -- Somebody takes over the bedding while Jonas is away, and does not get to it: it is late, until its next round comes.

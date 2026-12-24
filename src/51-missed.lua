@@ -55,15 +55,17 @@ function C.a_routine(parts)
     for _, part in ipairs(parts) do part.let_go, part.routine = true, true end
 end
 
+C.has_its_day = has_its_day
+
 local parse = C.parse
 C.parse = function(text, opts)
     -- "Every 3 months after the last time": how it is counted, and no name.
     local line, since = tostring(text or ""), 0
-    for _, words in ipairs({ "after%s+last%s+time", "after%s+the%s+last%s+time", "from%s+last%s+time", "from%s+the%s+last%s+time", "after%s+the%s+last%s+one", "after%s+it%s+was%s+done", "after%s+it%s+was%s+last%s+done", "after%s+it's%s+done", "after%s+it%s+is%s+done" }) do
+    for _, words in ipairs({ "after%s+last%s+time", "after%s+the%s+last%s+time", "from%s+last%s+time", "from%s+the%s+last%s+time", "after%s+the%s+last%s+one", "after%s+it%s+was%s+done", "after%s+it%s+was%s+last%s+done", "after%s+it's%s+done", "after%s+it%s+is%s+done", "after%s+it%s+has%s+been%s+done", "after%s+being%s+done", "after%s+doing%s+it", "from%s+when%s+it%s+was%s+done", "from%s+the%s+day%s+it%s+was%s+done", "since%s+it%s+was%s+done" }) do
         if since == 0 and line:lower():find("%severy%s") then line, since = line:gsub("%s+" .. words .. "%s*$", "") end
     end
     local read = parse(since > 0 and line or text, opts)
-    if since > 0 and read and read.kind == "todo" and read.repeats then read.from_done = true end
+    if since > 0 and read and read.kind == "todo" and read.repeats then read.from_done, read.counted = true, true end
     if read and not read.op then C.a_routine({ read }) end
     -- "School run every weekday 7:40 Mira" is a job: somebody else can have it while she is away.
     if read and read.kind == "event" and not opts.kind and not read.op and read.repeats and not read.more and not read.with and not read.time_to and C.is_run(read.title) and #C.all_mentioned(read.title, opts.people or {}) == 0
