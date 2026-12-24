@@ -2178,9 +2178,9 @@ test('a new hour is for all days of a club or for one, a lesson is off in the ho
   await pop.getByLabel('Time', { exact: true }).fill('14:30');
   await each.click();
   await expect(status()).toContainText('Unicycle club: at 14:30 on Mon, Wed and Fri');
-  await expect(rows.getByText('14:30')).toHaveCount(3);
+  await expect(rows.locator('.fh-clock', { hasText: '14:30' })).toHaveCount(3);
   await page.goto(`${WEEK}?week=${addDays(week, -7)}`);
-  await expect(rows.getByText('14:00')).toHaveCount(3);
+  await expect(rows.locator('.fh-clock', { hasText: '14:00' })).toHaveCount(3);
 
   // Not in the school holidays: said once, and the ones that are added later leave it out as well.
   await page.goto(`${WEEK}?week=${week}`);
@@ -2354,7 +2354,7 @@ test('who takes Theo goes in turns, one day of a daily chore is skipped, and the
   await expect(judo.filter({ hasText: 'with Mira, in turns with Jonas' })).toHaveCount(1);
 
   // Its panel gives this one away, and shows the turns as they are.
-  const own = judo.filter({ hasText: 'in turns with' });
+  const own = judo.filter({ has: page.locator('.fh-item__meta', { hasText: 'in turns with' }) });
   await own.getByLabel('Change: Judo').click();
   await ask.locator('summary', { hasText: 'Change the turns' }).click();
   await expect(ask.getByLabel(/^On Wed/)).toHaveValue('Mira');
@@ -3233,6 +3233,9 @@ test('no school: what is every school day is off by itself, the rest is ticked; 
     await page.getByRole('button', { name: 'Skip what repeats then' }).click();
     await expect(page).toHaveURL(/skip=\d+#away-\d+$/);
     await expect(list.getByRole('checkbox', { name: /Puppet PE bag/ })).toBeChecked();
+    // Many of them fold, and how many there are depends on the tests before this one.
+    const calm = list.getByText(/^Goes on as usual \(\d+\)$/);
+    if (await calm.count()) await calm.click();
     await expect(list.getByRole('checkbox', { name: /Dust the globe/ })).not.toBeChecked();
     await expect(list.getByRole('checkbox', { name: /Macrame homework/ })).toHaveCount(0);
     expect((await new AxeBuilder({ page }).include('.fh-away').analyze()).violations).toEqual([]);
@@ -3430,6 +3433,7 @@ test('another hour for what is there every week is one press, and the panel keep
 
 test('somebody else drives this once, a whole week of dishes changes hands, and the holidays say what is skipped', async () => {
   const at = (n: number) => addDays(monday, 364 + n);
+  await page.setViewportSize({ width: 1280, height: 900 });
   const made = [
     await createGroup(hub.admin, { name: 'Bouldering', categoryId: tax!.groups.event, ownerId: ids.theo, meta: { date: at(1), time: '16:00', repeats: 'weekly', with: 'Jonas' } }),
     await createGroup(hub.admin, { name: 'School holidays', categoryId: tax!.groups.event, meta: { date: at(7), ends_on: at(13) } }),
@@ -3462,7 +3466,8 @@ test('somebody else drives this once, a whole week of dishes changes hands, and 
   const list = page.locator('.fh-away', { hasText: 'School holidays' });
   await list.getByText('Skip what repeats on these days').click();
   // What is done at home goes on, and is folded below what the children go to.
-  await list.getByText(/^Goes on as usual \(\d+\)$/).click();
+  const calm = list.getByText(/^Goes on as usual \(\d+\)$/);
+  if (await calm.count()) await calm.click();
   for (const name of ['Scour the pots', 'Sweep the porch']) await list.locator('li', { hasText: name }).getByRole('checkbox').check();
   await list.getByRole('button', { name: 'Skip what is ticked' }).click();
   await expect(status()).toContainText('Skipped from');

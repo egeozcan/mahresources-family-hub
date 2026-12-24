@@ -477,14 +477,16 @@ test('an event that moves to another hour keeps its length', async () => {
   await post({ op: 'delete', carrier: 'event', id: undo.id });
 });
 
-test('a new name belongs to every time, so there is no "this time" to save', async () => {
+test('a new name may be for this time, and a last day belongs to all of them', async () => {
   const climbing = page.locator('#today [data-day="tomorrow"] li', { has: page.getByRole('link', { name: 'Climbing', exact: true }) });
   await climbing.getByLabel('Change: Climbing').click();
   await unfold(page);
   await climbing.getByText(/last day, name, /).click();
   await climbing.getByLabel('Name', { exact: true }).fill('Climbing club');
+  await expect(climbing.getByRole('button', { name: 'Save this time' })).toBeVisible();
+  await climbing.getByLabel('Until', { exact: true }).fill(addDays(seeded!.today, 60));
   await expect(climbing.getByRole('button', { name: 'Save this time' })).toBeHidden();
-  await climbing.getByLabel('Name', { exact: true }).fill('Climbing');
+  await climbing.getByLabel('Until', { exact: true }).fill('');
   await expect(climbing.getByRole('button', { name: 'Save this time' })).toBeVisible();
 });
 
