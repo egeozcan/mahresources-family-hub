@@ -1712,7 +1712,8 @@ test('a line with the name of what comes back is asked about, and one answer is 
   await list.getByLabel('Meanwhile, Wind the clock').selectOption({ label: 'nobody, skip it' });
   expect((await new AxeBuilder({ page }).include('.fh-away').analyze()).violations).toEqual([]);
   await list.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(status()).toContainText(/Mira has [^.]*Dust the globe/);
+  // Of four or more it says by person who has what.
+  await expect(status()).toContainText(/Dust the globe: Mira, |Mira has [^.]*Dust the globe/);
   await expect(status()).toContainText(/Skipped .*Wind the clock/);
   await undo();
   await hub.admin.postForm(`/v1/group/delete?Id=${trip}`, {});
