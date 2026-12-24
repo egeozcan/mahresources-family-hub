@@ -1920,6 +1920,37 @@ test('turns taken over for somebody away stand on their days, and one tick is fo
   for (const id of [does, late]) await hub.admin.postForm(`/v1/note/delete?Id=${id}`, {});
 });
 
+test('a time that was changed can end the series, and a week of repeating shifts has its list', async () => {
+  const today = seeded!.today;
+  const { mira, lena } = seeded!.ids as Record<string, number>;
+  const from = addDays(today, 91 - ((new Date(`${today}T00:00`).getDay() + 6) % 7));
+  const lesson = await createGroup(hub.admin, { name: 'Marimba', categoryId: tax!.groups.event, ownerId: lena, meta: { date: addDays(from, -6), time: '18:00', repeats: 'weekly', with: 'Mira', skips: addDays(from, 1) } });
+  const once = await createGroup(hub.admin, { name: 'Marimba', categoryId: tax!.groups.event, ownerId: lena, meta: { date: addDays(from, 1), time: '18:15', with: 'Mira', round: addDays(from, 1), round_of: lesson, usual: 'Tue 18:00' } });
+  const shift = await createGroup(hub.admin, { name: 'Mira late shift', categoryId: tax!.groups.event, ownerId: mira, meta: { date: from, ends_on: addDays(from, 4), time: '13:30', kind: 'shift', repeats: 'three_weekly' } });
+  await page.goto(`${HUB_PATH}/week?week=${from}`);
+  const row = page.locator('li.fh-item', { hasText: 'Marimba' }).first();
+  await row.locator('summary', { hasText: '⋯' }).click();
+  await row.locator('summary', { hasText: 'Stop or remove' }).click();
+  await row.getByRole('button', { name: /^Stop after this one/ }).click();
+  await expect(status()).toContainText('the last one');
+  expect((await (await hub.admin.get('/v1/group', { id: lesson })).json()).Meta.repeats_until).toBe(addDays(from, 1));
+
+  await page.goto(`${HUB_PATH}/week?week=${from}`);
+  await page.locator('.fh-away').getByRole('button', { name: /Skip or give away what Mira has then/ }).click();
+  await expect(page).toHaveURL(/skip=\d+/);
+  await expect(page.locator('.fh-away', { hasText: 'Mira late shift' })).toContainText('Marimba');
+  const apart = Number(new URL(page.url()).searchParams.get('skip'));
+  expect((await (await hub.admin.get('/v1/group', { id: apart })).json()).Meta.ends_on).toBe(addDays(from, 4));
+  // When it was done last stands in the panel of a chore.
+  const filter = await createNote(hub.admin, { name: 'Rinse the fish filter', noteTypeId: tax!.notes.todo, ownerId: mira, meta: { status: 'open', due: today, repeats: 'monthly', done_on: addDays(today, -31), done_by: 'Lena Example' } });
+  await page.goto(HUB_PATH);
+  const chore = page.locator('[data-day="today"] li.fh-item', { hasText: 'Rinse the fish filter' });
+  await chore.locator('summary', { hasText: '⋯' }).click();
+  await expect(chore).toContainText(/Last done .*, Lena\./);
+  await hub.admin.postForm(`/v1/note/delete?Id=${filter}`, {});
+  for (const id of [apart, shift, once, lesson]) await hub.admin.postForm(`/v1/group/delete?Id=${id}`, {});
+});
+
 test('after a bad stretch the late chores are let go at once, and a missed collection is ticked for its own day', async () => {
   const today = seeded!.today;
   const made: number[] = [];

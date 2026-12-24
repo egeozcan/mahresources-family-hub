@@ -158,7 +158,20 @@ A.OPS.move = function(args, env)
         end
         args.week_days = nil
     end
-    return move_op(args, env)
+    -- One round goes to the day of another one: both stand there, and it says so.
+    local rule, twice = FH.rules.get(args.rule), nil
+    if rule and (rule.id == "todo_due" or rule.id == "event_date") and args.span ~= "every" and args.span ~= "all" and D.parse(args.only) and D.parse(args.date) and args.date ~= args.only and args.time == nil then
+        local fine, row = pcall(A.entry, rule.id == "todo_due" and "note" or "group", args.id, rule.carrier, env.tax)
+        local begins = fine and (rule.id == "todo_due" and FH.rules.todo_series(row.meta) or row.meta.date) or nil
+        if D.parse(begins) and (row.meta.repeats or "") ~= "" and not D.parse(row.meta.ends_on) and args.date > begins and args.date >= env.today
+            and D.next_round(begins, row.meta.repeats, args.date, row.meta.skips, row.meta.repeats_until) == args.date then twice = row.name end
+    end
+    local out = move_op(args, env)
+    if twice and type(out) == "table" and out.message and not out.offer then
+        out.message = out.message .. " It comes on that day anyway, so it is there twice."
+        out.offer = { label = "Leave one out", op = { op = "skip", rule = args.rule, id = args.id, date = args.date } }
+    end
+    return out
 end
 
 -- What was stopped or has ended comes again as it was, from a day on. What is over keeps its past.
@@ -554,8 +567,55 @@ local function weekday_and_start(text, opts)
     return text
 end
 
+-- "Bath Theo every Sunday Mira or Jonas": Theo is whom it is for, and those two do it in turns. Of a single day nobody is
+-- chosen, and it asks whose job it is.
+local EITHER = { "^(.-),?%s+(%a+)%s+[oO]r%s+(%a+)[%.!]?$", "^(.-),?%s+(%a+)%s*/%s*(%a+)[%.!]?$" }
+local function either_does(text, opts)
+    local people = opts and opts.people
+    if not people or opts.kind or text:find("\n") then return text end
+    for _, form in ipairs(EITHER) do
+        local head, one, two = text:match(form)
+        if head and not head:lower():find("%swith$") and C.person_named(people, one:lower()) and C.person_named(people, two:lower()) then
+            head = U.trim(head:gsub(",?%s+[eE]ither$", ""):gsub("%s+[bB]y$", ""))
+            local read = head ~= "" and parse(head, opts) or nil
+            if not read or read.kind ~= "todo" and read.kind ~= "event" or read.with then return text end
+            if read.repeats then return head .. " " .. one .. " and " .. two .. " take turns" end
+            if read.date and read.kind == "todo" then return head end
+            return text
+        end
+    end
+    return text
+end
+
+-- Words that are read in one place only are put there: "every 4 weeks after it was done, Mira", "every month last Saturday".
+-- And Good Friday with its date is no Friday.
+local FEAST = { { "[gG]ood%s+[fF]riday", "Good Friday" }, { "[eE]aster%s+[mM]onday", "Easter Monday" }, { "[eE]aster%s+[sS]unday", "Easter Sunday" }, { "[wW]hit%s+[mM]onday", "Whit Monday" }, { "[sS]hrove%s+[tT]uesday", "Shrove Tuesday" }, { "[bB]lack%s+[fF]riday", "Black Friday" } }
+local function in_its_place(text)
+    if text:find("\n") then return text end
+    local head, said, rest = text:match("^(.-),?(%s+after%s+it%s+was%s+done),?%s+(%S.*)$")
+    if head then text = head .. " " .. rest .. said end
+    return (text:gsub("([eE]very%s+month),?%s+(%a+)%s+(%a+)", function(every, nth, day)
+        local n = nth:lower()
+        if (n == "first" or n == "second" or n == "third" or n == "fourth" or n == "last") and R.WEEKDAYS[day:lower()] then return every .. " on the " .. n .. " " .. day end
+        return nil
+    end))
+end
+local function feast_of(text)
+    if not text:find("%d") then return text, nil end
+    for _, one in ipairs(FEAST) do
+        local before, behind = text:match("^(.-)" .. one[1] .. "(.*)$")
+        if before and (before == "" or before:find("%s$")) and (behind == "" or behind:find("^[%s,]")) then return before .. "Feastday" .. behind, one[2] end
+    end
+    return text, nil
+end
+
 function C.parse(text, opts)
-    local read = parse(weekday_and_start(text, opts), opts)
+    local words, feast = feast_of(in_its_place(tostring(text or "")))
+    local read = parse(either_does(weekday_and_start(words, opts), opts), opts)
+    if feast then
+        if type(read.title) ~= "string" or not read.title:find("Feastday", 1, true) or not read.date then return parse(text, opts) end
+        read.title = read.title:gsub("Feastday", feast)
+    end
     -- (What is new begins now, and says so with its day.)
     if (read.kind == "todo" or read.kind == "event") and read.title:lower():find("from now on", 1, true) then
         local title = read.title:gsub(",?%s+[fF]rom%s+now%s+on$", ""):gsub("^[fF]rom%s+now%s+on,?%s+", "")

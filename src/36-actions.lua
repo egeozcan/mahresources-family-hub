@@ -2160,8 +2160,26 @@ function A.turn_back(rule, row, had, taker, round, env)
     return nil
 end
 
+-- The same of who goes along: "Mira takes Theo this time" in turns with Jonas, who takes him another time instead.
+function A.turn_back_along(row, taker, round, env)
+    local meta = row.meta
+    local function goes(iso) return FH.rules.company(FH.rules.goes_along(meta, iso) or "", env.people) end
+    local had = goes(round)
+    if #had ~= 1 or had[1] == taker then return nil end
+    local by, next_one = FH.hub.person_in(env, had[1]), round
+    for _ = 1, by and 9 or 0 do
+        next_one = D.next_round(meta.date, meta.repeats, D.add(next_one, 1), meta.skips, meta.repeats_until)
+        if not next_one then return nil end
+        local who = goes(next_one)
+        if next_one >= env.today and #who == 1 and who[1] == taker then
+            return { label = by.short .. " takes " .. D.short(next_one, env.today) .. " instead", taker = taker, op = { op = "move", rule = "event_date", id = row.id, with = by.short, only = next_one, span = "once", swapped = true } }
+        end
+    end
+    return nil
+end
+
 function A.has_next(swap, taker, row, round, env)
-    local p = FH.hub.person_in(env, U.positive_int(taker))
+    local p = FH.hub.person_in(env, U.positive_int(swap.taker or taker))
     if not p or D.next_round(round, row.meta.repeats, D.add(round, 1), row.meta.skips) ~= swap.op.only then return "" end
     return " " .. p.short .. " has " .. D.short(swap.op.only, env.today) .. " as well."
 end
@@ -2342,7 +2360,9 @@ local function split_series(kind, row, args, env)
     old.repeats_until, old.series = last, meta.series or kind .. " " .. U.int(row.id)
     changes.series = old.series
     -- The rounds that were done stay with the entry that goes on.
-    for _, k in ipairs(event and {} or { "rounds", "done_on", "done_by", "done_undo" }) do old[k] = nil end
+    -- When it was done last holds for these rounds too; what was ticked today stands in the list of today once.
+    local ticked = D.parse(old.done_on) and old.done_on:sub(1, 10) < env.today
+    for _, k in ipairs(event and {} or ticked and { "rounds", "done_undo" } or { "rounds", "done_on", "done_by", "done_undo" }) do old[k] = nil end
     local copy = copy_of(kind, row, old, row.ownerId, env, "Until " .. D.short(last, env.today) .. ". From then on: ["
         .. (row.name or ""):gsub("[%[%]\\]", "") .. "](" .. FH.core.entity_url(kind, U.int(row.id)) .. ").")
     local undo = A.set_meta(kind, row, changes)
@@ -3101,6 +3121,10 @@ A.moved = moved
 -- nil when the round was hers to begin with, or he has none.
 function A.swap(rule, row, args, env)
     local round, taker = D.parse(args.only) and args.only or nil, U.positive_int(args.person_id)
+    if rule.id == "event_date" and round and type(args.with) == "string" and args.span ~= "every" and args.span ~= "all" and not args.swapped and (row.meta.repeats or "") ~= "" and not FH.rules.by_week(row.meta) and tostring(row.meta.with):find(FH.rules.TURNS, 1, true) == 1 then
+        local along = FH.rules.company(args.with, env.people)
+        return #along == 1 and args.with:find(FH.rules.TURNS, 1, true) ~= 1 and A.turn_back_along(row, along[1], round, env) or nil
+    end
     if rule.id ~= "todo_due" or not round or not taker or args.span == "every" or args.swapped or FH.rules.by_week(row.meta) or not row.meta.repeats or A.EVERY_N[row.meta.repeats] or tostring(row.meta.with):find(FH.rules.TURNS, 1, true) ~= 1 then return nil end
     return A.turn_back(rule, row, FH.hub.person_in(env, (whose_round(row, round, env))), taker, round, env)
 end

@@ -1294,7 +1294,8 @@ A.op("away", function(args, env)
         if #ops >= 90 then A.fail("These are too many at once. Untick some of them.") end
         if other then
             -- Of those who take turns: two in a row, unless they swap.
-            local swap = one.kind == "note" and #one.rounds == 1 and A.swap(FH.rules.get("todo_due"), one.row, { only = one.rounds[1], person_id = other.id }, env) or nil
+            local swap = one.kind == "note" and #one.rounds == 1 and A.swap(FH.rules.get("todo_due"), one.row, { only = one.rounds[1], person_id = other.id }, env)
+                or one.kind == "group" and one.turns and #one.rounds == 1 and A.swap(FH.rules.get("event_date"), one.row, { only = one.rounds[1], with = other.short }, env) or nil
             if swap and swap.op.only <= list.to then swap = nil end
             for _, part in ipairs(one.kind == "bins" and bin_chores(one, ops, env) or { one }) do
                 local copy, skip = Y.give(part, list.to, other, env)

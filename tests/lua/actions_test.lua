@@ -6404,6 +6404,44 @@ do
   end
   some_months()
 
+  -- Whom it is for and who does it; one time that meets the next; the turns of who goes along; shifts that come again.
+  do local function either_of_two()
+    local words = { today = TODAY, people = { { id = 1, name = "Mira Example", short = "Mira", home = true }, { id = 3, name = "Theo Example", short = "Theo", home = true, birthday = "2020-04-09" }, { id = 6, name = "Jonas Example", short = "Jonas", home = true, birthday = "1983-12-31" } } }
+    local function understood(text) return FH.capture.parse(text, words) end
+    for text, want in pairs({ ["bath Theo every Sunday Mira or Jonas"] = "bath Theo 1 in turns with Jonas", ["bath Theo every Sunday, either Mira or Jonas"] = "bath Theo 1 in turns with Jonas",
+        ["drive Theo to football every Saturday 9:00 Mira or Jonas"] = "drive Theo to football 3 in turns with Mira, Jonas", ["bath Theo on Sunday Mira or Jonas"] = "bath Theo nil nil",
+        ["wash the curtains every 4 weeks after it was done Mira"] = "wash the curtains 1 nil" }) do
+        local said = understood(text)
+        eq(said.title .. " " .. tostring(said.person_id) .. " " .. tostring(said.with), want, text)
+    end
+    eq(understood("clean fish tank every month last Saturday").repeats, "month_last", "the last one")
+    eq(understood("Good Friday no school 26 March").title .. " " .. understood("Good Friday no school 26 March").date, "Good Friday no school 2027-03-26", "a feast is no weekday")
+
+    line("oil the gate every Saturday Lena")
+    local gate = named("note", "oil the gate").id
+    local met = send({ op = "move", rule = "todo_due", id = gate, only = "2027-01-02", date = "2027-01-09" })
+    truthy(met.message:find("it is there twice", 1, true) and met.offer.op.op == "skip" and met.offer.op.date == "2027-01-09", met.message)
+    send(met.undo)
+    clear("oil the gate")
+
+    line("Theo rowing every Thursday 18:00")
+    local rowed = named("group", "rowing")
+    rowed.meta.with = "in turns with Mira, Lena"
+    local along = send({ op = "move", rule = "event_date", id = rowed.id, only = "2026-12-31", with = "Mira", span = "once" })
+    truthy(along.message:find("Mira has Thu 7 Jan as well.", 1, true) and along.offer.label == "Lena takes Thu 7 Jan instead", along.message)
+    truthy(send(along.offer.op).message:find("with Lena", 1, true), "and they have swapped")
+    clear("rowing") clear("rowing") clear("rowing")
+
+    line("Lena recorder every Wednesday 18:00 with Mira")
+    local block = line("Mira late shift Mon to Fri 13:30 every 3 weeks from 28 December")
+    eq(block.offer and block.offer.label, "Skip or give away what Mira has then", block.message)
+    local leads = send(block.offer.op)
+    truthy(tostring(leads.goto_url):find("week=2026-12-28&skip=", 1, true), "to the list of that week")
+    truthy(send(block.offer.op).error, "and once only")
+    clear("Mira late shift") clear("Mira late shift") clear("recorder")
+  end
+  either_of_two() end
+
   -- The same said in other words.
   for words, want in pairs({ ["piano each Monday 4pm term time only"] = "piano weekly 2026-12-28", ["dishwasher daily Lena weekdays only"] = "dishwasher weekdays 2026-12-22", ["dentist Thursday 15 o clock"] = "dentist nil 2026-12-24" }) do
     local said = FH.capture.parse(words, { today = TODAY, people = env().people })

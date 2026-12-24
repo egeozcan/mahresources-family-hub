@@ -95,3 +95,76 @@ function K.one_of_days(item, read)
     end
     return one_of_days(item, read)
 end
+
+-- ---------------------------------------------------------------------------
+-- What Jonas has while he has his late shift this time: the list of src/51-away.lua is about an entry with days of its
+-- own, so the week leaves the series when the list is opened.
+-- ---------------------------------------------------------------------------
+
+local Y, U = FH.away, FH.ui
+
+-- That week as an entry by itself, not saved. nil unless these are shifts of somebody grown.
+local function that_week(row, round, env)
+    local last = D.parse(round) and last_of(row, round)
+    if not last then return nil end
+    local meta = {}
+    for k, v in pairs(row.meta) do meta[k] = v end
+    for _, k in ipairs(OF_SERIES) do meta[k] = nil end
+    meta.date, meta.ends_on, meta.with = round, last, FH.rules.goes_along(row.meta, round)
+    local week = { id = row.id, name = row.name, ownerId = row.ownerId, meta = meta }
+    return Y.shifts(env, week) and week or nil
+end
+
+-- What the list would hold for it, without the shifts themselves. nil when nothing falls on these days.
+local function on_those_days(week, env, data)
+    local list = Y.list(env, week, {}, {}, data)
+    for _, one in ipairs(list and list.rows or {}) do
+        if not (one.kind == "group" and one.row.id == week.id) then return list end
+    end
+    return nil
+end
+
+-- The way there from the panel of one of its days, from the week, and from the message once they were added.
+function Y.block_way(env, row, round, title)
+    local week = env.can_write and that_week(row, round, env)
+    return week and week.meta.ends_on >= env.today and U.action(Y.label(env, week.ownerId, week.meta), { op = "block_list", id = row.id, only = round }, { name = title }) or nil
+end
+
+local week_html = Y.week_html
+function Y.week_html(view)
+    local env, out, data = view.env, {}, nil
+    for _, row in ipairs(env.can_write and view.data.events and view.data.events.items or {}) do
+        local meta = type(row.meta) == "table" and row.meta or {}
+        local length = D.parse(meta.date) and D.parse(meta.ends_on) and D.diff(meta.date, meta.ends_on) or 0
+        local round = length > 0 and FH.rules.event_repeats(meta) and D.next_round(meta.date, meta.repeats, D.add(view.monday, -length), meta.skips, meta.repeats_until) or nil
+        local week = round and round < D.add(view.monday, 7) and that_week(row, round, env)
+        if week and week.meta.ends_on >= env.today then
+            data = data or Y.repeating(env)
+            if on_those_days(week, env, data) then
+                out[#out + 1] = '<div class="fh-away"><p><strong>' .. U.link(FH.core.entity_url("group", U.int(row.id)), row.name or "") .. "</strong> "
+                    .. FH.util.esc(D.short(round, env.today) .. " to " .. D.short(week.meta.ends_on, env.today)) .. "</p>" .. Y.block_way(env, row, round, row.name) .. "</div>"
+            end
+        end
+    end
+    return week_html(view) .. table.concat(out)
+end
+
+local offer = Y.offer
+function Y.offer(env, row, was, data)
+    local round = not was and row.id and FH.rules.event_repeats(row.meta) and row.meta.date
+    local week = round and that_week(row, round, env)
+    if not week then return offer(env, row, was, data) end
+    if week.meta.ends_on < env.today or not on_those_days(week, env, data) then return nil end
+    return { label = Y.label(env, row.ownerId, week.meta), op = { op = "block_list", id = row.id, only = round } }
+end
+
+A.op("block_list", function(args, env)
+    local row, round = A.entry("group", args.id, "event", env.tax), A.need_date(args.only)
+    local week = that_week(row, round, env)
+    if not week or D.next_round(row.meta.date, row.meta.repeats, round, row.meta.skips, row.meta.repeats_until) ~= round then A.fail("That week was changed already. Reload the page.") end
+    if week.meta.ends_on < env.today then A.fail("That is over.") end
+    week.meta.round_of = row.id
+    local copy = A.copy_of("group", row, week.meta, row.ownerId, env)
+    A.skip_round("group", row, round)
+    return { goto_url = Y.url(copy.id, round > env.today and round or env.today) }
+end)
