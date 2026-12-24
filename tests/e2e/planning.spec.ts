@@ -1770,7 +1770,8 @@ test('school holidays that move leave the lessons of the days before on again', 
   await expect(status()).toContainText('moved to');
   expect((await meta(lesson)).skips).toBe(`${addDays(monday, 8)}, ${addDays(monday, 15)}`);
   await undo();
-  expect((await meta(lesson)).skips).toBe(`${addDays(monday, 1)}, ${addDays(monday, 8)}`);
+  // (The message before says "is back" as well.)
+  await expect.poll(async () => (await meta(lesson)).skips).toBe(`${addDays(monday, 1)}, ${addDays(monday, 8)}`);
   await hub.admin.postForm(`/v1/group/delete?Id=${lesson}`, {});
   const about = await (await hub.admin.get('/v1/groups', { name: 'School holidays' })).json();
   for (const row of about.groups ?? about) if (row.Meta?.date === monday) await hub.admin.postForm(`/v1/group/delete?Id=${row.ID}`, {});

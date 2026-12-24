@@ -2275,7 +2275,7 @@ test('each daily chore has its own tick, and what was changed and then skipped c
 
 test('the Add of a day reads an hour, a round that is off or moved, and asks at the line', async () => {
   const week = addDays(monday, 147);
-  await createGroup(hub.admin, { name: 'Trampoline', categoryId: tax!.groups.event, meta: { date: addDays(week, 2), time: '17:00', repeats: 'weekly' } });
+  const jumps = await createGroup(hub.admin, { name: 'Trampoline', categoryId: tax!.groups.event, meta: { date: addDays(week, 2), time: '17:00', repeats: 'weekly' } });
   await page.goto(`${WEEK}?week=${week}`);
   const add = page.locator(`#add-${addDays(week, 2)}`);
   const line = add.locator('[name=text]');
@@ -2304,6 +2304,7 @@ test('the Add of a day reads an hour, a round that is off or moved, and asks at 
   await expect(status()).toContainText('Trampoline: not on Wed');
   await page.goto(`${WEEK}?week=${week}`);
   await expect(page.getByRole('button', { name: 'Put back: Trampoline' })).toHaveCount(1);
+  await hub.admin.postForm(`/v1/group/delete?Id=${jumps}`, {});
 });
 
 test('what the holidays skipped comes back when they end sooner or are cancelled', async () => {
