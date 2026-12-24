@@ -2766,10 +2766,11 @@ test('a dinner stands beside what else there is that evening, and is called off 
   const week = addDays(monday, 350);
   const friday = addDays(week, 4);
   await plan({ week, friday: 'Fennel bake' });
-  const entry = await hub.editor.postJSON('/v1/plugins/family-hub/api/do', { op: 'capture', text: 'Origami club 18:00', kind: 'event', touched: 'kind date', date: friday });
+  // (The first of that afternoon: what the family has on the same weekday stands behind it.)
+  const entry = await hub.editor.postJSON('/v1/plugins/family-hub/api/do', { op: 'capture', text: 'Origami club 15:00', kind: 'event', touched: 'kind date', date: friday });
   expect(entry.ok()).toBe(true);
   await page.goto(`${WEEK}?week=${week}#dinners`);
-  await expect(page.locator('#plan-friday-evening')).toContainText('18:00 Origami club');
+  await expect(page.locator('#plan-friday-evening')).toContainText('15:00 Origami club');
   await expect(page.locator('#plan-friday')).toHaveAttribute('aria-describedby', 'plan-friday-evening');
   const box = page.getByLabel('What do you want to remember?');
   await box.fill(`dinner at the Bergers ${friday.slice(8)}.${friday.slice(5, 7)}.${friday.slice(0, 4)} 19:00`);

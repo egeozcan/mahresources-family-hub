@@ -740,8 +740,10 @@ test('with its day there is nothing to ask, and with two of them she says which'
 test('what moves is moved, and no second entry is made', async () => {
   const { ids, today } = seeded!;
   const entries = () => hub.admin.get('/v1/groups', { name: 'Climbing' }).then((response) => response.json()).then((found) => (found as unknown[]).length);
-  await box().fill('climbing moved to friday 17:30');
-  await expect(says()).toHaveText(/^Move Climbing to Fri .+ 17:30, only this time, instead of .+$/);
+  // It comes round tomorrow: two days after that is never its own day.
+  const other = new Date(`${addDays(today, 3)}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
+  await box().fill(`climbing moved to ${other} 17:30`);
+  await expect(says()).toHaveText(/^Move Climbing to \w{3} .+ 17:30, only this time, instead of .+$/);
   await expect(field('When')).toBeHidden();
   await expect(page.getByRole('button', { name: 'Change who or when' })).toBeHidden();
   await box().press('Enter');
