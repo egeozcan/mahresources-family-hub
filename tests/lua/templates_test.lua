@@ -39,6 +39,22 @@ do
   truthy(yearly:find("fh-due--", 1, true), "a yearly Feb 29 still counts down")
   local trip = T.due_render({ attrs = { path = "s", ["until"] = "e" }, value = { s = "2026-02-29", e = "2026-03-02" } })
   eq(trip:find("fh-due--", 1, true), nil, "a trip starting on an impossible date has no badge")
+  -- A chore of every day is due today, whenever it was ticked last; and over once its end day is.
+  local day = mah.util.today()
+  local function chore(more)
+    local value = { due = FH.dates.add(day, -3), repeats = "daily", status = "open" }
+    for k, v in pairs(more or {}) do value[k] = v end
+    return T.due_render({ attrs = { path = "due", warn = "7" }, value = value }):match('data%-fh%-due="(%a+)"')
+  end
+  eq(chore() .. " " .. chore({ repeats = "weekly" }) .. " " .. chore({ repeats_until = FH.dates.add(day, -1) }), "today overdue ended", "no countdown to a day gone by")
+  local function series(value) return T.due_render({ attrs = { path = "date", ["repeat-path"] = "repeats" }, value = value }) end
+  truthy(series({ date = "2020-01-01", repeats = "weekly" }):find("The date is the first time.", 1, true), "a series says that its date is the first one")
+  -- Climbing that moved to Fridays goes on in another entry, and nobody is late for a birthday party that was.
+  local function state(value) return series(value):match('data%-fh%-due="(%a+)"') .. " " .. series(value):match(">([^<]+)</span>") end
+  eq(state({ date = FH.dates.add(day, -20), repeats = "weekly", repeats_until = FH.dates.add(day, -6) }), "ended ended", "a series that is over")
+  eq(state({ date = FH.dates.add(day, -20) }), "ended over", "a single event that was")
+  eq(state({ date = FH.dates.add(day, -2), ends_on = FH.dates.add(day, 1) }), "ongoing ongoing", "one of several days")
+  eq(series({ date = "2099-01-01", repeats = "weekly" }):find("first time", 1, true), nil, "not before it began")
 end
 
 -- overview_event: a one-off event on an impossible date is listed without a badge ----
@@ -145,7 +161,7 @@ end
 -- the hub ignores overview-only rules --------------------------------------------------------
 do
   local hub_queries = FH.hub.queries(tax, TODAY, {})
-  eq(#hub_queries, 24, "the hub still runs 24 queries")
+  eq(#hub_queries, 27, "the hub runs 27 queries")
   for _, q in ipairs(hub_queries) do
     eq(q.query:find("next_due", 1, true), nil, "the hub does not read next_due: " .. q.key)
     eq(q.query:find("renews_on", 1, true), nil, "or renews_on: " .. q.key)
@@ -179,6 +195,8 @@ do
     truthy(slots.custom_sidebar:find("Sharing publishes the whole note", 1, true), key .. " sidebar keeps its notice")
     truthy(slots.custom_sidebar:find('class="fh-crumb"', 1, true), key .. " sidebar keeps the crumb")
     truthy(slots.custom_sidebar:find('rel="owner"', 1, true), key .. " sidebar keeps the owner chip")
+    eq(slots.custom_header:find("[plugin:family-hub:who]", 1, true) ~= nil, key == "memory", key .. " header: only a memory says whose it is")
+    eq(slots.custom_header:find('rel="owner"', 1, true), nil, key .. " header: and with no name of its own")
   end
   stub()
 end

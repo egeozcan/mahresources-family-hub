@@ -69,7 +69,7 @@ test('with no data every section shows a hint and Browse shows zeroes', async ({
   await expect(page.locator('#shared')).toContainText('No note is shared');
   await expect(page.locator('#recent')).toContainText('Nothing was added');
   const counts = await page.locator('#browse a.fh-tile strong').allTextContents();
-  expect(counts).toHaveLength(23);
+  expect(counts).toHaveLength(25);
   expect(new Set(counts)).toEqual(new Set(['0']));
   // The month grid still renders, with no item links.
   await expect(page.locator('table.fh-month tbody a')).toHaveCount(0);
@@ -85,7 +85,7 @@ test('an editor sees a working hub when the taxonomy is partial', async ({ brows
   const editor = await open(browser, 'editor');
   await editor.goto(HUB_PATH);
   await expect(editor.locator('#coming-up')).toBeVisible();
-  await expect(editor.locator('#browse a.fh-tile')).toHaveCount(23);
+  await expect(editor.locator('#browse a.fh-tile')).toHaveCount(25);
   await expect(editor.locator('.fh-hub')).toContainText('The taxonomy is out of date');
   await expect(editor.locator('.fh-hub')).toContainText('Ask an administrator to re-run setup');
   await expect(editor.locator('#fh-setup')).toHaveCount(0);

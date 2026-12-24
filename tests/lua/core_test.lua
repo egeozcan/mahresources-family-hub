@@ -7,7 +7,7 @@ H.load_plugin()
 local eq, truthy = H.eq, H.truthy
 
 -- Carriers --------------------------------------------------------------------
-eq(#FH.carriers, 23, "23 carriers")
+eq(#FH.carriers, 25, "25 carriers")
 local counts = { group = 0, note = 0, resource = 0 }
 local seen_keys, seen_names = {}, {}
 for _, spec in ipairs(FH.carriers) do
@@ -22,12 +22,12 @@ for _, spec in ipairs(FH.carriers) do
   truthy(FH.util.contains({ "people", "household", "admin", "plans" }, spec.family), "family of " .. spec.key)
 end
 eq(counts.group, 8, "8 group categories")
-eq(counts.note, 8, "8 note types")
+eq(counts.note, 10, "10 note types")
 eq(counts.resource, 7, "7 resource categories")
 
 local expected_names = {
   "Person", "Residence", "Vehicle", "Contract", "Institution", "Trip", "Event", "Project",
-  "Recipe", "Checklist", "Shopping List", "Itinerary", "House Manual", "Visit Log", "Memory", "Gift Idea",
+  "To-do", "Week Plan", "Recipe", "Checklist", "Shopping List", "Itinerary", "House Manual", "Visit Log", "Memory", "Gift Idea",
   "ID Document", "Receipt", "Contract Document", "Medical Record", "Manual", "Keepsake", "Photo",
 }
 for i, name in ipairs(expected_names) do eq(FH.carriers[i].name, name, "carrier order " .. i) end
@@ -68,7 +68,7 @@ for _, spec in ipairs(FH.carriers) do
       eq(node.type, "string", spec.key .. "." .. f.key .. " date type")
       eq(node.format, "date", spec.key .. "." .. f.key .. " date format")
     elseif f.type == "enum" then
-      truthy(#node.oneOf >= 3, spec.key .. "." .. f.key .. " labeled enum")
+      truthy(#node.oneOf >= 2, spec.key .. "." .. f.key .. " labeled enum")
       for _, o in ipairs(node.oneOf) do
         truthy(o.const:match("^[a-z][a-z0-9_]*$"), spec.key .. "." .. f.key .. "=" .. o.const .. " machine value")
         truthy(o.title and o.title ~= "", spec.key .. "." .. f.key .. "=" .. o.const .. " title")
@@ -222,8 +222,8 @@ for _, rule in ipairs(FH.RULES) do
   end
 end
 
--- Saved queries: 8, no params, one entity type each.
-eq(#FH.SAVED_QUERIES, 8, "8 saved queries")
+-- Saved queries: 9, no params, one entity type each.
+eq(#FH.SAVED_QUERIES, 9, "9 saved queries")
 for _, def in ipairs(FH.SAVED_QUERIES) do
   local text = FH.rules.saved_text(def, tax)
   truthy(text, "saved query text " .. def.key)
@@ -232,7 +232,7 @@ for _, def in ipairs(FH.SAVED_QUERIES) do
   truthy(FH.rules.saved_name(def):match("^Family: "), "prefix on " .. def.key)
   truthy(def.description and def.description ~= "", "description on " .. def.key)
 end
-eq(FH.rules.saved_text(FH.SAVED_QUERIES[7], tax), 'type = note AND tags = "to-file" ORDER BY created DESC', "to-file notes")
+eq(FH.rules.saved_text(FH.SAVED_QUERIES[8], tax), 'type = note AND tags = "to-file" ORDER BY created DESC', "to-file notes")
 
 -- CSS ---------------------------------------------------------------------------
 local css = FH.css.build(FH.carrier.person)

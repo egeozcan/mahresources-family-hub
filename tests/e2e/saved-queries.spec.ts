@@ -101,12 +101,13 @@ test.beforeEach(() => {
   test.skip(!supported, 'this binary lacks the host APIs; old-host.spec.ts covers it');
 });
 
-test('setup created the eight saved queries, and none takes a param', async () => {
+test('setup created the nine saved queries, and none takes a param', async () => {
   const out = await Client.read(await hub.admin.get('/v1/mrql/saved'));
   const family = (out.body as any[]).filter((q) => String(q.name).startsWith('Family: '));
   expect(family.map((q) => q.name).sort()).toEqual([
     'Family: Contracts by cancel-by date',
     'Family: ID documents by expiry',
+    'Family: Open to-dos by due date',
     'Family: Receipts by warranty end',
     'Family: Things to file: notes',
     'Family: Things to file: resources',
@@ -153,7 +154,7 @@ test('every rule query is valid MRQL and returns what its window says', async ()
   expect(out.status).toBe(200);
   const rules: any[] = out.body.rules;
   expect(rules.map((r) => r.id)).toEqual([
-    'person_birthday', 'event_date', 'trip_start', 'contract_cancel_by', 'vehicle_inspection',
+    'person_birthday', 'event_date', 'todo_due', 'trip_start', 'contract_cancel_by', 'vehicle_inspection',
     'vehicle_service', 'project_due', 'id_expiry', 'warranty_end', 'visit_follow_up', 'itinerary_start',
     'contract_renewal', 'medical_next_due',
   ]);

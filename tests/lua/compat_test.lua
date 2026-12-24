@@ -6,9 +6,15 @@ local H = dofile("tests/lua/harness.lua")
 
 local function read(path)
   local f = assert(io.open(path, "rb"))
-  local text = f:read("a")
+  local text = f:read("*a")
   f:close()
   return text
+end
+
+-- The scan needs %f, which the host's own Lua does not have (scripts/host-lua).
+if not pcall(string.find, "a b", "%f[%w]b") or ("a b"):find("%f[%w]b") ~= 3 then
+  print("skipped: a scan of the source, not a run of it")
+  return
 end
 
 -- Removes comments and string contents so the scan sees only code.
@@ -87,26 +93,71 @@ local banned = {
   { ">>", "shift" },
 }
 
+-- `x = f() and y` leaves the old value in the local `x` when f() gives nothing: in this VM such an
+-- assignment has to end with `or nil` or `or false`. (`local x = ...` and `t.x = ...` are fine.)
+local function keeps_old(line)
+  local bare = line:gsub("%b{}", "T"):gsub("%b()", "()"):gsub("%f[%w]local%s+function", "")
+  -- A field in a table over several lines, or the first line of a longer expression.
+  local _, opened = bare:gsub("%(", "")
+  local _, closed = bare:gsub("%)", "")
+  if opened ~= closed or bare:find("[,}]%s*$") or bare:find("%s$") or bare:find("%sor$") or bare:find("%sand$") then return nil end
+  bare = bare:gsub("^%s*", "then "):gsub("%s+else%s", " then "):gsub("%s+elseif%s", " end if "):gsub("%f[%w]do%s", "then ") .. " end"
+  for name, value in bare:gmatch("then ([%a_][%w_]*) = ([^=].-)%s+end%f[%W]") do
+    local last = value:match("^.*%sor%s+(.*)$") or value
+    if last:find("%sand%s") and not last:find("[^=~<>]=[^=]") then return name end
+  end
+  return nil
+end
+H.eq(keeps_old('  if a then x = f(a) and "z" end'), "x", "the rule finds one")
+H.eq(keeps_old('  x = f(a) and "z" or nil'), nil, "and not one with an end")
+H.eq(keeps_old('  local x = f(a) and "z"'), nil, "nor a new local")
+
 for _, path in ipairs(files) do
   local code = code_only(read(path))
   for _, rule in ipairs(banned) do
     local at = code:find(rule[1])
     H.eq(at, nil, path .. " must not use " .. rule[2])
   end
-  -- Top-level locals per source file stay well under the VM's 200 cap.
-  local top_locals = 0
+  -- `a, t.field = call(), b` with a local `b` leaves `a` nil in this VM.
   for line in code:gmatch("[^\n]+") do
-    if line:match("^local ") then top_locals = top_locals + 1 end
+    local second = line:match("^%s*[%a_][%w_]*, [%a_][%w_%.]*[%.%[][^=,]* = [%a_][%w_%.]*%b()%s*,%s*([%a_][%w_]*)%s*$")
+    H.truthy(not second or second == "nil" or second == "true" or second == "false", path .. " assigns a call and a local at once: " .. line)
   end
-  -- plugin.lua is the sum of the source files, but each file is its own do-block,
-  -- so only the largest block is live at once; the whole file just stays under 200.
-  local cap = path == "plugin.lua" and 190 or 60
-  H.truthy(top_locals < cap, path .. " has few top-level locals (" .. top_locals .. ")")
+  for line in code:gmatch("[^\n]+") do
+    H.eq(keeps_old(line), nil, path .. " may keep an old value: " .. line)
+  end
+  -- The VM allows 200 live locals. Each source file is its own do-block in
+  -- plugin.lua, so only one file's are live at once: count the largest block.
+  local top_locals, largest = 0, 0
+  for line in code:gmatch("[^\n]+") do
+    if line:match("^do%s*$") then top_locals = 0 end
+    if line:match("^local ") then top_locals = top_locals + 1 end
+    largest = math.max(largest, top_locals)
+  end
+  H.truthy(largest < 60, path .. " has few top-level locals (" .. largest .. ")")
 end
 
 -- Every source file is wrapped in a block in the built file.
 local built = read("plugin.lua")
 local _, blocks = built:gsub("\ndo\n", "\ndo\n")
 H.eq(blocks, #files - 1, "each source file is its own block in plugin.lua")
+
+-- The host's Lua passes no argument at all where a match finds nothing, and tonumber
+-- then raises: tonumber((s:match(p))) passes nil.
+do
+  local f = assert(io.open("plugin.lua"))
+  local source, line = f:read("*a"), 0
+  f:close()
+  local bad, frontier, heads = {}, {}, {}
+  for text in source:gmatch("([^\n]*)\n") do
+    line = line + 1
+    if text:find("tonumber%([^%(][^%(]*:match%(") then bad[#bad + 1] = line end
+    if text:find("for [%w_, ]+ in .-%)%.[%w_]+:g?match") then heads[#heads + 1] = line end
+    if text:find("%f[", 1, true) then frontier[#frontier + 1] = line end
+  end
+  H.eq(table.concat(frontier, " "), "", "no %f in a pattern: the host's Lua does not know it and finds nothing")
+  H.eq(table.concat(heads, " "), "", "no loop over f(x).y:gmatch(): the host's Lua raises there")
+  H.eq(table.concat(bad, " "), "", "tonumber() never gets a bare match")
+end
 
 H.finish()

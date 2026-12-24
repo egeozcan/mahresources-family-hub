@@ -199,9 +199,11 @@ export async function startHub(opts: StartOptions = {}): Promise<Hub> {
     `-create-admin-user=${ADMIN.username}`,
     `-create-admin-password=${ADMIN.password}`,
   ];
+  // Not fewer connections: with two the host can block itself for good, when an op holds one and
+  // asks for a second that a preview holds, which waits for the op. A real server has no limit.
   const storage = pgDsn
     ? ['-db-type=POSTGRES', `-db-dsn=${pgDsn}`, `-db-readonly-dsn=${pgDsn}`, '-memory-fs']
-    : ['-ephemeral', '-max-db-connections=2'];
+    : ['-ephemeral', '-max-db-connections=6'];
   const args = [...storage, ...common, ...(opts.args ?? [])];
 
   const logFile = path.join(work, 'server.log');

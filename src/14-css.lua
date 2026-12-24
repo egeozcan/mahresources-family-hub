@@ -19,7 +19,7 @@
 --   fh-due             countdown badge; add fh-due--soon|overdue|ok|none
 --   fh-chip            small category chip
 --   fh-muted           secondary text
---   fh-actions         row of links; fh-btn is a link styled as a button
+--   fh-actions         row of links; fh-btn is a link styled as a button, fh-btn--tap one of 44 px
 --   fh-notice          a boxed note; add fh-notice--warn for cautions
 --   fh-list            plain list of fh-item rows (fh-item__main, fh-item__meta)
 --   fh-grid            responsive grid of fh-tile blocks
@@ -51,6 +51,7 @@ local RULES = {
     { ".fh-crumb", "font-size:.8125rem;color:var(--fh-muted);margin:0 0 .5rem" },
     { ".fh-crumb a", "color:var(--fh-link);text-decoration:underline" },
     { ".fh-title-row", "display:flex;align-items:center;gap:.75rem;flex-wrap:wrap" },
+    { ".fh-done-once", "display:flex;align-items:center;gap:.35rem .75rem;flex-wrap:wrap" },
     { ".fh-avatar", "display:inline-flex;align-items:center;justify-content:center;width:2.5rem;height:2.5rem;border-radius:9999px;background:var(--fh-soft);border:1px solid var(--fh-line);font-size:1.25rem;line-height:1;flex:none" },
     { ".fh-facts", "display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:.5rem 1rem;margin:.5rem 0 0" },
     { ".fh-fact", "min-width:0" },
@@ -71,6 +72,7 @@ local RULES = {
     { ".fh-muted", "color:var(--fh-muted)" },
     { ".fh-actions", "display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.5rem 0 0" },
     { ".fh-btn", "display:inline-block;border:1px solid var(--fh-line);border-radius:.375rem;padding:.25rem .75rem;font-size:.875rem;color:var(--fh-link);background:var(--fh-surface);text-decoration:none" },
+    { ".fh-btn--tap", "display:inline-flex;align-items:center;min-height:2.75rem" },
     { ".fh-btn:hover", "background:var(--fh-soft)" },
     { ".fh-notice", "border:1px solid var(--fh-line);border-left:4px solid var(--fh-admin);border-radius:.375rem;background:var(--fh-soft);color:var(--fh-ink);padding:.5rem .75rem;margin:.5rem 0;font-size:.875rem" },
     { ".fh-notice--warn", "border-left-color:var(--fh-plans);background:var(--fh-warn-bg);color:var(--fh-warn-ink)" },
@@ -95,6 +97,11 @@ local RULES = {
     { ".fh-month__day a", "display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" },
     { ".fh-month__day ul", "list-style:none;margin:0;padding:0" },
     { ".fh-fact__value .fh-muted", "white-space:nowrap" },
+    { ".fh-fact__value .fh-due__note", "white-space:normal" },
+    { ".fh-due__note a", "color:var(--fh-link);text-decoration:underline" },
+    -- What only the hub reads is not listed among the fields of its page.
+    { 'schema-editor div:has(>[title*="illed in by the hub"])', "display:none" },
+    { 'schema-editor div:has(>[title*="hub fills it in"])', "display:none" },
     { ".fh-kv", "display:inline-block;white-space:nowrap;margin:0 .9rem 0 0" },
     { ".fh-kv__k", "font-size:.75rem;color:var(--fh-muted)" },
     { ".fh-kv__v", "color:var(--fh-ink);font-weight:500" },
@@ -104,7 +111,6 @@ local RULES = {
     { ".fh-section--footer:has(> .fh-section__body:empty)", "display:none" },
     { ".fh-section--footer:has(.mrql-results:empty)", "display:none" },
     { ".fh-hub .fh-section", "background:var(--fh-surface);border:1px solid var(--fh-line);border-radius:.5rem;padding:.75rem 1rem;margin:0 0 1rem;min-width:0" },
-    { ".fh-hub__grid", "display:block" },
     { ".fh-jump", "list-style:none;margin:0 0 1rem;padding:0" },
     { ".fh-jump a", "display:inline-block;border:1px solid var(--fh-line);border-radius:9999px;padding:.15rem .7rem;font-size:.8125rem;background:var(--fh-surface);text-decoration:none" },
     { ".fh-jump a:hover", "background:var(--fh-soft)" },
@@ -124,11 +130,6 @@ local FORCED = {
 }
 
 -- Layout of the hub by width. Only the global stylesheet carries these.
-local WIDE = {
-    { ".fh-hub__grid", "column-count:2;column-gap:1rem" },
-    { ".fh-hub__grid > .fh-section", "break-inside:avoid" },
-    { ".fh-hub__grid > #pinned,.fh-hub__grid > #quick-add,.fh-hub__grid > #browse,.fh-hub__grid > #recent", "column-span:all" },
-}
 local NARROW = {
     { ".fh-monthwrap", "display:none" },
     { ".fh-hub .fh-section", "padding:.6rem .75rem" },
@@ -169,10 +170,11 @@ function FH.css.base(scope)
         scoped(".fh-btn:focus-visible", scope) .. "," .. scoped(".fh-tile:focus-visible", scope) .. ","
             .. scoped(".fh-crumb a:focus-visible", scope) .. "{" .. FOCUS .. "}",
         "@media (forced-colors:active){" .. emit(FORCED, scope) .. "}",
+        -- A recipe written down in a hurry has no facts: no empty box above it.
+        ".fh-share:not(:has(.fh-fact,.fh-btn)){display:none}",
     }
     parts[#parts + 1] = "@media (max-width:40rem){" .. emit(NARROW_ALL, scope) .. "}"
     if scope == "" then
-        parts[#parts + 1] = "@media (min-width:64rem){" .. emit(WIDE, scope) .. "}"
         parts[#parts + 1] = "@media (max-width:40rem){" .. emit(NARROW, scope) .. "}"
     end
     return table.concat(parts, "\n") .. "\n"

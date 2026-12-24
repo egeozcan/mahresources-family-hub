@@ -45,12 +45,13 @@ const item = (key: string) => page.locator(`#coming-up li[data-key="${key}"]`);
 const days = async (key: string) => Number(await item(key).first().getAttribute('data-days'));
 
 test('the sections appear in plan order, with h2 headings', async () => {
+  // What needs doing comes first; what is looked up now and then waits folded.
   await page.goto(HUB_PATH);
   const ids = await page.locator('.fh-hub section.fh-section').evaluateAll((els) => els.map((e) => e.id));
-  expect(ids).toEqual(['pinned', 'quick-add', 'coming-up', 'needs-attention', 'inbox', 'people', 'household', 'shared', 'recent', 'browse']);
+  expect(ids.filter((id) => id !== 'shopping' && id !== 'on-this-day')).toEqual(['today', 'needs-attention', 'coming-up', 'pinned', 'inbox', 'people', 'recent', 'shared', 'quick-add', 'household', 'browse']);
   expect(await page.locator('.fh-hub h1').count()).toBe(0);
   await expect(page.locator('h1')).toHaveCount(1);
-  for (const id of ids) await expect(page.locator(`#${id} > h2`)).toHaveCount(1);
+  for (const id of ids) await expect(page.locator(`#${id} h2`)).toHaveCount(1);
 });
 
 test('coming up groups items into day buckets', async () => {
@@ -99,8 +100,10 @@ test('a birthday names the age, and an unknown birth year hides it', async () =>
   expect(await page.locator(`#people li[data-key="person:${ids.alex}"]`).innerText()).toMatch(/age 3\d/);
 });
 
-test('bin day tomorrow is a row in coming up', async () => {
+test('bin day tomorrow stands under tomorrow, and in the full list', async () => {
   await page.goto(HUB_PATH);
+  await expect(page.locator('#today')).toContainText('Bins out: Main Home');
+  await page.goto(`${HUB_PATH}/upcoming`);
   await expect(page.locator('#coming-up')).toContainText('Bin day tomorrow: Main Home');
 });
 
@@ -164,8 +167,8 @@ test('recently added lists new notes and files', async () => {
 
 test('browse has a tile with a count for every carrier, zero included', async () => {
   await page.goto(HUB_PATH);
-  const tiles = page.locator('#browse a.fh-tile');
-  await expect(tiles).toHaveCount(23);
+  const tiles = page.locator('#browse a[data-carrier]');
+  await expect(tiles).toHaveCount(25);
   await expect(page.locator('#browse a[data-carrier="person"]')).toContainText('3');
   await expect(page.locator('#browse a[data-carrier="checklist"] strong')).toHaveText('0');
   await expect(page.locator('#browse a[data-carrier="medical_record"] strong')).toHaveText('0');
@@ -192,14 +195,15 @@ test('names that look like shortcodes or markup are shown as text', async () => 
 test('the person filter lives in the URL and narrows coming up and needs attention', async () => {
   const { ids } = seeded!;
   await page.goto(HUB_PATH);
-  const alexChip = page.locator('nav[aria-label="Filter by person"] a', { hasText: 'Alex Example' });
+  const alexChip = page.locator('nav[aria-label="Filter by person"] a', { hasText: 'Alex' });
   await expect(page.locator('nav[aria-label="Filter by person"] a[aria-current="true"]')).toHaveText(/Everyone/);
   await alexChip.click();
   await expect(page).toHaveURL(new RegExp(`person=${ids.alex}`));
-  await expect(page.locator('nav[aria-label="Filter by person"] a[aria-current="true"]')).toContainText('Alex Example');
+  await expect(page.locator('nav[aria-label="Filter by person"] a[aria-current="true"]')).toContainText('Alex');
   await expect(item(`person:${ids.alex}`)).toHaveCount(1);
   await expect(item(`id_document:${ids.passport}`)).toHaveCount(1);
-  await expect(item(`event:${ids.party}`)).toHaveCount(0);
+  // Nobody's party in particular: it concerns Alex too, and the row says so.
+  await expect(item(`event:${ids.party}`)).toContainText('Everyone');
   await expect(item(`person:${ids.sam}`)).toHaveCount(0);
   // Needs attention keeps Alex's follow-up and drops Sam's expired card.
   await expect(page.locator(`#needs-attention li[data-key="visit_log:${ids.visit}"]`)).toHaveCount(1);

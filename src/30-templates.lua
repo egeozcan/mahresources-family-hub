@@ -7,7 +7,7 @@
 --     tax   the cfg_taxonomy table (ids of every carrier, tag and relation type)
 --     Returns a table whose keys are host template slot field names and whose
 --     values are template text. The function is pure: it reads only its
---     arguments, so setup can call it for all 23 carriers in one request.
+--     arguments, so setup can call it for all 25 carriers in one request.
 --
 --   FH.templates.register()
 --     Called from init(). Registers the plugin shortcodes `due` and
@@ -16,7 +16,7 @@
 --
 -- Rules the generator keeps (docs/costs.md has the per-slot query costs):
 --   * Built-ins first. A plugin shortcode appears only in detail headers
---     (`due`), list headers (`list-overview`) and shareable-note sidebars. Cards,
+--     (`due`, `recipe-allergies`), list headers (`list-overview`) and shareable-note sidebars. Cards,
 --     panel summaries, MRQL result cards, cells, hover cards and lightboxes
 --     carry absolute dates and built-ins only.
 --   * Surfaces without Alpine (list header, list footer, cell, MRQL result) get
@@ -26,6 +26,8 @@
 --     public share page. It is read-only, public-safe and built-ins only: no
 --     crumb, link, editable control, owner or plugin shortcode. Everything
 --     private goes in CustomSidebar, which share pages do not render.
+--     One exception, H.plan_dinner: two links and the allergy marks behind a query, which
+--     a share page does not run. tests/e2e/share.spec.ts checks that it stays away.
 --   * Data a plugin shortcode emits goes through mah.html_escape (FH.util.esc),
 --     which also escapes square brackets, so a name like `[mrql query="..."]`
 --     cannot become a shortcode.
@@ -90,12 +92,17 @@ T.PLAN = {
         due = { { path = "starts_on", warn = 60, until_path = "ends_on", soon_label = "starts soon" } },
     },
     event = {
-        due = { { path = "date", warn = 30, repeat_yearly = true, repeat_when = "yearly", soon_label = "coming up" } },
+        due = { { path = "date", warn = 30, repeat_path = "repeats", soon_label = "coming up" } },
     },
     project = {
         due = { { path = "due", warn = 30, unless = { path = "status", value = "done" } } },
     },
     recipe = {},
+    todo = {
+        owner_label = "Who",
+        due = { { path = "due", warn = 7, unless = { path = "status", value = "done" } } },
+    },
+    week_plan = {},
     checklist = {},
     shopping_list = {},
     itinerary = {
@@ -151,6 +158,10 @@ function H.meta_inline(path, extra)
     return '[meta path="' .. path .. '" inline="true"' .. (extra or "") .. "]"
 end
 
+function H.date_inline(path)
+    return H.meta_inline(path, ' layout="2 Jan 2006"')
+end
+
 -- The plugin shortcode text for a due badge.
 function H.due_code(d)
     local attrs = {}
@@ -158,7 +169,7 @@ function H.due_code(d)
     if d.field then attrs[#attrs + 1] = { "field", d.field } end
     attrs[#attrs + 1] = { "warn", tostring(d.warn or 30) }
     if d.repeat_yearly then attrs[#attrs + 1] = { "repeat", "yearly" } end
-    if d.repeat_when then attrs[#attrs + 1] = { "repeat-when", d.repeat_when } end
+    if d.repeat_path then attrs[#attrs + 1] = { "repeat-path", d.repeat_path } end
     if d.until_path then attrs[#attrs + 1] = { "until", d.until_path } end
     if d.soon_label then attrs[#attrs + 1] = { "soon-label", d.soon_label } end
     local code = "[plugin:family-hub:due" .. H.attr_string(attrs) .. "]"
@@ -204,7 +215,7 @@ end
 -- the day and month.
 function H.birthday_inline()
     return '[conditional path="year_unknown" eq="true"]' .. H.meta_inline("birthday", ' layout="Jan 2"')
-        .. "[else]" .. H.meta_inline("birthday", ' format="date"') .. "[/conditional]"
+        .. "[else]" .. H.date_inline("birthday") .. "[/conditional]"
 end
 
 -- The age in years, hidden when the birth year is unknown (a stored false
@@ -221,7 +232,7 @@ end
 function H.value_inline(spec, f)
     local t, k = f.type, f.key
     if spec.key == "person" and k == "birthday" then return H.birthday_inline() end
-    if t == "date" then return H.meta_inline(k, ' format="date"') end
+    if t == "date" then return H.date_inline(k) end
     if f.money then
         return H.meta_inline(k, ' format="currency" code="' .. FH.CURRENCY .. '" position="after"')
     end
@@ -238,7 +249,7 @@ end
 -- The editable widget of a field for detail headers and sidebars.
 function H.value_editable(_spec, f)
     local t, k = f.type, f.key
-    if t == "date" then return '[datetime path="' .. k .. '" editable="true"]' end
+    if t == "date" then return '[datetime path="' .. k .. '" layout="2 Jan 2006" default="not set" editable="true"]' end
     if t == "enum" and k == "status" then return '[pills path="' .. k .. '" editable="true"]' end
     local w = '[meta path="' .. k .. '" editable="true"]'
     -- The inline editor has no format, so a money field names its currency.
@@ -384,19 +395,39 @@ function H.facts_grid(spec, extra_row)
     end
     -- Native dates of the two note types that use them.
     if spec.key == "visit_log" then
-        rows[#rows + 1] = H.fact("Visit date", H.when_field("StartDate", '[property path="StartDate" format="date"]'))
+        rows[#rows + 1] = H.fact("Visit date", H.when_field("StartDate", '[property path="StartDate" layout="2 Jan 2006"]'))
     elseif spec.key == "itinerary" then
-        rows[#rows + 1] = H.fact("Dates", H.when_field("StartDate", '[property path="StartDate" format="date"]'
-            .. H.when_field("EndDate", ' to [property path="EndDate" format="date"]')))
+        rows[#rows + 1] = H.fact("Dates", H.when_field("StartDate", '[property path="StartDate" layout="2 Jan 2006"]'
+            .. H.when_field("EndDate", ' to [property path="EndDate" layout="2 Jan 2006"]')))
     end
     if extra_row then rows[#rows + 1] = extra_row end
     return '<dl class="fh-facts">' .. table.concat(rows) .. "</dl>"
 end
 
+-- "Done" of a to-do that comes back ends this round and not the series: the same op as the
+-- tick on the hub, with what it says and an undo after the page was read again.
+function H.done_once()
+    local send = "run(op) { this.busy = true; const csrf = document.querySelector('meta[name=csrf-token]')?.content ?? ''; "
+        .. "fetch('/v1/plugins/family-hub/api/do', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify(op) })"
+        .. ".then((r) => r.json()).then((a) => { if (!a.ok) throw new Error(a.error); sessionStorage.setItem('fh-said', JSON.stringify({ id: entity.ID, message: a.message, undo: a.undo })); location.reload(); })"
+        .. ".catch((e) => { this.busy = false; this.said = { message: e.message || 'That did not work.' }; }); }"
+    send = send:gsub("meta%[name=csrf%-token%]", "meta&#91;name=csrf-token&#93;")
+    return '<div class="fh-done-once" x-data="{ busy: false, said: null, ' .. send .. ' }" '
+        .. "x-init=\"const s = JSON.parse(sessionStorage.getItem('fh-said') ?? 'null'); if (s?.id === entity.ID) { said = s; sessionStorage.removeItem('fh-said'); }\">"
+        .. "<button type=\"button\" class=\"fh-btn\" :disabled=\"busy\" @click=\"run({ op: 'done', rule: 'todo_due', id: entity.ID, due: entity.Meta?.due })\">Done this time</button> "
+        .. "<a class=\"fh-btn\" :href=\"'/plugins/family-hub/week?week=' + String(entity.Meta?.due ?? '').slice(0, 10) + '#do-todo-' + entity.ID\">Skip, move or pause it</a> "
+        .. '<span role="status"><template x-if="said"><span><span x-text="said.message"></span> '
+        .. '<button type="button" class="fh-btn" x-show="said.undo" :disabled="busy" @click="run(said.undo)">Undo</button></span></template></span></div>'
+end
+
 function H.title_row(spec)
     local parts = { H.avatar(spec) }
     local st = H.status_field(spec)
-    if st then parts[#parts + 1] = '[pills path="status" editable="true"]' end
+    if st then
+        local pills = '[pills path="status" editable="true"]'
+        parts[#parts + 1] = spec.key ~= "todo" and pills
+            or '[conditional path="repeats" not-empty="true"][conditional path="status" eq="done"]' .. pills .. "[else]" .. H.done_once() .. "[/conditional][else]" .. pills .. "[/conditional]"
+    end
     for _, d in ipairs(H.loose_due(spec)) do parts[#parts + 1] = d end
     return '<div class="fh-title-row">' .. table.concat(parts, " ") .. "</div>"
 end
@@ -429,12 +460,16 @@ function H.EXTRAS.contract()
         .. "[else]" .. H.money_calc("meta.cost * 12") .. "[/conditional]"
     local items = H.when("cost", "not-empty", '<span class="fh-extra">Yearly cost: ' .. yearly .. "</span>")
         .. H.while_running('[conditional path="auto_renews" eq="true"]' .. H.when("renews_on", "not-empty",
-            '<span class="fh-extra">Renews automatically on ' .. H.meta_inline("renews_on", ' format="date"') .. "</span>")
+            '<span class="fh-extra">Renews automatically on ' .. H.date_inline("renews_on") .. "</span>")
             .. "[/conditional]")
-        .. H.when("starts_on", "not-empty", '<span class="fh-extra">Since ' .. H.meta_inline("starts_on", ' format="date"')
+        .. H.when("starts_on", "not-empty", '<span class="fh-extra">Since ' .. H.date_inline("starts_on")
             .. " (" .. H.meta_inline("starts_on", ' format="relative"') .. ")</span>")
     return '<p class="fh-extras">' .. items .. "</p>"
         .. H.while_running('[conditional path="cancel_by" empty="true"]<p class="fh-notice">Set a cancel-by date to get reminders.</p>[/conditional]')
+end
+
+function H.EXTRAS.person()
+    return '<p class="fh-actions">[plugin:family-hub:album]</p>'
 end
 
 function H.EXTRAS.project()
@@ -443,7 +478,8 @@ function H.EXTRAS.project()
 end
 
 function H.EXTRAS.shopping_list()
-    return '<p class="fh-notice">Add a Todos block to this note to get tick boxes.</p>'
+    return '<p class="fh-actions"><a class="fh-btn" href="' .. H.HUB_URL
+        .. '/shopping?list=[property path=&quot;ID&quot;]">Open in the shopping list</a></p>'
 end
 
 -- ---------------------------------------------------------------------------
@@ -463,18 +499,34 @@ function H.detail_header(spec, tax)
     return table.concat(parts)
 end
 
--- The public-safe header of a shareable note. Built-ins only, read-only.
-function H.share_header(spec, _tax)
+-- The public-safe header of a shareable note, read-only. A memory starts with whose it
+-- is, the first of them and the others alike: the sidebar that says so is closed on a phone.
+-- A plugin shortcode never runs on the public share page, so the names do not get out.
+function H.share_header(spec, tax)
     local rows = {}
+    if spec.key == "memory" then
+        rows[1] = "[plugin:family-hub:who]"
+    end
     for _, f in ipairs(H.header_fields(spec)) do
         rows[#rows + 1] = H.when(f.key, "not-empty", H.fact(f.label, H.value_inline(spec, f)))
     end
     if spec.key == "itinerary" then
-        rows[#rows + 1] = H.when_field("StartDate", H.fact("Dates", '[property path="StartDate" format="date"]'
-            .. H.when_field("EndDate", ' to [property path="EndDate" format="date"]')))
+        rows[#rows + 1] = H.when_field("StartDate", H.fact("Dates", '[property path="StartDate" layout="2 Jan 2006"]'
+            .. H.when_field("EndDate", ' to [property path="EndDate" layout="2 Jan 2006"]')))
     end
     return '<div class="fh-share ' .. H.family_class(spec) .. '"><dl class="fh-facts">'
-        .. table.concat(rows) .. "</dl></div>"
+        .. table.concat(rows) .. "</dl>" .. (spec.key == "recipe" and H.plan_dinner(tax) or "") .. "</div>"
+end
+
+-- Leads from a recipe to the Week page, to plan it and to change it, above the recipe because
+-- the sidebar is folded away on a phone, and names whom at home it may not agree with. A share page runs no
+-- query, so there neither is rendered.
+function H.plan_dinner(tax)
+    local clause = FH.rules.entity_clause("recipe", tax)
+    if not clause then return "" end
+    return "[conditional mrql='" .. clause .. "' limit=\"1\" scope=\"global\" gt=\"0\"]" .. '<p class="fh-actions"><a class="fh-btn" href="' .. H.HUB_URL
+        .. '/week?recipe=[property path="ID"]">Plan it or shop for it</a> <a class="fh-btn" href="' .. H.HUB_URL
+        .. '/week?change=[property path="ID"]#change">Change this recipe</a></p>[plugin:family-hub:recipe-allergies][/conditional]'
 end
 
 H.SHARE_NOTICE = '<p class="fh-notice">Sharing publishes the whole note: its title, description and body. '
@@ -485,7 +537,10 @@ H.SHARE_CAUTION = {
         .. "with people you would hand the paper to.</p>",
     itinerary = '<p class="fh-notice fh-notice--warn">An itinerary with booking codes should be shared only '
         .. "with people you would hand the paper to.</p>",
-    checklist = '<p class="fh-notice">Add a Todos block to this note to get tick boxes.</p>',
+    -- The Week page puts the ingredients of a planned recipe on the shopping list.
+    recipe = '[conditional field="Description" contains="ngredients"][elseif field="Description" contains="utaten"][else]'
+        .. '<p class="fh-notice">List the ingredients under a heading <em>Ingredients</em>, one per line, and the Week page '
+        .. "can put them on the shopping list.</p>[/conditional]",
 }
 
 -- The private side of a shareable note: crumb, editors, owner, notice. The
@@ -527,7 +582,7 @@ function H.card_items(spec, limit)
         if f.key ~= "status" and #items < limit then items[#items + 1] = H.card_item(spec, f) end
     end
     if spec.key == "visit_log" then
-        items[#items + 1] = H.when_field("StartDate", '<span class="fh-muted">Visit</span> [property path="StartDate" format="date"]')
+        items[#items + 1] = H.when_field("StartDate", '<span class="fh-muted">Visit</span> [property path="StartDate" layout="2 Jan 2006"]')
     end
     return items
 end
@@ -541,14 +596,21 @@ function H.panel_summary(spec)
 end
 
 function H.hover_card(spec)
-    local rows = {}
+    local rows, repeats = {}, nil
+    for _, f in ipairs(spec.fields) do if f.key == "repeats" then repeats = f end end
     for _, f in ipairs(FH.carrier_card_fields(spec)) do
-        if #rows < 5 then
-            rows[#rows + 1] = H.when(f.key, "not-empty", H.fact(f.label, H.value_inline(spec, f)))
+        if #rows < 5 and f ~= repeats then
+            local fact = H.when(f.key, "not-empty", H.fact(f.label, H.value_inline(spec, f)))
+            -- The stored day of an event that repeats is its first ever.
+            if repeats and f.key == "date" then
+                fact = H.when("repeats", "empty", fact) .. H.when("repeats", "not-empty", H.fact("Repeats", H.value_inline(spec, repeats)) .. H.fact("Since", H.value_inline(spec, f)))
+            end
+            rows[#rows + 1] = fact
         end
     end
-    return '<div class="fh-title-row">' .. H.avatar(spec) .. " <strong>[property path=\"Name\"]</strong></div>"
-        .. '<dl class="fh-facts">' .. table.concat(rows) .. "</dl>"
+    if repeats and repeats.card then rows[#rows + 1] = H.when("repeats", "not-empty", H.fact(repeats.label, H.value_inline(spec, repeats))) end
+    -- The page puts picture and name above it.
+    return '<dl class="fh-facts">' .. table.concat(rows) .. "</dl>"
 end
 
 -- A compact row for [mrql] results and, for resources, the table cell.
@@ -609,6 +671,9 @@ function H.group_footer(spec)
     if spec.key == "institution" then
         parts[#parts + 1] = H.section("Notes about this", '[relations kind="notes" limit="20"][else][/relations]')
     end
+    if spec.key == "event" then
+        parts[#parts + 1] = H.section("Memories and notes", '[relations kind="notes" limit="50"][else][/relations]')
+    end
     parts[#parts + 1] = H.section("Related", "[relations][else][/relations]")
     parts[#parts + 1] = H.section("Documents", '[lazy]' .. H.quiet_mrql("type = resource ORDER BY created DESC", 10) .. "[/lazy]")
     if spec.key ~= "institution" then
@@ -617,11 +682,29 @@ function H.group_footer(spec)
     return table.concat(parts)
 end
 
+-- A checklist without a to-do block offers to make one, and says nothing once
+-- it is there. The form uses the host's own block route, so it works with the
+-- plugin disabled too.
+function H.checklist_start()
+    local send = "fetch('/v1/note/block', { method: 'POST', headers: { 'Content-Type': 'application/json' }, "
+        .. "body: JSON.stringify({ noteId: entity.ID, type: 'todos', content: { items: text.split(/\\n/).filter((t) => t.trim())"
+        .. ".map((t, i) => ({ id: 'item-' + (i + 1), label: t.trim() })) } }) })"
+        .. ".then((r) => { if (r.ok) location.reload(); else bad = true }, () => { bad = true })"
+    return [=[[conditional field="Blocks" contains='"type":"todos"'][else]]=]
+        .. '<form class="fh-notice" x-data="{ text: \'\', bad: false }" @submit.prevent="' .. send .. '">'
+        .. '<label for="fh-checklist-items">What is on the list? One thing per line.</label>'
+        .. '<textarea class="w-full" id="fh-checklist-items" rows="5" required x-model="text"></textarea>'
+        .. '<p class="fh-actions"><button type="submit" class="fh-btn">Make the list</button></p>'
+        .. '<p role="alert" x-show="bad" style="display:none">That did not work. Your account may only read this note.</p>'
+        .. "</form>[/conditional]"
+end
+
 function H.footer(spec, tax)
     if spec.kind == "group" then
         if spec.key == "person" then return H.person_footer(tax) end
         return H.group_footer(spec)
     end
+    if spec.key == "checklist" then return H.checklist_start() end
     if spec.key == "photo" then return H.section("Similar photos", "[similar]") end
     return nil
 end
@@ -752,11 +835,21 @@ function H.due_render(ctx)
     local today = mah.util.today()
     local raw
     if attrs.field and attrs.field ~= "" then
-        raw = ctx.entity and ctx.entity[attrs.field]
+        raw = ctx.entity and ctx.entity[attrs.field] or nil
     else
         raw = H.lookup(ctx.value or {}, attrs.path or "")
     end
     if type(raw) ~= "string" or raw == "" then return "" end
+    -- A chore of every day is due today, whatever day it was last ticked for.
+    if attrs.path == "due" and type(ctx.value) == "table" then
+        local now = FH.rules.as_of({ meta = ctx.value }, today).meta
+        if now.status ~= ctx.value.status then return '<span class="fh-due fh-due--none" data-fh-due="ended">ended</span>' end
+        -- The date beside the badge is the one that is written down.
+        if now.due ~= raw then
+            return H.due_html(FH.dates.countdown(today, now.due), tonumber(attrs.warn) or 30, nil, now.due) .. ' <span class="fh-muted fh-due__note">Not ticked since then.'
+                .. (tostring(ctx.value.with):find(FH.rules.TURNS, 1, true) == 1 and ' <a href="/plugins/' .. FH.NAME .. '">Today</a> says whose turn it is now.' or "") .. "</span>"
+        end
+    end
     local date = raw:sub(1, 10)
     if not FH.dates.parse(date, true) then return "" end
 
@@ -776,6 +869,24 @@ function H.due_render(ctx)
     -- A Feb 29 in a year that has none passed the lenient parse above (it is
     -- valid for a yearly date) but cannot be counted down to: show it plainly.
     if not FH.dates.parse(date) then return H.plain_date(date) end
+
+    -- A date that repeats by a frequency in the meta counts down to its next one.
+    if attrs["repeat-path"] and attrs["repeat-path"] ~= "" then
+        local freq = H.lookup(ctx.value or {}, attrs["repeat-path"])
+        if freq == nil or freq == "" then freq = FH.rules.event_repeats(ctx.value or {}) end
+        local nxt = freq and FH.dates.next_round(date, freq, today, (ctx.value or {}).skips, (ctx.value or {}).repeats_until) or not freq and date
+        -- Nobody is late for an event that is over, nor for a series that has ended.
+        if not nxt or nxt < today then
+            local last = nxt and FH.dates.parse(H.lookup(ctx.value or {}, "ends_on")) and H.lookup(ctx.value or {}, "ends_on"):sub(1, 10) or nxt
+            local on = last and last >= today
+            return '<span class="fh-due fh-due--' .. (on and "ok" or "none") .. '" data-fh-due="' .. (on and "ongoing" or "ended") .. '">' .. (on and "ongoing" or nxt and "over" or "ended") .. "</span>"
+        end
+        local badge = H.due_html(FH.dates.countdown(today, nxt), warn, label, nxt)
+        if nxt == date then return badge end
+        -- The date beside it is the first of many: to change it changes them all.
+        return badge .. ' <span class="fh-muted fh-due__note">The date is the first time. <a href="/plugins/' .. FH.NAME .. "/week?week=" .. FH.dates.week_start(nxt)
+            .. '">Change or skip one time</a> on the Week page.</span>'
+    end
 
     local until_path = attrs["until"]
     if until_path and until_path ~= "" then
@@ -882,7 +993,7 @@ function H.overview_person(spec, tax, today)
     return H.overview_section("Upcoming birthdays", out, nil, "No birthdays recorded yet.")
 end
 
--- Events: yearly ones recur, one-off ones count only while ahead.
+-- Events: repeating ones recur, one-off ones count only while ahead.
 function H.overview_event(spec, tax, today)
     local rule = FH.rules.get("event_date")
     local items, err = H.run_query(FH.rules.fetch_all_query(rule, tax), 100)
@@ -893,8 +1004,11 @@ function H.overview_event(spec, tax, today)
         local date = type(meta.date) == "string" and meta.date:sub(1, 10) or nil
         if date and FH.dates.parse(date, true) then
             local when_date
-            if H.truthy(meta.yearly) then
+            local freq = FH.rules.event_repeats(meta)
+            if freq == "yearly" then
                 when_date = FH.dates.next_occurrence(date, today, true)
+            elseif freq then
+                when_date = FH.dates.next_round(date, freq, today, meta.skips, meta.repeats_until)
             else
                 -- nil: a Feb 29 in a year without one cannot be counted, so the
                 -- plain date is listed without a badge.
@@ -1004,6 +1118,15 @@ end
 function H.rule_section(spec, rule, tax, today, items, err)
     if not items then return H.notice(rule.label .. " unavailable: " .. tostring(err)) end
     local rows = {}
+    if rule.id == "todo_due" then
+        local open = {}
+        for _, item in ipairs(items) do
+            item = FH.rules.as_of(item, today)
+            if (item.meta or {}).status ~= "done" then open[#open + 1] = item end
+        end
+        table.sort(open, function(x, y) return tostring(H.row_date(rule, x)) .. tostring(x.name) < tostring(H.row_date(rule, y)) .. tostring(y.name) end)
+        items = open
+    end
     for i = 1, math.min(#items, 8) do
         local item = items[i]
         local date = H.row_date(rule, item)
@@ -1025,7 +1148,52 @@ function H.guarded(render)
     end
 end
 
+-- Everybody a memory is about, and the event it is of, each a link.
+function H.who_render(ctx)
+    local tax = FH.core.taxonomy()
+    if not tax or ctx.entity_type ~= "note" then return "" end
+    local id = FH.ui.int(ctx.entity_id)
+    local found = mah.db.mrql_query("type = note AND id = " .. id, { limit = 1, scope = "global" })
+    local row = found and found.items and found.items[1]
+    if not row then return "" end
+    local function chip(g) return '<a class="fh-chip" href="' .. FH.core.entity_url("group", FH.ui.int(g.id)) .. '">' .. H.esc(g.name) .. "</a>" end
+    local out, about, others = {}, FH.memories.people_of({ people = FH.ui.people(tax) }, "note", { row })
+    for i, p in ipairs(about[row.id]) do out[i] = chip(p) end
+    local event = others[row.id] and FH.memories.events_of({ tax = tax }, { row })[row.id]
+    return (#out > 0 and H.fact("Who", table.concat(out, " ")) or "") .. (event and H.fact("Event", chip(event)) or "")
+end
+
+-- From somebody's page to the album with what is theirs.
+function H.album_render(ctx)
+    if ctx.entity_type ~= "group" then return "" end
+    local id = FH.ui.int(ctx.entity_id)
+    local found = mah.db.mrql_query("type = group AND id = " .. id, { limit = 1, scope = "global" })
+    local row = found and found.items and found.items[1]
+    if not row then return "" end
+    return '<a class="fh-btn fh-btn--tap" href="' .. H.HUB_URL .. "/memories?person=" .. id .. '">Album of ' .. H.esc(FH.ui.first_name(row.name)) .. "</a>"
+end
+
 function T.register()
+    mah.shortcode({
+        name = "who",
+        label = "Who",
+        description = "Everybody a memory is about: its owner and the people among its groups, and the event it is of, each a link. For the header of a Memory. On a public share page it renders nothing.",
+        attrs = {},
+        examples = { { title = "Who a memory is about", code = "[plugin:family-hub:who]" } },
+        notes = { "Only people the viewer may see are named." },
+        render = H.guarded(H.who_render),
+    })
+
+    mah.shortcode({
+        name = "album",
+        label = "Album of a person",
+        description = "A link from a Person to the memories and photos of that person in the family album.",
+        attrs = {},
+        examples = { { title = "On a person's page", code = "[plugin:family-hub:album]" } },
+        notes = { "Meant for the header of a Person." },
+        render = H.guarded(H.album_render),
+    })
+
     mah.shortcode({
         name = "due",
         label = "Due badge",
@@ -1036,6 +1204,7 @@ function T.register()
             { name = "warn", type = "number", required = false, default = "30", description = "Days before the date from which the badge reads due soon." },
             { name = "repeat", type = "string", required = false, description = "yearly counts down to the next day and month, ignoring the year (birthdays, anniversaries). Feb 29 falls on March 1 in common years." },
             { name = "repeat-when", type = "string", required = false, description = "A Meta path of a boolean; repeat applies only when it is true." },
+            { name = "repeat-path", type = "string", required = false, description = "A Meta path of a frequency, as the Repeats field stores it (weekly, monthly, ...). The badge counts down to the next occurrence; an empty frequency is a single date." },
             { name = "until", type = "string", required = false, description = "A Meta path of an end date. Shows ongoing between the two dates, the length in days, and a check-dates warning when the end is before the start." },
             { name = "soon-label", type = "string", required = false, default = "due soon", description = "The words before the countdown while the date is inside the warn window." },
         },
@@ -1049,6 +1218,19 @@ function T.register()
             "With the plugin disabled the badge disappears; every date is also shown as an absolute date.",
         },
         render = H.guarded(H.due_render),
+    })
+
+    mah.shortcode({
+        name = "recipe-allergies",
+        label = "Allergies at home",
+        description = "On the page of a recipe: names the allergies of the people who live here (Allergies on their Person page) that the name or the ingredients of the recipe mention, as \"Peanuts: Theo\". It compares words, in English and German. Without a match it renders nothing, which does not mean that the recipe is free of anything.",
+        attrs = {},
+        examples = { { title = "Recipe header", code = "[plugin:family-hub:recipe-allergies]" } },
+        notes = {
+            "It reads the people as the viewing user. Never put it where a share page renders it: health details are private.",
+            "Also says what the recipe takes when it is planned for more people in the next seven days.", "Runs one query each for the people, the recipe and the dinners of the week.",
+        },
+        render = H.guarded(function(ctx) return FH.week.recipe_allergies(ctx) end),
     })
 
     mah.shortcode({

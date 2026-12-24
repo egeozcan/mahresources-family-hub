@@ -137,6 +137,34 @@ eq(D.bucket(7), "this_month", "bucket day 7")
 eq(D.bucket(29), "this_month", "bucket day 29")
 eq(D.bucket(30), "later", "bucket day 30")
 
+-- repeats --------------------------------------------------------------------------------
+eq(D.next_repeat("2026-12-01", "weekly", "2026-12-20"), "2026-12-22", "weekly keeps the weekday")
+eq(D.next_repeat("2026-12-01", "weekly", "2026-12-22"), "2026-12-22", "an occurrence on the day itself counts")
+eq(D.next_repeat("2026-12-01", "biweekly", "2026-12-20"), "2026-12-29", "every two weeks")
+eq(D.next_repeat("2026-12-22", "weekdays", "2026-12-26"), "2026-12-28", "weekdays leave out the weekend")
+eq(D.next_repeat("2026-12-22", "weekdays", "2026-12-23"), "2026-12-23", "and nothing else")
+eq(D.next_repeat("2026-12-01", "three_weekly", "2026-12-02"), "2026-12-22", "every three weeks")
+eq(D.next_repeat("2026-12-01", "other_day", "2026-12-20"), "2026-12-21", "every other day")
+eq(D.next_repeat("2026-11-30", "quarterly", "2026-12-01"), "2027-02-28", "every three months, at the end of a short one")
+eq(D.next_repeat("2026-11-30", "quarterly", "2027-03-01"), "2027-05-30", "and on the 30th again")
+eq(D.next_repeat("2026-08-31", "half_yearly", "2026-12-20"), "2027-02-28", "every six months")
+eq(D.next_repeat("2026-12-01", "daily", "2026-12-20"), "2026-12-20", "daily")
+eq(D.next_repeat("2026-01-31", "monthly", "2026-02-01"), "2026-02-28", "monthly clamps to a short month")
+eq(D.next_repeat("2026-01-31", "monthly", "2026-03-01"), "2026-03-31", "and does not drift afterwards")
+eq(D.next_repeat("2026-01-31", "monthly", "2026-12-31"), "2026-12-31", "monthly on the last day of the year")
+eq(D.next_repeat("2026-01-15", "monthly", "2026-12-20"), "2027-01-15", "monthly crosses the year")
+eq(D.next_repeat("2024-05-04", "two_yearly", "2026-05-05"), "2028-05-04", "every two years")
+eq(D.next_repeat("2024-02-29", "yearly", "2026-01-01"), "2026-03-01", "yearly follows the birthday rule")
+eq(D.next_repeat("2026-12-24", "weekly", "2026-12-20"), "2026-12-24", "nothing happens before the first day")
+eq(D.next_repeat("2026-12-19", nil, "2026-12-20"), nil, "a passed date that does not repeat has no next")
+eq(D.next_repeat("2026-12-21", "", "2026-12-20"), "2026-12-21", "an empty frequency is a single date")
+eq(D.next_repeat("junk", "weekly", "2026-12-20"), nil, "a bad date has no next")
+eq(table.concat(D.occurrences("2026-12-01", "weekly", "2026-12-07", "2026-12-23"), " "), "2026-12-08 2026-12-15 2026-12-22", "occurrences in a window")
+eq(#D.occurrences("2026-12-01", nil, "2026-12-02", "2026-12-23"), 0, "no occurrences after a single date")
+eq(#D.occurrences("2000-01-01", "daily", "2026-01-01", "2030-01-01"), 400, "occurrences are capped")
+eq(D.week_start("2026-12-20"), "2026-12-14", "Sunday belongs to the week of the Monday before")
+eq(D.week_start("2026-12-21"), "2026-12-21", "Monday starts a week")
+
 -- windows --------------------------------------------------------------------------------
 local from, to = D.window("2026-12-20", 60)
 eq(from, "2026-12-20", "window from")
@@ -165,4 +193,12 @@ eq(D.lit("2026-12-20"), '"2026-12-20"', "literal")
 eq(D.lit("2026-12-20T10:00"), '"2026-12-20"', "literal drops the time")
 eq(D.lit('2026-12-20" OR 1=1'), nil, "literal refuses non-dates")
 
+
+do -- a weekday of the month
+  local function next_one(start, freq, after) return FH.dates.next_repeat(start, freq, after) end
+  eq(next_one("2027-01-04", "month_weekday", "2027-01-05"), "2027-02-01", "the first Monday")
+  eq(next_one("2026-12-22", "month_weekday", "2026-12-23"), "2027-01-26", "the fourth Tuesday")
+  eq(next_one("2027-01-29", "month_weekday", "2027-01-30"), "2027-02-26", "a fifth Friday is the last where there is none")
+  eq(next_one("2026-12-25", "month_last", "2026-12-26"), "2027-01-29", "the last Friday")
+end
 H.finish()

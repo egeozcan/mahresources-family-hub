@@ -12,13 +12,14 @@ end
 
 local M = {}
 
--- opts: without_saved_queries (an old host), fail_patch_for (carrier name),
+-- opts: without_saved_queries (an old host), without_blocks (one that cannot write
+-- note blocks), fail_patch_for (carrier name),
 -- mrql (function answering mah.db.mrql_query)
 function M.new(opts)
   opts = opts or {}
   local state = {
     next_id = 1,
-    stores = { category = {}, note_type = {}, resource_category = {}, tag = {}, relation_type = {}, saved = {} },
+    stores = { category = {}, note_type = {}, resource_category = {}, tag = {}, relation_type = {}, saved = {}, note = {} },
     kv = {},
     calls = {},
   }
@@ -54,6 +55,13 @@ function M.new(opts)
 
   function mah.kv.get(key) return deep_copy(state.kv[key]) end
   function mah.kv.set(key, value) state.kv[key] = deep_copy(value) end
+  function mah.kv.delete(key) state.kv[key] = nil end
+  function mah.kv.list(prefix)
+    local out = {}
+    for key in pairs(state.kv) do if key:sub(1, #(prefix or "")) == (prefix or "") then out[#out + 1] = key end end
+    table.sort(out)
+    return out
+  end
 
   function mah.db.transaction(fn)
     local snapshot = { stores = deep_copy(state.stores), kv = deep_copy(state.kv) }
@@ -144,6 +152,65 @@ function M.new(opts)
       return deep_copy(row)
     end
     mah.db.delete_saved_mrql_query = function(id) state.stores.saved[id] = nil return true end
+  end
+
+  -- Notes with their blocks. updated_at counts writes, so "last changed" is exact.
+  local clock = 0
+  local function touch(row)
+    clock = clock + 1
+    row.updated_at = clock
+  end
+  function mah.json.array(t) return t end
+  function mah.db.query_notes(filter)
+    local rows = {}
+    local id = filter.mrql and tonumber((filter.mrql:match("^id = (%d+)$")))
+    -- "id = 3 OR id = 4", without a type.
+    local wanted = {}
+    for one in (filter.note_type_id and "" or filter.mrql or ""):gmatch("id = (%d+)") do wanted[tonumber(one)] = true end
+    for _, row in pairs(state.stores.note) do
+      if wanted[row.id] or row.note_type_id == filter.note_type_id and (not id or row.id == id) then rows[#rows + 1] = deep_copy(row) end
+    end
+    table.sort(rows, function(a, b) return a.updated_at > b.updated_at end)
+    return rows
+  end
+  function mah.db.create_note(o)
+    local row = deep_copy(o)
+    row.id, row.blocks = new_id(), {}
+    touch(row)
+    state.stores.note[row.id] = row
+    return deep_copy(row)
+  end
+  function mah.db.patch_note(id, o)
+    local row = state.stores.note[id]
+    if not row then return nil, "not found" end
+    for k, v in pairs(o) do row[k] = v end
+    touch(row)
+    return deep_copy(row)
+  end
+  function mah.db.delete_note(id)
+    state.stores.note[id] = nil
+    return true
+  end
+  if not opts.without_blocks then
+    function mah.db.create_note_block(note_id, o)
+      local row = state.stores.note[note_id]
+      if not row then return nil, "not found" end
+      local block = { id = new_id(), type = o.type, content = deep_copy(o.content), state = deep_copy(o.state) }
+      row.blocks[#row.blocks + 1] = block
+      return deep_copy(block)
+    end
+    function mah.db.update_note_block(id, o)
+      if state.fail_blocks then return nil, "disk full" end
+      for _, row in pairs(state.stores.note) do
+        for _, block in ipairs(row.blocks) do
+          if block.id == id then
+            block.content, block.state = deep_copy(o.content) or block.content, deep_copy(o.state) or block.state
+            return deep_copy(block)
+          end
+        end
+      end
+      return nil, "not found"
+    end
   end
 
   state.mah = mah

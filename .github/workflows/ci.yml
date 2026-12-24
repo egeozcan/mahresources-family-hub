@@ -23,5 +23,13 @@ jobs:
         run: luacheck plugin.lua src tests/lua
       - name: Lua unit tests
         run: sh scripts/test-lua.sh
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache-dependency-path: scripts/host-lua/go.sum
+      - name: Lua unit tests in the host's engine
+        run: |
+          go build -C scripts/host-lua -o "$RUNNER_TEMP/host-lua" .
+          LUA="$RUNNER_TEMP/host-lua" sh scripts/test-lua.sh
       - name: privacy check
         run: sh scripts/check-privacy.sh

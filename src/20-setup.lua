@@ -1,7 +1,7 @@
 -- Setup: provisioning of the taxonomy, with an ownership-safe ledger.
 --
 -- Two phases, because templates bake in other carriers' ids:
---   1. find-or-create the 23 carrier shells (name and description), the tags and
+--   1. find-or-create the 25 carrier shells (name and description), the tags and
 --      the relation types, and cache every id in kv (cfg_taxonomy);
 --   2. generate each carrier's fields with all ids known and write them through
 --      the ledger rule, one transaction per carrier.
@@ -305,7 +305,7 @@ local function ensure_relation_types(tax, report)
                         local back = found.back_relation_id
                         if not back then
                             local row = find_relation_type(def.back_name, to_id, from_id)
-                            back = row and row.id
+                            back = row and row.id or nil
                         end
                         if back then tax.relation_types[def.back_key] = back end
                     end
@@ -508,6 +508,43 @@ local function summarize(report)
     return s
 end
 
+-- Events saved before 0.2 say "every year" with a checkbox, `yearly`. The form has
+-- no such field any more, so each is rewritten to `repeats` once.
+local function migrate_events(tax, report)
+    local category = tax.groups.event
+    if not category or not mah.db.query_groups then return end
+    local offset, moved = 0, 0
+    while true do
+        local rows, err = mah.db.query_groups({ category_id = category, limit = 100, offset = offset, sort_by = { "id" } })
+        if not rows then
+            report.errors[#report.errors + 1] = "Events could not be read: " .. tostring(err)
+            return
+        end
+        for _, row in ipairs(rows) do
+            local meta = row.meta
+            if type(meta) == "string" then
+                local ok, decoded = pcall(mah.json.decode, meta)
+                meta = ok and decoded or nil
+            end
+            if type(meta) == "table" and meta.yearly ~= nil then
+                meta.repeats = FH.rules.event_repeats(meta)
+                meta.yearly = nil
+                local done, patch_err = mah.db.patch_group(row.id, { meta = FH.actions.encode_meta(meta) })
+                if done then
+                    moved = moved + 1
+                else
+                    report.errors[#report.errors + 1] = "Event " .. tostring(row.name) .. ": " .. tostring(patch_err)
+                end
+            end
+        end
+        if #rows < 100 then break end
+        offset = offset + 100
+    end
+    if moved > 0 then
+        report.notes[#report.notes + 1] = moved .. (moved == 1 and " event" or " events") .. " moved to the new Repeats field."
+    end
+end
+
 -- Runs setup. `opts`: force_all (rewrite every managed field), force (set of
 -- field names to rewrite), force_queries (rewrite saved queries).
 -- Returns the result table; result.ok is false when anything failed, and
@@ -574,6 +611,7 @@ function S.run(opts)
         ledger = ensure_saved_query(def, tax, ledger, opts, report)
     end
     mah.kv.set(FH.KV_TAXONOMY, tax)
+    migrate_events(tax, report)
 
     report.summary = summarize(report)
     report.ok = report.summary.failed == 0
