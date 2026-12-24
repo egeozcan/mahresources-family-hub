@@ -1678,6 +1678,14 @@
     if ((next || toast.classList.contains('fh-toast--bad')) && !queue.length) toast.hidden = true;
   });
 
+  // "All 7 below, meanwhile: Helga" chooses her in each line that is not ticked; one of them can be changed again.
+  root.addEventListener('change', ({ target }) => {
+    if (!target.closest('[data-fh-all]')) return;
+    for (const one of target.form.querySelectorAll('select[name="meanwhile[]"]')) {
+      const option = [...one.options].find((entry) => entry.value.endsWith(` ${target.value}`));
+      if (target.value && option && !one.closest('li').querySelector('[type=checkbox]').checked) one.value = option.value;
+    }
+  });
   root.addEventListener('change', (event) => {
     const el = event.target.closest('[data-fh-change]');
     if (!el) return;

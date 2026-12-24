@@ -1511,7 +1511,7 @@ do
   trip = add("group", "trip", "Lake Holiday", { starts_on = "2026-12-28", ends_on = "2027-01-04" })
   local html = FH.away.form_html(lib.group[trip], FH.away.list(env, lib.group[trip]))
   truthy(html:find('<label for="away-' .. trip .. "-who-" .. litter .. '">Meanwhile<span class="fh-sr-only">, Litter box</span></label>', 1, true), "a daily job asks who does it")
-  eq(select(2, html:gsub("<select", "")) .. html:match("<select.-</select>"):gsub("<[^>]+>", "|"), "3||still open||Helga||nobody, skip it||", "every chore does, for when it is not ticked, and only those who stay can")
+  eq(select(2, html:gsub("<select", "")) .. html:match("<select.-</select>"):gsub("<[^>]+>", "|"), "3||nobody yet||Helga||nobody, skip it||", "every chore does, for when it is not ticked, and only those who stay can")
   r = go(trip, nil, { "group:" .. climbing }, { "note:" .. litter .. " " .. helga, "" })
   eq(r.message, "Skipped while you are away: Climbing. Litter box: Helga, Mon 28 Dec to Mon 4 Jan.", "given and not skipped")
   local hers
@@ -3037,7 +3037,7 @@ do
   local bins = add("note", "todo", "Bins out: Our Flat", { due = "2026-12-24", repeats = "weekly" })
   local litter = add("note", "todo", "Clean the litter box", { due = "2026-12-22", repeats = "daily" })
   eq(parse("bins out thursday").says, "“Bins out: Our Flat” is there already, every Thu.", "by what stands before the colon")
-  eq(parse("bins out saturday").ask, nil, "not on another day")
+  eq(parse("bins out saturday").ask.choices[1].label, "Move it to Sat 26 Dec", "on another day it may be meant")
   eq(parse("clean the litter box").ask.choices[1].label, "Add it anyway", "nor one without a day")
   lib.note[bins], lib.note[litter] = nil, nil
   -- The name of today.
@@ -3226,19 +3226,21 @@ do
   post(r.undo)
   eq(tostring(lib.group[football].meta.skips), "nil", "undone")
   for text, says in pairs({ ["stop football"] = "Wed 23 Dec", ["Stop football."] = "Wed 23 Dec", ["Lena stops football"] = "Wed 23 Dec", ["no more football"] = "Wed 23 Dec", ["stop football in March"] = "Wed 24 Feb", ["no football from March"] = "Wed 24 Feb", ["stop football on 6 January"] = "Wed 30 Dec" }) do
-    eq(look(text).says, "Stop Football after " .. says, text)
+    -- None at all is meant, and keeping the next one is one tap away.
+    local bare = not text:lower():find("march", 1, true) and not text:find("January", 1, true)
+    eq(look(text).says, bare and "Stop Football now, without " .. says or "Stop Football after " .. says, text)
+    if bare then eq(look(text).ask.choices[1].label, "Keep " .. says .. ", the last one", text) end
   end
   r = say("stop football")
-  eq(r.message .. " / " .. r.offer.label .. " / " .. lib.group[football].meta.repeats_until, "Football: the last one is Wed 23 Dec. / Stop now, without Wed 23 Dec / 2026-12-23", "the end of the menu, and past weeks stay")
+  eq(r.message .. " / " .. lib.group[football].meta.repeats_until, "Football: the last one was Wed 16 Dec. / 2026-12-16", "past weeks stay")
   post(r.undo)
   eq(tostring(lib.group[football].meta.repeats_until), "nil", "undone")
-  eq(say("stop water the plants").message, "Water the plants: the last one is Tue 22 Dec.", "a chore")
+  eq(look("stop water the plants").says, "Stop Water the plants now, without Tue 22 Dec", "a chore")
   -- On two days it is one thing.
   setup()
   local friday = add("group", "event", "Football", { date = "2026-12-04", time = "16:00", repeats = "weekly" }, lena)
   r = say("stop football")
-  eq(r.message .. " " .. lib.group[football].meta.repeats_until .. " " .. lib.group[friday].meta.repeats_until, "Football: the last one is Wed 23 Dec. 2026-12-23 2026-12-18", "both, after the next one")
-  eq(r.offer and r.offer.label, "Stop now, without Wed 23 Dec", "or before it")
+  eq(r.message .. " " .. lib.group[football].meta.repeats_until .. " " .. lib.group[friday].meta.repeats_until, "Football: the last ones were Wed 16 Dec and Fri 18 Dec. 2026-12-16 2026-12-18", "both, before the next one")
   post(r.undo)
   eq(tostring(lib.group[football].meta.repeats_until) .. tostring(lib.group[friday].meta.repeats_until), "nilnil", "undone, both")
   -- What is nothing of the hub's stays a job.
@@ -3930,8 +3932,8 @@ do
   eq(parse("no more milk after Friday").kind, "shopping", "what is no lesson is as before")
   -- "Stop judo" can be now.
   local asked = parse("stop judo").ask
-  eq(asked.choices[1].label, "Stop now, without Fri 25 Dec", "the preview offers it")
-  send(asked.choices[1].op)
+  eq(asked.choices[1].label, "Keep Fri 25 Dec, the last one", "the preview offers it")
+  send(parse("stop judo").op or { op = "capture", text = "stop judo" })
   eq(lib.group[judo].meta.repeats_until, "2026-12-18", "last Friday was the last one")
   lib.group[judo].meta.repeats_until = nil
 
@@ -5422,6 +5424,44 @@ do
   truthy(parse("rowing Theo every Tue and Thu 16:00 from 2 March to 24 June").says:find("Tue 2 Mar", 1, true) and parse("rowing Theo every Tue and Thu 16:00 from 2 March to 24 June").says:find("Thu 4 Mar", 1, true), parse("rowing Theo every Tue and Thu 16:00 from 2 March to 24 June").says)
   truthy(parse("rowing Tue and Thu 16:00 from March to June").says:find("Tue 2 Mar", 1, true), parse("rowing Tue and Thu 16:00 from March to June").says)
   truthy(parse("pay the piper once a quarter").says:find("every 3 months", 1, true), parse("pay the piper once a quarter").says)
+
+  -- A single thing with the name of what comes back is asked about, however it is worded.
+  local sweeping = add("note", "todo", "Vacuum the hall", { status = "open", due = "2026-12-26", repeats = "weekly" }, theo)
+  local lute = add("group", "event", "Lute lesson", { date = "2026-12-15", time = "16:00", repeats = "weekly" }, theo)
+  calendar()
+  local function asks_about(words) local seen = parse(words); return tostring(seen.ask and seen.ask.text) .. " " .. tostring(seen.ask and seen.ask.choices[1].label) end
+  for words, want in pairs({
+    ["vacuum the hall on Sunday"] = "“Vacuum the hall” is there already, Sat 26 Dec. Move it to Sun 27 Dec",
+    ["vacuuming tomorrow"] = "“Vacuum the hall” is there already, Sat 26 Dec. Move it to Wed 23 Dec",
+    ["lute on Wednesday 17:00"] = "“Lute lesson” is there already, Tue 22 Dec 16:00. Move it to Wed 23 Dec 17:00",
+    ["lute concert on Friday 18:00"] = "nil nil", ["buy a new vacuum on Saturday"] = "nil nil", ["clean the hall cupboard on Saturday"] = "nil nil",
+  }) do eq(asks_about(words), want, words) end
+  eq(parse("Mira does the vacuuming this week").says, "Give “Vacuum the hall” on Sat 26 Dec to Mira, only this time", "by another form of the word")
+  eq(parse("Mira takes the lute lesson on 29 December").says, "Mira goes along to “Lute lesson”, Tue 29 Dec 16:00, only this time", "who goes along")
+  r = send({ op = "capture", text = "lute on Wednesday 17:00" })
+  truthy(r.message:find("is there already", 1, true), "said when she was faster: " .. r.message)
+  send(r.offer.op)
+  eq(lib.group[r.undo.id], nil, "and the second one goes")
+  lib.note[sweeping], lib.group[lute] = nil, nil
+  clear("lute")
+  clear("Lute lesson")
+
+  -- Ends that are no date, and two days of a month.
+  eq(parse("judo Lena every Thursday 17:00 until Easter").says, "Event: judo · Thu 24 Dec 17:00, every week until Sun 28 Mar · Lena", "Easter")
+  local term = parse("judo Lena every Thursday 17:00 until the summer holidays")
+  eq(term.ask.choices[1].label, "Until the end of June", "not known, and asked")
+  send(term.ask.choices[1].op)
+  eq(named("group", "judo").meta.repeats_until, "2027-06-30", "with its end")
+  clear("judo")
+  local long_break = add("group", "event", "Summer holidays", { date = "2027-07-01", ends_on = "2027-08-13" })
+  calendar()
+  eq(parse("judo Lena every Thursday 17:00 until the summer holidays").says, "Event: judo · Thu 24 Dec 17:00, every week until Wed 30 Jun 2027 · Lena", "they are on the calendar")
+  eq(parse("judo Lena every Thursday 17:00 until end of term").ask.choices[1].label, "Until Wed 30 Jun 2027, before the holidays", "and so is the end of term")
+  lib.group[long_break] = nil
+  calendar()
+  for words, want in pairs({ ["rent every 1st and 15th"] = "To-do: rent · Fri 1 Jan, every month · nobody yet. And to-do: rent · Fri 15 Jan, every month · nobody yet",
+    ["pay rent on the 3rd and 17th"] = "2 to-dos: pay rent · Sun 3 Jan and Sun 17 Jan · nobody yet",
+    ["check smoke alarms every 1st of January and July"] = "To-do: check smoke alarms · Fri 1 Jan, every 6 months · nobody yet" }) do eq(parse(words).says, want, words) end
 
   -- One thing that was skipped for a trip goes on after all.
   local dry_pots = add("note", "todo", "Water the pots", { status = "open", due = "2027-01-11", repeats = "daily" }, mira)

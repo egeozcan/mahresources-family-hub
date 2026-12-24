@@ -1217,7 +1217,7 @@ A.op("away", function(args, env)
             elseif not seen[name] then names_on[#names_on + 1], seen[name] = (name:gsub(";", ",")), true end
         end
         if #names_on == 0 then return { message = "Nothing was changed. It is all still open." } end
-        return { message = open and "The rest goes on. Who does what is marked “still open” is still to be said." or #list.off > 0 and "Nothing else is skipped. The rest goes on." or "Nothing is skipped. It all goes on.",
+        return { message = open and "The rest goes on. Who does what is marked “nobody yet” is still to be said." or #list.off > 0 and "Nothing else is skipped. The rest goes on." or "Nothing is skipped. It all goes on.",
             undo = A.set_meta("group", trip, { goes_on = table.concat(names_on, "; ") }) }
     end
     for name in tostring(trip.meta.goes_on or ""):gmatch("[^;]+") do stay[#stay + 1] = FH.util.trim(name) end
@@ -1339,6 +1339,16 @@ function Y.event_label(env, name, owner_id, meta)
 end
 
 -- What would be ticked in the list, by its name: she has not said yet that it goes on.
+-- How many names are off because of this trip. What was skipped by hand, or is paused anyway, says nothing about it.
+local function off_for(trip, list)
+    local n, seen, theirs = 0, {}, {}
+    for _, one in ipairs(left_out(trip.meta)) do theirs[one.key] = true end
+    for _, one in ipairs(list.back) do
+        if theirs[(one.rule == "todo_due" and "note" or "group") .. ":" .. FH.ui.int(one.id)] and not seen[one.name] then n, seen[one.name] = n + 1, true end
+    end
+    return n
+end
+
 local function undecided(list)
     local n, seen = 0, {}
     for _, one in ipairs(list.rows) do
@@ -1356,10 +1366,11 @@ local function has_rows(env, id)
         if row.id == id then
             row.meta = type(row.meta) == "table" and row.meta or {}
             local list = Y.list(env, row, {}, {}, env.away_data)
-            local off = list and #list.off + #list.given or 0
+            local here = list and off_for(row, list) or 0
+            local off = list and here + #list.given or 0
             -- Dinner and the bins, which the page has not read, are looked up only where nothing else is left.
             if list and not list.some and #list.rows + off == 0 then list = Y.list(env, row, nil, nil, env.away_data) end
-            env.away_has[id] = list and (off > 0 and { off = #list.off, given = #list.given, new = undecided(list) }
+            env.away_has[id] = list and (off > 0 and { off = here, given = #list.given, new = undecided(list) }
                 or #list.rows > 0 and not (undecided(list) == 0 and tostring(row.meta.goes_on or "") ~= "") and "rows") or false
         end
     end
@@ -1434,7 +1445,7 @@ local function in_lines(list)
 end
 
 function Y.form_html(trip, list)
-    local rows, id, asks, daily, ticked = {}, "away-" .. U.int(trip.id), false, false, false
+    local rows, open, below, id, asks, daily, ticked = {}, {}, nil, "away-" .. U.int(trip.id), false, false, false
     for i, line in ipairs(in_lines(list)) do
         local one, said, names = line.one, { line.one.who }, {}
         asks, daily = asks or one.ask ~= nil and not line.on or false, daily or one.daily or false
@@ -1446,7 +1457,8 @@ function Y.form_html(trip, list)
         local name, keys, meanwhile = one.row.name ~= "" and one.row.name or "(unnamed)", table.concat(line.keys, "+"), ""
         if one.ask then
             local owner = one.ask == "child" and one.who:match("^[^,]+")
-            local who = { U.option("", "still open", not one.preset) }
+            if not owner and not line.on then open[#open + 1], below = name, below or i end
+            local who = { U.option("", "nobody yet", not one.preset) }
             for _, p in ipairs(one.takers) do
                 if p.id ~= one.row.ownerId or one.partners then who[#who + 1] = U.option(keys .. " " .. U.int(p.id), p.short, p.id == one.preset) end
             end
@@ -1458,6 +1470,14 @@ function Y.form_html(trip, list)
         rows[i] = '<li><label class="fh-check"><input type="checkbox" name="items[]" value="' .. esc(keys) .. '"' .. (line.on and " checked" or "") .. "> " .. about .. "</label>" .. meanwhile .. "</li>"
     end
     local first = first_day(trip.meta)
+    if #open > 2 then
+        -- One answer for all of them; each can still be somebody else's.
+        local who = { U.option("", "choose for each", true) }
+        for _, p in ipairs(list.others) do who[#who + 1] = U.option(U.int(p.id), p.short, false) end
+        who[#who + 1] = U.option("0", "nobody, skip them", false)
+        local at_once = '<li><div class="fh-away__who fh-away__all" data-fh-all><label for="' .. id .. '-all">All ' .. #open .. " below, meanwhile</label>" .. U.select(id .. "-all", "", table.concat(who)) .. "</div></li>"
+        table.insert(rows, below, at_once)
+    end
     return U.form(id .. "-form", "away", { id = trip.id, carrier = not day(trip.meta.starts_on) and "event" or nil, starts = first, ends = day(trip.meta.ends_on) or first })
         .. '<p id="' .. id .. '-says">' .. (list.school and (ticked and "Ticked is what the children go to, and what is for school. Untick what goes on." or "Tick what is off on these days.")
             or asks and (ticked and "Ticked is what is skipped. For the rest, say" or "Say") .. " who does it meanwhile, or tick what nobody has to do."
@@ -1513,9 +1533,10 @@ function Y.week_html(view)
             local off = #list.off > 0 and ('<div class="fh-away__off"><span class="fh-muted">Skipped already:</span><ul role="list">' .. table.concat(ways) .. "</ul></div>") or ""
             if #list.given > 0 then off = off .. '<p class="fh-muted">Somebody does it meanwhile: ' .. esc(FH.shopping.names(list.given)) .. ".</p>" end
             if #list.apart > 0 then off = off .. '<p class="fh-muted">Changed for one time, and still on: ' .. esc(FH.shopping.names(list.apart)) .. ". Skip it on its day if it is off.</p>" end
-            local done = #list.off + #list.given
+            local here = off_for(trip, list)
+            local done = here + #list.given
             local on = done == 0 and undecided(list) == 0 and tostring(trip.meta.goes_on or "") ~= ""
-            local open = '<details class="fh-reveal" id="' .. id .. '"><summary class="fh-btn">' .. (on and "It all goes on · See list" or done > 0 and done_already({ off = #list.off, given = #list.given, new = undecided(list) }) or list.some and Y.label(env, trip.ownerId, trip.meta) or event and label_then(trip.meta) or Y.LABEL) .. "</summary>"
+            local open = '<details class="fh-reveal" id="' .. id .. '"><summary class="fh-btn">' .. (on and "It all goes on · See list" or done > 0 and done_already({ off = here, given = #list.given, new = undecided(list) }) or list.some and Y.label(env, trip.ownerId, trip.meta) or event and label_then(trip.meta) or Y.LABEL) .. "</summary>"
             out[#out + 1] = '<div class="fh-away"><p><strong>' .. U.link(FH.core.entity_url("group", U.int(trip.id)), trip.name or "") .. "</strong> "
                 .. esc(D.short(first, env.today) .. (to ~= first and (" to " .. D.short(to, env.today)) or "")) .. "</p>"
                 .. (#gone > 0 and ('<p class="fh-away__moved">Its days have changed. ' .. U.action("Put back " .. some(gone, env), { op = "away_back", id = trip.id, carrier = event and "event" or nil }) .. "</p>") or "")
@@ -1535,6 +1556,7 @@ FH.css.add([[
 .fh-away__list{list-style:none;margin:0;padding:0}
 .fh-away__list .fh-check{border-top:1px solid var(--fh-line);padding:.35rem 0;box-sizing:border-box}
 .fh-away__list li:has(.fh-check input:checked) .fh-away__who{display:none}
+.fh-away__all{padding:.35rem 0;border-top:1px solid var(--fh-line);font-weight:600}@media (scripting:none){.fh-away__all{display:none}}
 .fh-away__who{display:flex;align-items:center;gap:.5rem;padding:0 0 .5rem 2rem}.fh-away__who .fh-input{width:auto;min-width:0}
 .fh-away .fh-reveal,.fh-away>div{scroll-margin-top:3rem}
 .fh-away__list .fh-check>span:first-of-type{min-width:0;overflow-wrap:anywhere}

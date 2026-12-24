@@ -639,7 +639,7 @@ A.op("stop_series", function(args, env)
         while #days > 1 and days[1] < env.today do table.remove(days, 1) end
     end
     local one = #ids == 1 and days[1]
-    local undo, last = #ops == 1 and ops[1] or { op = "undo_all", ops = ops }, "the last " .. (#days > 1 and "ones are " or days[1] < env.today and "one was " or "one is ") .. K.days_text(days, env)
+    local undo, last = #ops == 1 and ops[1] or { op = "undo_all", ops = ops }, "the last " .. (#days > 1 and (days[#days] < env.today and "ones were " or "ones are ") or days[1] < env.today and "one was " or "one is ") .. K.days_text(days, env)
     A.remember_stopped(args.id, A.brief(name) .. ", " .. last, undo, env)
     -- What is packed for it stops with it.
     local kit = kind == "group" and before and A.stop_too(before, args.date or D.add(days[#days], 1), env) or nil

@@ -60,6 +60,7 @@ notice, so `compat_test.lua` looks for it.
 | 51-turns-on-days | C | `A.turn_days`: whose which weekday is, when several days are taken in turns. Wraps `FH.capture.parse` ("take Theo to judo in turns") and `K.preview` ("A week each instead") |
 | 51-turns-by-week | C | Wraps `FH.capture.parse` and `K.move`: "one week Lena, one week Theo" (`turns_by`), also for a chore that is there already |
 | 51-who-does | C | Wraps `FH.capture.parse`, `K.move`, `K.cancelled`, `K.preview` and `K.saved`: a chore that is there already and is said again with whose it is, a few other words for a change, and bin day in the words of any chore (`no_bins`) |
+| 51-written-otherwise | C | Wraps `FH.capture.parse`, `K.preview`, `K.saved`, `K.move` and `K.cancelled`: "until Easter", "until the summer holidays" (`read.until_words`), "rent every 1st and 15th", "bins this week on Saturday", "no more guitar". `K.near` asks about a single thing that has the name of something that comes back |
 | 51-words-again | C | Wraps `K.move` and `FH.capture.parse`: `K.goes_on` ("resume climbing"), "is Lena's job this week", "Helga can't pick up Theo". Wraps `K.preview`: one of two weekdays is there already. `K.on_calendar` puts the dates of holidays of the calendar in place of their name, before a line is read |
 | 52-shopping | C | `FH.shopping`: the Shopping page, the hub section, ingredients |
 | 53-shelves | C | `FH.shelves`: where a thing probably stands in the shop, by its word |

@@ -963,6 +963,7 @@ test('another line typed over the old one starts afresh', async () => {
   await pop.locator('summary').click();
   const line = pop.locator('[name="text"]');
   await line.pressSequentially('choir practice');
+  await expect(pop.locator('[data-says]')).toContainText('choir practice');
   await pop.getByLabel('Event').check({ force: true });
   await expect(pop.locator('[data-says]')).toHaveText(/^Event: /);
   await line.press('ControlOrMeta+a');
@@ -1684,6 +1685,38 @@ test('the Week page says a daily ride once, whose job is open while they are awa
   await undo();
   for (const id of [ride, trip]) await hub.admin.postForm(`/v1/group/delete?Id=${id}`, {});
   await hub.admin.postForm(`/v1/note/delete?Id=${job}`, {});
+});
+
+test('a line with the name of what comes back is asked about, and one answer is for all that is left on a trip', async () => {
+  const today = seeded!.today;
+  const at = addDays(today, 5);
+  const named = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
+  const jobs: number[] = [];
+  jobs.push(await createNote(hub.admin, { name: 'Polish the tuba', noteTypeId: tax!.notes.todo, ownerId: seeded!.ids.jonas, meta: { status: 'open', due: at, repeats: 'weekly' } }));
+  await page.goto(HUB_PATH);
+  await box().fill(`polish tuba on ${named(addDays(at, 1))}`);
+  await expect(ask()).toContainText('“Polish the tuba” is there already');
+  await ask().getByRole('button', { name: /^Move it to / }).click();
+  await expect(status()).toContainText('Polish the tuba');
+  await undo();
+  for (const name of ['Dust the globe', 'Wind the clock', 'Feed the newts']) {
+    jobs.push(await createNote(hub.admin, { name, noteTypeId: tax!.notes.todo, ownerId: seeded!.ids.jonas, meta: { status: 'open', due: at, repeats: 'daily' } }));
+  }
+  const trip = await createGroup(hub.admin, { name: 'Jonas away', categoryId: tax!.groups.event, ownerId: seeded!.ids.jonas, meta: { date: at, ends_on: addDays(at, 2) } });
+  await page.goto(`${HUB_PATH}/week?week=${at}&skip=${trip}#away-${trip}`);
+  const list = page.locator('.fh-away', { hasText: 'Jonas away' }).first();
+  const all = list.getByLabel(/^All \d+ below, meanwhile$/);
+  if (!(await all.isVisible())) await list.locator('summary').first().click();
+  await all.selectOption({ label: 'Mira' });
+  for (const name of ['Dust the globe', 'Wind the clock', 'Feed the newts']) await expect(list.getByLabel(`Meanwhile, ${name}`)).toHaveValue(/ \d+$/);
+  await list.getByLabel('Meanwhile, Wind the clock').selectOption({ label: 'nobody, skip it' });
+  expect((await new AxeBuilder({ page }).include('.fh-away').analyze()).violations).toEqual([]);
+  await list.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(status()).toContainText('Dust the globe: Mira, ');
+  await expect(status()).toContainText(/Skipped .*Wind the clock/);
+  await undo();
+  await hub.admin.postForm(`/v1/group/delete?Id=${trip}`, {});
+  for (const id of jobs) await hub.admin.postForm(`/v1/note/delete?Id=${id}`, {});
 });
 
 test('what I do myself, and what somebody does every week, changes the entry that is there', async () => {

@@ -427,7 +427,9 @@ local function chore_named(verb, what, env)
         local name = tostring(row.name or "")
         local own = telling((name:gsub(":.*$", "")), env.people)
         local whole = (meta.repeats or "") ~= ""
-        for word in pairs(words) do whole = whole and own[word] or false end
+        local stems = {}
+        for word in pairs(own) do stems[K.stem(word)] = true end
+        for word in pairs(words) do whole = whole and stems[K.stem(word)] or false end
         -- "Lena brushes the cat" is not "Feed the cat".
         local first = name:lower():match("^%a+") or ""
         if whole and (not verb or LIGHT[verb] or first == verb or not C.begins_job(R.words_of(name:lower()))) then
@@ -459,6 +461,8 @@ local function gives(text, env, date)
     if w[1] and w[1].key == "i" then p = env.me end
     local verb = p and w[3] and (w[1].key == "i" and w[2].key or plain(w[2].key)) or nil
     local from, to = 3, #w
+    -- "Mira vacuums", on a day: the job is its own verb.
+    if p and date and #w == 2 and w[1].key ~= "i" then verb, from = plain(w[2].key), 2 end
     -- "Dishes Jonas", "Jonas dishes", "the dishes are Jonas's job": only where it says from now on.
     if not verb and not date and #w > 1 then
         if p then from = 2
