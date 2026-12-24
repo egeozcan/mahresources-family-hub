@@ -1511,7 +1511,7 @@ do
   trip = add("group", "trip", "Lake Holiday", { starts_on = "2026-12-28", ends_on = "2027-01-04" })
   local html = FH.away.form_html(lib.group[trip], FH.away.list(env, lib.group[trip]))
   truthy(html:find('<label for="away-' .. trip .. "-who-" .. litter .. '">Meanwhile<span class="fh-sr-only">, Litter box</span></label>', 1, true), "a daily job asks who does it")
-  eq(select(2, html:gsub("<select", "")) .. html:match("<select.-</select>"):gsub("<[^>]+>", "|"), "3||nobody yet||Helga||nobody, skip it||", "every chore does, for when it is not ticked, and only those who stay can")
+  eq(select(2, html:gsub("<select", "")) .. html:match("<select.-</select>"):gsub("<[^>]+>", "|"), "3||nobody yet||Helga||nobody, skip it||Lena, as usual||", "every chore does, for when it is not ticked, and only those who stay can")
   r = go(trip, nil, { "group:" .. climbing }, { "note:" .. litter .. " " .. helga, "" })
   eq(r.message, "Skipped while you are away: Climbing. Litter box: Helga, Mon 28 Dec to Mon 4 Jan.", "given and not skipped")
   local hers
@@ -1539,6 +1539,44 @@ do
   lib.group[trip].meta.starts_on, lib.group[trip].meta.ends_on = "2027-02-01", "2027-02-08"
   post({ op = "away_back", id = trip })
   eq(tostring(lib.note[hers]) .. state(), "nil" .. before, "a trip in February: nothing is left of it")
+
+  -- The rent is paid from the beach, and what somebody does all the same is no question any more.
+  local function all_the_same()
+    setup()
+    add("note", "todo", "Dust the piano", { status = "open", due = "2026-12-30", repeats = "biweekly" }, mira)
+    local rent, photos = add("note", "todo", "Pay the rent", { status = "open", due = "2027-01-01", repeats = "monthly" }, mira), add("note", "todo", "Sort the photos", { status = "open", due = "2026-12-29", repeats = "weekly" }, mira)
+    trip = add("group", "trip", "Lake Holiday", { starts_on = "2026-12-28", ends_on = "2027-01-04" })
+    local function open_ones()
+      local out = {}
+      for _, one in ipairs(FH.away.list(env, lib.group[trip]).rows) do
+        if (one.on or one.ask and not one.waits and not one.stays and not one.usual) then out[#out + 1] = one.row.name end
+      end
+      return table.concat(out, ", ")
+    end
+    eq(open_ones(), "Climbing, Pack the climbing kit, Sort the photos, Litter box, Plants", "the rent and what waits are no question")
+    local page = FH.away.form_html(lib.group[trip], FH.away.list(env, lib.group[trip]))
+    truthy(page:find('<option value="note:' .. rent .. ' self" selected>Mira, as usual</option>', 1, true), "she does it from there")
+    truthy(page:find("Dust the piano</span> <span class=\"fh-muted\">Mira · every 2 weeks · Wed 30 Dec · waits until you are back", 1, true), "the piano waits")
+    local climb, rent_self = { "group:" .. climbing, "note:" .. kit }, "note:" .. rent .. " self"
+    local res = go(trip, nil, climb, { rent_self, "note:" .. litter .. " " .. helga, "note:" .. plants .. " " .. helga, "note:" .. photos .. " self" })
+    eq(lib.group[trip].meta.as_usual, "Sort the photos; Pay the rent", "who does it anyway is remembered")
+    eq(open_ones(), "", "nothing is left to say")
+    -- Saved once more, with nothing changed.
+    local more = { go(trip, nil, {}, { rent_self, "note:" .. photos .. " self" }), go(trip, nil, {}, { rent_self, "note:" .. photos .. " self" }) }
+    eq(open_ones() .. tostring(lib.group[trip].meta.goes_on), "nil", "and it stays like that")
+    eq(FH.away.week_html({ env = env, monday = "2026-12-28", data = { trips = { items = { lib.group[trip] } } } }):match("<summary[^>]*>(.-)</summary>"), "2 skipped, 2 given away · See list", "the button counts nothing more")
+    for _, one in ipairs({ more[2], more[1], res }) do post(one.undo) end
+    eq(lib.group[trip].meta.as_usual, nil, "undone")
+    -- Nothing but that.
+    res = go(trip, nil, {}, { rent_self, "note:" .. kit .. " self", "note:" .. litter .. " self", "note:" .. plants .. " self", "note:" .. photos .. " self" })
+    eq(res.message, "Nothing is skipped. It all goes on.", "all of it as usual")
+    eq(open_ones(), "", "that is an answer")
+    -- In the school holidays most of it is no question at all.
+    holidays = add("group", "event", "School holidays", { date = "2026-12-28", ends_on = "2027-01-08" })
+    page = FH.away.form_html(lib.group[holidays], FH.away.list(env, lib.group[holidays]))
+    truthy(page:find("Climbing", 1, true) < page:find("Goes on as usual (5)", 1, true) and page:find("Goes on as usual (5)", 1, true) < page:find("Plants", 1, true), "folded")
+  end
+  all_the_same()
 
   -- "Violin every Wednesday and Friday" is two entries and one line.
   setup()
@@ -5884,6 +5922,69 @@ do
     clear("pack the rowing bag")
   end
   whose_week()
+
+  do
+  local function a_bad_month()
+    -- Glass goes out every other week. Not ticked then, and ticked a few days later: that one was meant.
+    local glass = add("note", "todo", "Glass recycling out", { due = "2026-12-18", repeats = "biweekly", status = "open" }, lena)
+    local answer = send({ op = "done", rule = "todo_due", id = glass, due = "2027-01-01" })
+    eq(answer.message, "Glass recycling out: done on Fri 18 Dec. Next time Fri 1 Jan.", "the one that was missed")
+    eq(lib.note[glass].meta.due .. answer.offer.label, "2027-01-01Fri 1 Jan is done too", "and the next one is still to come")
+    eq(send(answer.offer.op).message, "Done: Glass recycling out. Next time Fri 15 Jan.", "or that as well")
+    lib.note[glass].meta = { due = "2026-12-16", repeats = "weekly", status = "open" }
+    eq(send({ op = "done", rule = "todo_due", id = glass, due = "2026-12-23" }).message, "Done for Wed 23 Dec: Glass recycling out. Next time Wed 30 Dec.", "tomorrow's stands at the kerb tonight")
+    clear("Glass recycling out")
+    for text, puts in pairs({ ["Put out organic bin"] = true, ["Newspaper bin out"] = true, ["Put out organic waste"] = true, ["Cardboard collection"] = true, ["Yellow sack"] = true,
+      ["Collection"] = false, ["Stamp collection"] = false, ["Sort the waste"] = false, ["Buy bin bags"] = false }) do eq(FH.capture.puts_out(text), puts, text) end
+    truthy(line("cardboard collection every other Friday Lena").message:find("If it is missed, it goes after a day.", 1, true), "it says so")
+    clear("cardboard collection")
+
+    -- Three weeks nobody ticked anything.
+    local chores = {}
+    for i = 1, 7 do chores[i] = add("note", "todo", "chore " .. i, { due = "2026-12-0" .. i, repeats = "weekly", status = "open" }, lena) end
+    local single, bill = add("note", "todo", "once", { due = "2026-12-01", status = "open" }, lena), add("note", "todo", "pay the rent", { due = "2026-12-01", repeats = "monthly", status = "open" }, lena)
+    local function today_page(can)
+      local e = { tax = tax, today = TODAY, people = FH.ui.people(tax), can_write = can, ctx = {} }
+      local data = { todos = { items = {} }, persons = { items = {} } }
+      for _, id in ipairs({ chores[1], chores[2], chores[3], chores[4], chores[5], chores[6], chores[7], single, bill }) do data.todos.items[#data.todos.items + 1] = lib.note[id] end
+      local m = { days = FH.hub.agenda(TODAY, data, TODAY, "2026-12-24"), today = TODAY, owners = {}, todos_undated = {} }
+      return FH.hub.today_html(m, data, e)
+    end
+    truthy(today_page(true):find("7 chores that repeat are late.", 1, true), "one line for all of them")
+    eq(today_page(false):find("chores that repeat are late", 1, true), nil, "not for who only reads")
+    answer = send({ op = "fresh_start", ids = chores })
+    eq(answer.message .. lib.note[chores[3]].meta.due .. lib.note[single].meta.due, "7 chores were let go. Each comes again on its next day.2026-12-242026-12-01", "each on its next day")
+    eq(today_page(true):find("chores that repeat are late", 1, true), nil, "and the line is gone")
+    send(answer.undo)
+    eq(lib.note[chores[3]].meta.due, "2026-12-03", "one undo")
+    for i = 1, 7 do clear("chore " .. i) end
+    clear("once")
+    clear("pay the rent")
+
+    -- One time that somebody had, and the series since: late once.
+    local bath = add("note", "todo", "scrub the bath", { due = "2026-12-19", repeats = "weekly", status = "open" }, lena)
+    local hers = add("note", "todo", "scrub the bath", { due = "2026-12-12", round_of = bath, round = "2026-12-12", status = "open" }, mira)
+    local baths = { lib.note[bath], lib.note[hers] }
+    FH.rules.come_round(baths, TODAY)
+    eq(baths[2].meta.status .. lib.note[hers].meta.status, "doneopen", "it is over")
+    lib.note[bath].meta.due = "2026-12-26"
+    baths = { lib.note[bath], lib.note[hers] }
+    FH.rules.come_round(baths, TODAY)
+    eq(baths[2].meta.status, "open", "as long as no other one has come")
+    clear("scrub the bath")
+    clear("scrub the bath")
+
+    -- Ticked late on Tuesday: Sunday's is no debt either.
+    local sun, midweek = add("note", "todo", "fold the towels", { due = "2026-12-20", repeats = "weekly", status = "open" }, lena), add("note", "todo", "fold the towels", { due = "2026-12-23", done_on = TODAY, repeats = "weekly", status = "open" }, lena)
+    baths = { lib.note[sun], lib.note[midweek] }
+    FH.rules.one_of_days(baths, TODAY, {})
+    eq(baths[1].meta.due .. tostring(baths[1].lapsed.missed), "2026-12-27nil", "one tick for both days")
+    clear("fold the towels")
+    clear("fold the towels")
+    eq(parse("take vitamins every day Lena").says, "To-do: take vitamins · starting Tue 22 Dec, every day · Lena", "whose vitamins they are")
+  end
+  a_bad_month()
+  end
 
   -- (A function of its own: the host's engine has room for so many locals in one.)
   local function some_months()

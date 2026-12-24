@@ -209,7 +209,10 @@ function H.lapse(data, today)
         return people
     end
     for i, row in ipairs(todos and todos.items or {}) do todos.items[i] = FH.rules.as_of(row, today, named) end
-    if todos then FH.rules.one_of_days(todos.items or {}, today, named) end
+    if todos then
+        FH.rules.one_of_days(todos.items or {}, today, named)
+        FH.rules.come_round(todos.items or {}, today)
+    end
 end
 
 function H.fetch(list)
@@ -2415,6 +2418,19 @@ function H.skipped_html(m, data, env)
     return #out > 0 and '<details class="fh-reveal" id="skipped-today"><summary class="fh-link">Skipped today (' .. #out .. ")</summary>" .. list(out) .. "</details>" or ""
 end
 
+-- After the flu three weeks of chores are late, and what matters is somewhere between them: one tap, and each comes again on
+-- its next day. What is to be paid, and what is to be done once, stays.
+local MANY_LATE = 5
+local function fresh_start(items, m, env)
+    local ids = {}
+    for _, item in ipairs(env.can_write and items or {}) do
+        if item.rule == "todo_due" and item.late and (item.repeats or "") ~= "" and not H.barely_late(item) and not FH.capture.has_its_day(item.title)
+            and (not m.person or H.concerns(item.owner_id, m.person, m.owners)) then ids[#ids + 1] = int(item.id) end
+    end
+    if #ids <= MANY_LATE then return "" end
+    return '<div class="fh-notice fh-fresh"><p>' .. #ids .. " chores that repeat are late.</p>" .. U.action("Let them go until their next day", { op = "fresh_start", ids = ids }) .. "</div>"
+end
+
 -- Today and tomorrow, by person, with tonight's dinner on top.
 function H.today_html(m, data, env)
     local err = section_error(data, { "persons", "events", "todos", "trips", "residences" }) or ""
@@ -2447,7 +2463,7 @@ function H.today_html(m, data, env)
         -- On a phone the strip can be two screens down: a line leads there.
         local back, jump = "", ""
         if i == 1 then back, jump = FH.memories.hub_section(env, m.person) end
-        cols[#cols + 1] = '<div data-day="' .. day[1] .. '">' .. subheading(day[2] .. D.long(date)) .. (#mine > 3 and jump or "") .. dinner
+        cols[#cols + 1] = '<div data-day="' .. day[1] .. '">' .. subheading(day[2] .. D.long(date)) .. (#mine > 3 and jump or "") .. dinner .. (i == 1 and fresh_start(mine, m, env) or "")
             .. (list_html ~= "" and list_html or '<p class="fh-muted">Nothing planned.</p>')
             .. (done and ('<details class="fh-reveal" id="done-today"><summary class="fh-link">Done today (' .. count .. ")</summary>" .. done .. "</details>") or "")
             .. (i == 1 and H.skipped_html(m, data, env) or "") .. back .. "</div>"

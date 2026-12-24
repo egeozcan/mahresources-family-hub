@@ -923,7 +923,7 @@ local function save(read, args, env, alone)
             .. (when ~= "" and (", " .. when) or read.kind == "todo" and #days == 1 and " under “To do, no date yet”" or "") .. (with and with.text or "") .. "." .. (#days > 1 and read.date and (A.turn_days(read, days, env) or {}).said and " In turns: " .. A.turn_days(read, days, env).said .. "." or "") .. (with and with.after or "")
             .. (read.hint and read.hint ~= "" and (" " .. read.hint) or "")
             .. ((read.kind == "event" or read.kind == "todo") and FH.hub.clash_text(env, read) or "")
-            .. (twice or "") .. (no_school or "") .. asks .. (read.kind == "note" and asks == "" and " Search finds it, and it stands under “Recently added”." or ""), drop = read.drop,
+            .. (twice or "") .. (no_school or "") .. (alone and read.kind == "todo" and read.let_go and not read.routine and read.repeats and FH.capture.puts_out(read.title) and " If it is missed, it goes after a day." or "") .. asks .. (read.kind == "note" and asks == "" and " Search finds it, and it stands under “Recently added”." or ""), drop = read.drop,
         undo = #undo == 1 and undo[1] or { op = "undo_all", ops = undo },
         offer = offer,
         memory = read.kind == "memory" and row.id or nil,
@@ -1553,7 +1553,8 @@ A.RULES = {
 -- make it the due one. nil when it does not repeat.
 -- (`name`: a month is well off its plan as well, but for the rent.)
 function A.well_off(repeats, name)
-    if D.REPEAT_MONTHS[repeats] == 1 and name and not FH.capture.has_its_day(name) then return 9 end
+    if name and FH.capture.has_its_day(name) then return 1e6 end
+    if D.REPEAT_MONTHS[repeats] == 1 and name then return 9 end
     return (D.REPEAT_MONTHS[repeats] or 0) > 1 and 13 or (D.REPEAT_DAYS[repeats] or 0) > 9 and 4 or 1e6
 end
 A.EVERY_N = { other_day = true, third_day = true, four_day = true, five_day = true, six_day = true }
@@ -1722,6 +1723,14 @@ A.op("done", function(args, env)
         -- A page that was left open overnight, or the page of the to-do: today's.
         if late and args.due >= late.due then args.due = row.meta.due end
     end
+    -- "Not ticked last Mon", with the next one far off: a tap means the one that is nearer.
+    local skipped_one = rule.id == "todo_due" and row.lapsed and row.meta.status ~= "done" and args.due == row.meta.due and not args.next and args.due > env.today and row.lapsed.missed or nil
+    local ahead = skipped_one and D.diff(env.today, args.due) or 0
+    if skipped_one and ahead > 1 and D.diff(skipped_one, env.today) <= ahead and FH.rules.was_on(row.meta, skipped_one) then
+        local out = done_before(row, skipped_one, env)
+        out.offer = { label = D.short(args.due, env.today) .. " is done too", op = { op = "done", rule = "todo_due", id = row.id, due = args.due, next = "1" } }
+        return out
+    end
     -- A second tap, or a second person, on the same job or the same occurrence of one: it is
     -- done, which is good news.
     if row.meta.status == "done" or args.due and row.meta.due ~= args.due then
@@ -1754,6 +1763,7 @@ A.op("done", function(args, env)
         local who = gets and FH.hub.person_in(env, gets)
         if who then message = message:gsub("Next: .-%.$", function() return "Next: " .. (env.me and env.me.id == who.id and "you" or who.short) .. ", " .. D.short(first, env.today) .. "." end) end
     end
+    if skipped_one then message = message:gsub("^Done: ", function() return "Done for " .. D.short(args.due, env.today) .. ": " end) end
     if apart then
         local said = (apart.who and "Next: " .. (env.me and env.me.id == apart.who.id and "you" or apart.who.short) .. ", " or "Next time ") .. D.short(apart.on, env.today) .. "."
         message = message:gsub("Next time .-%.$", function() return said end):gsub("Next: .-%.$", function() return said end)

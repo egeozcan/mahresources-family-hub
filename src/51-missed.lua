@@ -7,13 +7,15 @@ local PACKS = { pack = true, bring = true, prepare = true, lay = true, packing =
 -- "Wash the PE kit" on Friday is still to do on Sunday.
 local STAYS = FH.when.set_of("wash clean dry iron mend repair fix sew check buy order sort label return find hang fold")
 local ALONE = { kit = true, lunchbox = true, lunchboxes = true, satchel = true }
-local BINS, OUT = FH.when.set_of("bin bins trash garbage rubbish recycling"), FH.when.set_of("the out take put bring to street kerb curb and bio paper plastic glass general waste residual yellow blue green brown black grey food garden")
+local BINS, OUT = FH.when.set_of("bin bins trash garbage rubbish recycling waste sack sacks collection cardboard"), FH.when.set_of("the out take put bring set to at street kerb curb and bio paper plastic glass general waste residual yellow blue green brown black grey gray food garden organic compost newspaper newspapers mixed pickup day")
 function C.puts_out(title)
-    local bins = false
+    local bins, n, last = false, 0, nil
     for word in tostring(title):gsub(":.*$", ""):lower():gmatch("%a+") do
-        if BINS[word] then bins = true elseif not OUT[word] then return false end
+        if BINS[word] then bins, n = true, n + 1 elseif not OUT[word] then return false end
+        last = word
     end
-    return bins
+    -- "Collection" alone may be of anything.
+    return bins and not (n == 1 and last == "collection" and not tostring(title):lower():find("%a%s+collection"))
 end
 function C.no_use_later(title)
     local packs, thing, first = false, false, nil
@@ -32,7 +34,7 @@ local function has_its_day(name)
     for word in ("pay rent bill bills bin bins rubbish trash recycling tax taxes insurance invoice transfer allowance"):gmatch("%a+") do
         if text:find(" " .. word .. " ", 1, true) then return true end
     end
-    return false
+    return C.puts_out(name)
 end
 
 -- "School run", "kita drop-off": somebody grown brings or fetches the children, and no name says whom.

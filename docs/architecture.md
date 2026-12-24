@@ -222,7 +222,7 @@ of several days (`carrier = "event"`; `Y.sort_of` tells from its name whether it
 written once: `skips` and `called_off` get all of its rounds, and a to-do that is due in those days
 moves on to its first round after them, by `next_round`. Of "every 3 days" the days between are left
 out too, because its count shifts with the day it is done. The trip keeps in `goes_on` what was
-unticked, and in `skipped` which rounds it left out ("group:7 2026-12-30 2027-01-06; note>5
+unticked, in `as_usual` what whoever is away does all the same, and in `skipped` which rounds it left out ("group:7 2026-12-30 2027-01-06; note>5
 2026-12-28"; ">" is what somebody else has meanwhile, a copy with `round_of` (`Y.give`; with a rhythm
 and an end for more than one round), while the series skips these days without calling them off).
 When only some of them are away, `Y.list` has only their rounds (`who_has` counts the turns), and

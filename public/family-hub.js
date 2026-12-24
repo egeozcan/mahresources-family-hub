@@ -1683,7 +1683,8 @@
     if (!target.closest('[data-fh-all]')) return;
     for (const one of target.form.querySelectorAll('select[name="meanwhile[]"]')) {
       const option = [...one.options].find((entry) => entry.value.endsWith(` ${target.value}`));
-      if (target.value && option && !one.closest('li').querySelector('[type=checkbox]').checked) one.value = option.value;
+      // (What somebody does as usual is not one of them.)
+      if (target.value && option && !one.value.endsWith(' self') && !one.closest('li').querySelector('[type=checkbox]').checked) one.value = option.value;
     }
   });
   root.addEventListener('change', (event) => {

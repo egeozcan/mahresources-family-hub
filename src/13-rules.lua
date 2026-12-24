@@ -262,7 +262,7 @@ function FH.rules.one_of_days(rows, today, people)
         end
     end
     for _, key in ipairs(order) do
-        local group, last, days, n = groups[key], nil, {}, 0
+        local group, last, days, n, ticked = groups[key], nil, {}, 0, ""
         for _, one in ipairs(group) do
             if not days[one.day] then days[one.day], n = true, n + 1 end
             local on = one.due
@@ -273,6 +273,7 @@ function FH.rules.one_of_days(rows, today, people)
             else on = nil end
             local did = D.parse(one.meta.done_on) and one.meta.done_on:sub(1, 10) or nil
             if did and not (last and last >= did) then last = did end
+            if did and did > ticked then ticked = did end
             if on and not (last and last >= on) then last = on end
         end
         -- (Two at the same weekday are two chores.)
@@ -287,6 +288,32 @@ function FH.rules.one_of_days(rows, today, people)
                 handed_on(copy, now, one.meta, select(2, FH.rules.todo_series(one.meta)), due, people)
                 copy.meta, copy.lapsed = now, one.row.lapsed or { due = one.due, owner = one.row.ownerId, missed = one.now ~= due and one.now or nil }
                 rows[one.at] = copy
+            end
+            local lapsed = rows[one.at].lapsed
+            if lapsed and lapsed.missed and lapsed.missed <= ticked then lapsed.missed = nil end
+        end
+    end
+end
+
+-- Mira's one time of cleaning the bathroom was never ticked, and since then it was Lena's turn: that is one chore, and
+-- not late twice. The bill that was put off is still to be paid. Changes `rows` in place, with copies.
+function FH.rules.come_round(rows, today)
+    local series = {}
+    for _, row in ipairs(rows) do if type(row.meta) == "table" and (row.meta.repeats or "") ~= "" then series[FH.ui.int(row.id)] = row end end
+    for i, row in ipairs(rows) do
+        local meta = type(row.meta) == "table" and row.meta or {}
+        local due = meta.round_of and (meta.repeats or "") == "" and meta.status ~= "done" and D.parse(meta.due) and meta.due:sub(1, 10) or nil
+        local whole = due and due < today and series[FH.ui.int(meta.round_of)]
+        if whole and not whole.meta.from_done and not COUNTED[whole.meta.repeats] and not FH.capture.has_its_day(row.name) then
+            local since = D.parse(whole.meta.done_on) and whole.meta.done_on:sub(1, 10) > due
+            for iso in tostring(whole.meta.skips or ""):gmatch("%d%d%d%d%-%d%d%-%d%d") do if iso > due and iso <= today then since = true end end
+            local anchor = FH.rules.todo_series(whole.meta)
+            if since or anchor and #D.occurrences(anchor, whole.meta.repeats, D.add(due, 1), D.add(today, 1), whole.meta.skips, whole.meta.repeats_until) > 0 then
+                local copy, now = {}, {}
+                for k, v in pairs(row) do copy[k] = v end
+                for k, v in pairs(meta) do now[k] = v end
+                now.status, copy.meta = "done", now
+                rows[i] = copy
             end
         end
     end

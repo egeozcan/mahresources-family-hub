@@ -2165,6 +2165,8 @@ end
 
 -- "Theo antibiotics", "give Oskar his tablet": nobody goes there, it is to be done.
 function C.takes_medicine(w)
+    -- (Who takes vitamins does so without help.)
+    if w[1] and w[1].key == "take" and w[2] and w[2].key:find("^vitamins?$") then return false end
     for i, word in ipairs(w) do if C.MEDICINE[word.key] or C.DOSES[word.key] or word.key == "give" and i == 1 then return true end end
     return false
 end

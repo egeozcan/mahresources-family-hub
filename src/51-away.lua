@@ -304,6 +304,14 @@ local function goes_on(meta)
     return out
 end
 local function plain(name) return (tostring(name):gsub(";", ",")) end
+-- What whoever is away does all the same (`as_usual`, by name): the rent is paid from the beach.
+local function as_usual(meta) return goes_on({ goes_on = meta.as_usual }) end
+local FROM_ANYWHERE = {}
+for word in ("pay rent bill bills tax taxes insurance invoice transfer allowance backup call phone email"):gmatch("%a+") do FROM_ANYWHERE[word] = true end
+function Y.from_anywhere(name)
+    for word in tostring(name):lower():gmatch("%a+") do if FROM_ANYWHERE[word] then return true end end
+    return false
+end
 
 -- What a trip or the holidays left out stands in their `skipped`: "group:7 2026-12-30 2027-01-06;
 -- note>5 2026-12-28", with ">" for what somebody else has meanwhile.
@@ -591,7 +599,14 @@ function Y.list(env, trip, plans, homes, data)
                 -- Nobody has to be picked up, whoever does it. Nor from school, when there is none.
                 if one.hands and not idle then one.on = false end
                 if (idle or school and kind == "note" and Y.from_school(env, trip, row)) and not stays[(row.name or ""):lower()] then one.on = true end
+                -- What is done with a phone is done from there, unless she says otherwise.
+                local by_phone = out.away and not ill and kind == "note" and Y.from_anywhere(row.name)
+                local same = as_usual(trip.meta)[plain(row.name):lower()] or false
+                if by_phone or same then one.on = false end
+                one.self = owner and owner.short
+                one.usual = owner and one.ask == "job" and (by_phone or same)
                 -- What comes every two weeks or less often is done when they are back, and not half as often.
+                if one.ask and not one.usual and stays[(row.name or ""):lower()] and Y.routine(freq) and not Y.house_needs(row.name) and kind == "note" and out.away and not idle and (D.REPEAT_DAYS[freq] or 0) > 13 then one.waits = true end
                 if one.on and kind == "note" and out.away and not idle and (D.REPEAT_DAYS[freq] or 0) > 13 then one.on, one.waits = false, true end
                 -- Looked at, and left as it is. When they are all away, somebody has to be found.
                 one.stays = some and stays[(row.name or ""):lower()] or false
@@ -740,7 +755,7 @@ end
 function Y.give(one, to, person, env)
     local event, meta, rounds = one.kind == "group", {}, one.rounds
     for k, v in pairs(event and one.row.meta or { time = one.row.meta.time, status = "open" }) do meta[k] = v end
-    for _, k in ipairs({ "yearly", "called_off", "skips", "series", "skipped", "goes_on", "turns_by" }) do meta[k] = nil end
+    for _, k in ipairs({ "yearly", "called_off", "skips", "series", "skipped", "goes_on", "as_usual", "turns_by" }) do meta[k] = nil end
     meta.repeats, meta.repeats_until, meta.round_of, meta.round = nil, nil, one.row.id, rounds[1]
     meta[event and "date" or "due"] = rounds[1]
     -- Home again, nobody asks any more whether Grandma put the bins out or fed the cat. The bedding that nobody changed
@@ -1217,7 +1232,7 @@ A.op("away", function(args, env)
     local list = Y.list(env, trip)
     if not list then A.fail("That" .. (event and "" or " trip") .. " is over.") end
     local wanted, gives, ops, names, dishes, stay, dinner, given, out_now = {}, {}, {}, {}, {}, {}, {}, {}, left_out(trip.meta)
-    local who_has_it = {}
+    local who_has_it, usual = {}, {}
     for _, key in ipairs(type(args.items) == "table" and args.items or {}) do
         key = tostring(key)
         -- "group:7+group:9" is one job on two weekdays.
@@ -1226,22 +1241,35 @@ A.op("away", function(args, env)
     end
     -- What is ticked nobody has to do, whoever stands beside it.
     for _, text in ipairs(type(args.meanwhile) == "table" and args.meanwhile or {}) do
-        local keys, id = tostring(text):match("^(%S+) (%d+)$")
+        local keys, id = tostring(text):match("^(%S+) (%w+)$")
         for key in (keys or ""):gmatch("[^+]+") do
-            if id == "0" then wanted[key] = true elseif not wanted[key] then gives[key] = A.person(id, env) end
+            if id == "0" then wanted[key] = true elseif id == "self" then usual[key] = not wanted[key] or nil elseif not wanted[key] then gives[key] = A.person(id, env) end
         end
     end
+    -- Who does it all the same. What is not in the list any more stays as it was said.
+    local same, listed = {}, {}
+    for _, one in ipairs(list.rows) do
+        local name = plain(one.row.name)
+        if usual[Y.key(one)] and not FH.util.contains(same, name) then same[#same + 1] = name end
+        listed[name:lower()] = true
+    end
+    for name in tostring(trip.meta.as_usual or ""):gmatch("[^;]+") do
+        name = FH.util.trim(name)
+        if not listed[name:lower()] then same[#same + 1] = name end
+    end
+    same = #same > 0 and table.concat(same, "; ") or A.NONE
     -- Nothing ticked: it all goes on, and is not asked again. While all of them are away, who feeds the cat is still to be said.
     if not next(wanted) and not next(gives) then
         local open, names_on, seen = false, {}, {}
         for _, one in ipairs(list.rows) do
             local name = one.row.name or ""
-            if one.ask and not one.waits and not list.some then open = true
+            if one.waits or usual[Y.key(one)] then seen[name] = true
+            elseif one.ask and not list.some then open = true
             elseif not seen[name] then names_on[#names_on + 1], seen[name] = (name:gsub(";", ",")), true end
         end
-        if #names_on == 0 then return { message = "Nothing was changed. It is all still open." } end
+        if #names_on == 0 and not next(usual) and open then return { message = "Nothing was changed. It is all still open." } end
         return { message = open and "The rest goes on. Who does what is marked “nobody yet” is still to be said." or #list.off > 0 and "Nothing else is skipped. The rest goes on." or "Nothing is skipped. It all goes on.",
-            undo = A.set_meta("group", trip, { goes_on = table.concat(names_on, "; ") }) }
+            undo = A.set_meta("group", trip, { goes_on = #names_on > 0 and table.concat(names_on, "; ") or nil, as_usual = same }) }
     end
     for name in tostring(trip.meta.goes_on or ""):gmatch("[^;]+") do stay[#stay + 1] = FH.util.trim(name) end
     for _, one in ipairs(list.rows) do
@@ -1279,14 +1307,14 @@ A.op("away", function(args, env)
             local said = one.kind == "dinner" and dishes or names
             if not FH.util.contains(said, A.brief(name)) then said[#said + 1] = A.brief(name) end
             for i = #stay, 1, -1 do if stay[i] == plain(name) then table.remove(stay, i) end end
-        elseif (one.on or list.some) and not FH.util.contains(stay, plain(name)) then
+        elseif (one.on or list.some) and not usual[Y.key(one)] and not FH.util.contains(stay, plain(name)) then
             stay[#stay + 1] = plain(name)
         end
     end
     if #ops == 0 and not next(dinner) then A.fail("That is skipped already. Reload the page.") end
     local offer = #fair > 0 and (#fair == 1 and fair[1] or { choices = { fair[1], fair[2] } }) or nil
     local left = #stay > 0 and table.concat(stay, "; ") or nil
-    ops[#ops + 1] = A.set_meta("group", trip, { goes_on = left or A.NONE, skipped = written(out_now) })
+    ops[#ops + 1] = A.set_meta("group", trip, { goes_on = left or A.NONE, skipped = written(out_now), as_usual = same })
     env.away_now = trip
     local message = #names + #dishes == 0 and "" or "Skipped " .. ((event or list.some) and (list.from == list.to and "on " or "from ") .. D.short(list.from, env.today) .. (list.from ~= list.to and " to " .. D.short(list.to, env.today) or "") or "while you are away") .. ": " .. in_full(#names > 0 and names or dishes) .. "." .. (#names > 0 and #dishes > 0 and " Dinners, too: " .. in_full(dishes) .. "." or "")
     -- Of many the days stand on the Week page, and here only who has what.
@@ -1391,7 +1419,7 @@ local function undecided(list)
     local n, seen = 0, {}
     for _, one in ipairs(list.rows) do
         -- And who takes Theo or feeds the cat, until somebody does.
-        if (one.on or one.ask and not one.waits and not one.stays) and not seen[one.row.name or ""] then n, seen[one.row.name or ""] = n + 1, true end
+        if (one.on or one.ask and not one.waits and not one.stays and not one.usual) and not seen[one.row.name or ""] then n, seen[one.row.name or ""] = n + 1, true end
     end
     return n
 end
@@ -1409,7 +1437,7 @@ local function has_rows(env, id)
             -- Dinner and the bins, which the page has not read, are looked up only where nothing else is left.
             if list and not list.some and #list.rows + off == 0 then list = Y.list(env, row, nil, nil, env.away_data) end
             env.away_has[id] = list and (off > 0 and { off = here, given = #list.given, new = undecided(list) }
-                or #list.rows > 0 and not (undecided(list) == 0 and tostring(row.meta.goes_on or "") ~= "") and "rows") or false
+                or #list.rows > 0 and not (undecided(list) == 0 and (row.meta.goes_on or row.meta.as_usual or "") ~= "") and "rows") or false
         end
     end
     return env.away_has[id]
@@ -1457,7 +1485,7 @@ end
 local function in_lines(list)
     local out, at = {}, {}
     for _, one in ipairs(list.rows) do
-        local key = one.kind .. ":" .. (one.row.name or "") .. ":" .. tostring(one.row.ownerId) .. ":" .. tostring(one.who) .. ":" .. tostring(one.preset)
+        local key = one.kind .. ":" .. (one.row.name or "") .. ":" .. tostring(one.row.ownerId) .. ":" .. tostring(one.who) .. ":" .. tostring(one.preset) .. ":" .. tostring(one.usual)
         local line = one.kind ~= "dinner" and one.freq == "weekly" and at[key] or nil
         if not line then
             line = { one = one, keys = {}, days = {}, rounds = {}, on = false }
@@ -1483,6 +1511,7 @@ local function in_lines(list)
 end
 
 function Y.form_html(trip, list)
+    local calm = {}
     local rows, open, below, id, asks, daily, ticked = {}, {}, nil, "away-" .. U.int(trip.id), false, false, false
     for i, line in ipairs(in_lines(list)) do
         local one, said, names = line.one, { line.one.who }, {}
@@ -1495,17 +1524,27 @@ function Y.form_html(trip, list)
         local name, keys, meanwhile = one.row.name ~= "" and one.row.name or "(unnamed)", table.concat(line.keys, "+"), ""
         if one.ask then
             local owner = one.ask == "child" and one.who:match("^[^,]+")
-            if not owner and not line.on then open[#open + 1], below = name, below or i end
-            local who = { U.option("", "nobody yet", not one.preset) }
+            if not owner and not line.on and not one.usual then open[#open + 1], below = name, below or i end
+            local who, self = { U.option("", "nobody yet", not one.preset and not one.usual) }, one.ask == "job" and one.self
+            local same = self and U.option(keys .. " self", tostring(one.row.meta.with):find(FH.rules.TURNS, 1, true) == 1 and "as usual" or self .. ", as usual", one.usual) or nil
+            if same and one.usual then table.insert(who, 2, same) end
             for _, p in ipairs(one.takers) do
-                if p.id ~= one.row.ownerId or one.partners then who[#who + 1] = U.option(keys .. " " .. U.int(p.id), p.short, p.id == one.preset) end
+                if p.id ~= one.row.ownerId or one.partners then who[#who + 1] = U.option(keys .. " " .. U.int(p.id), p.short, p.id == one.preset and not one.usual) end
             end
             if not owner then who[#who + 1] = U.option(keys .. " 0", "nobody, skip it") end
+            if same and not one.usual then who[#who + 1] = same end
             local at = id .. "-who-" .. (one.kind == "note" and "" or one.kind .. "-") .. U.int(one.row.id)
             meanwhile = '<div class="fh-away__who"><label for="' .. at .. '">' .. (owner and "Who takes " .. esc(owner) .. "?" or "Meanwhile") .. '<span class="fh-sr-only">, ' .. esc(name) .. "</span></label>" .. U.select(at, "meanwhile[]", table.concat(who)) .. "</div>"
         end
         local about = "<span>" .. esc(name) .. '</span> <span class="fh-muted">' .. esc(table.concat(said, " · ")) .. "</span>"
         rows[i] = '<li><label class="fh-check"><input type="checkbox" name="items[]" value="' .. esc(keys) .. '"' .. (line.on and " checked" or "") .. "> " .. about .. "</label>" .. meanwhile .. "</li>"
+        if list.school and not line.on then calm[#calm + 1] = rows[i] end
+    end
+    -- Most of what is done at home goes on in the school holidays, and is no question.
+    local rest = ""
+    if #calm > 4 and #calm < #rows then
+        for _ = 1, #calm do table.remove(rows) end
+        rest = '<details class="fh-reveal"><summary class="fh-link">Goes on as usual (' .. #calm .. ')</summary><ul role="list" class="fh-away__list" aria-label="Goes on as usual">' .. table.concat(calm) .. "</ul></details>"
     end
     local first = first_day(trip.meta)
     if #open > 2 then
@@ -1520,7 +1559,7 @@ function Y.form_html(trip, list)
         .. '<p id="' .. id .. '-says">' .. (list.school and (ticked and "Ticked is what the children go to, and what is for school. Untick what goes on." or "Tick what is off on these days.")
             or asks and (ticked and "Ticked is what is skipped. For the rest, say" or "Say") .. " who does it meanwhile, or tick what nobody has to do."
             or daily and "Ticked is what is skipped. Who feeds the cat meanwhile? Tick only what nobody has to do." or ticked and "Untick what goes on." or #list.off > 0 and "Tick what else is off." or "Nothing is skipped so far. Tick what is.") .. "</p>"
-        .. '<ul role="list" class="fh-away__list" aria-describedby="' .. id .. '-says">' .. table.concat(rows) .. "</ul>"
+        .. '<ul role="list" class="fh-away__list" aria-describedby="' .. id .. '-says">' .. table.concat(rows) .. "</ul>" .. rest
         .. '<button type="submit" class="fh-btn fh-btn--main">' .. (asks and "Save" or "Skip what is ticked") .. '</button></form>'
 end
 
@@ -1581,7 +1620,7 @@ function Y.week_html(view)
             end
             local here = off_for(trip, list)
             local done = here + #list.given
-            local on = done == 0 and undecided(list) == 0 and tostring(trip.meta.goes_on or "") ~= ""
+            local on = done == 0 and undecided(list) == 0 and (trip.meta.goes_on or trip.meta.as_usual or "") ~= ""
             local open = '<details class="fh-reveal" id="' .. id .. '"><summary class="fh-btn">' .. (on and "It all goes on · See list" or done > 0 and done_already({ off = here, given = #list.given, new = undecided(list) }) or list.some and Y.label(env, trip.ownerId, trip.meta) or event and label_then(trip.meta) or Y.LABEL) .. "</summary>"
             out[#out + 1] = '<div class="fh-away"><p><strong>' .. U.link(FH.core.entity_url("group", U.int(trip.id)), trip.name or "") .. "</strong> "
                 .. esc(D.short(first, env.today) .. (to ~= first and (" to " .. D.short(to, env.today)) or "")) .. "</p>"

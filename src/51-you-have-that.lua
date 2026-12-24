@@ -299,6 +299,22 @@ A.op("for_each", function(args, env)
     return { message = A.text(args.says, 300) .. ".", undo = { op = "undo_all", ops = undo } }
 end)
 
+-- What was missed is let go, for all of these: each comes again on its next day.
+A.op("fresh_start", function(args, env)
+    local undo, seen, rule, kind = {}, {}, FH.rules.get("todo_due"), "note"
+    for i, id in ipairs(type(args.ids) == "table" and args.ids or {}) do
+        if i > 80 then A.fail("These are too many at once.") end
+        local fine, row = pcall(A.entry, kind, id, "todo", env.tax)
+        local due = fine and row.meta.status ~= "done" and (row.meta.repeats or "") ~= "" and not seen[row.id] and FH.dates.parse(row.meta.due) and row.meta.due:sub(1, 10) or nil
+        if due and due < env.today then
+            seen[row.id] = true
+            table.insert(undo, 1, A.skip_item(rule, kind, row, row.meta.due, env).undo)
+        end
+    end
+    if #undo == 0 then A.fail("That is done already. Reload the page.") end
+    return { message = #undo .. (#undo == 1 and " chore was" or " chores were") .. " let go. Each comes again on its next day.", undo = { op = "undo_all", ops = undo } }
+end)
+
 -- "Tidy desk", which Lena and Theo have each for themselves: every one of that name.
 local function of_each(name, env)
     local out, all = {}, #name > 2 and #name < 60 and K.series_named(name, {}, env, env.today) or {}

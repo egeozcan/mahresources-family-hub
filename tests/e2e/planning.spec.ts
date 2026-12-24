@@ -1799,3 +1799,29 @@ test('who takes a child changes a week at a time, and one week goes to somebody 
   const all = await (await hub.admin.get('/v1/groups', { name: 'Bus to school' })).json();
   for (const row of all.groups ?? all) await hub.admin.postForm(`/v1/group/delete?Id=${row.ID}`, {});
 });
+
+test('after a bad stretch the late chores are let go at once, and a missed collection is ticked for its own day', async () => {
+  const today = seeded!.today;
+  const made: number[] = [];
+  const chore = async (name: string, meta: object) => made.push(await createNote(hub.admin, { name, noteTypeId: tax!.notes.todo, ownerId: seeded!.ids.jonas, meta: { status: 'open', ...meta } }));
+  for (let i = 1; i < 8; i++) await chore(`Neglected job ${i}`, { due: addDays(today, -9 - i), repeats: 'weekly' });
+  await chore('Glass recycling out', { due: addDays(today, -3), repeats: 'biweekly' });
+  await page.goto(HUB_PATH);
+  const fresh = page.locator('.fh-fresh');
+  await expect(fresh).toContainText(/\d+ chores that repeat are late/);
+  expect((await new AxeBuilder({ page }).include('.fh-fresh').analyze()).violations).toEqual([]);
+  await fresh.getByRole('button', { name: 'Let them go until their next day' }).click();
+  await expect(status()).toContainText('Each comes again on its next day');
+  await expect(fresh).toHaveCount(0);
+  await undo();
+  await expect(fresh).toHaveCount(1);
+  // Not ticked three days ago, and the next one is eleven days off.
+  const glass = page.locator('#coming-up li', { hasText: 'Glass recycling out' }).first();
+  await expect(glass).toContainText('not ticked last');
+  await glass.locator('.fh-tick').first().click();
+  await expect(status()).toContainText('Glass recycling out: done on');
+  await expect(page.locator('#fh-toast').getByRole('button', { name: /is done too$/ })).toBeVisible();
+  const { Meta } = await (await hub.admin.get('/v1/note', { id: made[7] })).json();
+  expect([Meta.done_on, Meta.due]).toEqual([addDays(today, -3), addDays(today, 11)]);
+  for (const id of made) await hub.admin.postForm(`/v1/note/delete?Id=${id}`, {});
+});

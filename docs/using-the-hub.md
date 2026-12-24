@@ -123,7 +123,7 @@ Today and tomorrow by person and in order of time: to-dos (late ones included), 
 - Tick a to-do where it stands; a repeating one moves to its next date. "Done today" keeps what was ticked and whose it was ("Lena, ticked by Mira"), and a tap there opens it again.
 - What is over by now turns grey.
 - What comes every day, or every working day, is never late: at midnight yesterday's is over, and today's is there for whoever's turn today is. When yesterday's was not ticked, the row says "not ticked yesterday", for a week at most, and "⋯" has "It was done yesterday". What comes less often waits until it is done, and says how late it is, or "not ticked since Thu 21 Jan" once its day has come round again.
-- What is packed or brought for something is no use a week later: `pack the climbing kit every Tuesday` is let go a day after it was missed, and so are bins: the lorry has been. `Pick up Theo every Wednesday Helga` is over after its day, ticked or not. For any other chore "⋯" has "If it is missed, let it go after a day", folded under "Other weekdays, if it is missed, last day, name"; when you skip one that was missed, "Always let it go when missed" is one tap away.
+- What is packed or brought for something is no use a week later: `pack the climbing kit every Tuesday` is let go a day after it was missed, and so are bins, sacks and other collections: the lorry has been. The message says so when you add one. `Pick up Theo every Wednesday Helga` is over after its day, ticked or not. For any other chore "⋯" has "If it is missed, let it go after a day", folded under "Other weekdays, if it is missed, last day, name"; when you skip one that was missed, "Always let it go when missed" is one tap away.
 - A job of two, `Jonas and Lena clean the bikes`, is in the day of both, and an event stands under everybody who goes.
 - While nobody is down to go with a child under ten, its row says so and offers who could; the same for an older child who is to be collected or taken somewhere, and for a parents' evening; for a weekly lesson, for once or from now on. "Nobody needs to" is for the club at school or the one he walks to with a friend: it is not asked again.
 - When one person has two things at the same time, the later one says so. The hub counts an hour for an appointment and seven for a shift, unless it has an end.
@@ -243,7 +243,7 @@ Seven days side by side, one row per person, with every appointment and to-do on
 
 ## Going away
 
-"Skip what repeats while we are away" stands with the trip on Today, in Coming up and above its week. It lists the chores and events that come back in those days, a line each, and what is ticked is skipped with one Undo. Pets, plants, the garden and the bins are not ticked: they need somebody, whoever is away.
+"Skip what repeats while we are away" stands with the trip on Today, in Coming up and above its week. It lists the chores and events that come back in those days, a line each, and what is ticked is skipped with one Undo. Pets, plants, the garden and the bins are not ticked: they need somebody, whoever is away. "Meanwhile" says who. What is done with a phone, such as the rent or a call, has "Mira, as usual" there already, and you can choose that for anything else: then it is no question any more.
 
 - What comes every day, such as feeding the cat, is not ticked at first, and neither is what comes once a month or less, such as the rent. Bin day goes on.
 - `Lena and Theo take turns walking the dog every Monday and Thursday` goes one by one, and the preview says who begins: "Thu Lena, Mon Theo". "A week each instead", or `, a week each` behind it, gives both days of a week to one of them.
@@ -251,6 +251,9 @@ Seven days side by side, one row per person, with every appointment and to-do on
 - `Jonas picks up Theo on Wednesday` and `I'm picking up Theo on Wednesday`, where Helga does so every week, change that one time, and `Jonas picks up Theo every Wednesday` changes it from now on. No second entry is made, unless you tap "Make a new entry".
 - `Bedding every other Tuesday` starts on the next Tuesday; one tap starts it a week later.
 - `Jonas picks up Theo on Wednesday instead of Helga` gives him that one time. What Jonas has during several days of shifts, or when "Helga can't on Wednesday", is offered to skip or give away.
+- When a collection was not ticked, its row says "not ticked last Mon". A tap on the circle then ticks the one that is nearer, the message says which, and the other is one more tap.
+- After a bad stretch, with more than five chores late that repeat, Today has "Let them go until their next day" above them. Bills and what is done once stay. Undo brings all of them back.
+- Somebody had one time of a chore and never ticked it, and then its next one came: it is late once, for whoever has it now.
 - A chore on three or more days a week that was missed says "not ticked yesterday" for a day, and then the next one is up.
 - `Climbing every Friday instead of Thursday` changes the one that is there, for good.
 - `Vacuum Mira and Jonas every Saturday` is a job of both; "In turns" is one tap. `Yoga alternate Mondays`, `babysitter first and third Friday` and `piano Lena Tue 16:00 10 lessons from 12 January` are read as they are meant, and ten lessons are still ten when you let them start after the holidays.
