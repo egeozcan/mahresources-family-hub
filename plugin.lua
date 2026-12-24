@@ -22735,7 +22735,7 @@ local function move_form(item, id, env)
         end
         -- What does not repeat yet has its last day beside the rhythm.
         if not only then rhythm, seldom = rhythm .. seldom, "" end
-        about = '<details class="fh-about"><summary>' .. (seldom ~= "" and seldom_of(seldom, weekdays ~= "" and item.repeats == "weekly") or "Name, ") .. (event and "place" or "") .. (only and (event and "" or "with whom") or (event and "" or "with whom")) .. (event and not only and not starts_on and ", last day" or "") .. (item.repeats and " (every time)" or night and " (all days)" or "") .. '</summary>'
+        about = '<details class="fh-about"><summary>' .. (seldom ~= "" and seldom_of(seldom, weekdays ~= "" and item.repeats == "weekly") or "Name, ") .. (event and "place" or "") .. (only and (event and "" or "with whom") or (event and "" or "with whom")) .. (event and not only and not starts_on and ", last day" or "") .. (item.repeats and not (event and only and not night) and " (every time)" or night and " (all days)" or "") .. '</summary>'
             .. seldom .. U.field(id .. "-name", "Name", U.input(id .. "-name", "name", "text", item.title, 'required maxlength="1000"'))
             .. (company or "") .. (event and U.field(id .. "-where", "Where", U.input(id .. "-where", "location", "text", item.location, 'maxlength="200"')) or "")
             .. (event and not only and not starts_on and U.field(id .. "-ends-on", "Last day, if it takes several", U.input(id .. "-ends-on", "ends_on", "date", item.last)) or "")

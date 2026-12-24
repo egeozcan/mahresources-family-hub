@@ -1979,7 +1979,7 @@ test('one time of a lesson has another place, a change from now on goes back, an
   await row.locator('summary', { hasText: /^Time, who or how often/ }).click();
   await row.locator('[name=time]').fill('18:00');
   await row.getByRole('button', { name: /^Save from now on/ }).click();
-  await expect(status()).toContainText('from now on');
+  await expect(status()).toContainText('now at 18:00, from');
   await open();
   await expect(row).toContainText('now at 18:00');
   expect((await new AxeBuilder({ page }).include('.fh-pop__body').analyze()).violations).toEqual([]);
