@@ -25,9 +25,31 @@ local function has_its_day(name)
     return false
 end
 
+-- "Put the kids to bed" on Mondays, Wednesdays and Fridays, or on more days of the week for two of them, is a routine as
+-- what is done every day is: one that was missed is over.
+function C.a_routine(parts)
+    local read, days, n = parts[1], {}, 0
+    for _, part in ipairs(parts) do
+        if part.kind ~= "todo" or part.repeats ~= "weekly" or not part.date or tostring(part.title):lower() ~= tostring(read.title):lower() or has_its_day(part.title) then return end
+        for _, iso in ipairs({ part.date, unpack(part.also or {}) }) do
+            local on = FH.dates.weekday(iso)
+            if not days[on] then days[on], n = true, n + 1 end
+        end
+    end
+    if n < 3 then return end
+    for _, part in ipairs(parts) do part.let_go, part.routine = true, true end
+end
+
 local parse = C.parse
 C.parse = function(text, opts)
-    local read = parse(text, opts)
+    -- "Every 3 months after the last time": how it is counted, and no name.
+    local line, since = tostring(text or ""), 0
+    for _, words in ipairs({ "after%s+last%s+time", "after%s+the%s+last%s+time", "from%s+last%s+time", "from%s+the%s+last%s+time", "after%s+the%s+last%s+one", "after%s+it%s+was%s+done", "after%s+it%s+was%s+last%s+done", "after%s+it's%s+done", "after%s+it%s+is%s+done" }) do
+        if since == 0 and line:lower():find("%severy%s") then line, since = line:gsub("%s+" .. words .. "%s*$", "") end
+    end
+    local read = parse(since > 0 and line or text, opts)
+    if since > 0 and read and read.kind == "todo" and read.repeats then read.from_done = true end
+    if read and not read.op then C.a_routine({ read }) end
     if read and read.kind == "todo" and read.repeats and not FH.rules.EVERY_DAY[read.repeats]
         and (C.no_use_later(read.title) or FH.hub.is_lift(read.title) and #C.all_mentioned(read.title, opts.people or {}) > 0) then read.let_go = true end
     -- "Descale the kettle every 6 weeks" has no day of its own. What is paid or put out at the kerb has, said or not.

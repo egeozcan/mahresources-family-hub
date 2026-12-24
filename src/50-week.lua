@@ -2515,7 +2515,7 @@ local function grid_html(view)
     end
     -- What is paused for weeks is one quiet line for each day of a person, and says more on a tap.
     for _, one in ipairs(paused) do
-        table.insert(cells[one.cell], '<li class="fh-paused"><details class="fh-reveal" id="' .. one.id .. '"><summary>Paused: ' .. esc(table.concat(one.names, ", ")) .. '</summary><ul role="list">' .. table.concat(one.rows) .. "</ul></details></li>")
+        table.insert(cells[one.cell], '<li class="fh-paused"><details class="fh-reveal" id="' .. one.id .. '"><summary>Off: ' .. esc(table.concat(one.names, ", ")) .. '</summary><ul role="list">' .. table.concat(one.rows) .. "</ul></details></li>")
     end
     -- What is done stays where it was, ticked: otherwise the week looks as if nobody did
     -- anything. What comes every day is said once above, with the days and whose they were.
@@ -2697,7 +2697,7 @@ local function grid_html(view)
     end
     -- In the holidays that may be all of them: one line, which opens.
     if #off_lines > 1 then
-        off_lines = { '<div class="fh-paused"><details class="fh-reveal" id="week-off"><summary>Paused: ' .. esc(table.concat(off_names, ", ")) .. '</summary><ul role="list"><li>' .. table.concat(off_lines, "</li><li>") .. "</li></ul></details></div>" }
+        off_lines = { '<div class="fh-paused"><details class="fh-reveal" id="week-off"><summary>Off: ' .. esc(table.concat(off_names, ", ")) .. '</summary><ul role="list"><li>' .. table.concat(off_lines, "</li><li>") .. "</li></ul></details></div>" }
     end
     if off_lines[1] then always[#always + 1] = off_lines[1] end
     local above = W.daily_html(always, tally)

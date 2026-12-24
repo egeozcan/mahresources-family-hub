@@ -690,6 +690,12 @@ local function stops(read, env, text)
         local item, owner = one.item, FH.hub.person_in(env, one.item.owner_id)
         local rule = FH.rules.get(item.rule)
         local days = {}
+        if read.date and item.rule == "event_date" then
+            local rows, ids = {}, {}
+            for i, id in ipairs(one.ids) do rows[i] = { row = A.entry("group", id, rule.carrier, env.tax) } end
+            for i, at in ipairs(K.running_then({ rule = item.rule, title = item.title, owner = item.owner_id, rows = rows }, read.date, env).rows) do ids[i] = at.row.id end
+            one = { item = item, ids = ids }
+        end
         for i, id in ipairs(one.ids) do days[i] = last_round(rule, A.entry(item.rule == "todo_due" and "note" or "group", id, rule.carrier, env.tax), read.date, env) end
         table.sort(days)
         -- Of two weekdays the next one is the last, and not one of each.

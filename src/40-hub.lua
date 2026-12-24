@@ -1686,7 +1686,7 @@ local function move_form(item, id, env)
     for i, other in ipairs(ids) do ids[i] = U.int(other) end
     local paused = only and not stand and H.paused(item, env)
     if paused then
-        table.insert(first, 1, '<p class="fh-muted fh-pop__paused">' .. (paused.on == item.date and "Paused until this one" or "Paused until " .. esc(D.short(paused.on, env.today))) .. ".</p>"
+        table.insert(first, 1, '<p class="fh-muted fh-pop__paused">' .. (paused.on == item.date and "Off until this one" or "Off until " .. esc(D.short(paused.on, env.today))) .. ".</p>"
             .. U.action("Go on now", { op = "end_pause", rule = item.rule, id = item.id, date = paused.days[1], days = names and table.concat(ids, " ") or nil }, { name = item.title }))
     end
     local pause = series and starts and not stand and '<details class="fh-pause"><summary class="fh-btn" aria-label="' .. esc("Pause until …: " .. item.title) .. '">Pause until …</summary>'
@@ -2022,6 +2022,9 @@ function H.missed_text(item, today)
     return "not ticked " .. (D.diff(item.missed, today) == 1 and "yesterday" or "last " .. D.short(item.missed):match("^%a+"))
 end
 
+-- What is let go a day after it was missed, on that day: it may still be ticked, and is nothing to be red about.
+function H.barely_late(item) return item.late == 1 and item.let_go == true end
+
 function H.item_html(item, env, scope)
     scope = scope or "up"
     local by_day = scope ~= "up" and scope ~= "due"
@@ -2034,6 +2037,8 @@ function H.item_html(item, env, scope)
         if label then meta[#meta + 1] = "<span>" .. esc(label) .. "</span>" end
         if item.late and item.unticked then
             meta[#meta + 1] = '<span class="fh-due">not ticked since ' .. esc(D.short(item.due or item.date, today)) .. "</span>"
+        elseif H.barely_late(item) then
+            meta[#meta + 1] = '<span class="fh-due">not ticked yesterday</span>'
         elseif item.late then
             meta[#meta + 1] = '<span class="fh-due fh-due--overdue">' .. esc(item.late == 1 and "1 day late" or (item.late .. " days late")) .. "</span>"
         end
@@ -2121,7 +2126,7 @@ function H.item_html(item, env, scope)
     local opens = actions ~= "" and scope ~= "due"
     -- "Every 2 weeks" beside a name of some length leaves no room for either on a phone.
     local wide = again and #again + #tostring(item.title) > 26 or whose or item.usual or item.with or item.late or alone or item.time_to or label
-    return '<li class="fh-item' .. (by_day and wide and " fh-item--wide" or "") .. (item.late and " fh-item--late" or "") .. (scope == "up" and " fh-item--stack" or "")
+    return '<li class="fh-item' .. (by_day and wide and " fh-item--wide" or "") .. (item.late and not H.barely_late(item) and " fh-item--late" or "") .. (scope == "up" and " fh-item--stack" or "")
         .. '" data-key="' .. attr(item.key)
         .. '" data-days="' .. item.days .. (scope == "today" and item.rule == "event_date" and H.over_at(item) and ('" data-over="' .. H.over_at(item)) or "") .. '">'
         .. (can and item.rule == "todo_due" and not ahead and U.tick(done_op(item), item.title) or "")

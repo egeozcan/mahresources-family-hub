@@ -4688,7 +4688,7 @@ do
   send({ op = "skip_until", rule = "todo_due", id = cat.id, date = "2027-01-11" })
   local html = shown(cat)
   truthy(html:find("every day, paused until Mon 11 Jan", 1, true), "in the list of what comes")
-  truthy(html:find("Paused until this one.", 1, true) and html:find(">Go on now</button>", 1, true), "and in its menu")
+  truthy(html:find("Off until this one.", 1, true) and html:find(">Go on now</button>", 1, true), "and in its menu")
   truthy(shown(cat, "week"):find(">Go on now</button>", 1, true), "of the week as well")
   truthy(FH.hub.skipped_html({ today = TODAY, owners = {} }, { events = { items = {} }, todos = { items = { cat } } }, env()):find("<span>paused until Mon 11 Jan</span>.*>Do it today</button>.*>Go on now</button>"), "and under what is skipped today")
   -- From the week she looks at, and not from tomorrow on.
@@ -5049,6 +5049,56 @@ do
   clear("Marimba")
   clear("Puppet theatre")
   lib.group[no_school.id] = nil
+  -- "Instead of" somebody: the one that is hers, and nothing is written beside it.
+  local function meant(text) calendar() return FH.asks.move(text, env()) or {} end
+  add("group", "event", "Fetch the twins", { date = "2026-12-23", time = "12:30", repeats = "weekly", with = "Lena" }, theo)
+  local story = add("note", "todo", "Read the bedtime story", { status = "open", due = "2026-12-24", repeats = "weekly" }, theo)
+  calendar()
+  eq(meant("Mira fetches the twins on Wednesday instead of Lena").says, "Mira does “Fetch the twins”, Wed 23 Dec 12:30, instead of Lena, only this time", "who goes along")
+  eq(meant("Mira instead of Lena fetches the twins on Wednesday").op.with, "Mira", "the other way round")
+  r = meant("Mira reads the bedtime story on Thursday instead of Theo")
+  eq((r.says or "nil") .. " " .. tostring((r.op or {}).id == story), "Give “Read the bedtime story” on Thu 24 Dec to Mira, only this time true", "a chore")
+  send(r.op)
+  eq(lib.note[story].ownerId .. " " .. tostring(lib.note[story].meta.usually), mira .. " Theo Example", "once")
+  eq(tostring(meant("Mira reads the bedtime story on Friday instead of Theo").says), "nil", "not on a day that it is not on")
+  clear("Fetch the twins")
+  clear("Read the bedtime story")
+  -- What ends after it was changed on the way ends on the day that was said.
+  send({ op = "capture", text = "Lena oboe lesson every Wednesday 17:00" })
+  calendar()
+  send(meant("oboe lesson moves to Thursday from 1 February").op)
+  calendar()
+  eq(line("Stop oboe lesson after 24 March").message, "oboe lesson: the last one is Thu 18 Mar.", "the part that runs then")
+  local ends = {}
+  for _, row in pairs(lib.group) do if row.name == "oboe lesson" then ends[#ends + 1] = tostring(row.meta.repeats_until):sub(1, 10) end end
+  table.sort(ends)
+  eq(ends[2], "2027-03-18", table.concat(ends, " "))
+  eq(line("Stop oboe lesson after 20 January").message, "oboe lesson: the last one is Wed 20 Jan.", "the part that runs now")
+  clear("oboe lesson")
+  -- A routine of several weekdays: missed is over, and nothing red the day after.
+  local grown = { { id = 1, name = "Mira Example" }, { id = 7, name = "Jonas Example" } }
+  local function read_as(text) return FH.capture.parse(text, { today = TODAY, people = grown }) end
+  send({ op = "capture", text = "Tuck in the bears Tue Thu Mira, Fri Sat Lena" })
+  local tucks = {}
+  for _, row in pairs(lib.note) do if row.name == "Tuck in the bears" then tucks[#tucks + 1] = tostring(row.meta.let_go) end end
+  eq(table.concat(tucks, " "), "true true true true", "on four days, of two of them")
+  clear("Tuck in the bears")
+  eq(tostring(read_as("Tuck in the twins every Mon, Wed and Fri").let_go), "true", "on three")
+  eq(tostring(read_as("Water the ferns every Mon and Thu").let_go), "nil", "on two it waits")
+  eq(tostring(read_as("Rent every Mon, Wed and Fri").let_go), "nil", "what is paid waits")
+  local soft = FH.hub.item_html({ key = "tuck", chip = "", title = "Tuck in the twins", rule = "todo_due", carrier = "todo", id = 1, days = -1, late = 1, let_go = true, date = "2026-12-21", due = "2026-12-21", repeats = "weekly" }, env(), "today")
+  truthy(soft:find("not ticked yesterday", 1, true) and not soft:find("fh-item--late", 1, true), soft)
+  -- "After the last time" is no name.
+  r = read_as("Change the water filter every 3 months after the last time")
+  eq(r.title .. " " .. tostring(r.from_done), "Change the water filter true", "counted from when it was done")
+  -- Shifts of several days, and "can't": what they have then is offered.
+  send({ op = "capture", text = "Sort the socks every Monday Mira" })
+  calendar()
+  eq((send({ op = "capture", text = "Mira night shift 4 to 8 January" }).offer or {}).label, "Skip or give away what Mira has then", "shifts")
+  eq((send({ op = "capture", text = "Mira can't on 11 January" }).offer or {}).label, "Skip or give away what Mira has then", "one day")
+  clear("Sort the socks")
+  clear("night shift")
+  clear("Mira can't")
   -- What comes every ten days, and is nine days late.
   local filter = add("note", "todo", "Rinse the filter", { status = "open", due = "2026-12-13", repeats = "ten_day" }, mira)
   r = send({ op = "done", rule = "todo_due", id = filter, due = "2026-12-13" })

@@ -1622,3 +1622,27 @@ test('holidays in which nothing is off are answered once, and "instead of" chang
   await hub.admin.postForm(`/v1/group/delete?Id=${free}`, {});
   await hub.admin.postForm(`/v1/group/delete?Id=${lesson}`, {});
 });
+
+test('"instead of" gives one round to somebody else, and a week of shifts offers what is theirs', async () => {
+  const today = seeded!.today;
+  const job = await createNote(hub.admin, { name: 'Wind the cuckoo clock', noteTypeId: tax!.notes.todo, ownerId: seeded!.ids.jonas, meta: { status: 'open', due: addDays(today, 3), repeats: 'weekly' } });
+  const named = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
+  await page.goto(HUB_PATH);
+  await box().fill(`Mira winds the cuckoo clock on ${named(addDays(today, 3))} instead of Jonas`);
+  await expect(page.locator('#fh-capture')).toContainText(/Wind the cuckoo clock.*only this time/);
+  await page.keyboard.press('Enter');
+  await expect(status()).toContainText('Mira');
+  await page.locator('#fh-toast').getByRole('button', { name: 'Undo' }).click();
+  await expect(status()).toContainText(/./);
+  await page.goto(HUB_PATH);
+  await box().fill(`Jonas night shift ${addDays(today, 1)} to ${addDays(today, 6)}`);
+  await expect(page.locator('#fh-capture')).toContainText('night shift');
+  await page.keyboard.press('Enter');
+  await page.locator('#fh-toast').getByRole('button', { name: 'Skip or give away what Jonas has then' }).click();
+  await expect(page).toHaveURL(/skip=/);
+  const list = page.locator('.fh-away', { hasText: 'night shift' }).first();
+  await expect(list.getByRole('checkbox', { name: /Wind the cuckoo clock/ })).not.toBeChecked();
+  const shift = new URL(page.url()).searchParams.get('skip');
+  await hub.admin.postForm(`/v1/group/delete?Id=${shift}`, {});
+  await hub.admin.postForm(`/v1/note/delete?Id=${job}`, {});
+});

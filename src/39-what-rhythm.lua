@@ -278,6 +278,29 @@ end
 
 K.series_named = series_named
 
+-- What is changed on the way is two entries or more: of a series { rule, title, owner, rows } the part that runs just
+-- before the day `stop`, or itself. "Stop piano after 24 March" is about the Wednesdays that begin in February.
+function K.running_then(one, stop, env)
+    for _ = 1, 6 do
+        local ended, later = nil, nil
+        for _, at in ipairs(one.rows) do
+            local last = D.parse(at.row.meta.repeats_until) and at.row.meta.repeats_until:sub(1, 10)
+            if not last or last >= D.add(stop, -1) then return one end
+            if not ended or last > ended then ended = last end
+        end
+        for _, nxt in ipairs(ended and series_named(one.title, {}, env, D.add(ended, 1)) or {}) do
+            local rows = {}
+            for _, at in ipairs(nxt.rows) do if at.round < stop then rows[#rows + 1] = at end end
+            if #rows > 0 and nxt.whole and nxt.rule == one.rule and nxt.owner == one.owner and nxt.title:lower() == one.title:lower() then
+                later = setmetatable({ rows = rows }, { __index = nxt })
+            end
+        end
+        if not later then return one end
+        one = later
+    end
+    return one
+end
+
 -- "Climbing until end of June" and "climbing ends at 18:30": of what comes again and has this name.
 local function ends(text, env)
     local t, always = " " .. FH.util.trim(text):gsub("[%.!]+$", "") .. " ", 0
@@ -304,6 +327,7 @@ local function ends(text, env)
     -- Its name alone, without a day of its own.
     if K.says_day(name, env.today) then return nil end
     local all = series_named(name, C.all_mentioned(name, env.people), env, env.today)
+    for i, one in ipairs(last and all or {}) do all[i] = K.running_then(one, D.add(last, 1), env) end
     for i = #all, 1, -1 do if not all[i].whole or all[i].rule ~= "event_date" or bare_clock and not all[i].rows[1].row.meta.time then table.remove(all, i) end end
     return answer(all, text, env, function(one)
         local ops, to, final = {}, bare_clock, nil

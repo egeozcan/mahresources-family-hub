@@ -174,6 +174,10 @@ local function other_words(line)
     -- "Bins every Friday instead of Thursday"
     local job, day, was = line:match("^(.-)%s+[eE]very%s+(%a+)%s+instead%s+of%s+e?v?e?r?y?%s*(%a+)$")
     if job and R.WEEKDAYS[day:lower()] and R.WEEKDAYS[was:lower()] then return job .. " on " .. day:gsub("s$", "") .. "s from now on" end
+    -- "Piano moves to Wednesday 18:00 from February".
+    local lesson, weekday, hour, start = line:match("^(.-)%s+moves?%s+to%s+(%a+)%s+([%d:%.apm]+)%s+(from%s+.+)$")
+    if not lesson then lesson, weekday, hour, start = line:match("^(.-)%s+moves?%s+to%s+(%a+)%s+at%s+([%d:%.apm]+)%s+(from%s+.+)$") end
+    if lesson and hour:find("^%d") and R.WEEKDAYS[weekday:lower():gsub("s$", "")] and not start:lower():find("^from%s+now%s+on") then return lesson .. " on " .. weekday:gsub("s$", "") .. "s at " .. hour .. " " .. start end
     -- "Gym moves to Tuesday from January".
     local course, on, since = line:match("^(.-)%s+moves?%s+to%s+(%a+)%s+(from%s+.+)$")
     if course and R.WEEKDAYS[on:lower():gsub("s$", "")] and not since:lower():find("^from%s+now%s+on") then return course .. " on " .. on:gsub("s$", "") .. "s " .. since end
@@ -186,6 +190,9 @@ end
 -- What is said of bin day, which is no chore of its own until somebody has it.
 local BINS = { bins = true, bin = true, ["the bins"] = true, ["bins out"] = true, ["bin day"] = true, rubbish = true, ["the rubbish"] = true, trash = true, ["the trash"] = true }
 local function of_bins(line)
+    -- "Bin day moves to Wednesday from January".
+    local which, then_on, start = line:match("^(.-)%s+moves?%s+to%s+(%a+)%s+(from%s+.+)$")
+    if which and BINS[which:lower()] and R.WEEKDAYS[then_on:lower():gsub("s$", "")] then return nil, "bins every " .. then_on:gsub("s$", "") .. " " .. start end
     local what, to, from, rest = line:match("^(.-)%s+o?n?%s*(%a+)%s+instead%s+of%s+o?n?%s*(%a+)(.*)$")
     local day = what and R.WEEKDAYS[to:lower()]
     if day and BINS[what:lower()] and R.WEEKDAYS[from:lower()] and (rest == "" or rest:lower():find("^%s+this%s+week$")) then return "bins moved to " .. to, false end
@@ -194,6 +201,7 @@ local function of_bins(line)
     local who = n > 0 and usual:match("^(.-)%s+every%s") or nil
     return nil, who and BINS[who:lower()] and usual or nil
 end
+local function said_moves(line) return line:lower():find("%smoves?%s+to%s") ~= nil end
 local function bins_said(line, env)
     local once, usual = of_bins(line)
     if once then return K.move(once, env) end
@@ -203,6 +211,7 @@ local function bins_said(line, env)
     if not usual then return nil end
     local read = C.parse(usual, { today = env.today, people = env.people, me = env.me })
     local bins = K.bin_day(read, env)
+    if bins and bins.there and said_moves(line) then return { kind = "move", title = "bins", says = "The bins go out every " .. D.long(read.date):match("^%a+") .. " already.", op = bins.op } end
     if not bins or bins.there or not bins.op then return nil end
     K.bins_stay(read, usual, bins)
     return { kind = "move", title = "bins", op = bins.op, says = "Bins out: " .. K.bins_then(read, bins.op, env) .. " on" }
@@ -212,11 +221,11 @@ local move, inside = K.move, false
 function K.move(text, env, day, office, this_week)
     local said = U.trim(tostring(text or "")):gsub("[%.!]+$", "")
     if inside or day or office or this_week or #said > 100 or said:find("[\n%?]") then return move(text, env, day, office, this_week) end
-    local line = other_words(said)
+    local line = other_words((said:gsub("%s+[cC]hanges%s+to%s+", " moves to ", 1)))
     local bins = said:lower():find("bin", 1, true) or said:lower():find("rubbish", 1, true) or said:lower():find("trash", 1, true)
     if line or bins then
         inside = true
-        local fine, there = pcall(function() return bins and bins_said(said, env) or line and K.move(line, env) or nil end)
+        local fine, there = pcall(function() return bins and bins_said((said:gsub("%s+[cC]hanges?%s+to%s+", " moves to ", 1)), env) or line and K.move(line, env) or nil end)
         inside = false
         if not fine then error(there, 0) end
         if there and (there.op or there.choices) then return there end

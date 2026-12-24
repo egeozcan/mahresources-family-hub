@@ -113,6 +113,8 @@ function Y.sort_of(name, people, owner, with)
     -- (His teacher's fever is not his.)
     if theirs and not tostring(name):find("'s %a") and any("sick,ill,unwell,poorly,fever,flu,covid,chickenpox,tonsillitis,vomiting,stomach bug,quarantine")
         and not any("note,notes,certificate,form,pay,shot,shots,jab,vaccination,vaccine,check,test,medicine,doctor,visit,clinic") then return "ill", "word" end
+    -- "Helga can't on Wednesday".
+    if owner and (" " .. tostring(name):lower():gsub("\226\128\153", "'") .. " "):find("^%s%a+%s+can'?t%s+[make%sitcodh]*$") then return "away", "word" end
     if any("away,trip,travelling,traveling,abroad,camping") then return "away", "word" end
     if theirs and any("camp,excursion,sleepover") then return "away", "word" end
     if any("holiday,holidays,vacation,urlaub") then return "away" end
@@ -1257,10 +1259,18 @@ A.op("away_page", function(args, env)
     return { goto_url = Y.url(row.id, from) }
 end)
 
+-- Several days of shifts of somebody grown: at home, and not there in the evening. Nothing is ticked in that list.
+function Y.shifts(env, row)
+    local meta, text = row.meta, " " .. tostring(row.name):lower():gsub("[%-%p]", " ") .. " "
+    if (meta.repeats or "") ~= "" or not day(meta.ends_on) or day(meta.ends_on) <= (day(meta.date) or "") or not row.ownerId or H.is_child(env.people, row.ownerId) then return false end
+    return text:find(" shifts? ") ~= nil or text:find(" nights ", 1, true) ~= nil or text:find(" on call ", 1, true) ~= nil
+end
+
 -- What is offered once such an event was added, if anything repeats on its days. `was` is what it
 -- was before it moved: then only for days it did not have.
 function Y.offer(env, row, was, data)
-    if not absence(env, row) then return nil end
+    local shifts = Y.shifts(env, row)
+    if not shifts and not absence(env, row) then return nil end
     local list, new = Y.list(env, row, nil, nil, data), false
     for _, one in ipairs(list and list.rows or {}) do
         for _, iso in ipairs(one.rounds) do new = new or not was or not on_its_days(was, iso) end
@@ -1277,7 +1287,7 @@ function Y.offer(env, row, was, data)
     if #names > 0 and #names < 4 then
         return { label = "Skip " .. in_full(names) .. " then", op = { op = "away", carrier = "event", id = row.id, starts = first_day(row.meta), ends = day(row.meta.ends_on) or first_day(row.meta), items = keys } }
     end
-    return { label = list.away and Y.label(env, row.ownerId, row.meta) or "Skip what repeats then", op = { op = "away_page", id = row.id } }
+    return { label = (list.away or shifts) and Y.label(env, row.ownerId, row.meta) or "Skip what repeats then", op = { op = "away_page", id = row.id } }
 end
 
 -- ---------------------------------------------------------------------------

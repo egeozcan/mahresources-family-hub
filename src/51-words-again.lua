@@ -173,6 +173,39 @@ local function this_day(line, env)
     return given and given.op and { kind = "move", title = bare, op = given.op, says = given.label .. ", only this time" } or nil
 end
 
+-- "Jonas picks up Theo on Wednesday instead of Helga": the one that is hers, on that day or the next that there is.
+local function in_place_of(line, env)
+    local name, other, does = line:match("^(%a+)%s+instead%s+of%s+(%a+)%s+(.+)$")
+    if not name then name, does, other = line:match("^(%a+)%s+(.-)%s+instead%s+of%s+(%a+)$") end
+    if not name then return nil end
+    local by, was = C.person_named(env.people, name:lower()), C.person_named(env.people, other:lower())
+    if not by or not was or by.id == was.id or #does < 3 or (" " .. does:lower() .. " "):find("%severy%s") or does:lower():find("from now on", 1, true) then return nil end
+    local read = C.parse("x " .. does, { today = env.today, people = env.people, kind = "event" })
+    if read.repeats or read.also or read.more or read.ends_on or read.date and read.date < env.today then return nil end
+    local from = read.date or env.today
+    local others, words, verb = {}, {}, does:lower():match("^%a+") or ""
+    local bare = C.parse(does, { today = env.today, people = {}, kind = "event" }).title
+    for _, p in ipairs(C.all_mentioned(bare, env.people)) do if p.id ~= by.id and p.id ~= was.id then others[#others + 1] = p end end
+    for _, word in ipairs(K.words_for(bare, env.people)) do if word ~= verb and word ~= "up" and word ~= "off" then words[#words + 1] = word end end
+    if #words == 0 and #others ~= 1 and does:match("^%a+") ~= verb then return nil end
+    for _, search in ipairs(#words > 0 and { words } or C.fetches(does) and { { "pick" }, { "collect" }, { "fetch" } } or { { (verb:gsub("s$", "")) } }) do
+        local there = nil
+        for _, one in ipairs((K.find(search, others, env, from, D.add(from, read.date and 1 or 14)))) do
+            for _, item in ipairs(one.rounds or { one.item }) do
+                local chore = item.rule == "todo_due"
+                local theirs = chore and item.owner_id == was.id or item.rule == "event_date" and #(item.company or {}) == 1 and item.company[1] == was.id
+                if theirs and (not read.time or read.time == item.time) and (not there or item.date < there.date) then there = item end
+            end
+        end
+        if there then
+            local chore, often = there.rule == "todo_due", (there.repeats or "") ~= ""
+            return { kind = "move", title = there.title, says = by.short .. " does “" .. A.brief(there.title) .. "”, " .. D.short(there.date, env.today) .. (there.time and " " .. there.time or "") .. ", instead of " .. was.short .. (often and ", only this time" or ""),
+                op = { op = "move", rule = there.rule, id = there.id, person_id = chore and tostring(by.id) or nil, with = not chore and by.short or nil, only = often and there.date or nil, span = often and "once" or nil } }
+        end
+    end
+    return nil
+end
+
 -- "Climbing next week at 18:00": the one of that week, on its day.
 local function that_week(line, env)
     local what, which, at = line:match("^(.-)%s+([tTnN]%a+%s+week)%s+at%s+(%d[%d:%.apm]*)$")
@@ -212,7 +245,7 @@ function K.move(text, env, day, office, this_week)
         if not there and words ~= "" then there = this_day(words, env) end
         if there and (there.op or there.choices) then return there end
     end
-    there = move(text, env, day, office, this_week)
+    there = in_place_of(said, env) or move(text, env, day, office, this_week)
     if there then return there end
     if not line and not other then there = this_day(said, env) end
     -- "Bins every Friday instead of Thursday": the bins that are there, and no second ones.

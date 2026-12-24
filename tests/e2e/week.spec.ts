@@ -3250,7 +3250,7 @@ test('no school: what is every school day is off by itself, the rest is ticked; 
   await page.goto(`${HUB_PATH}/upcoming`);
   await expect(row).toContainText('paused until ');
   await row.getByLabel('Change: Feed the axolotl').click();
-  await expect(pop).toContainText('Paused until ');
+  await expect(pop).toContainText('Off until ');
   expect((await new AxeBuilder({ page }).include('.fh-pop[open]').analyze()).violations).toEqual([]);
   await pop.getByRole('button', { name: 'Go on now: Feed the axolotl' }).click();
   await expect(status()).toContainText('Feed the axolotl: the pause is over.');
