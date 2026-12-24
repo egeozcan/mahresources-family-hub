@@ -32,7 +32,8 @@ local function series_named(name, named, env, from, but)
         local chore = rule.id == "todo_due"
         for _, row in ipairs((data[chore and "todos" or "events"] or {}).items or {}) do
             local own, m = K.telling((tostring(row.name):gsub(":.*$", "")), env.people)
-            local fits = type(row.meta) == "table" and (row.meta.repeats or "") ~= "" and row.id ~= but and not K.is_gone(env, row.id) and D.parse(row.meta[rule.field]) and true or false
+            -- (What somebody has for a week is a part of it, and no series of its own.)
+            local fits = type(row.meta) == "table" and (row.meta.repeats or "") ~= "" and not row.meta.round_of and row.id ~= but and not K.is_gone(env, row.id) and D.parse(row.meta[rule.field]) and true or false
             for word in pairs(words) do fits = fits and own[word] or false end
             local key = rule.id .. " " .. tostring(row.id)
             fits, seen[key] = fits and not seen[key], true
@@ -89,7 +90,7 @@ end
 
 -- Several changes of one thing as one, each a "move" or the end of one of its weekdays.
 A.op("new_rhythm", function(args, env)
-    local ops, first, name = {}, nil, nil
+    local ops, first, name, offer = {}, nil, nil, nil
     for i, op in ipairs(type(args.ops) == "table" and args.ops or {}) do
         if i > 7 or type(op) ~= "table" or op.op ~= "move" and op.op ~= "stop_series" then A.fail("That cannot be done from here.") end
         local rule = FH.rules.get(op.rule)
@@ -97,6 +98,12 @@ A.op("new_rhythm", function(args, env)
         local kind = rule.id == "todo_due" and "note" or "group"
         local row = A.entry(kind, op.id, rule.carrier, env.tax)
         name = name or row.name
+        -- What is packed for it goes along.
+        local before, day_now = kind == "group" and { name = row.name, meta = row.meta }, A.date(op.date)
+        if before and op.op == "stop_series" then offer = A.and_offer(offer, A.stop_too(before, day_now or env.today, env))
+        elseif before and D.parse(op.repeats_until) then offer = A.and_offer(offer, A.stop_too(before, D.add(op.repeats_until, 1), env))
+        elseif before and op.repeats and op.repeats ~= row.meta.repeats and op.only and not (day_now and day_now ~= op.only) then offer = A.and_offer(offer, A.rhythm_too(before, op.only, op.repeats, env))
+        elseif before and op.only and day_now and day_now ~= op.only then offer = A.and_offer(offer, A.move_too(nil, before, op.only, D.diff(op.only, day_now), env)) end
         if op.op == "stop_series" then
             for _, undo in ipairs(K.ends_now(rule, kind, row, env, op.date)) do A.join_undo(ops, undo) end
         else
@@ -106,7 +113,7 @@ A.op("new_rhythm", function(args, env)
         end
     end
     if #ops == 0 then A.fail("That cannot be done from here.") end
-    return { message = A.brief(name) .. ": " .. A.text(args.says, 100) .. (first and ", next on " .. D.short(first, env.today) or "") .. ".", undo = { op = "undo_all", ops = ops } }
+    return { message = A.brief(name) .. ": " .. A.text(args.says, 100) .. (first and ", next on " .. D.short(first, env.today) or "") .. ".", undo = { op = "undo_all", ops = ops }, offer = offer }
 end)
 
 -- It is on the weekdays of `want` ({ [weekday] = its first date }): what is on one of them stays, another entry moves to a

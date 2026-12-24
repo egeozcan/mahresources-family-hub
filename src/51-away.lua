@@ -659,7 +659,7 @@ function Y.list(env, trip, plans, homes, data)
     local function about(off)
         local kind, row = off.rule == "todo_due" and "note" or "group", off.row
         if out.one then return ours(kind, row) end
-        if sort ~= "away" or idle_lift(kind, row) then return true end
+        if sort ~= "away" and not Y.shifts(env, trip) or idle_lift(kind, row) then return true end
         local has = kind == "note" and { off.who } or who_has(kind, row, off.date, env)
         if not some then return not row.ownerId and #has == 0 or Y.travels(env, going, row.ownerId, has) end
         for _, id in ipairs(has) do if away(id) then return true end end
@@ -756,7 +756,8 @@ function Y.give(one, to, person, env)
     local event, meta, rounds = one.kind == "group", {}, one.rounds
     for k, v in pairs(event and one.row.meta or { time = one.row.meta.time, status = "open" }) do meta[k] = v end
     for _, k in ipairs({ "yearly", "called_off", "skips", "series", "skipped", "goes_on", "as_usual", "turns_by" }) do meta[k] = nil end
-    meta.repeats, meta.repeats_until, meta.round_of, meta.round = nil, nil, one.row.id, rounds[1]
+    -- Of what somebody else has meanwhile already it is a time of the same series.
+    meta.repeats, meta.repeats_until, meta.round_of, meta.round = nil, nil, U.positive_int(one.row.meta.round_of) or one.row.id, rounds[1]
     meta[event and "date" or "due"] = rounds[1]
     -- Home again, nobody asks any more whether Grandma put the bins out or fed the cat. The bedding that nobody changed
     -- is still to do, until its next round comes.
@@ -1348,11 +1349,12 @@ A.op("away_page", function(args, env)
     return { goto_url = Y.url(row.id, from) }
 end)
 
--- Several days of shifts of somebody grown: at home, and not there in the evening. Nothing is ticked in that list.
+-- Shifts of somebody grown: at home, and not there in the evening. Nothing is ticked in that list. The second value is
+-- true for several days of them, whose list stays with the week.
 function Y.shifts(env, row)
     local meta, text = row.meta, " " .. tostring(row.name):lower():gsub("[%-%p]", " ") .. " "
-    if (meta.repeats or "") ~= "" or not day(meta.ends_on) or day(meta.ends_on) <= (day(meta.date) or "") or not row.ownerId or H.is_child(env.people, row.ownerId) then return false end
-    return text:find(" shifts? ") ~= nil or text:find(" nights ", 1, true) ~= nil or text:find(" on call ", 1, true) ~= nil
+    if (meta.repeats or "") ~= "" or not row.ownerId or H.is_child(env.people, row.ownerId) then return false end
+    return text:find(" shifts? ") ~= nil or text:find(" nights ", 1, true) ~= nil or text:find(" on call ", 1, true) ~= nil, day(meta.ends_on) ~= nil and day(meta.ends_on) > (day(meta.date) or "")
 end
 
 -- What is offered once such an event was added, if anything repeats on its days. `was` is what it
@@ -1462,6 +1464,9 @@ function Y.link(env, item, scope)
     local date = item.date > env.today and item.date or env.today
     if item.rule == "event_date" and Y.absence(item.title, env.people, item.owner_id, item) then
         return Y.way(env, item.id, Y.url(item.id, date), Y.event_label(env, item.title, item.owner_id, item))
+    end
+    if item.rule == "event_date" and item.last and Y.shifts(env, { name = item.title, ownerId = item.owner_id, meta = { repeats = item.repeats, date = item.first or item.date, ends_on = item.last } }) then
+        return Y.way(env, item.id, Y.url(item.id, date), Y.label(env, item.owner_id, item))
     end
     if item.rule ~= "trip_start" then return nil end
     return Y.way(env, item.id, W.PATH .. "?week=" .. D.week_start(date) .. "#away-" .. U.int(item.id), Y.label(env, item.owner_id, { with = item.note }, Y.LABEL))
@@ -1587,7 +1592,7 @@ function Y.week_html(view)
     for _, trip in ipairs(env.can_write and view.data.trips and view.data.trips.items or {}) do all[#all + 1] = trip end
     for _, row in ipairs(env.can_write and view.data.events and view.data.events.items or {}) do
         local meta = type(row.meta) == "table" and row.meta or {}
-        if day(meta.date) and not FH.rules.event_repeats(meta) and (row.id == view.skip or absence(env, row)) then all[#all + 1] = row end
+        if day(meta.date) and not FH.rules.event_repeats(meta) and (row.id == view.skip or absence(env, row) or select(2, Y.shifts(env, row)) and Y.shifts(env, row)) then all[#all + 1] = row end
     end
     local known = {}
     for _, key in ipairs({ "trips", "events" }) do for _, row in ipairs(view.data[key] and view.data[key].items or {}) do known[U.int(row.id)] = true end end

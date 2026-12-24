@@ -5987,6 +5987,67 @@ do
   end
 
   -- (A function of its own: the host's engine has room for so many locals in one.)
+  do local function who_cannot()
+    local function labels(of) local said = {} for k, each in ipairs(of) do said[k] = each.label end return table.concat(said, ", ") end
+    -- Who does it, when Theo cannot: nothing is written beside it.
+    line("polish the brass every Saturday, Theo then Mira then Lena")
+    local there = parse("Theo can't polish the brass on Saturday")
+    eq(there.says, "“polish the brass” on Sat 26 Dec: who does it, when Theo can't?", "it is asked")
+    eq(labels(there.ask.choices), "Lena, Mira, Make a new entry", "the others")
+    eq(parse("Mira can't do the brass on Saturday").says, "“polish the brass” on Sat 26 Dec is not Mira's, Theo has it", "it is not hers")
+    send(there.ask.choices[1].op)
+    eq(parse("Theo can't polish the brass on 16 January").ask.choices[1].op.person_id, "2", "and three weeks later")
+    for _ = 1, 3 do clear("polish the brass") end
+
+    -- Theo has the ride for a week, and what comes after is still one series.
+    local id = add("group", "event", "Lena ride to choir", { date = "2026-12-21", time = "07:30", repeats = "weekdays", with = FH.rules.TURNS .. "Mira, Theo", turns_by = "week" }, lena)
+    line("Mira does the ride to choir next week")
+    eq(parse("Theo does the ride to choir on 14 January").says, "Theo goes along to “Lena ride to choir” on Thu 14 Jan already", "the stand-in is no series of its own")
+    eq(parse("Theo does the ride to choir 4 to 8 January").says, "Theo does “Lena ride to choir”, Mon 4 Jan to Fri 8 Jan", "from day to day")
+    eq(parse("Theo does the ride to choir in the week of 6 January").says, "Theo does “Lena ride to choir”, Mon 4 Jan to Fri 8 Jan", "the week of a day")
+    eq(labels(parse("Mira can't do the ride to choir 4 to 8 January").ask.choices), "Theo, Make a new entry", "a week of it")
+    -- And she cannot after all: the days she had for him go to him.
+    local back = line("Theo does the ride to choir next week")
+    truthy(back.message:find("with Theo", 1, true), "given back: " .. back.message)
+    for key, each in pairs(lib.group) do if key == id or each.name == "Lena ride to choir" then lib.group[key] = nil end end
+
+    -- A change that is planned already.
+    line("Lena oboe every Wednesday 17:00")
+    line("oboe at 17:30 from 20 January")
+    eq(parse("oboe is at 18:00 from 10 February").says, "oboe at 18:00, from Wed 10 Feb on", "the part that is on by then")
+    eq(line("oboe at 18:00 from now on").message, "oboe at 18:00, from Wed 23 Dec on.", "all of its parts")
+    local o_clock = {}
+    for _, each in pairs(lib.group) do if each.name == "oboe" then o_clock[#o_clock + 1] = each.meta.time end end
+    eq(table.concat(o_clock, " "), "18:00 18:00", "both")
+
+    -- What is packed for it stops with it.
+    line("pack the oboe every Wednesday Lena")
+    eq(line("oboe last time 24 February").offer.label, "Stop pack the oboe too", "the bag as well")
+    for _ = 1, 2 do clear("oboe") end
+    clear("pack the oboe")
+
+    -- She is well before that.
+    id = add("group", "event", "Lena fever", { date = "2026-12-20", ends_on = "2026-12-27" }, lena)
+    for text, want in pairs({ ["Lena is better"] = "Lena is well again: “Lena fever” until Mon 21 Dec, instead of Sun 27 Dec", ["Lena is well again tomorrow"] = "Lena is well from Wed 23 Dec on: “Lena fever” until Tue 22 Dec, instead of Sun 27 Dec",
+        ["Lena is back at school on Thursday"] = "Lena is well from Thu 24 Dec on: “Lena fever” until Wed 23 Dec, instead of Sun 27 Dec" }) do eq(parse(text).says, want, text) end
+    lib.group[id].meta.date = "2026-12-22"
+    eq(parse("Lena is better").says, "Lena is well: “Lena fever” comes off the calendar", "only today")
+    lib.group[id] = nil
+
+    -- Off already, a break with its days, and a course that says how often.
+    line("Theo fencing every Monday 17:00")
+    line("no fencing next week")
+    eq(parse("fencing is cancelled next week").says, "fencing is off on Mon 28 Dec already.", "off already")
+    eq(parse("no fencing in the winter break, 15 to 19 February").says, parse("no fencing 15 to 19 February").says, "the days of the break")
+    clear("fencing")
+    eq(parse("Lena piano lesson 10 times from 12 January").says, "Event: piano lesson · Tue 12 Jan, every week until Tue 16 Mar · Lena", "ten weeks")
+
+    -- Shifts of several days keep their way to the list, and a single one that clashes has it as well.
+    eq(select(2, FH.away.shifts({ people = { { id = theo, name = "Theo Example", short = "Theo", role = "parent" } } }, { name = "Theo early shift", ownerId = theo, meta = { date = "2027-01-04", ends_on = "2027-01-08" } })), true, "several days")
+    eq(select(2, FH.away.shifts({ people = { { id = theo, name = "Theo Example", short = "Theo", role = "parent" } } }, { name = "Theo early shift", ownerId = theo, meta = { date = "2027-01-04" } })), false, "one day")
+  end
+  who_cannot() end
+
   local function some_months()
     -- Somebody takes over the bedding while Jonas is away, and does not get to it: it is late, until its next round comes.
     local bedding = add("note", "todo", "Change the sheets", { due = "2026-12-24", repeats = "biweekly", status = "open" }, mira)

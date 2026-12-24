@@ -598,7 +598,7 @@ function H.pair_days(items, data, today)
             local begins = iso_day(carrier == "event" and meta.date or meta.due)
             if meta.series and begins and FH.rules.event_repeats(meta) and meta.status ~= "done" then
                 parts[meta.series] = parts[meta.series] or {}
-                table.insert(parts[meta.series], { id = row.id, from = begins, time = H.event_time(meta), key = carrier .. ":" .. int(row.id) })
+                table.insert(parts[meta.series], { id = row.id, from = begins, time = H.event_time(meta), like = tostring(row.ownerId) .. "|" .. tostring(meta.with or "") .. "|" .. tostring(meta.location or "") .. "|" .. tostring(meta.time_to or "") .. "|" .. tostring(row.name), key = carrier .. ":" .. int(row.id) })
                 mine[carrier .. ":" .. int(row.id)] = { series = meta.series }
             end
             local at = meta.repeats == "weekly" and begins
@@ -617,6 +617,7 @@ function H.pair_days(items, data, today)
         if own then item.whose = own.whose end
         -- The part before "from now on" ends, and the course does not.
         for _, part in ipairs(own and own.series and item.until_day and parts[own.series] or {}) do
+            if part.id == item.id then item.like = part.like end
             if part.id ~= item.id and part.from > item.until_day and not (item.goes_on and item.goes_on.from < part.from) then item.goes_on = part end
         end
         for _, other in ipairs(own and own.group or {}) do
@@ -1746,6 +1747,10 @@ local function move_form(item, id, env)
         -- The open form has a button for it that takes along what is typed there.
         if item.usual then foot[#foot + 1] = '<div class="fh-as-is">' .. U.action("Like this from now on", { op = "from_now_on", rule = item.rule, id = item.id }, { name = item.title }) .. "</div>" end
         if (night or event and not only and item.date and FH.away.absence(item.title, env.people, item.owner_id, item)) and not item.shift then foot[#foot + 1] = FH.away.way(env, item.id, FH.away.url(item.id, item.date > env.today and item.date or env.today), FH.away.event_label(env, item.title, item.owner_id, item)) end
+        -- Shifts of several days: what they leave undone, as on the message.
+        if event and not only and item.date and item.last and not item.shift and FH.away.shifts(env, { name = item.title, ownerId = item.owner_id, meta = { repeats = item.repeats, date = item.first or item.date, ends_on = item.last } }) then
+            foot[#foot + 1] = FH.away.way(env, item.id, FH.away.url(item.id, item.date > env.today and item.date or env.today), FH.away.label(env, item.owner_id, item))
+        end
         -- What stands on the calendar may want a tick, and what waits for one may only take place.
         if round and not item.usual and not stand and not item.last and not item.turns and not (item.with or ""):find(FH.rules.TURNS, 1, true) and not (item.carrier == "todo" and item.title:find("^Bins out: ")) then
             local turn = U.action(event and "Make it a to-do" or "Make it an event", { op = "turn_into", carrier = item.carrier, id = item.id }, { name = item.title })
@@ -2127,7 +2132,8 @@ function H.item_html(item, env, scope)
         local on = item.goes_on
         local other = (item.repeats == "weekly" or item.repeats == "biweekly") and D.weekday(on.from) ~= D.weekday(item.date) and D.short(on.from, today) or nil
         if other then again = again .. ", " .. other:match("^%a+") .. " from " .. other:match("^%a+ (.+)$") .. ((on.time or "") ~= (item.time or "") and on.time and " at " .. on.time or "")
-        else again = again .. ", from " .. D.short(on.from, today) .. ((on.time or "") ~= (item.time or "") and on.time and " at " .. on.time or on.from and D.weekday(on.from) == D.weekday(item.date) and " changed" or " on") .. "" end
+        -- (Not when it goes on as it was.)
+        elseif not (on.like and on.like == item.like and (on.time or "") == (item.time or "") and D.weekday(on.from) == D.weekday(item.date)) then again = again .. ", from " .. D.short(on.from, today) .. ((on.time or "") ~= (item.time or "") and on.time and " at " .. on.time or on.from and D.weekday(on.from) == D.weekday(item.date) and " changed" or " on") .. "" end
     end
     -- One day of what comes every day is not "every day, for the last time" of whoever has it.
     if item.instead and not item.usual then again = (again and not H.is_last(item) and again .. ", " or "") .. "instead of " .. item.instead end

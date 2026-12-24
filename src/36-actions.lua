@@ -1201,6 +1201,27 @@ function A.stop_too(event, from, env)
     return { label = "Stop " .. A.brief(too.name) .. " too", op = had and { op = "stop_series", rule = "todo_due", id = too.id, date = iso } or { op = "delete", carrier = "todo", id = too.id } }
 end
 
+-- `one` beside what is offered already.
+function A.and_offer(offer, one)
+    if not one or not offer then return offer or one end
+    local choices = {}
+    for _, other in ipairs(offer.choices or { offer }) do
+        if other.label == one.label then return offer end
+        choices[#choices + 1] = other
+    end
+    choices[#choices + 1] = one
+    return { choices = choices }
+end
+
+-- It comes in another rhythm from `round` on: so does what is packed for it. `event` is as it was before.
+function A.rhythm_too(event, round, freq, env)
+    if not FH.rules.event_repeats(event.meta) or FH.hub.DAILY[freq] or not D.REPEAT_DAYS[freq] then return nil end
+    local too, iso = FH.away.left_over(event, round, env)
+    if not too or too.meta.repeats == freq then return nil end
+    local due = tostring(too.meta.due):sub(1, 10)
+    return { label = A.brief(too.name) .. ": " .. FH.hub.repeats_label(freq, iso) .. " too", op = { op = "move", rule = "todo_due", id = too.id, only = due, date = iso ~= due and iso or nil, repeats = freq, span = "every" } }
+end
+
 -- It is on another weekday from `round` on, `shift` days later: what is packed for it may go along. Adds that to
 -- `offer`. `event` is as it was before. With `once` only this time.
 function A.move_too(offer, event, round, shift, env, once)

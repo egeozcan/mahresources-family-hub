@@ -275,6 +275,9 @@ A.op("on_days", function(args, env)
             table.insert(have[1].more, tostring(day))
         end
     end
+    local offer = nil
+    for _, one in ipairs(kind == "group" and have or {}) do if one.date ~= one.due then offer = A.and_offer(offer, A.move_too(nil, { name = one.row.name, meta = one.row.meta }, one.due, D.diff(one.due, one.date), env)) end end
+    for _, one in ipairs(kind == "group" and spare or {}) do offer = A.and_offer(offer, A.stop_too({ name = one.row.name, meta = one.row.meta }, env.today, env)) end
     local function keep(undo) for _, op in ipairs(undo.op == "undo_all" and undo.ops or { undo }) do ops[#ops + 1] = op end end
     for _, one in ipairs(have) do
         local time = args.time and args.time ~= one.row.meta.time and args.time or nil
@@ -288,7 +291,7 @@ A.op("on_days", function(args, env)
     end
     if #ops == 0 then A.fail("It is like that already.") end
     return { message = A.brief(name) .. ": " .. (next(ended) and "only " or "") .. "on " .. names_of(want) .. (args.time and " at " .. args.time or "") .. " from now on, next on " .. D.short(first, env.today) .. "."
-        .. (next(ended) and " No longer on " .. names_of(ended) .. "." or ""), undo = { op = "undo_all", ops = ops } }
+        .. (next(ended) and " No longer on " .. names_of(ended) .. "." or ""), undo = { op = "undo_all", ops = ops }, offer = offer }
 end)
 
 -- "Football only on Tuesdays", "football on Mondays and Wednesdays", "no football on Thursdays", said from now on: what

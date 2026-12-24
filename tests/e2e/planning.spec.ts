@@ -1800,6 +1800,33 @@ test('who takes a child changes a week at a time, and one week goes to somebody 
   for (const row of all.groups ?? all) await hub.admin.postForm(`/v1/group/delete?Id=${row.ID}`, {});
 });
 
+test('who does it when somebody cannot is one tap, and the list of a week of shifts stays with the shifts', async () => {
+  const today = seeded!.today;
+  const on = addDays(today, 9);
+  const day = new Date(`${on}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' });
+  const lamp = await createNote(hub.admin, { name: 'Dust the lamps', noteTypeId: tax!.notes.todo, ownerId: seeded!.ids.jonas, meta: { status: 'open', due: addDays(today, 2), repeats: 'weekly' } });
+  await page.goto(HUB_PATH);
+  await box().fill(`Jonas can't dust the lamps on ${day}`);
+  await expect(says()).toContainText("who does it, when Jonas can't?");
+  await ask().getByRole('button', { name: 'Mira', exact: true }).click();
+  await expect(status()).toContainText('Dust the lamps');
+  expect((await (await hub.admin.get('/v1/note', { id: lamp })).json()).Meta.skips).toBe(on);
+  const events = await (await hub.admin.get('/v1/groups', { name: 'dust the lamps' })).json();
+  expect((events.groups ?? events).length).toBe(0);
+  // The message about the shifts may be long gone.
+  const shift = await createGroup(hub.admin, { name: 'Jonas late shift', categoryId: tax!.groups.event, ownerId: seeded!.ids.jonas, meta: { date: addDays(today, 14), ends_on: addDays(today, 18), time: '14:00' } });
+  await page.goto(HUB_PATH);
+  await page.locator('#coming-up li', { hasText: 'Jonas late shift' }).first().getByRole('link', { name: 'Skip or give away what Jonas has then' }).click();
+  const list = page.locator(`#away-${shift}`);
+  await expect(list).toContainText('Dust the lamps');
+  await list.getByRole('combobox', { name: /Dust the lamps/ }).selectOption({ label: 'Mira' });
+  await list.getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('main')).toContainText('given away');
+  const all = await (await hub.admin.get('/v1/notes', { name: 'Dust the lamps' })).json();
+  for (const row of all.notes ?? all) await hub.admin.postForm(`/v1/note/delete?Id=${row.ID}`, {});
+  await hub.admin.postForm(`/v1/group/delete?Id=${shift}`, {});
+});
+
 test('after a bad stretch the late chores are let go at once, and a missed collection is ticked for its own day', async () => {
   const today = seeded!.today;
   const made: number[] = [];
