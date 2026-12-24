@@ -177,7 +177,7 @@ function K.near(read, args, env)
     if read.kind ~= "event" and read.kind ~= "todo" or not read.date or read.repeats or read.also or read.more or read.ends_on or read.op or read.explicit or read.date < env.today then return nil end
     -- She has answered a question about it, or chosen its day herself.
     local touched = tostring(args.touched or "")
-    if touched:find("kind", 1, true) or touched:find("date", 1, true) or args.day or args.cell then return nil end
+    if touched:find("kind", 1, true) or touched:find("date", 1, true) or touched:find("sure", 1, true) or args.day or args.cell then return nil end
     -- "Skip bins on Friday", and there is none that day: nothing to move.
     local first = tostring(args.text or ""):lower():match("%a+")
     if first == "skip" or first == "no" or first == "cancel" or first == "stop" or first == "pause" then return nil end
