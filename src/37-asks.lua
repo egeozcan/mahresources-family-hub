@@ -411,16 +411,26 @@ A.op("end_pause", function(args, env)
     for _, other in ipairs(more and (mah.db.mrql_query(more .. ' AND meta.called_off != "" AND ' .. FH.rules.TODO_OPEN .. " ORDER BY name ASC", { limit = 100, scope = "global" }) or {}).items or {}) do
         if FH.away.goes_with(other.name, row.name) then others[#others + 1] = other end
     end
-    local seen = { ["id" .. U.int(row.id)] = true }
+    local seen, first = { ["id" .. U.int(row.id)] = true }, #ops
     for _, one in ipairs(by) do seen["id" .. U.int(one.row.id)] = true end
     for _, other in ipairs(others) do
         local same = other.name == row.name
         local at = type(other.meta) == "table" and not (row.meta.series and other.meta.series == row.meta.series) and not seen["id" .. U.int(other.id)] and FH.rules.whose(other.meta, other.ownerId, env.people) == FH.rules.whose(row.meta, row.ownerId, env.people) and K.first_off(other.meta, D.add(days[1], same and -6 or -3), days[#days], env)
-        if at and #choices < 3 then
+        -- "Every Tue and Fri" is paused as one, and goes on as one.
+        local mine = at and same and not args.days and other.meta.repeats == "weekly" and row.meta.repeats == "weekly"
+        if mine then
+            local whole = A.entry(kind, other.id, rule.carrier, env.tax)
+            for _, one in ipairs(select(2, left_of(whole, at))) do
+                ops[#ops + 1] = A.bring_back(kind, one.row, one.days, env)
+                for _, iso in ipairs(one.days) do days[#days + 1] = iso end
+            end
+        elseif at and #choices < 3 then
             choices[#choices + 1] = { label = "Also " .. (same and D.long(at):match("^%S+") or A.brief(other.name)),
                 op = { op = "end_pause", rule = same and rule.id or "todo_due", id = other.id, date = at, from = args.from and D.add(from, same and -6 or -3) or nil } }
         end
     end
+    if #ops > first and first == 1 then table.insert(choices, 1, { label = "Only " .. D.long(days[1]):match("^%S+") .. "s", op = { op = "undo_all", ops = { unpack(ops, first + 1) } } }) end
+    table.sort(days)
     return { message = A.brief(row.name) .. (args.from and ": goes on from " or ": the pause is over. Next time ") .. D.short(days[1], env.today) .. ".",
         undo = #ops == 1 and ops[1] or { op = "undo_all", ops = ops }, offer = #choices > 1 and { choices = choices } or choices[1] }
 end)

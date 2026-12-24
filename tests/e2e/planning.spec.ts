@@ -1894,6 +1894,29 @@ test('a chore of every day keeps the weekdays that are ticked, and a change in u
   for (const one of await note()) await hub.admin.postForm(`/v1/note/delete?Id=${one.ID}`, {});
 });
 
+test('turns taken over for somebody away stand on their days, and one tick is for what was late before as well', async () => {
+  const today = seeded!.today;
+  const { mira, lena, theo } = seeded!.ids as Record<string, number>;
+  // A week in which nothing else is.
+  const from = addDays(today, 84 - ((new Date(`${today}T00:00`).getDay() + 6) % 7));
+  const lunch = await createGroup(hub.admin, { name: 'Lunch duty', categoryId: tax!.groups.event, ownerId: theo, meta: { date: from, time: '12:15', repeats: 'weekdays', with: 'in turns with Mira and Jonas', skips: addDays(from, 1) } });
+  const stand = await createGroup(hub.admin, { name: 'Lunch duty', categoryId: tax!.groups.event, ownerId: theo, meta: { date: addDays(from, 1), time: '12:15', repeats: 'weekdays', repeats_until: addDays(from, 1), with: 'Mira', round_of: lunch } });
+  await page.goto(`${HUB_PATH}/week?week=${from}`);
+  await expect(page.locator('li.fh-item', { hasText: 'Lunch duty' }).filter({ hasText: 'instead of' }).first()).toBeAttached();
+  await expect(page.locator('#week-every').filter({ hasText: 'Lunch duty' })).toHaveCount(0);
+  for (const id of [stand, lunch]) await hub.admin.postForm(`/v1/group/delete?Id=${id}`, {});
+  const late = await createNote(hub.admin, { name: 'Mist the orchids', noteTypeId: tax!.notes.todo, ownerId: lena, meta: { status: 'open', due: addDays(today, -7), repeats: 'weekly', skips: today } });
+  const does = await createNote(hub.admin, { name: 'Mist the orchids', noteTypeId: tax!.notes.todo, ownerId: mira, meta: { status: 'open', due: today, round_of: late } });
+  await page.goto(HUB_PATH);
+  const row = page.locator('[data-day="today"] li.fh-item', { hasText: 'Mist the orchids' });
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText('not ticked since');
+  await row.getByRole('button', { name: /^Done|Mark/ }).first().click();
+  await expect(status()).toContainText('Mist the orchids');
+  await expect(row).toHaveCount(0);
+  for (const id of [does, late]) await hub.admin.postForm(`/v1/note/delete?Id=${id}`, {});
+});
+
 test('after a bad stretch the late chores are let go at once, and a missed collection is ticked for its own day', async () => {
   const today = seeded!.today;
   const made: number[] = [];

@@ -785,8 +785,29 @@ function H.agenda(today, data, from, to, opts)
 
     H.pair_days(out, data, today)
     say_instead(out, data, owners)
+    H.once_only(out)
     table.sort(out, H.by_time)
     return out
+end
+
+-- Somebody does it today for whoever is away, and the round before the trip was never ticked: one row, of the one who
+-- does it, which says so. (Its tick is for both: src/51-missed.lua. What is paid or put out has its own day.)
+function H.once_only(items)
+    local does = {}
+    for _, item in ipairs(items) do
+        if item.rule == "todo_due" and item.stands_for and not item.projected then
+            local key = item.date .. " " .. int(item.stands_for)
+            does[key] = does[key] or item
+        end
+    end
+    for i = #items, 1, -1 do
+        local item = items[i]
+        local one = item.rule == "todo_due" and item.late and not item.stands_for and does[item.date .. " " .. int(item.id)] or nil
+        if one and not FH.capture.has_its_day(item.title) then
+            one.since = item.due or item.date
+            table.remove(items, i)
+        end
+    end
 end
 
 -- Within a day: late first, then all day, then by the clock.
@@ -2086,12 +2107,13 @@ function H.item_html(item, env, scope)
             meta[#meta + 1] = '<span class="fh-due">not ticked since ' .. esc(D.short(item.due or item.date, today)) .. "</span>"
         elseif H.barely_late(item) then
             meta[#meta + 1] = '<span class="fh-due">not ticked yesterday</span>'
-        elseif item.late then
+        elseif item.late and not item.since then
             meta[#meta + 1] = '<span class="fh-due fh-due--overdue">' .. esc(item.late == 1 and "1 day late" or (item.late .. " days late")) .. "</span>"
         end
     else
         if item.rule ~= "person_birthday" then meta[#meta + 1] = '<span class="fh-chip">' .. esc(item.chip) .. "</span>" end
     end
+    if item.since then meta[#meta + 1] = '<span class="fh-due">not ticked since ' .. esc(D.short(item.since, today)) .. "</span>" end
     if item.part then meta[#meta + 1] = "<span>" .. esc(item.part) .. "</span>" end
     -- A day is listed by person, so the name stands above the row already.
     -- In a week gone by: the car that still has no inspection.
@@ -2495,6 +2517,20 @@ function H.today_html(m, data, env)
             local names = #said > 4 and table.concat(said, ", ", 1, 3) .. " and " .. (#said - 3) .. " more" or FH.shopping.names(said)
             again = '<details class="fh-reveal fh-again-daily" id="daily-tomorrow"><summary class="fh-link">Every day: ' .. esc(names) .. "</summary>" .. H.day_html(daily, env, day[1], m.person) .. "</details>"
             mine = rest
+        end
+        -- On holiday nobody hoovers at home: what was late before waits in one line. What Helga has meanwhile is hers.
+        local _, all_gone = FH.away.gone(env, i == 1 and date or nil)
+        if all_gone then
+            local wait, rest = {}, {}
+            for _, item in ipairs(mine) do
+                local whose = H.person_in(env, item.owner_id)
+                local waits = item.rule == "todo_due" and item.late and not (whose and not whose.home) and not FH.capture.has_its_day(item.title)
+                table.insert(waits and wait or rest, item)
+            end
+            if #wait > 2 then
+                again = '<details class="fh-reveal" id="late-meanwhile"><summary class="fh-link">' .. #wait .. " late things wait until you are back</summary>" .. H.day_html(wait, env, day[1], m.person) .. "</details>"
+                mine = rest
+            end
         end
         local dinner, list_html = FH.week.dinner_html(env, date), H.day_html(mine, env, day[1], m.person)
         local done, count = nil, 0

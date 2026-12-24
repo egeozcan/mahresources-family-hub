@@ -900,8 +900,9 @@ local function save(read, args, env, alone)
         if whose then asks = " Who goes along?" end
     end
     -- A lesson comes in the school holidays, too, unless she says so: for good, with one tap.
-    local term = alone and not twice and not with and (not other or whose or ask and ask.begins) and FH.away.term_offer(read, made, first, env) or nil
-    if term and ask then other = { choices = { other, term } } elseif term and whose then whose[#whose + 1] = term elseif term then other, asks = term, term.text end
+    local kind_too = other and not ask and not whose and other.op and other.op.op == "turn_into"
+    local term = alone and not twice and not with and (not other or whose or kind_too or ask and ask.begins) and FH.away.term_offer(read, made, first, env) or nil
+    if term and ask then other = { choices = { other, term } } elseif term and kind_too then other, asks = { choices = { term, other } }, (asks or "") .. term.text elseif term and whose then whose[#whose + 1] = term elseif term then other, asks = term, term.text end
     if term then term.text = nil end
     local weekly = alone and #days > 1 and not other and not with and A.each_week({ kind = read.kind, date = first, also = also, repeats = read.repeats }, args) or nil
     if weekly then other = { label = weekly, op = { op = "each_week", carrier = read.kind, ids = made } } end

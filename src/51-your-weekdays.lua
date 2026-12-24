@@ -530,8 +530,32 @@ end
 
 -- ("Lena waters the cactus every Monday" is "water the cactus", and hers: it keeps its name when it is somebody else's.)
 local parse, HERS = C.parse, R.set_of("his her their")
+-- "Every 4 weeks on Tuesday from 5 January": the weekday is that of the day it begins, or the first one after it.
+local NTH = { ["3"] = "third", three = "third", ["4"] = "fourth", four = "fourth" }
+local WEEKS = { ["5"] = 5, five = 5, ["6"] = 6, six = 6, ["8"] = 8, eight = 8 }
+local function weekday_and_start(text, opts)
+    text = tostring(text or "")
+    local low = text:lower()
+    if not low:find("weeks", 1, true) then return text end
+    for i = 1, 2 do
+        local before, n, day, rest = text:match("^(.-)[eE]very%s+(%w+)%s+[wW]eeks%s+[oO]n%s+(%a+)(.*)$")
+        if i == 2 then before, day, n, rest = text:match("^(.-)[oO]n%s+(%a+)%s+[eE]very%s+(%w+)%s+[wW]eeks(.*)$") end
+        if before and day:lower() == "a" then day, rest = rest:match("^%s+(%a+)(.*)$") end
+        local weekday = before and day and (R.WEEKDAYS[day:lower()] or R.WEEKDAYS[day:lower():match("^(%a+day)s$") or ""])
+        local lead, word, start = tostring(rest):match("^(.-%s)(%a+)%s+(%S.*)$")
+        if word then word = word:lower() end
+        if weekday and lead and (word == "from" or word == "starting" or word == "beginning" or word == "begins" or word == "starts") then
+            start = start:gsub("^[oO]n%s+", "")
+            if NTH[n:lower()] then return before .. "every " .. NTH[n:lower()] .. " " .. day:gsub("s$", "") .. lead .. "from " .. start end
+            local on = WEEKS[n:lower()] and parse("x on " .. start, opts)
+            if on and on.date and not on.repeats then return before .. "every " .. n .. " weeks" .. lead .. "from " .. D.add(on.date, (weekday - D.weekday(on.date)) % 7) .. on.title:gsub("^x", "") end
+        end
+    end
+    return text
+end
+
 function C.parse(text, opts)
-    local read = parse(text, opts)
+    local read = parse(weekday_and_start(text, opts), opts)
     -- (What is new begins now, and says so with its day.)
     if (read.kind == "todo" or read.kind == "event") and read.title:lower():find("from now on", 1, true) then
         local title = read.title:gsub(",?%s+[fF]rom%s+now%s+on$", ""):gsub("^[fF]rom%s+now%s+on,?%s+", "")

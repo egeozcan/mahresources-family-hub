@@ -149,6 +149,9 @@ local function sort_of(env, row) return Y.sort_of(row.name, env.people, row.owne
 function Y.absence(name, people, owner, at)
     if (at.repeats or "") ~= "" or at.yearly == true or at.yearly == "true" or at.kind == "shift" or at.shift then return nil end
     local sort, how = Y.sort_of(name, people, owner, at.company_text or at.with)
+    -- "Jonas course 15 to 19 March": whole days, and he is grown.
+    local course = not sort and (at.ends_on or at.last) and not at.time and owner and not H.is_child(people, owner) and (" " .. tostring(name):lower() .. " "):gsub("[%-%p]", " ")
+    if course and (course:find(" course ", 1, true) or course:find(" training ", 1, true) or course:find(" workshop ", 1, true)) then return "away" end
     if at.ends_on or at.last then return sort end
     if not how or how == "place" and at.time then return nil end
     if sort == "ill" then return sort end

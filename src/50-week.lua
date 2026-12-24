@@ -2370,9 +2370,22 @@ end
 -- days of each of these.
 function W.daily_apart(items)
     local out, daily, at, days, apart = {}, {}, {}, {}, {}
+    local function once(item) return W.said_once(item.rule, item.repeats, item.title, item.turns and FH.rules.TURNS or item.company_text or item.with) end
+    -- What somebody has of it while the other one is away is said once only where the rest of it is, or where it is the
+    -- whole week. Of a job in turns the rest stands on its days, and so do these.
+    local above, stands = {}, {}
+    for _, item in ipairs(items) do
+        if item.rule == "event_date" and item.stands_for then stands[item.key] = (stands[item.key] or 0) + 1
+        elseif item.rule == "event_date" and above[item.id] ~= false then above[item.id] = once(item) end
+    end
+    local function on_its_day(item)
+        if item.rule ~= "event_date" or not item.stands_for then return false end
+        if above[item.stands_for] == nil then return stands[item.key] < 5 end
+        return not above[item.stands_for]
+    end
     for _, item in ipairs(items) do
         local plan = item.rule == "event_date" and (item.company_text or item.with or "") ~= "" and (item.company_text or item.with) ~= H.ALL_OF_US
-        if plan and (item.clashes or item.may_be_away) or not W.said_once(item.rule, item.repeats, item.title, item.turns and FH.rules.TURNS or item.company_text or item.with) then
+        if plan and (item.clashes or item.may_be_away) or on_its_day(item) or not once(item) then
             out[#out + 1] = item
             -- Done by somebody else that day, or in the way of something: the line of the others points to it.
             if item.rule == "event_date" and (plan or item.stands_for) then

@@ -29,6 +29,24 @@ function C.no_use_later(title)
     return first == "pack" or packs and thing
 end
 
+-- Helga does it while everybody is away, and it was late before: that is done with the same tick (H.once_only shows one row).
+local done = FH.actions.OPS.done
+function FH.actions.OPS.done(args, env)
+    local A, row = FH.actions, nil
+    if args.rule == "todo_due" then
+        local fine, one = pcall(A.entry, "note", args.id, "todo", env.tax)
+        if fine and FH.ui.positive_int(one.meta.round_of) and one.meta.status ~= "done" and FH.dates.parse(one.meta.due) and one.meta.due <= env.today then row = one end
+    end
+    local out = done(args, env)
+    if not row or type(out) ~= "table" or not out.undo then return out end
+    local fine, whole = pcall(A.entry, "note", row.meta.round_of, "todo", env.tax)
+    local due = fine and whole.meta.status ~= "done" and (whole.meta.repeats or "") ~= "" and FH.dates.parse(whole.meta.due) and whole.meta.due:sub(1, 10)
+    if not due or due >= env.today or C.has_its_day(whole.name) then return out end
+    local past = A.skip_item(FH.rules.get("todo_due"), "note", whole, whole.meta.due, env)
+    out.undo = { op = "undo_all", ops = { past.undo, out.undo } }
+    return out
+end
+
 local function has_its_day(name)
     local text = " " .. tostring(name):lower():gsub("%p", " ") .. " "
     for word in ("pay rent bill bills bin bins rubbish trash recycling tax taxes insurance invoice transfer allowance"):gmatch("%a+") do

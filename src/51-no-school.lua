@@ -253,10 +253,13 @@ function Y.term_offer(read, ids, first, env)
     if read.kind ~= "event" and read.kind ~= "todo" or not read.repeats or not first or read.school_days or read.ends_on then return nil end
     if not (read.kind == "event" and H.is_young(env, read.person_id)) and not (read.kind == "todo" and Y.for_school(env, { name = read.title, ownerId = read.person_id, meta = { repeats = read.repeats } })) then return nil end
     local days = { kind = read.kind, title = read.title, person_id = read.person_id, repeats = read.repeats, until_day = read.until_day }
-    if Y.absence(read.title, env.people, read.person_id, read) or #Y.free_rounds(env, days, first) == 0 then return nil end
+    -- (What is for school by its name asks that at once, and not when the first holidays are there.)
+    local named = (" " .. read.title:lower() .. " "):find("[^%a]school[^%a]") ~= nil
+    local comes = #Y.free_rounds(env, days, first) > 0
+    if Y.absence(read.title, env.people, read.person_id, read) or not comes and not named then return nil end
     local ops, rule = {}, read.kind == "todo" and "todo_due" or "event_date"
     for i, id in ipairs(ids) do ops[i] = { rule = rule, id = id } end
-    return { text = " It comes in the school holidays as well.", label = "Not in the school holidays", op = { op = "term_only", entries = ops } }
+    return { text = comes and " It comes in the school holidays as well." or "", label = "Not in the school holidays", op = { op = "term_only", entries = ops } }
 end
 
 A.op("term_only", function(args, env)

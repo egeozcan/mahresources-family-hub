@@ -3715,9 +3715,12 @@ do
   local labels = {}
   for i, one in ipairs(r.offer.choices) do labels[i] = one.label end
   table.sort(labels)
-  eq(table.concat(labels, ", "), "Also Friday, Also Pack the football kit", "what was paused with it")
-  for _, one in ipairs(r.offer.choices) do post(one.op) end
-  eq(tostring(lib.group[friday].meta.skips) .. tostring(lib.note[kit].meta.skips) .. lib.note[kit].meta.due, "nilnil2026-12-23", "each in one tap")
+  eq(table.concat(labels, ", "), "Also Pack the football kit, Only Wednesdays", "its Friday comes back with it, unless she says so")
+  eq(tostring(lib.group[friday].meta.skips), "nil", "it is one lesson")
+  post(r.offer.choices[1].op)
+  truthy(lib.group[friday].meta.skips, "only that one")
+  post(r.offer.choices[2].op)
+  eq(tostring(lib.note[kit].meta.skips) .. lib.note[kit].meta.due, "nil2026-12-23", "in one tap")
 
   -- Skipped once is skipped once; and a round that takes place in between ends a pause.
   setup()
@@ -6281,6 +6284,42 @@ do
     clear("fencing")
   end
   read_at_all() end
+
+  -- A weekday and the day it begins, together.
+  do local function weekday_and_day()
+    for words, want in pairs({
+      ["empty the tank every 4 weeks on Tuesday from 5 January"] = "To-do: empty the tank · Tue 5 Jan, every 4 weeks · nobody yet",
+      ["empty the tank every 3 weeks on Tuesday from 1 January"] = "To-do: empty the tank · Tue 5 Jan, every 3 weeks · nobody yet",
+      ["empty the tank on Tuesdays every 6 weeks starting 5 January"] = "To-do: empty the tank · Tue 5 Jan, every 6 weeks · nobody yet",
+      ["Lena drums every four weeks on Friday 15:00 from 8 January"] = "Event: Lena drums · Fri 8 Jan 15:00, every 4 weeks · Lena",
+    }) do eq(parse(words).says, want, words) end
+  end
+  weekday_and_day() end
+  do local function for_school()
+    local added = line("Theo school crossing every weekday 07:15 Mira")
+    local labels_of = {}
+    for i, choice in ipairs(added.offer and added.offer.choices or { added.offer }) do labels_of[i] = choice.label end
+    truthy(table.concat(labels_of, ", "):find("Not in the school holidays", 1, true), "asked at once: " .. added.message .. " " .. table.concat(labels_of, ", "))
+    send(added.undo)
+  end
+  for_school() end
+
+  -- Lena is away, Mira does it, and it was late before that: one row, and one tick.
+  do local function one_row()
+    local owed = add("note", "todo", "water the ferns", { status = "open", due = "2026-12-12", repeats = "weekly", skips = "2026-12-22" }, 2)
+    local stand = add("note", "todo", "water the ferns", { status = "open", due = "2026-12-22", round_of = owed }, 1)
+    local items = { { rule = "todo_due", id = owed, title = "water the ferns", date = "2026-12-22", due = "2026-12-12", late = 10 }, { rule = "todo_due", id = stand, title = "water the ferns", date = "2026-12-22", stands_for = owed },
+      { rule = "todo_due", id = 9001, title = "hoover", date = "2026-12-22", due = "2026-12-20", late = 2 } }
+    FH.hub.once_only(items)
+    eq(#items .. " " .. tostring(items[1].stands_for == owed) .. " " .. tostring(items[1].since), "2 true 2026-12-12", "the late one goes along")
+    local ticked = send({ op = "done", rule = "todo_due", id = stand, due = "2026-12-22" })
+    eq(lib.note[stand].meta.status .. " " .. lib.note[owed].meta.due, "done 2026-12-26", "both are done")
+    send(ticked.undo)
+    eq(lib.note[stand].meta.status .. " " .. lib.note[owed].meta.due, "open 2026-12-12", "one undo")
+    clear("water the ferns")
+    clear("water the ferns")
+  end
+  one_row() end
 
   local function some_months()
     -- Somebody takes over the bedding while Jonas is away, and does not get to it: it is late, until its next round comes.
