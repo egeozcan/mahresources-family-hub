@@ -2488,7 +2488,7 @@ end
 
 -- After the flu three weeks of chores are late, and what matters is somewhere between them: one tap, and each comes again on
 -- its next day. What is to be paid, and what is to be done once, stays.
-local MANY_LATE = 5
+local MANY_LATE = 3
 local function fresh_start(items, m, env)
     local ids = {}
     for _, item in ipairs(env.can_write and items or {}) do

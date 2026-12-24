@@ -141,12 +141,18 @@ function Y.week_html(view)
         if week and week.meta.ends_on >= env.today then
             data = data or Y.repeating(env)
             if on_those_days(week, env, data) then
-                out[#out + 1] = '<div class="fh-away"><p><strong>' .. U.link(FH.core.entity_url("group", U.int(row.id)), row.name or "") .. "</strong> "
+                out[#out + 1] = '<div class="fh-away" data-name="' .. FH.util.esc(row.name or "") .. '"><p><strong>' .. U.link(FH.core.entity_url("group", U.int(row.id)), row.name or "") .. "</strong> "
                     .. FH.util.esc(D.short(round, env.today) .. " to " .. D.short(week.meta.ends_on, env.today)) .. "</p>" .. Y.block_way(env, row, round, row.name) .. "</div>"
             end
         end
     end
-    return week_html(view) .. table.concat(out)
+    local html = week_html(view) .. table.concat(out)
+    -- Holidays, a trip and two shifts in one week: one line, so that Monday is not at the end of the screen.
+    local names = {}
+    for name in html:gmatch('<div class="fh%-away" data%-name="([^"]*)">') do if not FH.util.contains(names, name) then names[#names + 1] = name end end
+    local n = select(2, html:gsub('<div class="fh%-away"', ""))
+    if n < 3 then return html end
+    return '<details class="fh-reveal fh-aways" id="week-aways"' .. (view.skip and " open" or "") .. '><summary class="fh-btn">' .. n .. " things this week: " .. table.concat(names, ", ") .. "</summary>" .. html .. "</details>"
 end
 
 local offer = Y.offer

@@ -6442,6 +6442,60 @@ do
   end
   either_of_two() end
 
+  do local function odd_weeks()
+    local for_whom = { today = TODAY, people = { { id = 1, name = "Mira Example", short = "Mira", home = true }, { id = 2, name = "Lena Example", short = "Lena", home = true, birthday = "2015-05-03" }, { id = 6, name = "Jonas Example", short = "Jonas", home = true, birthday = "1983-12-31" } } }
+    eq(FH.dates.week_number("2027-01-01") .. " " .. FH.dates.week_number("2027-01-04") .. " " .. FH.dates.week_number("2026-01-01") .. " " .. FH.dates.week_number("2024-12-31"), "53 1 1 1", "weeks as calendars number them")
+    for text, want in pairs({ ["Paper bin every Tuesday in odd weeks"] = "Paper bin biweekly 2027-01-05 nil", ["Paper bin every even week on Tuesday"] = "Paper bin biweekly 2027-01-12 nil",
+        ["paper bin Tuesdays, odd weeks only"] = "paper bin biweekly 2027-01-05 nil", ["Lena flute Tuesdays 15:00 odd weeks"] = "Lena flute biweekly 2027-01-05 nil",
+        ["bathroom every Saturday Lena odd weeks, Mira even weeks"] = "bathroom weekly 2026-12-26 in turns with Mira", ["the oddest week"] = "the oddest week nil nil nil" }) do
+        local reads_ = FH.capture.parse(text, for_whom)
+        eq(reads_.title .. " " .. tostring(reads_.repeats) .. " " .. tostring(reads_.date) .. " " .. tostring(reads_.with), want, text)
+    end
+    eq(FH.capture.parse("bathroom every Saturday Lena odd weeks, Mira even weeks", for_whom).person_id, 2, "after week 53 the odd ones are hers")
+
+    -- Turns from the panel of entry_ weekday, for both.
+    line("Lena jujitsu every Tuesday and Thursday 17:00")
+    local on_tue, on_thu = nil, nil
+    for k, e in pairs(lib.group) do if tostring(e.name):find("jujitsu") then if FH.dates.weekday(e.meta.date) == 2 then on_tue = k else on_thu = k end end end
+    local shared = send({ op = "move", rule = "event_date", id = on_tue, only = "2026-12-29", span = "every", takes = "Mira", with = "in turns with Theo" })
+    eq(shared.offer.choices[1].label .. " / " .. shared.offer.choices[2].label, "Thursday as well, taking turns each time / Thursday as well, a week each", shared.message)
+    local dealt = send(shared.offer.choices[1].op)
+    eq(dealt.message, "jujitsu: in turns from Tue 29 Dec on, Tue Mira, Thu Theo.", "a day each")
+    eq(lib.group[on_tue].meta.with .. " " .. lib.group[on_thu].meta.with, "Mira Theo", "and so it is written")
+    send(dealt.undo)
+    clear("jujitsu") clear("jujitsu") clear("jujitsu") clear("jujitsu")
+
+    -- It ends now, whichever way it is said.
+    line("nanny every Friday 19:00")
+    truthy(parse("No more nanny on Fridays").says:find("^Stop nanny now"), parse("No more nanny on Fridays").says)
+    truthy(parse("stop nanny now").says:find("^Stop nanny now"), "now")
+    truthy(parse("nanny starts again on 6 March").says:find("^Pause nanny until Sat 6 Mar"), parse("nanny starts again on 6 March").says)
+    clear("nanny")
+    line("Lena vaulting every Tuesday and Thursday 17:00")
+    eq(parse("no more vaulting").ask.choices[1].label, "Keep Tue 22 Dec and Thu 24 Dec, the last ones", "both ways")
+    clear("vaulting") clear("vaulting")
+
+    for name, lapses in pairs({ ["Walk to school"] = true, ["Take Theo to nursery"] = true, ["School run"] = true, ["Pick up parcel"] = false, ["Drive the car to the wash"] = false }) do eq(FH.capture.no_use_later(name) and true or false, lapses, name) end
+
+    -- A week of shifts, and he is away on two days of it.
+    line("Mira late shift Mon to Fri 13:30 every 3 weeks from 28 December")
+    line("Lena oboe every Monday 18:00 with Mira")
+    line("Mira away 28 to 29 December")
+    local leave_of = nil
+    for _, e in pairs(lib.group) do if tostring(e.name):find("^Mira away") then leave_of = e end end
+    local listed_ = FH.away.list(env(), leave_of, {}, {})
+    local block_ = nil
+    for _, entry_ in ipairs(listed_.rows) do if tostring(entry_.row.name):find("shift") then block_ = entry_ end end
+    eq(tostring(block_ and block_.on) .. " " .. tostring(block_ and block_.past), "false 2027-01-01", "not ticked, and said to go on to Friday")
+    -- He is away all week, and it is skipped; then only until Tuesday, and it is there again.
+    leave_of.meta.ends_on = "2027-01-01"
+    local left_ = send({ op = "away", carrier = "event", id = leave_of.id, starts = "2026-12-28", ends = "2027-01-01", items = { "group:" .. block_.row.id } })
+    truthy(tostring(lib.group[block_.row.id].meta.skips):find("2026-12-28", 1, true), left_.message or left_.error)
+    local short_ = send({ op = "move", rule = "event_date", id = leave_of.id, ends_on = "2026-12-29", span = "every" })
+    truthy(not tostring(lib.group[block_.row.id].meta.skips):find("2026-12-28", 1, true), short_.message or short_.error)
+    clear("Mira away") clear("oboe") clear("Mira late shift")
+  end odd_weeks() end
+
   -- The same said in other words.
   for words, want in pairs({ ["piano each Monday 4pm term time only"] = "piano weekly 2026-12-28", ["dishwasher daily Lena weekdays only"] = "dishwasher weekdays 2026-12-22", ["dentist Thursday 15 o clock"] = "dentist nil 2026-12-24" }) do
     local said = FH.capture.parse(words, { today = TODAY, people = env().people })

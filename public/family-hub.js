@@ -2681,7 +2681,10 @@
       }
     }
     const fold = id && (document.getElementById(`${id}-fold`) ?? document.getElementById(id)?.closest('details'));
-    if (fold && !fold.open) {
+    // It may stand in another one: the list of a trip, among the things of that week.
+    const around = fold?.parentElement?.closest('details');
+    if (fold && (!fold.open || (around && !around.open))) {
+      if (around) around.open = true;
       fold.open = true;
       document.getElementById(id)?.scrollIntoView();
     }

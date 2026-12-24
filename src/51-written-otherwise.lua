@@ -384,7 +384,18 @@ function K.cancelled(read, env, text)
     local name = there.says:match("^Stop (.+) after ")
     local event, now = op.rule == "event_date", K.stop_now({ op = op.op, rule = op.rule, id = op.id, also = op.also, soon = op.soon }, env)
     local days = now and now.label:match("without (.+)$")
-    if not now and not op.also then
+    if not now and op.also and event then
+        -- Neither of its weekdays has been yet.
+        local rounds = {}
+        for _, id in ipairs({ op.id, unpack(op.also) }) do
+            local meta = A.entry("group", id, "event", env.tax).meta
+            if tostring(meta.date) < env.today then return there end
+            rounds[#rounds + 1] = D.next_round(meta.date, FH.rules.event_repeats(meta), env.today, meta.skips, meta.repeats_until)
+        end
+        table.sort(rounds)
+        if #rounds < 2 then return there end
+        days, now = K.days_text(rounds, env), { op = { op = "remove_days", carrier = "event", id = op.id, also = op.also } }
+    elseif not now then
         -- It has not begun, or is a chore: there may be nothing to keep.
         local meta = A.entry(event and "group" or "note", op.id, event and "event" or "todo", env.tax).meta
         local nxt = event and D.next_round(meta.date, FH.rules.event_repeats(meta), env.today, meta.skips, meta.repeats_until) or not event and tostring(meta.due):sub(1, 10)

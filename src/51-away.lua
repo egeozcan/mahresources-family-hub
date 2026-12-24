@@ -599,6 +599,9 @@ function Y.list(env, trip, plans, homes, data)
                 one.on = ours(kind, row) and (Y.routine(freq) or school and Y.on_school_days(row.meta)) and not (kind == "note" and Y.daily(freq) and not school and not (sort == "away" and not out.one and not some and Y.needs_them(row.name)))
                     and not (kind == "note" and not school and not out.one and Y.house_needs(row.name)) and not meta.bins_of and not (ill and kind == "note") and not stays[(row.name or ""):lower()] or false
                 if late then one.on = false end
+                -- A week of early shifts of which two days are theirs: skipped it is as a whole, and only when she says so.
+                local length = kind == "group" and day(meta.ends_on) and on_day and D.diff(on_day, day(meta.ends_on)) or 0
+                for _, iso in ipairs(length > 0 and rounds or {}) do if D.add(iso, length) > to then one.past = D.add(iso, length) end end
                 -- Nobody has to be picked up, whoever does it. Nor from school, when there is none.
                 if one.hands and not idle then one.on = false end
                 if (idle or school and kind == "note" and Y.from_school(env, trip, row)) and not stays[(row.name or ""):lower()] then one.on = true end
@@ -613,6 +616,7 @@ function Y.list(env, trip, plans, homes, data)
                 -- What comes every two weeks or less often is done when they are back, and not half as often.
                 if one.ask and not one.usual and stays[(row.name or ""):lower()] and Y.routine(freq) and not Y.house_needs(row.name) and kind == "note" and out.away and not idle and (D.REPEAT_DAYS[freq] or 0) > 13 then one.waits = true end
                 if one.on and kind == "note" and out.away and not idle and (D.REPEAT_DAYS[freq] or 0) > 13 then one.on, one.waits = false, true end
+                if one.past then one.on = false end
                 -- Looked at, and left as it is. When they are all away, somebody has to be found.
                 one.stays = some and stays[(row.name or ""):lower()] or false
                 if #rounds > 0 then out.rows[#out.rows + 1] = one end
@@ -920,11 +924,25 @@ function Y.settle(env, trip, rest)
     -- The lessons first, and then what goes with them. Each row is written once.
     table.sort(list, function(a, b) return a.key < b.key end)
     local rows, days = {}, {}
+    -- Shifts that were within the days it had, and go on beyond those it has now, are there again.
+    local was_to, now_to = day(trip.meta.ends_on) or first_day(trip.meta), nil
+    for _, row in ipairs(rest) do
+        local last = day(row.meta.ends_on) or first_day(row.meta)
+        if last and (not now_to or last > now_to) then now_to = last end
+    end
+    local function too_long(one, iso)
+        if one.kind ~= "group" or not was_to or not now_to or now_to >= was_to then return false end
+        local fine, row = pcall(A.entry, "group", one.id, "event", env.tax)
+        local first, last = fine and day(row.meta.date), fine and day(row.meta.ends_on)
+        local ends = first and last and last > first and D.add(iso, D.diff(first, last))
+        return ends and ends <= was_to and ends > now_to or false
+    end
     for _, one in ipairs(list) do
         local here, gone, carrier = {}, {}, one.kind == "group" and "event" or "todo"
         for _, iso in ipairs(one.dates) do
             local still = false
             for _, row in ipairs(rest) do still = still or on_its_days(row.meta, iso) end
+            if still and iso >= env.today and too_long(one, iso) then still = false end
             if still then here[#here + 1] = iso elseif iso >= env.today then gone[#gone + 1] = iso end
         end
         kept[#kept + 1] = { key = one.key, dates = here }
@@ -1491,7 +1509,8 @@ function Y.link(env, item, scope)
     if item.rule == "event_date" and Y.absence(item.title, env.people, item.owner_id, item) then
         return Y.way(env, item.id, Y.url(item.id, date), Y.event_label(env, item.title, item.owner_id, item))
     end
-    if item.rule == "event_date" and item.last and Y.shifts(env, { name = item.title, ownerId = item.owner_id, meta = { repeats = item.repeats, date = item.first or item.date, ends_on = item.last } }) then
+    -- (An ordinary week of shifts has its list on the Week page and behind "⋯".)
+    if scope ~= "today" and item.rule == "event_date" and item.last and Y.shifts(env, { name = item.title, ownerId = item.owner_id, meta = { repeats = item.repeats, date = item.first or item.date, ends_on = item.last } }) then
         return Y.way(env, item.id, Y.url(item.id, date), Y.label(env, item.owner_id, item))
     end
     if item.rule ~= "trip_start" then return nil end
@@ -1552,6 +1571,7 @@ function Y.form_html(trip, list)
         said[#said + 1] = one.kind == "dinner" and "dinner" or #names > 1 and "every " .. FH.shopping.names(names) or H.repeats_label(one.freq, line.days[1], one.row.meta.school_days)
         said[#said + 1] = Y.when(line.rounds)
         if one.waits then said[#said + 1] = "waits until you are back" end
+        if one.past then said[#said + 1] = "all of it, to " .. D.short(one.past) end
         local name, keys, meanwhile = one.row.name ~= "" and one.row.name or "(unnamed)", table.concat(line.keys, "+"), ""
         if one.ask then
             local owner = one.ask == "child" and one.who:match("^[^,]+")
@@ -1653,7 +1673,7 @@ function Y.week_html(view)
             local done = here + #list.given
             local on = done == 0 and undecided(list) == 0 and (trip.meta.goes_on or trip.meta.as_usual or "") ~= ""
             local open = '<details class="fh-reveal" id="' .. id .. '"><summary class="fh-btn">' .. (on and "It all goes on · See list" or done > 0 and done_already({ off = here, given = #list.given, new = undecided(list) }) or list.some and Y.label(env, trip.ownerId, trip.meta) or event and label_then(trip.meta) or Y.LABEL) .. "</summary>"
-            out[#out + 1] = '<div class="fh-away"><p><strong>' .. U.link(FH.core.entity_url("group", U.int(trip.id)), trip.name or "") .. "</strong> "
+            out[#out + 1] = '<div class="fh-away" data-name="' .. esc(trip.name or "") .. '"><p><strong>' .. U.link(FH.core.entity_url("group", U.int(trip.id)), trip.name or "") .. "</strong> "
                 .. esc(D.short(first, env.today) .. (to ~= first and (" to " .. D.short(to, env.today)) or "")) .. "</p>"
                 .. (#gone > 0 and ('<p class="fh-away__moved">Its days have changed. ' .. U.action("Put back " .. some(gone, env), { op = "away_back", id = trip.id, carrier = event and "event" or nil }) .. "</p>") or "")
                 .. (list.err and U.notice(esc(list.err), true)

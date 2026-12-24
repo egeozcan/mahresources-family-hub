@@ -663,12 +663,15 @@ end
 -- "Stop judo" ends it after the next time. That one need not be, either.
 function K.stop_now(op, env)
     if op.op ~= "stop_series" or op.date or op.rule ~= "event_date" then return nil end
-    local days = {}
+    local days, begun = {}, false
     for i, id in ipairs({ op.id, unpack(op.also or {}) }) do
         local meta = A.entry("group", id, "event", env.tax).meta
         days[i] = D.next_round(meta.date, FH.rules.event_repeats(meta), env.today, meta.skips, meta.repeats_until)
-        if not days[i] or meta.date >= env.today then return nil end
+        if not days[i] then return nil end
+        begun = begun or meta.date < env.today
     end
+    -- Nothing of it was yet: then it is removed, which is another way.
+    if not begun then return nil end
     table.sort(days)
     if op.soon then days = { days[1] } end
     return { label = "Stop now, without " .. K.days_text(days, env), op = { op = "stop_series", rule = op.rule, id = op.id, also = op.also, date = env.today }, clears = true }

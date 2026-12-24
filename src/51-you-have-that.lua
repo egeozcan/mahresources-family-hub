@@ -303,16 +303,26 @@ end)
 -- What was missed is let go, for all of these: each comes again on its next day.
 A.op("fresh_start", function(args, env)
     local undo, seen, rule, kind = {}, {}, FH.rules.get("todo_due"), "note"
+    local names = {}
     for i, id in ipairs(type(args.ids) == "table" and args.ids or {}) do
         if i > 80 then A.fail("These are too many at once.") end
         local fine, row = pcall(A.entry, kind, id, "todo", env.tax)
         local due = fine and row.meta.status ~= "done" and (row.meta.repeats or "") ~= "" and not seen[row.id] and FH.dates.parse(row.meta.due) and row.meta.due:sub(1, 10) or nil
         if due and due < env.today then
-            seen[row.id] = true
+            seen[row.id], names[tostring(row.name)] = true, true
             table.insert(undo, 1, A.skip_item(rule, kind, row, row.meta.due, env).undo)
         end
     end
     if #undo == 0 then A.fail("That is done already. Reload the page.") end
+    -- "Walk to school" is on Tuesdays and Thursdays: the other one goes with it.
+    local found = mah.db.mrql_query(FH.rules.entity_clause("todo", env.tax) .. " AND meta.due < " .. D.lit(env.today) .. ' AND meta.status != "done" ORDER BY meta.due DESC', { limit = 100, scope = "global" })
+    for _, row in ipairs(found and found.items or {}) do
+        row.meta = type(row.meta) == "table" and row.meta or {}
+        if names[tostring(row.name)] and not seen[row.id] and (row.meta.repeats or "") ~= "" and D.parse(row.meta.due) and row.meta.due:sub(1, 10) < env.today and #undo < 80 then
+            seen[row.id] = true
+            table.insert(undo, 1, A.skip_item(rule, kind, row, row.meta.due:sub(1, 10), env).undo)
+        end
+    end
     return { message = #undo .. (#undo == 1 and " chore was" or " chores were") .. " let go. Each comes again on its next day.", undo = { op = "undo_all", ops = undo } }
 end)
 
@@ -745,7 +755,7 @@ end
 local settle = A.OPS.away
 A.OPS.away = function(args, env)
     local out = settle(args, env)
-    if out.offer or args.carrier ~= "event" or not D.parse(args.ends) or D.diff(args.starts, args.ends) < 3 then return out end
+    if args.carrier ~= "event" or not D.parse(args.ends) or D.diff(args.starts, args.ends) < 3 then return out end
     local free = A.entry("group", args.id, "event", env.tax)
     if FH.away.sort_of(free.name, env.people, free.ownerId, free.meta.with) ~= "school" then return out end
     local rows, names = {}, {}
@@ -753,14 +763,18 @@ A.OPS.away = function(args, env)
         for kind, id in tostring(keys):gmatch("(%a+):(%d+)") do
             local row = (kind == "group" or kind == "note") and A.entry(kind, id, kind == "note" and "todo" or "event", env.tax)
             local meta = row and row.meta or {}
-            local child = row and (FH.hub.is_young(env, row.ownerId) or FH.hub.about_child(row.name, env.people))
+            local child = row and (FH.hub.is_young(env, row.ownerId) or FH.hub.about_child(row.name, env.people) or (" " .. tostring(row.name):lower() .. " "):find("%Wschool%W"))
             if child and meta.repeats and meta.repeats ~= "daily" and not meta.round_of and not FH.away.on_school_days(meta) then
                 rows[#rows + 1] = { rule = kind == "note" and "todo_due" or "event_date", id = FH.ui.positive_int(id) }
                 if not U.contains(names, A.brief(row.name)) then names[#names + 1] = A.brief(row.name) end
             end
         end
     end
-    if #rows > 0 and #rows < 8 then out.offer = { label = "Always leave out " .. FH.shopping.names(names) .. " in the school holidays", op = { op = "term_only", entries = rows } } end
+    if #rows > 0 and #rows < 8 then
+        -- What lasts comes before who does the next one.
+        local lasting = { label = "Always leave out " .. FH.shopping.names(names) .. " in the school holidays", op = { op = "term_only", entries = rows } }
+        out.offer = out.offer and { choices = { lasting, (out.offer.choices or { out.offer })[1] } } or lasting
+    end
     return out
 end
 

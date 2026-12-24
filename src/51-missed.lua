@@ -26,6 +26,11 @@ function C.no_use_later(title)
     end
     -- The bins are collected on their day, or they are not. ("Clean the bins" is none of that, nor "buy bin bags".)
     if C.puts_out(title) then return true end
+    -- Nobody takes Theo to school on Wednesday for last Tuesday.
+    local low = tostring(title):lower()
+    if C.is_run(title) or low:find("^walking%s+bus") then return true end
+    if (first == "walk" or first == "take" or first == "bring" or first == "drive" or first == "fetch" or first == "collect" or first == "pick" or first == "drop")
+        and (low:find("%sto%s+school") or low:find("%sfrom%s+school") or low:find("%sat%s+school") or low:find("%snursery") or low:find("%skita") or low:find("%skindergarten")) then return true end
     return first == "pack" or packs and thing
 end
 
