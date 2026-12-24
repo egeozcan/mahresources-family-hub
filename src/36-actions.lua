@@ -1501,6 +1501,14 @@ local function put_back(row, args)
     end
 end
 
+-- Whether what an undo would put back is as it left it.
+function A.unchanged(row, op)
+    local now = type(op.now) == "table" and op.now or {}
+    for _, k in ipairs(type(op.unset) == "table" and op.unset or {}) do if not same(row.meta[k], now[k]) then return false end end
+    for k in pairs(type(op.set) == "table" and op.set or {}) do if not same(row.meta[k], now[k]) then return false end end
+    return not (type(op.owner_now) == "number" and op.owner_now ~= (row.ownerId or 0)) and not (type(op.name) == "string" and op.name_now ~= row.name)
+end
+
 A.op("restore", function(args, env)
     -- It was stopped, and goes on: one line less under Today.
     if type(args.removed) == "string" then
@@ -2214,7 +2222,10 @@ local function move_round(kind, row, args, env)
     elseif event then
         if D.parse(last) and D.parse(row.meta.date) then meta.ends_on = D.add(date, D.diff(row.meta.date, last)) end
     end
-    if date == round and owner == mine and meta.time == row.meta.time and (turns or meta.with == usual_with) and meta.time_to == row.meta.time_to then
+    -- (Another place or name for this one: src/51-your-weeks.lua.)
+    local there = env.once_there
+    if there then meta.location = there.place ~= "" and there.place or nil end
+    if not there and date == round and owner == mine and meta.time == row.meta.time and (turns or meta.with == usual_with) and meta.time_to == row.meta.time_to then
         return nil
     end
     local often = FH.hub.repeats_label(event and FH.rules.event_repeats(row.meta) or row.meta.repeats, nil, row.meta.school_days)
@@ -2240,6 +2251,7 @@ local function move_round(kind, row, args, env)
     -- On its own page nothing else would say that there are more of these.
     local copy = copy_of(kind, row, meta, owner, env, often and ("Only this time, in place of " .. D.short(round, env.today) .. ". It comes " .. often .. ".") or nil)
     table.insert(undo, 1, { op = "remove", carrier = event and "event" or "todo", id = copy.id })
+    if there and there.name ~= row.name then A.must(mah.db[WRITERS[kind]](copy.id, { name = there.name })) end
     -- What is packed for it goes along, and the other Friday is one tap away.
     local offer = event and often and A.move_too(nil, row, round, D.diff(round, date), env, true) or nil
     local other = args.or_on and { label = D.short(A.need_date(args.or_on), env.today) .. " instead", op = { op = "move", rule = event and "event_date" or "todo_due", id = copy.id, date = args.or_on } }

@@ -131,7 +131,7 @@ local function reset()
   function db.add_tags(kind, id, tags) for _, t in ipairs(tags) do lib[kind][id].tags[t] = true end return true end
   function db.remove_tags(kind, id, tags) for _, t in ipairs(tags) do lib[kind][id].tags[t] = nil end return true end
   _G.mah = {
-    db = db, kv = { get = function(key) if key == A.ANSWERS then return lib.answers end if key:find("^me:") or key:find("^calls:") or key:find("^away:") or key:find("^removed:") then return lib[key] end return tax end, delete = function(key) lib[key] = nil end,
+    db = db, kv = { get = function(key) if key == A.ANSWERS then return lib.answers end if key:find("^me:") or key:find("^calls:") or key:find("^away:") or key:find("^changed:") or key:find("^removed:") then return lib[key] end return tax end, delete = function(key) lib[key] = nil end,
       set = function(key, value) if key == A.ANSWERS then lib.answers = value else lib[key] = value end end }, log = function() end,
     util = { today = function() return TODAY end, now = function() return 1766000000.5 end },
     json = { encode = FH.json.encode, decode = P.decode, array = function(t) return FH.json.array(t) end },
@@ -537,7 +537,7 @@ do
   local climb = add("group", "event", "Climbing", { date = "2026-12-02", time = "17:00", time_to = "18:30", repeats = "weekly" })
   local r = post({ op = "move", rule = "event_date", id = climb, only = "2026-12-23", date = "2026-12-24", time = "18:00", time_to = "18:30", with = "", person_id = "",
     name = "Climbing club", repeats = "weekly", repeats_until = "", span = "once" })
-  eq(r.message, "Climbing club: renamed. Climbing club: this time on Thu 24 Dec 18:00, instead of Wed 23 Dec.", "the name and this round in one go")
+  eq(r.message, "Climbing: this time on Thu 24 Dec 18:00, instead of Wed 23 Dec. It is “Climbing club” then.", "another name for this round")
   local copy
   for id, row in pairs(lib.group) do if id ~= climb and row.name == "Climbing club" then copy = row end end
   eq(copy.meta.time .. " " .. copy.meta.time_to, "18:00 19:30", "an hour later, and as long as before")
@@ -6495,6 +6495,75 @@ do
     truthy(not tostring(lib.group[block_.row.id].meta.skips):find("2026-12-28", 1, true), short_.message or short_.error)
     clear("Mira away") clear("oboe") clear("Mira late shift")
   end odd_weeks() end
+
+  -- One time somewhere else, an illness that lasts longer, a week each, and one tick for each time of the day.
+  do local function once_there()
+    local function all_named(kind, name)
+      local rows_ = {}
+      for _, row in pairs(lib[kind]) do if row.name == name then rows_[#rows_ + 1] = row end end
+      return rows_
+    end
+    line("Lena trampoline every Friday 17:00")
+    local base = all_named("group", "trampoline")[1]
+    local there_ = parse("trampoline this Friday at the Boulder Barn")
+    truthy(there_.says:find("at the Boulder Barn, only this time", 1, true), there_.says)
+    local wrote = line("trampoline this Friday at the Boulder Barn")
+    local copy_ = tonumber(wrote.url:match("id=(%d+)"))
+    eq(lib.group[copy_].meta.location .. " " .. lib.group[copy_].meta.date .. " " .. tostring(lib.group[base.id].meta.location), "the Boulder Barn 2026-12-25 nil", "only that one")
+    truthy(parse("trampoline this Friday at the Boulder Barn").says:find("there on Fri 25 Dec already", 1, true), "not twice")
+    send(wrote.undo)
+    truthy(parse("trampoline this Friday at 18:00 at the Boulder Barn").says:find("18:00: at the Boulder Barn", 1, true), "with another hour")
+    truthy(not tostring(parse("trampoline on Friday in the evening").says):find("in the evening, only", 1, true), "that is no place")
+    local party_ = send({ op = "move", rule = "event_date", id = base.id, only = "2026-12-25", span = "once", name = "Trampoline party", location = "" })
+    eq(#all_named("group", "Trampoline party"), 1, party_.message or party_.error)
+    send(party_.undo)
+
+    -- From now on, and back days later.
+    local later_ = send({ op = "move", rule = "event_date", id = base.id, only = "2027-01-01", span = "every", time = "18:30" })
+    local function changed_line() return A.changed_html({ carrier = "event", repeats = "weekly", id = base.id, title = "trampoline" }, env()) end
+    truthy(changed_line():find("now at 18:30, from Fri 1 Jan on.", 1, true), later_.message .. changed_line())
+    local key_ = changed_line():match('(%d[%w%-%.]*)&quot;,&quot;op') or changed_line():match("&quot;key&quot;:&quot;(.-)&quot;")
+    eq(send({ op = "back_to_before", key = key_ }).message, "trampoline: as it was before.", "back")
+    eq(lib.group[base.id].meta.time .. " " .. changed_line(), "17:00 ", "and nothing more is offered")
+    send({ op = "move", rule = "event_date", id = base.id, only = "2026-12-25", span = "every", time = "18:30" })
+    key_ = changed_line():match('(%d[%w%-%.]*)&quot;,&quot;op') or changed_line():match("&quot;key&quot;:&quot;(.-)&quot;")
+    lib.group[base.id].meta.time = "19:00"
+    truthy(tostring(send({ op = "back_to_before", key = key_ }).error):find("changed again", 1, true), "not over somebody's head")
+    clear("trampoline")
+
+    line("Lena sick today")
+    for _, words in ipairs({ "Lena sick until Friday", "Lena is still ill until Friday" }) do eq(parse(words).says, "Lena sick: until Fri 25 Dec, instead of only Tue 22 Dec", words) end
+    line("Lena sick until Friday")
+    eq(#all_named("group", "Lena sick") .. " " .. all_named("group", "Lena sick")[1].meta.ends_on, "1 2026-12-25", "one, and longer")
+    truthy(not tostring(parse("Mira sick until Friday").says):find("instead of", 1, true), "somebody else")
+    clear("Lena sick")
+
+    -- Mondays that are Tuesdays from the 12th on: before, nothing is said of Tuesday.
+    line("Lena korfball every Monday and Wednesday 17:00")
+    local mon_ = nil
+    for id_, e in pairs(lib.group) do if tostring(e.name):find("korfball") and FH.dates.weekday(e.meta.date) == 1 then mon_ = id_ end end
+    send({ op = "move", rule = "event_date", id = mon_, only = "2027-01-11", date = "2027-01-12", span = "every" })
+    local rows_ = {}
+    for _, id_ in ipairs({ "2026-12-30", "2027-01-13" }) do
+      for _, item in ipairs(FH.hub.agenda(TODAY, { events = { items = (function() local all_ = {} for _, e in pairs(lib.group) do if tostring(e.name):find("korfball") then all_[#all_ + 1] = e end end return all_ end)() } }, id_, FH.dates.add(id_, 1))) do
+        rows_[#rows_ + 1] = item.also_days and FH.hub.weekdays_of(item) or "alone"
+      end
+    end
+    eq(table.concat(rows_, " / "), "Mon and Wed / Tue and Wed", "each for its own week")
+    clear("korfball") clear("korfball") clear("korfball")
+
+    for words, want in pairs({ ["Lay the table every day, Mira and Lena in turns by week"] = "Lay the table daily week", ["Mira cooks one week, Lena the next"] = "cook weekly nil" }) do
+      local said_ = FH.capture.parse(words, { today = TODAY, people = env().people })
+      eq(said_.title .. " " .. said_.repeats .. " " .. tostring(said_.turns_by), want, words)
+    end
+    local tables_ = parse("Table setting Lena Mon Wed Fri, Theo Tue Thu")
+    truthy(tostring(tables_.says):find("Tue 22 Dec and Thu 24 Dec, every week · Theo", 1, true), tostring(tables_.says))
+    local drops = parse("Eye drops Theo 3 times a day for 5 days")
+    eq(drops.ask.choices[1].label, "Three of them: morning, noon and evening", "one tick for each")
+    send(drops.ask.choices[1].op)
+    eq(#all_named("note", "Eye drops Theo (morning)") + #all_named("note", "Eye drops Theo (noon)") + #all_named("note", "Eye drops Theo (evening)"), 3, "three chores")
+    clear("Eye drops")
+  end once_there() end
 
   -- The same said in other words.
   for words, want in pairs({ ["piano each Monday 4pm term time only"] = "piano weekly 2026-12-28", ["dishwasher daily Lena weekdays only"] = "dishwasher weekdays 2026-12-22", ["dentist Thursday 15 o clock"] = "dentist nil 2026-12-24" }) do

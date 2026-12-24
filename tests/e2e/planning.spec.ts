@@ -1706,7 +1706,7 @@ test('a line with the name of what comes back is asked about, and one answer is 
   const trip = await createGroup(hub.admin, { name: 'Jonas away', categoryId: tax!.groups.event, ownerId: seeded!.ids.jonas, meta: { date: at, ends_on: addDays(at, 2) } });
   await page.goto(`${HUB_PATH}/week?week=${at}&skip=${trip}#away-${trip}`);
   const list = page.locator('.fh-away', { hasText: 'Jonas away' }).first();
-  const all = list.getByLabel(/^All \d+ below, meanwhile$/);
+  const all = list.getByLabel(/^All \d+ with nobody yet, meanwhile$/);
   if (!(await all.isVisible())) await list.locator('summary').first().click();
   await all.selectOption({ label: 'Mira' });
   for (const name of ['Dust the globe', 'Wind the clock', 'Feed the newts']) await expect(list.getByLabel(`Meanwhile, ${name}`)).toHaveValue(/ \d+$/);
@@ -1950,6 +1950,52 @@ test('a time that was changed can end the series, and a week of repeating shifts
   await expect(chore).toContainText(/Last done .*, Lena\./);
   await hub.admin.postForm(`/v1/note/delete?Id=${filter}`, {});
   for (const id of [apart, shift, once, lesson, harp]) await hub.admin.postForm(`/v1/group/delete?Id=${id}`, {});
+});
+
+test('one time of a lesson has another place, a change from now on goes back, and an illness lasts longer', async () => {
+  const today = seeded!.today;
+  const { lena } = seeded!.ids as Record<string, number>;
+  const from = addDays(today, 98 - ((new Date(`${today}T00:00`).getDay() + 6) % 7));
+  const lesson = await createGroup(hub.admin, { name: 'Bouldering', categoryId: tax!.groups.event, ownerId: lena, meta: { date: addDays(from, -6), time: '17:00', repeats: 'weekly', with: 'Mira' } });
+  const meta = async (id: number) => (await (await hub.admin.get('/v1/group', { id })).json()).Meta;
+  const row = page.locator('li.fh-item').filter({ has: page.getByRole('link', { name: 'Bouldering', exact: true }) }).first();
+  const open = async () => {
+    await page.goto(`${HUB_PATH}/week?week=${from}`);
+    await row.locator('summary', { hasText: '⋯' }).click();
+  };
+  await open();
+  await row.locator('summary', { hasText: /^Time, who or how often/ }).click();
+  await row.locator('.fh-about > summary', { hasText: 'Other weekdays' }).click();
+  await row.getByLabel('Where').fill('Boulder Barn');
+  const once = row.getByRole('button', { name: /^Save this time/ });
+  await expect(once).toBeVisible();
+  await once.click();
+  await expect(status()).toContainText('At Boulder Barn.');
+  expect((await meta(lesson)).location).toBeUndefined();
+  await undo();
+
+  // From now on, and back once its message is gone.
+  await open();
+  await row.locator('summary', { hasText: /^Time, who or how often/ }).click();
+  await row.locator('[name=time]').fill('18:00');
+  await row.getByRole('button', { name: /^Save from now on/ }).click();
+  await expect(status()).toContainText('from now on');
+  await open();
+  await expect(row).toContainText('now at 18:00');
+  expect((await new AxeBuilder({ page }).include('.fh-pop__body').analyze()).violations).toEqual([]);
+  await row.getByRole('button', { name: /^Back to how it was/ }).click();
+  await expect(status()).toContainText('Bouldering: as it was before.');
+  expect((await meta(lesson)).time).toBe('17:00');
+  await hub.admin.postForm(`/v1/group/delete?Id=${lesson}`, {});
+
+  const ill = await createGroup(hub.admin, { name: 'Lena sick', categoryId: tax!.groups.event, ownerId: lena, meta: { date: today } });
+  await page.goto(HUB_PATH);
+  await box().fill(`Lena sick until ${addDays(today, 2)}`);
+  await expect(says()).toContainText('instead of only');
+  await box().press('Enter');
+  await expect(status()).toContainText('until');
+  expect((await meta(ill)).ends_on).toBe(addDays(today, 2));
+  await hub.admin.postForm(`/v1/group/delete?Id=${ill}`, {});
 });
 
 test('after a bad stretch the late chores are let go at once, and a missed collection is ticked for its own day', async () => {

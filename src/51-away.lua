@@ -1299,7 +1299,7 @@ A.op("away", function(args, env)
         for _, one in ipairs(list.rows) do
             local name = one.row.name or ""
             if one.waits or usual[Y.key(one)] then seen[name] = true
-            elseif one.ask and not list.some then open = true
+            elseif one.ask and (not list.some or one.ask == "child" and not seen[name]) then open = true
             elseif not seen[name] then names_on[#names_on + 1], seen[name] = (name:gsub(";", ",")), true end
         end
         if #names_on == 0 and not next(usual) and open then return { message = "Nothing was changed. It is all still open." } end
@@ -1603,7 +1603,7 @@ function Y.form_html(trip, list)
         local who = { U.option("", "choose for each", true) }
         for _, p in ipairs(list.others) do who[#who + 1] = U.option(U.int(p.id), p.short, false) end
         who[#who + 1] = U.option("0", "nobody, skip them", false)
-        local at_once = '<li><div class="fh-away__who fh-away__all" data-fh-all><label for="' .. id .. '-all">All ' .. #open .. " below, meanwhile</label>" .. U.select(id .. "-all", "", table.concat(who)) .. "</div></li>"
+        local at_once = '<li><div class="fh-away__who fh-away__all" data-fh-all><label for="' .. id .. '-all">All ' .. #open .. " with nobody yet, meanwhile</label>" .. U.select(id .. "-all", "", table.concat(who)) .. "</div></li>"
         table.insert(rows, below, at_once)
     end
     return U.form(id .. "-form", "away", { id = trip.id, carrier = not day(trip.meta.starts_on) and "event" or nil, starts = first, ends = day(trip.meta.ends_on) or first })

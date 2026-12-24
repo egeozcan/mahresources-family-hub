@@ -625,7 +625,12 @@ function H.pair_days(items, data, today)
             -- The parts of a series that changed on the way follow each other, and what has
             -- ended by the time this one comes is no day of it any more.
             local ended = other.till and D.parse(item.date) and D.add(item.date, (other.day - D.weekday(item.date)) % 7) > other.till
-            if other.day ~= own.one.day and not ended and not (other.series and other.series == own.one.series) then
+            -- Mondays that are Tuesdays from the 12th on are still Mondays before.
+            local early = false
+            for _, part in ipairs(other.series and D.parse(item.date) and other.from > D.add(item.date, 6) and own.group or {}) do
+                if part.series == other.series and part.id ~= other.id and part.from < other.from and part.till and part.till >= item.date then early = true end
+            end
+            if other.day ~= own.one.day and not ended and not early and not (other.series and other.series == own.one.series) then
                 item.also_days, item.also_of = item.also_days or {}, item.also_of or {}
                 item.also_days[other.day] = true
                 -- Of a day that changed on the way the first part stands for all of it.
@@ -936,9 +941,10 @@ local function mark_clashes(rows, by_id, people)
                 and (not going and home or going and at.id and FH.util.contains(going, at.id) or job and FH.away.fetches_nobody(at.item.title, going, at.id, people)) then
                 local key = at.item.carrier .. int(at.item.id) .. " " .. at.item.date
                 marked[key] = marked[key] or {}
-                local said = false
-                for _, one in ipairs(marked[key]) do said = said or one.trip == trip.id end
-                if not said then table.insert(marked[key], 1, { trip = trip.id, text = trip.title .. on_day(at.item.date) }) end
+                -- "Helga sick" says enough where she is away as well.
+                local said, who = false, going and #going == 1 and going[1] or nil
+                for _, one in ipairs(marked[key]) do if one.trip == trip.id or who and one.who == who then said = true end end
+                if not said then table.insert(marked[key], 1, { trip = trip.id, who = who, text = trip.title .. on_day(at.item.date) }) end
             end
         end
     end
@@ -1866,6 +1872,8 @@ local function move_form(item, id, env)
     -- "When did we do it last?" Of what comes every day the row says enough.
     local done_on = item.carrier == "todo" and only and not item.projected and not daily and D.parse(item.done_on) and item.done_on or nil
     local by = done_on and type(item.done_by) == "string" and item.done_by:match("^%S+") or nil
+    local before = only and not stand and FH.actions.changed_html(item, env) or ""
+    if before ~= "" then foot[#foot + 1] = before end
     local last = done_on and '<p class="fh-muted fh-pop__last">Last done ' .. esc(D.short(done_on, env.today)) .. (by and ", " .. esc(by) or "") .. ".</p>" or ""
     return last .. picks .. (#first > 0 and '<div class="fh-actions fh-first">' .. table.concat(first) .. "</div>" or "") .. (#days > 0 and '<div class="fh-actions" role="group" aria-label="' .. (only and "Move this one to" or "Move to") .. '">' or "") .. (#days > 0 and '<span class="fh-muted fh-this-time">' .. (only and "This time, move it to:" or starts_on and "All days, begin on:" or night and "Only this day, move it to:" or "Move it to:") .. "</span>" or "") .. table.concat(days) .. (#days > 0 and "</div>" or "")
         .. (#give > 0 and ('<div class="fh-actions" role="group" aria-label="' .. (drives and "This time with" or only and "Give this one to" or "Give it to") .. '"><span class="fh-muted fh-this-time">' .. (drives and "This time with:" or only and "Give this one to:" or "Give it to:") .. "</span>" .. table.concat(give) .. "</div>") or "")

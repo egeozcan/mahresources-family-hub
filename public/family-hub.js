@@ -732,7 +732,10 @@
     }
     const once = form?.querySelector('[name=span][value=once]');
     if (!once) return;
-    const all = [...form.querySelectorAll('.fh-about :is(input, select), .fh-every :is(input, select)')].some(changed);
+    // Another place or name may be for one time of an event.
+    const here = JSON.parse(form.dataset.fhArgs ?? '{}');
+    const single = here.rule === 'event_date' && here.only && !here.day ? ['name', 'location'] : [];
+    const all = [...form.querySelectorAll('.fh-about :is(input, select), .fh-every :is(input, select)')].some((el) => !single.includes(el.name) && changed(el));
     once.hidden = all;
     // Another day or rhythm is for one of its weekdays, and all the rest may be for each of them.
     const each = form.querySelector('[name=span][value=all]');
@@ -1681,7 +1684,7 @@
     if ((next || toast.classList.contains('fh-toast--bad')) && !queue.length) toast.hidden = true;
   });
 
-  // "All 7 below, meanwhile: Helga" chooses her in each line that is not ticked; one of them can be changed again.
+  // "All 7 with nobody yet, meanwhile: Helga" chooses her in each line that is not ticked; one of them can be changed again.
   root.addEventListener('change', ({ target }) => {
     if (!target.closest('[data-fh-all]')) return;
     for (const one of target.form.querySelectorAll('select[name="meanwhile[]"]')) {
