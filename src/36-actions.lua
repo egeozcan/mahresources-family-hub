@@ -67,7 +67,7 @@ function A.entry(kind, id, carrier, tax, raw)
         end
     end
     if type(row.meta) ~= "table" then row.meta = {} end
-    if carrier == "todo" and not raw and (FH.rules.passes(row.meta, row.name) or row.meta.over_after or FH.rules.changes_hands(row.meta)) then
+    if carrier == "todo" and not raw and (FH.rules.passes(row.meta, row.name) or row.meta.over_after or FH.rules.changes_hands(row.meta) or row.meta.given) then
         local now = FH.rules.as_of(row, mah.util.today(), function() return U.people(tax) end)
         if now.meta.status == row.meta.status then row = now end
     end
@@ -1622,7 +1622,9 @@ local function next_round(kind, row, changes, env)
     -- Who takes turns: the next round is the other one's.
     if kind == "note" and changes.due then
         local meta, from, k = row.meta, row.meta.due, 1
-        if D.diff(from, env.today) > 0 then from = env.today end
+        -- What has its days goes by them, however late the tick is, as the plan has said. The rest waits for whoever has it.
+        local by_days = not A.EVERY_N[meta.repeats] and not meta.from_done and D.next_repeat(FH.rules.todo_series(meta), meta.repeats, changes.due) == changes.due
+        if D.diff(from, env.today) > 0 and not by_days then from = env.today end
         -- Every skipped round on the way was a turn, too.
         local anchor = A.EVERY_N[meta.repeats] and from or FH.rules.todo_series(meta)
         local skips = changes.skips ~= A.NONE and changes.skips or meta.skips
@@ -1630,6 +1632,7 @@ local function next_round(kind, row, changes, env)
             local kept = #D.occurrences(anchor, meta.repeats, D.add(from, 1), changes.due, skips, meta.repeats_until)
             k = k + FH.rules.turns_between(meta, anchor, from, D.add(changes.due, -1)) - kept
         end
+        if by_days and D.diff(from, changes.due) > 0 then k = FH.rules.turns_between(meta, anchor, select(2, FH.rules.todo_series(meta)), changes.due) end
         if FH.rules.by_week(meta) then k = FH.rules.turns_between(meta, anchor, from, changes.due) end
         local turn, with = FH.rules.turn(meta.with, owner or row.ownerId, env.people, k)
         if turn then
@@ -1963,9 +1966,16 @@ A.op("me", function(args, env)
     return { message = person and ("Hello " .. person.short .. ". Your day comes first now.") or "All right, everybody's day in the usual order." }
 end)
 
+-- What a chore keeps of the rounds that are entries of their own: which one, and the day it is on. The last few will do.
+function A.given(meta, round, on)
+    local out = { round .. " > " .. on }
+    for one in tostring(meta.given or ""):gmatch("[^,]+") do if #out < 6 then out[#out + 1] = FH.util.trim(one) end end
+    return table.concat(out, ", ")
+end
+
 -- Leaves out one round of a repeating event, or a later one of a to-do. Returns the
 -- op that puts it back.
-local function skip_round(kind, row, round, off)
+local function skip_round(kind, row, round, off, on)
     local meta = row.meta
     local freq, first = FH.rules.event_repeats(meta), meta.date
     if kind == "note" then freq, first = meta.repeats, FH.rules.todo_series(meta) end
@@ -1975,7 +1985,7 @@ local function skip_round(kind, row, round, off)
     local skips = type(meta.skips) == "string" and meta.skips ~= "" and (meta.skips .. ", ") or ""
     -- `off`: it does not take place at all, which the Week page says.
     local called = off and (type(meta.called_off) == "string" and meta.called_off ~= "" and (meta.called_off .. ", ") or "") .. round or nil
-    return A.set_meta(kind, row, { skips = skips .. round, called_off = called })
+    return A.set_meta(kind, row, { skips = skips .. round, called_off = called, given = on and kind == "note" and A.given(meta, round, on) or nil })
 end
 
 A.skip_round = skip_round
@@ -2168,7 +2178,7 @@ local function move_round(kind, row, args, env)
     for k, v in pairs(row.meta) do meta[k] = v end
     local last = meta.ends_on
     meta[field] = date
-    for _, k in ipairs({ "repeats", "yearly", "called_off", "skips", "repeats_until", "repeat_from", "from_done", "moved", "usually", "done_on", "rounds", "bins_of", "series", "skipped", "turns_by" }) do meta[k] = nil end
+    for _, k in ipairs({ "repeats", "yearly", "called_off", "skips", "repeats_until", "repeat_from", "from_done", "moved", "usually", "done_on", "rounds", "bins_of", "given", "series", "skipped", "turns_by" }) do meta[k] = nil end
     meta.time, meta.with, meta.time_to = time_and_company(args, meta)
     -- Whoever takes this one round takes no turns in it.
     local turns = tostring(meta.with):find(FH.rules.TURNS, 1, true) == 1
@@ -2201,7 +2211,7 @@ local function move_round(kind, row, args, env)
         if not nxt then A.fail("That one was moved or skipped already. Reload the page.") end
         changes.skips = (type(row.meta.skips) == "string" and row.meta.skips ~= "" and (row.meta.skips .. ", ") or "") .. round
         undo = { next_round(kind, row, changes, env) }
-    else undo = { skip_round(kind, row, round) } end
+    else undo = { skip_round(kind, row, round, nil, date) } end
     -- On its own page nothing else would say that there are more of these.
     local copy = copy_of(kind, row, meta, owner, env, often and ("Only this time, in place of " .. D.short(round, env.today) .. ". It comes " .. often .. ".") or nil)
     table.insert(undo, 1, { op = "remove", carrier = event and "event" or "todo", id = copy.id })
@@ -2231,7 +2241,7 @@ function A.keep_cover(row, undo, env)
     if not owner and usually ~= "Everyone" then return end
     local meta = {}
     for k, v in pairs(row.meta) do meta[k] = v end
-    for _, k in ipairs({ "repeats", "called_off", "skips", "repeats_until", "repeat_from", "from_done", "moved", "usually", "done_on", "done_by", "done_undo", "rounds", "bins_of", "series" }) do meta[k] = nil end
+    for _, k in ipairs({ "repeats", "called_off", "skips", "repeats_until", "repeat_from", "from_done", "moved", "usually", "done_on", "done_by", "done_undo", "rounds", "bins_of", "given", "series" }) do meta[k] = nil end
     copy_of("note", row, meta, row.ownerId, env)
     A.set_meta("note", row, { usually = A.NONE, skips = (row.meta.skips and (row.meta.skips .. ", ") or "") .. due })
     A.must(mah.db[WRITERS.note](row.id, { owner_id = owner or A.nobody() or 0 }))
@@ -2254,7 +2264,7 @@ local function also_on(rule, kind, row, weekday, seen, env)
     local day, meta, first = tonumber(weekday), {}, row.meta[rule.field]
     if row.meta.repeats ~= "weekly" or not D.parse(first) or not day or day < 0 or day > 6 or day % 1 ~= 0 then A.fail("Only what comes every week can come on another day as well.") end
     for k, v in pairs(row.meta) do meta[k] = v end
-    for _, k in ipairs({ "skips", "called_off", "repeat_from", "from_done", "moved", "usually", "done_on", "done_by", "done_undo", "rounds", "ends_on", "bins_of", "series" }) do meta[k] = nil end
+    for _, k in ipairs({ "skips", "called_off", "repeat_from", "from_done", "moved", "usually", "done_on", "done_by", "done_undo", "rounds", "ends_on", "bins_of", "given", "series" }) do meta[k] = nil end
     -- Not before the week she looks at.
     local from = D.diff(first, env.today) > 0 and env.today or first
     seen = A.date(seen)

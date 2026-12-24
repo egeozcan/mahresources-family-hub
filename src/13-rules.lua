@@ -186,14 +186,23 @@ end
 local COUNTED = { other_day = true, third_day = true, four_day = true, five_day = true, six_day = true }
 function FH.rules.changes_hands(meta) return type(meta.with) == "string" and meta.with:sub(1, #FH.rules.TURNS) == FH.rules.TURNS or (meta.usually or "") ~= "" end
 function FH.rules.turned_over(meta, today)
-    if not FH.rules.changes_hands(meta) or COUNTED[meta.repeats or ""] or meta.from_done or (meta.repeats or "") == "" then return nil end
+    local hands = FH.rules.changes_hands(meta)
+    if not hands and (meta.given or "") == "" or COUNTED[meta.repeats or ""] or meta.from_done or (meta.repeats or "") == "" then return nil end
     local anchor, round = FH.rules.todo_series(meta)
     if not anchor then return nil end
     local now, before = nil, round
+    -- A round that somebody else had, or that was on another day, is an entry of its own. Once its day has come,
+    -- what was before it is over just the same (meta.given, "2027-04-11 > 2027-04-13").
+    local given = nil
+    for iso, on in tostring(meta.given or ""):gmatch("(%d%d%d%d%-%d%d%-%d%d) > (%d%d%d%d%-%d%d%-%d%d)") do
+        if iso > round and on <= today and tostring(meta.skips):find(iso, 1, true) and not (given and given > iso) then given = iso end
+    end
+    if not hands then return given, given and before end
     for _, iso in ipairs(D.occurrences(anchor, meta.repeats, D.add(round, 1), D.add(today, 1), meta.skips, meta.repeats_until)) do
         if now then before = now end
         now = iso
     end
+    if given and not (now and now > given) then return given, now or before end
     return now, before
 end
 

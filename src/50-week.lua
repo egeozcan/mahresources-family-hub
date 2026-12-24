@@ -2565,7 +2565,7 @@ local function grid_html(view)
         elseif shown(whose) then
             g.used = true
             local cell, facts = one.date .. g.key, {}
-            for _, p in ipairs(env.people) do if one.by == p.name and one.who ~= p.name then facts[1] = "by " .. p.short end end
+            for _, p in ipairs(env.people) do if one.by == p.name and one.who ~= p.name then facts[1] = "ticked by " .. p.short end end
             if one.done ~= one.date then facts[#facts + 1] = "on " .. (D.week_start(one.done) == view.monday and D.short(one.done):match("^%a+") or D.short(one.done)) end
             cells[cell] = cells[cell] or {}
             cells[cell][#cells[cell] + 1] = '<li class="fh-item fh-item--ticked" data-key="done:' .. U.int(row.id) .. '">'

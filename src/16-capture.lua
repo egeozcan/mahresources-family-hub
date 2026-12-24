@@ -3061,7 +3061,7 @@ function C.parse(text, opts)
                 break
             end
         end
-        if w[i].key == "except" or w[i].key == "but" and w[i + 1].key == "not" then
+        if w[i].key == "except" or w[i].key == "but" and (w[i + 1].key == "not" or (R.WEEKDAYS[w[i + 1].key] or R.plural_day(w[i + 1].key)) and (out.repeats == "daily" or out.repeats == "weekdays")) then
             local free, last = {}, i
             for k = i + 1, #w do
                 local day = R.WEEKDAYS[w[k].key] or R.plural_day(w[k].key)
@@ -3078,11 +3078,9 @@ function C.parse(text, opts)
                 end
                 if #days == 5 and free[0] and free[6] then
                     out.repeats, out.date, but = "weekdays", days[1], ""
-                elseif #days > 0 and #days < 6 then
+                elseif #days > 0 and #days < 7 then
                     out.repeats, out.date, but = "weekly", table.remove(days, 1), ""
                     out.also = #days > 0 and days or nil
-                elseif #days == 6 then
-                    but = D.long(D.add("2024-01-07", next(free))):match("^%S+") .. "s are not left out by themselves. Skip those days one by one."
                 end
                 for _ = i, but and last or i - 1 do table.remove(w, i) end
             end

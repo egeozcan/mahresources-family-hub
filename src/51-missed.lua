@@ -7,7 +7,7 @@ local PACKS = { pack = true, bring = true, prepare = true, lay = true, packing =
 -- "Wash the PE kit" on Friday is still to do on Sunday.
 local STAYS = FH.when.set_of("wash clean dry iron mend repair fix sew check buy order sort label return find hang fold")
 local ALONE = { kit = true, lunchbox = true, lunchboxes = true, satchel = true }
-local BINS, OUT = FH.when.set_of("bin bins trash garbage rubbish recycling waste sack sacks collection cardboard"), FH.when.set_of("the out take put bring set to at street kerb curb and bio paper plastic glass general waste residual yellow blue green brown black grey gray food garden organic compost newspaper newspapers mixed pickup day")
+local BINS, OUT = FH.when.set_of("bin bins trash garbage rubbish recycling waste sack sacks collection cardboard"), FH.when.set_of("the out evening morning night tonight take put bring set to at street kerb curb and bio paper plastic glass general waste residual yellow blue green brown black grey gray food garden organic compost newspaper newspapers mixed pickup day")
 function C.puts_out(title)
     local bins, n, last = false, 0, nil
     for word in tostring(title):gsub(":.*$", ""):lower():gmatch("%a+") do

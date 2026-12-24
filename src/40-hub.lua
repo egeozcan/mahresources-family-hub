@@ -723,7 +723,9 @@ function H.agenda(today, data, from, to, opts)
                     end
                     -- A skipped round was somebody's turn as well (FH.rules.turns_between).
                     for _, date in ipairs(again and D.occurrences(anchor, meta.repeats, D.add(D.diff(due, round) > 0 and round or due, 1), to, nil, meta.repeats_until) or {}) do
-                        if D.diff(today, date) > 0 then turn = FH.rules.by_week(meta) and FH.rules.turns_between(meta, anchor, due > today and due or today, date) or turn + 1 end
+                        if D.diff(today, date) > 0 then turn = FH.rules.by_week(meta) and FH.rules.turns_between(meta, anchor, due > today and due or today, date) or turn + 1
+                        -- (One before today that is no longer open was somebody's as well.)
+                        elseif date > due and not (meta.from_done or FH.actions.EVERY_N[meta.repeats]) then turn = turn + 1 end
                         if D.diff(today, date) > 0 and D.next_round(date, meta.repeats, date, meta.skips) == date then
                             local later = H.make_item(rule, row, date, 0, owners)
                             later.projected, later.due, later.missed = true, nil, nil
@@ -870,6 +872,7 @@ end
 -- Says that somebody who goes is somewhere else at that time: once, on the later of the
 -- two. An appointment and a to-do at a time count, two to-dos do not.
 local function mark_clashes(rows, by_id, people)
+    local function on_day(iso) return mah.util and iso == mah.util.today() and " today" or " that day" end
     local seen, marked = {}, {}
     for _, at in ipairs(rows) do
         local item = at.item
@@ -914,7 +917,7 @@ local function mark_clashes(rows, by_id, people)
                 marked[key] = marked[key] or {}
                 local said = false
                 for _, one in ipairs(marked[key]) do said = said or one.trip == trip.id end
-                if not said then table.insert(marked[key], 1, { trip = trip.id, text = trip.title .. " that day" }) end
+                if not said then table.insert(marked[key], 1, { trip = trip.id, text = trip.title .. on_day(at.item.date) }) end
             end
         end
     end
@@ -929,7 +932,7 @@ local function mark_clashes(rows, by_id, people)
             local begins = not trip.first
             if trip.date == item.date and trip.id ~= item.id and trip.last and (begins or trip.last == item.date) and FH.util.contains(H.travels(trip, people) or {}, at.id)
                 and (trip.rule == "trip_start" or trip.rule == "event_date" and FH.away.absence(trip.title, people, trip.owner_id, trip) == "away") then
-                perhaps[item.carrier .. int(item.id) .. " " .. item.date] = who.short .. (begins and " leaves that day" or " is back that day")
+                perhaps[item.carrier .. int(item.id) .. " " .. item.date] = who.short .. (begins and " leaves" or " is back") .. on_day(item.date)
             end
         end
     end
@@ -941,7 +944,7 @@ local function mark_clashes(rows, by_id, people)
             if trip.date == item.date and trip.last and (begins or trip.last == item.date)
                 and (trip.rule == "trip_start" or trip.rule == "event_date" and FH.away.absence(trip.title, people, trip.owner_id, trip) == "away") then
                 local going = H.travels(trip, people)
-                if going and FH.util.contains(going, at.id) and not FH.util.contains(going, item.owner_id) then perhaps[item.carrier .. int(item.id) .. " " .. item.date] = who.short .. (begins and " leaves that day" or " is back that day") end
+                if going and FH.util.contains(going, at.id) and not FH.util.contains(going, item.owner_id) then perhaps[item.carrier .. int(item.id) .. " " .. item.date] = who.short .. (begins and " leaves" or " is back") .. on_day(item.date) end
             end
         end
     end

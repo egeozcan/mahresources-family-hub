@@ -251,6 +251,10 @@ One changed round of an event, or a later round of a to-do, becomes an entry of
 its own and the series skips that date. A new rhythm (op `move`) starts the count at
 the round the person looked at when the old first date would leave that one out.
 
+`given` on a to-do that repeats ("2027-04-11 > 2027-04-13") keeps which of its rounds are entries of
+their own, and on which day: once that day has come, an earlier round that was not ticked is over
+(`FH.rules.turned_over`), as if the round had been the chore's own.
+
 `bins_of` on a to-do names the residence whose bins it is about. While such a to-do is
 open, `H.agenda` leaves out that residence's bin days. Bin days before today are left out too:
 nothing says whether the bins went out. Their menu is the one of a chore under the rule

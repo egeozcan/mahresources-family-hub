@@ -483,9 +483,10 @@ end
 -- "Mon to Thu", the weekdays from one to the other written out: "homework every monday, tuesday, wednesday and thursday".
 -- nil without such days, or where the line says which week or how often.
 local NAMES = { "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday" }
-function C.every_day_of(line)
+-- With `days` those are put there instead of "every …".
+function C.every_day_of(line, days_instead)
     local low = " " .. line:lower() .. " "
-    if low:find("%severy%s") or low:find("%sweek[%s,]") or low:find("%sfrom%s") or low:find("%suntil%s") or low:find("%d%d?%s+%a%a%a") and R.MONTHS[low:match("%d%d?%s+(%a+)")] then return nil end
+    if not days_instead and low:find("%severy%s") or low:find("%sweek[%s,]") or low:find("%sfrom%s") or low:find("%suntil%s") or low:find("%d%d?%s+%a%a%a") and R.MONTHS[low:match("%d%d?%s+(%a+)")] then return nil end
     local from, to, one, two = low:find("%s(%a+)%s*%-%s*(%a+)[%s,]")
     if not from or not R.WEEKDAYS[one] or not R.WEEKDAYS[two] then from, to, one, two = low:find("%s(%a+)%s+to%s+(%a+)[%s,]") end
     if not from or not R.WEEKDAYS[one] or not R.WEEKDAYS[two] then return nil end
@@ -496,6 +497,7 @@ function C.every_day_of(line)
         for i = at, last - 1 do days[#days + 1] = NAMES[i] end
         text = "every " .. table.concat(days, ", ") .. " and " .. NAMES[last]
     end
+    if days_instead then text = days_instead end
     return U.trim((" " .. line .. " "):sub(1, from) .. text .. (" " .. line .. " "):sub(to))
 end
 -- "Gym mon to wed" may be every week: the line for that, and how the button for it is called. nil for a trip, a course, an

@@ -606,6 +606,11 @@ local MANY = { a = 1, one = 1, two = 2, three = 3, four = 4, five = 5, six = 6 }
 -- "Laundry starts again" and "swap dishwasher with Lena today": how this is said elsewhere, or nil. Only of what is there.
 local function in_other_words(said, env)
     local low = said:lower()
+    -- "Vacuum: Mira does it this week", "swap vacuum with Jonas this week"
+    local chore, who, rest = said:match("^(.-%S)%s*:%s*(%a+)%s+does%s+it(.*)$")
+    if chore and C.person_named(env.people, who:lower()) then return who .. " does " .. chore:sub(1, 1):lower() .. chore:sub(2) .. rest end
+    local swapped, other = said:match("^([sS]wap%s+.-%s+with%s+(%a+))%s+this%s+week$")
+    if swapped and C.person_named(env.people, other:lower()) then return swapped end
     for _, words in ipairs(AGAIN) do
         local what = low:match("^(%S.-)%s+" .. words .. "$")
         if what and not K.goes_on(said, env) and (the_one(what, env) or #(A.removed(env.today) or {}) > 0) then return said:sub(1, #what) .. " goes on" end
@@ -859,9 +864,33 @@ local function whole_month(text, today)
     return head .. " " .. (m == now and day or 1) .. " " .. month .. " to " .. D.days_in_month(year, m) .. " " .. month .. tail
 end
 
+-- "Lena chess every Monday 15:00, Mira or Jonas picks her up", "swimming with Mira or Jonas": who it is, is still open.
+-- The line without it, and the two; or nil.
+local GOES, WHOM = R.set_of("picks pick takes take brings bring drives drive collects collect fetches fetch"), R.set_of("her him them")
+local function either_goes(line, people)
+    local function named(word) return C.person_named(people, word:lower()) end
+    local head, one, two, does, whom, rest = line:match("^(.-%S),?%s+(%a+)%s+or%s+(%a+)%s+(%a+)%s+(%a+)%s*(%a*)[%.!]?$")
+    if head and named(one) and named(two) and GOES[does:lower()] and (WHOM[whom:lower()] or named(whom)) and (rest == "" or rest:lower() == "up" or rest:lower() == "there" or rest:lower() == "home" or rest:lower() == "along") then
+        return head, named(one), named(two)
+    end
+    one, two, does, whom, rest = line:match("^(%a+)%s+or%s+(%a+)%s+(%a+)%s+(%a+)%s+to%s+(.+)$")
+    if one and named(one) and named(two) and GOES[does:lower()] and named(whom) then return whom .. " " .. rest, named(one), named(two) end
+    head, one, two, rest = line:match("^(.-%S)%s+with%s+(%a+)%s+or%s+(%a+)(.*)$")
+    if head and named(one) and named(two) and (rest == "" or rest:find("^[%s,%.]")) then return U.trim(head .. rest), named(one), named(two) end
+    return nil
+end
+
 local parse = C.parse
 function C.parse(text, opts)
     text = tostring(text or "")
+    if opts.people and not opts.kind and not text:find("\n") and text:find("%sor%s") then
+        local head, one, two = either_goes(text, opts.people)
+        local read = head and parse(head, opts) or nil
+        if read and read.kind == "event" and read.date and not read.with and not read.more and read.person_id and read.person_id ~= one.id and read.person_id ~= two.id then
+            read.either = { one, two }
+            return read
+        end
+    end
     if opts.people and not opts.kind and not text:find("\n") and text:lower():find("%seach") then
         local lines = each_own(text, opts.people)
         local read = lines and parse(lines[1], opts) or nil
@@ -918,6 +947,19 @@ function C.parse(text, opts)
             end
         end
     end
+    -- "Make lunch boxes Monday to Friday" is ticked every day, and of every week; "28 December to 1 January", or next
+    -- week's, once on each of these days.
+    if read.kind == "todo" and read.ends_on and read.date and not read.repeats and not opts.repeats and opts.people and not text:find("\n") then
+        local days = D.long(read.date):gsub("^%a+ ", "") .. " to " .. D.long(read.ends_on):gsub("^%a+ ", "")
+        local weekly, once = C.every_day_of(text), C.every_day_of(text, days)
+        local all = weekly and parse(weekly, opts) or nil
+        if all and all.kind == "todo" and all.repeats then
+            all.only_week = once and { text = once, from = read.date, to = read.ends_on } or nil
+            read = all
+        elseif D.diff(read.date, read.ends_on) < 32 then
+            read.repeats, read.until_day, read.ends_on, read.week, read.hint, read.unread = "daily", read.ends_on, nil, nil, nil, nil
+        end
+    end
     if read.repeats and (read.kind == "todo" or read.kind == "event") then
         local title = read.title
         -- "Gym also on Thursdays", and there is none yet.
@@ -958,5 +1000,20 @@ A.OPS.delete = function(args, env)
     end
     local out = removed(args, env)
     if kit then out.offer = A.and_offer(out.offer, kit) end
+    return out
+end
+
+local preview = K.preview
+function K.preview(read, args, env)
+    if read and read.either and tostring(args.with or "") == "" and not tostring(args.touched):find("with", 1, true) then
+        local one, two = read.either[1].name:match("^%S+"), read.either[2].name:match("^%S+")
+        local choices = { { label = one, set = { with = one } }, { label = two, set = { with = two } } }
+        if read.repeats then choices[3] = { label = "In turns", set = { with = FH.rules.TURNS .. one .. ", " .. two } } end
+        return { text = "Who goes along?", choices = choices }
+    end
+    local out = preview(read, args, env)
+    if not out and read and read.only_week and tostring(args.touched or "") == "" then
+        return { text = "", choices = { { label = "Only " .. D.short(read.only_week.from, env.today) .. " to " .. D.short(read.only_week.to, env.today), op = { op = "capture", text = read.only_week.text }, clears = true } } }
+    end
     return out
 end

@@ -6125,6 +6125,44 @@ do
   end
   from_then_on() end
 
+  do local function as_planned()
+    -- "Monday to Friday" is every week, and one week is a tap away.
+    local lunch = parse("make lunch boxes Monday to Friday")
+    eq(lunch.says, "To-do: make lunch boxes · starting Tue 22 Dec, every weekday · nobody yet", "every weekday")
+    eq(lunch.ask.choices[1].label, "Only Mon 28 Dec to Fri 1 Jan", "or one week")
+    eq(parse(lunch.ask.choices[1].op.text).says, "To-do: make lunch boxes · Mon 28 Dec, every day until Fri 1 Jan · nobody yet", "on each of its days")
+    truthy(parse("make lunch boxes next week Monday to Friday").says:find("every day until", 1, true), "a week that is named is that one")
+    -- Who takes her is still open.
+    for _, text in ipairs({ "Lena chess every Monday 15:00, Mira or Theo picks her up", "Lena chess every Monday 15:00 with Mira or Theo" }) do
+      local open_yet = parse(text)
+      eq(open_yet.says, "Event: Lena chess · Mon 28 Dec 15:00, every week · Lena", "one entry: " .. text)
+      eq(open_yet.ask.choices[1].label .. open_yet.ask.choices[2].label .. open_yet.ask.choices[3].label, "MiraTheoIn turns", "asked")
+    end
+    truthy(parse("put the bins out every Thursday evening").says:find("gone after a day", 1, true), "bin day, however it is said")
+
+    line("polish shoes every Tuesday Lena and Theo take turns")
+    local shoes = nil
+    for key, each in pairs(lib.note) do if each.name == "polish shoes" then shoes = key end end
+    truthy(parse("polish shoes: Theo does it this week").says:find("^Give “polish shoes” on Tue 22 Dec to Theo"), "handed over by typing")
+    line("scour the pans every Friday Mira and Theo take turns")
+    eq(parse("swap scour the pans with Theo this week").says, "Swap “scour the pans”: Theo Fri 25 Dec, Mira Fri 1 Jan", "swapped by typing")
+    clear("scour the pans")
+    -- Lena's 22nd is still open. She has Theo's 29th too, and he her 5th: the 12th stays his, whatever is ticked.
+    send({ op = "move", rule = "todo_due", id = shoes, only = "2026-12-29", person_id = tostring(lena) })
+    send({ op = "move", rule = "todo_due", id = shoes, only = "2027-01-05", person_id = tostring(theo), swapped = true })
+    eq(lib.note[shoes].meta.given, "2027-01-05 > 2027-01-05, 2026-12-29 > 2026-12-29", "which are entries of their own")
+    local all_of = { { id = mira, name = "Mira Example" }, { id = lena, name = "Lena Example" }, { id = theo, name = "Theo Example" } }
+    local still_late = FH.rules.as_of(lib.note[shoes], "2026-12-28", all_of)
+    eq(still_late.meta.due .. " " .. still_late.ownerId, "2026-12-22 " .. lena, "late until the next one comes")
+    local passed_on = FH.rules.as_of(lib.note[shoes], "2026-12-30", all_of)
+    eq(passed_on.meta.due .. " " .. passed_on.ownerId .. " " .. passed_on.lapsed.missed, "2027-01-12 " .. theo .. " 2026-12-22", "not late twice, and the turns are as planned")
+    -- A chore of one person that was put on another day: the same.
+    local plain = FH.rules.as_of({ id = 1, name = "polish it", ownerId = lena, meta = { due = "2026-12-22", repeats = "weekly", status = "open", skips = "2026-12-29", given = "2026-12-29 > 2026-12-31" } }, "2026-12-30", all_of)
+    eq(plain.meta.due, "2026-12-22", "until its new day")
+    for _ = 1, 3 do clear("polish shoes") end
+  end
+  as_planned() end
+
   local function some_months()
     -- Somebody takes over the bedding while Jonas is away, and does not get to it: it is late, until its next round comes.
     local bedding = add("note", "todo", "Change the sheets", { due = "2026-12-24", repeats = "biweekly", status = "open" }, mira)

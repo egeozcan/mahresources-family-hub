@@ -1199,7 +1199,8 @@ do
     { "wifi password for the lake is oak-tree-9", "note | wifi password for the lake is oak-tree-9" }, { "locker code lena 4711", "note | locker code lena 4711 | Lena" },
     { "change wifi password", "todo | change wifi password" }, { "call 030 12345", "todo | call 030 12345" }, { "new jacket for theo size 122", "todo | new jacket for theo size 122" },
   }) do eq(line(c[1]), c[2], c[1]) end
-  for text, want in pairs({ ["descale kettle every 5 months"] = "every 5 months", ["tetanus every 10 years"] = "every 10 years", ["call helga twice a week"] = "Which days?", ["smoke alarm test twice a month"] = "cannot repeat \226\128\156twice a month", ["swimming every Tuesday except public holidays"] = "The hub knows no public holidays", ["violin daily except Sunday"] = "Sundays are not left out" }) do
+  eq(#read("violin daily except Sunday").also .. #read("hoover every day but Sunday").also, "55", "six days a week are six days")
+  for text, want in pairs({ ["descale kettle every 5 months"] = "every 5 months", ["tetanus every 10 years"] = "every 10 years", ["call helga twice a week"] = "Which days?", ["smoke alarm test twice a month"] = "cannot repeat \226\128\156twice a month", ["swimming every Tuesday except public holidays"] = "The hub knows no public holidays" }) do
     truthy((read(text).hint or ""):find(want, 1, true), "a rhythm that is not kept is said: " .. text)
   end
   for _, text in ipairs({ "descale kettle every 5 months", "tetanus every 10 years", "call helga twice a week", "haircut every few weeks" }) do eq(read(text).unread, "repeats", "and Repeats opens: " .. text) end
