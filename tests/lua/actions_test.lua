@@ -3941,8 +3941,8 @@ do
   eq(lib.note[bins].meta.with, "in turns with Lena", "undone")
   asked = parse("Jonas takes the bins out")
   eq(asked.kind .. " " .. asked.ask.text .. " " .. asked.ask.choices[1].label, "todo It is a chore already, every Wed. Give “Take the bins out” to Jonas, from now on", "offered, for it may be meant once")
-  asked = parse("Jonas takes the bins out on Wed 6 Jan").ask.choices[1]
-  eq(asked.label, "Give “Take the bins out” on Wed 6 Jan to Jonas", "one round, with its day")
+  asked = parse("Jonas takes the bins out on Wed 6 Jan")
+  eq(asked.says .. " " .. asked.ask.choices[1].label, "Give “Take the bins out” on Wed 6 Jan to Jonas, only this time Make a new entry", "one round, with its day")
   local r = send({ op = "capture", text = "Lena cleans the litter box" })
   eq(r.offer.label, "Give “Clean the litter box” to Lena, from now on", "the message offers it as well")
   r = send(r.offer.op)
@@ -4408,9 +4408,9 @@ do
   local before = line("school run every school day 7:30 Mira")
   local free_before = line("school holidays 24 December to 10 January")
   truthy(free_before.message:find("school run", 1, true) and free_before.message:find("are off then: no school.", 1, true), "whoever drives: " .. free_before.message)
-  eq(named("group", "school run").meta.skips:sub(1, 10), "2026-12-24", "from the first day")
+  eq(named("note", "school run").meta.skips:sub(1, 10), "2026-12-24", "from the first day")
   send(free_before.undo)
-  eq(named("group", "school run").meta.skips, nil, "and back with the undo")
+  eq(named("note", "school run").meta.skips, nil, "and back with the undo")
   send(before.undo)
 
   -- The holidays: it is off without a question, and what else is for school is ticked.
@@ -5422,6 +5422,47 @@ do
   truthy(parse("rowing Theo every Tue and Thu 16:00 from 2 March to 24 June").says:find("Tue 2 Mar", 1, true) and parse("rowing Theo every Tue and Thu 16:00 from 2 March to 24 June").says:find("Thu 4 Mar", 1, true), parse("rowing Theo every Tue and Thu 16:00 from 2 March to 24 June").says)
   truthy(parse("rowing Tue and Thu 16:00 from March to June").says:find("Tue 2 Mar", 1, true), parse("rowing Tue and Thu 16:00 from March to June").says)
   truthy(parse("pay the piper once a quarter").says:find("every 3 months", 1, true), parse("pay the piper once a quarter").says)
+
+  -- One thing that was skipped for a trip goes on after all.
+  local dry_pots = add("note", "todo", "Water the pots", { status = "open", due = "2027-01-11", repeats = "daily" }, mira)
+  local off_days = add("group", "event", "Mira away", { date = "2027-01-11", ends_on = "2027-01-13" }, mira)
+  calendar()
+  lib.note[dry_pots].meta.skips, lib.note[dry_pots].meta.called_off = "2027-01-11, 2027-01-12, 2027-01-13", "2027-01-11, 2027-01-12, 2027-01-13"
+  calendar()
+  local way = FH.away.list(env(), lib.group[off_days]).back[1]
+  eq(way.name .. " " .. #way.dates, "Water the pots 3", "each has its way back")
+  r = send({ op = "away_put_back", trip = off_days, carrier = "event", rule = way.rule, id = way.id, dates = way.dates })
+  eq(tostring(lib.note[dry_pots].meta.skips) .. " " .. tostring(lib.group[off_days].meta.goes_on), "nil Water the pots", "back, and not asked about again")
+  send(r.undo)
+  eq(tostring(lib.note[dry_pots].meta.called_off) .. " " .. tostring(lib.group[off_days].meta.goes_on), "2027-01-11, 2027-01-12, 2027-01-13 nil", "undone")
+  lib.note[dry_pots], lib.group[off_days] = nil, nil
+
+  -- The school run is somebody's job: handed over for a day, for some days, and while she is away.
+  line("school run every day 7:40 Mira")
+  local by_car = named("note", "school run")
+  eq(by_car and by_car.ownerId, mira, "a to-do")
+  for words, want in pairs({
+    ["Lena does the school run on 6 January"] = "Give “school run” on Wed 6 Jan to Lena, only this time",
+    ["Lena does the school run 11 to 15 January"] = "Give “school run” to Lena, Mon 11 Jan to Fri 15 Jan",
+    ["Lena does the school run from 11 January to 15 January"] = "Give “school run” to Lena, Mon 11 Jan to Fri 15 Jan",
+    ["Lena does the school run until Friday"] = "Give “school run” to Lena, Tue 22 Dec to Fri 25 Dec",
+  }) do eq(parse(words).says, want, words) end
+  r = line("Lena does the school run 11 to 15 January")
+  eq(r.message, "school run: Lena has it Mon 11 Jan to Fri 15 Jan.", "given")
+  eq(parse("Lena does the school run 18 to 20 January").says, "Give “school run” to Lena, Mon 18 Jan to Wed 20 Jan", "what she has already is no second one")
+  send(r.undo)
+  eq(by_car.meta.skips, nil, "undone")
+  clear("school run")
+  -- On the calendar it goes on without her, too, once somebody has it.
+  local ride = add("group", "event", "School run", { date = "2026-12-22", time = "07:40", repeats = "daily" }, mira)
+  local without_her = add("group", "event", "Mira away", { date = "2027-01-11", ends_on = "2027-01-13" }, mira)
+  calendar()
+  local one = nil
+  for _, row in ipairs(FH.away.list(env(), lib.group[without_her]).rows) do if row.row.id == ride then one = row end end
+  eq(tostring(one and one.on) .. " " .. tostring(one and one.ask), "false job", "somebody has to do it")
+  local lent = FH.away.give(one, "2027-01-13", { id = lena, short = "Lena" }, env())
+  eq(lib.group[lent.id].ownerId .. " " .. tostring(lib.group[lent.id].meta.with), lena .. " nil", "hers for these days")
+  lib.group[lent.id], lib.group[ride], lib.group[without_her] = nil, nil, nil
 end
 
 -- Metadata survives a round trip through Lua -------------------------------------------------

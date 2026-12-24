@@ -1280,13 +1280,18 @@ end
 do
   local usual = { id = 5, key = "todo:5", rule = "todo_due", repeats = "daily", date = "2026-12-24" }
   local stand = { id = 9, key = "todo:9", rule = "todo_due", repeats = "daily", date = "2026-12-22", stands_for = 5 }
-  -- Who picks Theo up is the plan of each day, and stands there.
+  -- What comes every day is said once, and who takes Theo with it.
   local function run(over)
     local one = { rule = "event_date", carrier = "event", id = 7, key = "event:7", date = "2026-12-22", title = "School", repeats = "weekdays" }
     for k, v in pairs(over) do one[k] = v end
     return #FH.week.daily_apart({ one })
   end
-  eq(run({}) .. run({ time = "08:00" }) .. run({ with = "all of us" }) .. run({ title = "pick up Theo" }) .. run({ title = "Judo", with = "Jonas" }) .. run({ rule = "todo_due", title = "pick up Theo" }), "000110", "in the grid")
+  eq(run({}) .. run({ time = "08:00" }) .. run({ with = "all of us" }) .. run({ title = "pick up Theo" }) .. run({ title = "Judo", with = "Jonas" }) .. run({ rule = "todo_due", title = "pick up Theo" }), "000100", "in the grid: only whom nobody fetches yet")
+  eq(run({ title = "Judo", with = "Jonas", clashes = { "Jonas also: 08:00 Dentist" } }) .. run({ title = "Judo", with = "in turns with Jonas" }) .. run({ title = "Judo", with = "Jonas", may_be_away = "Jonas leaves that day" }), "111", "and the day on which it does not work out, or whose turn it is")
+  local ride = { rule = "event_date", carrier = "event", id = 7, key = "event:7", date = "2026-12-22", title = "Judo", repeats = "daily", with = "Jonas" }
+  local with_helga = { rule = "event_date", carrier = "event", id = 8, key = "event:8", date = "2026-12-23", title = "Judo", with = "Helga", stands_for = 7 }
+  local _, _, _, apart = FH.week.daily_apart({ ride, with_helga })
+  eq(table.concat(apart["event7"], ","), "Wed", "and the line says on which day it is somebody else")
   local _, daily, days = FH.week.daily_apart({ stand, usual })
   eq(#daily .. " " .. daily[1].id .. " " .. daily[1].meanwhile.id, "1 9 5", "one line, for the one that is due first")
   eq(days[daily[1].key][1].date .. " " .. days[daily[1].key][2].date, "2026-12-22 2026-12-24", "with the days of both")

@@ -2807,11 +2807,12 @@
   root.addEventListener('click', (event) => {
     const pop = event.target.closest('.fh-pop > summary, [data-fh-add]') && !toast.hidden;
     if (!pop) return;
-    setTimeout(() => {
-      const panel = root.querySelector('.fh-pop[open] .fh-pop__body')?.getBoundingClientRect();
+    // Once more when the page has scrolled to it.
+    for (const wait of [50, 500]) setTimeout(() => {
+      const panel = !toast.hidden && root.querySelector('.fh-pop[open] .fh-pop__body')?.getBoundingClientRect();
       const message = toast.getBoundingClientRect();
       if (panel && panel.bottom > message.top && panel.top < message.bottom && panel.right > message.left && panel.left < message.right) hideToast();
-    }, 50);
+    }, wait);
   });
   // One question about a line and its answers. Each fills a field, as if she had chosen it there,
   // or does something at once: `choose` knows which. Drawn again only when it is another question.

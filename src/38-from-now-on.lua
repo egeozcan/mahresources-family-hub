@@ -436,6 +436,10 @@ local function chore_named(verb, what, env)
             if not same then found[#found + 1] = row elseif tostring(meta.due) < tostring(found[same].meta.due) then found[same] = row end
         end
     end
+    -- What somebody has for some days beside the usual one is no second chore.
+    for i = #found, 1, -1 do
+        for _, other in ipairs(#found > 1 and found or {}) do if tonumber(found[i].meta.round_of) == other.id then table.remove(found, i) break end end
+    end
     if #found == 1 then return FH.rules.as_of(found[1], env.today, env.people) end
     local same = #found > 1
     for _, one in ipairs(found) do same = same and one.name == found[1].name and one.ownerId == found[1].ownerId and one.meta.repeats == "weekly" or false end

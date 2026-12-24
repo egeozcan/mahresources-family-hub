@@ -2008,6 +2008,8 @@ A.op("one_day", function(args, env)
     local date, rule, _, kind = A.need_date(args.date), rule_of(args, "move")
     local row = A.entry(kind, args.id, rule.carrier, env.tax)
     if args.to == "skip" then return A.skip_item(rule, kind, row, date, env) end
+    -- Who takes Theo that day.
+    if kind == "group" then return A.OPS.move({ rule = rule.id, id = row.id, only = date, span = "once", with = A.person(args.to, env).short }, env) end
     return A.OPS.move({ rule = rule.id, id = row.id, only = date, span = "once", person_id = args.to }, env)
 end)
 
@@ -2330,7 +2332,8 @@ local function move(rule, kind, row, args, env)
         local person = A.person(args.person_id, env)
         if (person and person.id) ~= row.ownerId then
             owner = person and person.id or A.nobody() or 0
-            parts[#parts + 1] = person and ("given to " .. person.short) or "nobody's yet"
+            local was = person and every and args.with == nil and tostring(meta.with):find(FH.rules.TURNS, 1, true) == 1 and FH.hub.person_in(env, row.ownerId)
+            parts[#parts + 1] = was and (person.short .. " takes " .. was.short .. "'s place, " .. FH.hub.with_text(meta.with)) or person and ("given to " .. person.short) or "nobody's yet"
             -- Covering one round: the next one goes back.
             if rule.id == "todo_due" and meta.repeats and meta.repeats ~= "" then
                 local before, usual = A.person_named(row.ownerId, env), meta.usually

@@ -25,6 +25,11 @@ local function has_its_day(name)
     return false
 end
 
+-- "School run", "kita drop-off": somebody grown brings or fetches the children, and no name says whom.
+local RUNS = { ["school run"] = true, ["the school run"] = true, ["kita run"] = true, ["nursery run"] = true, ["kindergarten run"] = true, ["school drop off"] = true, ["school pick up"] = true, ["school pickup"] = true,
+    ["kita drop off"] = true, ["kita pick up"] = true, ["kita pickup"] = true, ["nursery drop off"] = true, ["nursery pick up"] = true, ["nursery pickup"] = true, ["school dropoff"] = true, ["kita dropoff"] = true, ["nursery dropoff"] = true }
+function C.is_run(title) return RUNS[(tostring(title):lower():gsub("%-", " "):gsub("%s+", " "))] or false end
+
 -- "Put the kids to bed" on Mondays, Wednesdays and Fridays, or on more days of the week for two of them, is a routine as
 -- what is done every day is: one that was missed is over.
 function C.a_routine(parts)
@@ -50,6 +55,9 @@ C.parse = function(text, opts)
     local read = parse(since > 0 and line or text, opts)
     if since > 0 and read and read.kind == "todo" and read.repeats then read.from_done = true end
     if read and not read.op then C.a_routine({ read }) end
+    -- "School run every weekday 7:40 Mira" is a job: somebody else can have it while she is away.
+    if read and read.kind == "event" and not opts.kind and not read.op and read.repeats and not read.more and not read.with and not read.time_to and C.is_run(read.title) and #C.all_mentioned(read.title, opts.people or {}) == 0
+        and not (read.person_id and FH.hub.is_child(opts.people, read.person_id)) then read.kind = "todo" end
     if read and read.kind == "todo" and read.repeats and not FH.rules.EVERY_DAY[read.repeats]
         and (C.no_use_later(read.title) or FH.hub.is_lift(read.title) and #C.all_mentioned(read.title, opts.people or {}) > 0) then read.let_go = true end
     -- "Descale the kettle every 6 weeks" has no day of its own. What is paid or put out at the kerb has, said or not.

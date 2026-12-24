@@ -234,6 +234,24 @@ local function by_me(line, env)
     return FH.ui.first_name(env.me.name) .. " " .. K.third(verb) .. rest
 end
 
+-- "Jonas does the litter box 8 to 12 February", "Jonas does the school run until Friday": these days of a daily job.
+local function on_days(line, env)
+    if not C.person_named(env.people, (line:match("^%a+") or ""):lower()) or not line:find("%d") and not line:lower():find("%suntil%s") and not line:lower():find("%sto%s") then return nil end
+    local words = {}
+    for word in line:gmatch("%S+") do words[#words + 1] = word end
+    for i = 4, #words do
+        local read = C.parse("x " .. table.concat(words, " ", i), { today = env.today, people = {}, kind = "event", single = true })
+        -- "Until Friday" is from today on.
+        if words[i]:lower() == "until" and not read.ends_on then read.date, read.ends_on = env.today, read.until_day or read.date end
+        if U.trim(read.title) == "x" and read.date and read.ends_on and not read.time and not read.repeats and not read.also and read.ends_on >= env.today then
+            local from = read.date < env.today and env.today or read.date
+            if D.diff(from, read.ends_on) > 31 then return nil end
+            return K.gives_days(table.concat(words, " ", 1, i - 1), from, D.add(read.ends_on, 1), env)
+        end
+    end
+    return nil
+end
+
 -- "Jonas picks up Theo on Wednesday", and Helga does so every week: this once it is his, in one step.
 local function this_once(line, env)
     if not C.person_named(env.people, (line:match("^%a+") or ""):lower()) then return nil end
@@ -242,6 +260,9 @@ local function this_once(line, env)
     local ask = K.preview(read, { text = line }, env)
     local first, always = ask and ask.choices and ask.choices[1], ask and ask.choices and ask.choices[2]
     local op = first and first.op
+    if op and op.op == "move" and op.rule == "todo_due" and op.only == read.date and op.person_id and not op.date and first.label:find("^Give ") then
+        return { kind = "move", title = read.title, says = first.label .. ", only this time", op = op }
+    end
     if not op or op.op ~= "move" or op.rule ~= "event_date" or not op.only or op.only ~= read.date or not op.with or op.date or read.time and not first.label:find(read.time, 1, true) then return nil end
     return { kind = "move", title = read.title, says = first.label:gsub(",%s+this%s+time$", "") .. ", only this time", op = op,
         asks = always and "Or:" or nil, choices = always and always.op and always.op.op == "move" and { { label = always.label, op = always.op, clears = true }, { label = "Make a new entry", set = { kind = read.kind } } } or nil }
@@ -321,7 +342,7 @@ function K.move(text, env, day, office, this_week)
         there = K.move(mine, env)
         if there and there.op and there.op.op == "move" then return there end
     end
-    there = whose_from_now(said, env) or this_once(said, env)
+    there = on_days(said, env) or whose_from_now(said, env) or this_once(said, env)
     if there then return there end
     if not line and not other then there = this_day(said, env) end
     -- "Bins every Friday instead of Thursday": the bins that are there, and no second ones.
@@ -751,7 +772,7 @@ local function other_week(read, args, env)
     if read.repeats ~= "biweekly" or read.kind ~= "todo" and read.kind ~= "event" or not read.date or read.also or read.more or read.ends_on or read.turns or tostring(args.touched or ""):find("date", 1, true) then return nil end
     local line = " " .. tostring(args.text or ""):lower() .. " "
     local rest, n = line, 0
-    for _, words in ipairs({ "%s+every%s+other%s+%a+day", "%s+every%s+second%s+%a+day", "%s+every%s+2%s+weeks%s+on%s+%a+day", "%s+every%s+two%s+weeks%s+on%s+%a+day", "%s+on%s+%a+day%s+every%s+2%s+weeks", "%s+on%s+%a+day%s+every%s+two%s+weeks", "%s+every%s+other%s+week%s+on%s+%a+day" }) do
+    for _, words in ipairs({ "%s+every%s+other%s+%a+day", "%s+every%s+second%s+%a+day", "%s+every%s+2nd%s+%a+day", "%s+every%s+2%s+weeks%s+on%s+%a+day", "%s+every%s+two%s+weeks%s+on%s+%a+day", "%s+on%s+%a+day%s+every%s+2%s+weeks", "%s+on%s+%a+day%s+every%s+two%s+weeks", "%s+every%s+other%s+week%s+on%s+%a+day" }) do
         if n == 0 then rest, n = line:gsub(words, " ", 1) end
     end
     if n == 0 or rest:find("%sfrom%s") or rest:find("%sstart") or C.parse((rest:gsub("%d%d?[:%.]%d%d", "")), { today = env.today, people = env.people }).date then return nil end

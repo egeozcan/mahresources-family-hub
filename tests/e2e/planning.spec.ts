@@ -1649,6 +1649,43 @@ test('"instead of" gives one round to somebody else, and a week of shifts offers
   await hub.admin.postForm(`/v1/note/delete?Id=${job}`, {});
 });
 
+test('the Week page says a daily ride once, whose job is open while they are away, and takes a range of days', async () => {
+  // A whole week that lies ahead, whatever day it is.
+  const today = seeded!.today;
+  const monday = addDays(today, 8 - (new Date(`${today}T00:00:00Z`).getUTCDay() || 7) + 7);
+  const ride = await createGroup(hub.admin, { name: 'Take Theo to chess', categoryId: tax!.groups.event, ownerId: seeded!.ids.theo, meta: { date: today, time: '06:10', repeats: 'daily', with: 'Mira' } });
+  const job = await createNote(hub.admin, { name: 'Air the cellar', noteTypeId: tax!.notes.todo, ownerId: seeded!.ids.jonas, meta: { status: 'open', due: today, repeats: 'daily' } });
+  const trip = await createGroup(hub.admin, { name: 'Jonas away', categoryId: tax!.groups.event, ownerId: seeded!.ids.jonas, meta: { date: addDays(monday, 1), ends_on: addDays(monday, 2) } });
+  await page.goto(`${HUB_PATH}/week?week=${monday}`);
+  const every = page.locator('#week-every');
+  await expect(every.locator('summary').first()).toContainText('Air the cellar (Jonas away Tue, Wed)');
+  await every.evaluate((el) => { (el as HTMLDetailsElement).open = true; });
+  await expect(every.locator('.fh-week__daily > ul > li', { hasText: 'Take Theo to chess' })).toHaveCount(1);
+  await expect(page.locator('.fh-week').getByRole('link', { name: 'Take Theo to chess' })).toHaveCount(0);
+  // One thing of the list of Jonas' days takes place after all, and is not asked about again.
+  await page.goto(`${HUB_PATH}/week?week=${monday}&skip=${trip}#away-${trip}`);
+  const list = page.locator('.fh-away', { hasText: 'Jonas away' }).first();
+  const fold = list.locator('summary').first();
+  if (!(await list.getByRole('checkbox', { name: /^Air the cellar/ }).isVisible())) await fold.click();
+  await list.getByRole('checkbox', { name: /^Air the cellar/ }).check();
+  await list.getByRole('button', { name: /^(Save|Skip what is ticked)$/ }).click();
+  await expect(status()).toContainText('Skipped');
+  const back = list.getByRole('button', { name: 'Put back: Air the cellar' });
+  if (!(await back.isVisible())) await fold.click();
+  expect((await new AxeBuilder({ page }).include('.fh-away').analyze()).violations).toEqual([]);
+  await back.click();
+  await expect(status()).toContainText('Air the cellar: back on ');
+  await expect(back).toHaveCount(0);
+  await page.goto(HUB_PATH);
+  await box().fill(`Mira airs the cellar ${addDays(monday, 1)} to ${addDays(monday, 2)}`);
+  await expect(says()).toContainText('Give “Air the cellar” to Mira');
+  await box().press('Enter');
+  await expect(status()).toContainText('Mira has it');
+  await undo();
+  for (const id of [ride, trip]) await hub.admin.postForm(`/v1/group/delete?Id=${id}`, {});
+  await hub.admin.postForm(`/v1/note/delete?Id=${job}`, {});
+});
+
 test('what I do myself, and what somebody does every week, changes the entry that is there', async () => {
   const today = seeded!.today;
   const day = addDays(today, 3);

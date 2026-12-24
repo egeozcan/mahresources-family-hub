@@ -163,7 +163,7 @@ function FH.rules.as_of(row, today, people)
     if not over and not FH.rules.passes(meta, row.name) then return row end
     -- The bag of Monday evening may still be packed on Tuesday morning.
     -- Whoever was picked up yesterday is at home, and nobody ticks that off.
-    local lift = meta.let_go == true and FH.hub.is_lift(row.name)
+    local lift = meta.let_go == true and FH.hub.is_lift(row.name) or FH.capture.is_run(row.name)
     local from = not FH.rules.EVERY_DAY[meta.repeats or ""] and not over and not lift and D.add(today, -1) or today
     if meta.due:sub(1, 10) >= from then return row end
     local now, copy, due = {}, {}, meta.due:sub(1, 10)

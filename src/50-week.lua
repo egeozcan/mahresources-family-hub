@@ -2285,10 +2285,11 @@ local function add_pop(view, day)
 end
 
 function W.every_day(repeats) return FH.rules.EVERY_DAY[repeats or ""] == true end
--- Said once above the week, and not on each of its days. Who picks Theo up is the plan of each day, and may clash there.
+-- Said once above the week, and not on each of its days. Who picks Theo up is said there as well, when it is the same
+-- person every day; a day on which that clashes, or on which nobody knows who does, stands in the grid.
 function W.said_once(rule, repeats, title, with)
     if not W.every_day(repeats) then return false end
-    return rule ~= "event_date" or (with or "") == H.ALL_OF_US or (with or "") == "" and not H.is_lift(title)
+    return rule ~= "event_date" or tostring(with):find(FH.rules.TURNS, 1, true) ~= 1 and ((with or "") ~= "" or not H.is_lift(title))
 end
 
 -- "Thu 21 Jan to Sun 24 Jan" for days without a gap, or each of them.
@@ -2368,10 +2369,17 @@ end
 -- the tick of the round that is due. Returns the items of the grid, the others, and by key the
 -- days of each of these.
 function W.daily_apart(items)
-    local out, daily, at, days = {}, {}, {}, {}
+    local out, daily, at, days, apart = {}, {}, {}, {}, {}
     for _, item in ipairs(items) do
-        if not W.said_once(item.rule, item.repeats, item.title, item.turns or item.company_text or item.with) then
+        local plan = item.rule == "event_date" and (item.company_text or item.with or "") ~= "" and (item.company_text or item.with) ~= H.ALL_OF_US
+        if plan and (item.clashes or item.may_be_away) or not W.said_once(item.rule, item.repeats, item.title, item.turns and FH.rules.TURNS or item.company_text or item.with) then
             out[#out + 1] = item
+            -- Done by somebody else that day, or in the way of something: the line of the others points to it.
+            if item.rule == "event_date" and (plan or item.stands_for) then
+                local whose = "event" .. U.int(item.stands_for or item.id)
+                apart[whose] = apart[whose] or {}
+                table.insert(apart[whose], D.short(item.date):match("^%a+"))
+            end
         elseif not at[item.key] then
             daily[#daily + 1] = item
             at[item.key], days[item.key] = #daily, { item }
@@ -2396,7 +2404,7 @@ function W.daily_apart(items)
             table.remove(daily, i)
         end
     end
-    return out, daily, days
+    return out, daily, days, apart
 end
 
 -- Where the days are stacked: Monday to Sunday as links, which stay in reach above them.
@@ -2416,9 +2424,17 @@ end
 -- `tally` counts the rounds of today: open, done.
 function W.daily_html(lines, tally)
     if #lines == 0 then return "" end
-    local all, said = tally.open + tally.done, table.concat(tally.names, ", ")
+    -- Whose job waits for somebody else is seen without opening it: "Empty the dishwasher (Lena away Tue, Thu)".
+    local names, waits = {}, {}
+    for i, name in ipairs(tally.names) do
+        local gone = tally.away and tally.away[name]
+        names[i] = name .. (gone and " (" .. table.concat(gone, ", ") .. ")" or "")
+        if gone then waits[#waits + 1] = names[i] end
+    end
+    local all, said = tally.open + tally.done, table.concat(names, ", ")
     if all > 0 then
         said = tally.open == 0 and (all == 1 and "done for today" or "all " .. all .. " done for today") or tally.open .. " of " .. all .. " open"
+        if #waits > 0 then said = said .. " · " .. table.concat(waits, ", ") end
     end
     -- What pauses all week would be nowhere to be seen while the line is closed.
     if #(tally.paused or {}) > 0 then said = said .. (said ~= "" and ", " or "") .. "paused: " .. table.concat(tally.paused, ", ") end
@@ -2460,11 +2476,17 @@ local function grid_html(view)
     end
     local cells = {}
     local banner = FH.away.week_html(view)
-    local week_items, daily, daily_days = W.daily_apart(W.without_holidays(view.items, env, banner))
+    -- What clashes is known once all of them are spread, and decides what stands on its day.
+    local week_items = W.without_holidays(view.items, env, banner)
     env.agenda = H.spread(week_items, env.people, view.person)
+    local daily, daily_days, daily_apart = select(2, W.daily_apart(week_items))
+    local above_days = {}
+    for _, item in ipairs(daily) do
+        for _, one in ipairs(daily_days[item.key]) do above_days[one.rule .. U.int(one.id) .. " " .. one.date] = true end
+    end
     for _, at in ipairs(env.agenda) do
         local item, g = at.item, at.id and groups[at.id] or everyone
-        if shown(at.id) then
+        if shown(at.id) and not above_days[item.rule .. U.int(item.id) .. " " .. item.date] then
             g.used = true
             local cell = item.date .. g.key
             cells[cell] = cells[cell] or {}
@@ -2597,7 +2619,7 @@ local function grid_html(view)
             .. table.concat(parts) .. "</div>"
     end
     local earlier = past > 0 and past < 7 and ('<details class="fh-fold fh-week__earlier" id="week-earlier"><summary>Earlier this week</summary></details>') or ""
-    local always, tally = {}, { open = 0, done = 0, names = {} }
+    local always, tally = {}, { open = 0, done = 0, names = {}, away = {} }
     for i = view.person and #daily or 0, 1, -1 do
         local theirs = FH.util.contains(daily[i].company or {}, view.person)
         for _, one in ipairs(daily_days[daily[i].key]) do theirs = theirs or shown(one.owner_id) end
@@ -2627,6 +2649,13 @@ local function grid_html(view)
             if item.rule == TODO and W.is_away(env, one) then table.insert(off[whom], one.date) end
             table.insert(by[whom], D.short(one.date):match("^%a+"))
         end
+        for _, whom in ipairs(order_of) do
+            local gone = W.away_html(off[whom], #by[whom]):gsub("<[^>]*>", ""):gsub("^, ", " ")
+            if gone ~= "" then
+                tally.away[item.title] = tally.away[item.title] or {}
+                table.insert(tally.away[item.title], whom .. gone)
+            end
+        end
         if #order_of > 1 then
             said = {}
             for _, whom in ipairs(order_of) do
@@ -2650,6 +2679,8 @@ local function grid_html(view)
         if first > env.today and first > view.monday and (item.starts or D.diff(env.today, first) > 1) and not (item.repeats == "weekdays" and D.diff(env.today, first) < 4 and not item.starts) then said[#said + 1] = "from " .. D.short(first):match("^%a+") end
         local whose = not item.usually and H.whose_html(item, env, "every-" .. U.int(item.id)) or ""
         if item.repeats == "weekdays" then said[#said + 1] = item.school_days and "school days" or "weekdays" end
+        local see = item.rule == "event_date" and daily_apart["event" .. U.int(item.id)]
+        if see then said[#said + 1] = "but see " .. esc(table.concat(see, ", ")) end
         local other = item.meanwhile
         local stand = other and (other.stands_for and other or item)
         if stand then

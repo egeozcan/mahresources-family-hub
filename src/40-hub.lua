@@ -1456,6 +1456,7 @@ end
 -- What comes every day stands once for the whole week, so she says first which of its days
 -- still to come (item.days_ahead) she means: { date, short }.
 local function one_day(item, id, env, able)
+    local to_whom = item.carrier == "event" and "This time with" or "Give this one to"
     local days, give = {}, {}
     for i, one in ipairs(item.days_ahead) do
         days[i] = '<label class="fh-btn"><input type="radio" name="date" value="' .. one.date .. '" data-fh-name="' .. esc(D.short(one.date, env.today)) .. '"' .. (i == 1 and " checked" or "") .. "> " .. esc(day_name(one.date, env.today) .. (one.short and ": " .. one.short or "")) .. "</label>"
@@ -1463,7 +1464,7 @@ local function one_day(item, id, env, able)
     for i, p in ipairs(able) do give[i] = '<button type="submit" class="fh-btn" name="to" value="' .. U.int(p.id) .. '" aria-label="' .. esc(p.short .. ": " .. item.title .. ", this one") .. '">' .. esc(p.short) .. "</button>" end
     return U.form(id .. "-one", "one_day", { rule = item.rule, id = item.id }) .. '<div class="fh-also" data-fh-days role="radiogroup" aria-labelledby="' .. id .. '-one-day"><p id="' .. id .. '-one-day">Which day?</p><div class="fh-actions">' .. table.concat(days) .. "</div></div>"
         .. '<div class="fh-actions"><button type="submit" class="fh-btn" name="to" value="skip" aria-label="' .. esc("Skip it: " .. item.title) .. '">Skip it</button></div>'
-        .. (#give > 0 and '<div class="fh-actions" role="group" aria-label="Give this one to"><span class="fh-muted fh-this-time">Give this one to:</span>' .. table.concat(give) .. "</div>" or "") .. "</form>"
+        .. (#give > 0 and '<div class="fh-actions" role="group" aria-label="' .. to_whom .. '"><span class="fh-muted fh-this-time">' .. to_whom .. ':</span>' .. table.concat(give) .. "</div>" or "") .. "</form>"
 end
 
 -- The last round of what repeats until a day.
@@ -1776,6 +1777,7 @@ local function move_form(item, id, env)
         end
     end
     local rota = not stand and (event and only and (item.turns or #(item.company or {}) > 0 or H.is_young(env, item.owner_id)) or #able > 0 and only and (item.owner_id or item.with))
+    if drives and item.days_ahead then for _, p in ipairs(H.go_along(item, env)) do if p.id ~= item.company[1] then able[#able + 1] = p end end end
     local picks = item.days_ahead and one_day(item, id, env, able) or ""
     for _, p in ipairs(picks == "" and able or {}) do
         if p.id ~= item.owner_id then

@@ -1236,7 +1236,7 @@ test('a trip skips what repeats while they are away, and one Undo takes it back'
   await expect(status()).not.toContainText('litter box');
   // What goes on is not ticked when she comes back to the list.
   await expect(line('Clean the litter box')).not.toBeChecked();
-  await expect(away).toContainText('Skipped already: ');
+  await expect(away).toContainText('Skipped already:');
   await undo();
   await expect(line('Climbing')).toBeChecked();
   // Helga does it meanwhile: hers for these days, and not skipped.
@@ -3516,17 +3516,18 @@ test('a lesson that stops takes its bag along, a daily chore says on which day i
   for (const id of [bag, goat]) await hub.admin.postForm(`/v1/note/delete?Id=${id}`, {});
 });
 
-test('the day chosen for a daily chore goes for all of its menu, and who fetches a child stands on each day', async () => {
+test('the day chosen for a daily chore goes for all of its menu, and who fetches a child stands on the days that do not work out', async () => {
   const at = (n: number) => addDays(monday, 392 + n);
   const short = (iso: string) => new Date(`${iso}T00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
   const hens = await createNote(hub.admin, { name: 'Feed the hens', noteTypeId: tax!.notes.todo, ownerId: ids.lena, meta: { status: 'open', due: at(0), repeats: 'daily' } });
   const run = await createGroup(hub.admin, { name: 'Pick up Theo from Zumba', categoryId: tax!.groups.event, ownerId: ids.theo, meta: { date: at(0), time: '15:00', repeats: 'weekdays', with: 'Jonas' } });
   const away = await createGroup(hub.admin, { name: 'Jonas away', categoryId: tax!.groups.event, ownerId: ids.jonas, meta: { date: at(1), ends_on: at(3) } });
   await page.goto(`${WEEK}?week=${at(0)}`);
-  await expect(page.locator('.fh-week__daily')).not.toContainText('Pick up Theo from Zumba');
+  // Said once for Monday and Friday, and the line points to the others.
+  await expect(page.locator('.fh-week__daily')).toContainText(/Pick up Theo from Zumba.*but see Tue, Wed, Thu/);
   await expect(page.locator(`#day-${at(2)}`)).toBeAttached();
   const runs = page.locator('.fh-item').filter({ has: page.getByRole('link', { name: 'Pick up Theo from Zumba' }) });
-  await expect(runs).toHaveCount(10);
+  await expect(runs).toHaveCount(6);
   await expect(runs.filter({ hasText: 'Jonas leaves that day' })).toHaveCount(2);
   await expect(runs.filter({ hasText: 'Jonas away that day' })).toHaveCount(2);
   await expect(runs.filter({ hasText: 'Jonas is back that day' })).toHaveCount(2);
