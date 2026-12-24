@@ -189,6 +189,7 @@ end)
 -- ---------------------------------------------------------------------------
 
 local ON_DAYS = {
+    { "^(.-%S)%s+[oO]n%s+([wW]eekends)$", "only", true }, { "^(.-%S)%s+[oO]n%s+([wW]eekdays)$", "only", true },
     { "^(.-%S)%s+[iI]?s?%s*[oO]nly%s+(%S.*)$", "only" }, { "^(.-%S)%s+[jJ]ust%s+[oO]n%s+(%S.*)$", "only" }, { "^(.-%S)%s+[oO]n%s+(%S.*)%s+[oO]nly$", "only" },
     { "^(.-%S),?%s+[eE]xcept%s+(%S.*)$", "not" }, { "^(.-%S),?%s+[bB]ut%s+[nN]ot%s+(%S.*)$", "not" }, { "^(.-%S)%s+[iI]?s?%s*[nN]o%s+longer%s+(%S.*)$", "not" },
     { "^(.-%S)%s+[iI]?s?%s*[nN]ot%s+(%S.*)$", "not", true }, { "^[nN]o%s+more%s+(.-%S)%s+[oO]n%s+(%S.*)$", "not" }, { "^[nN]o%s+(.-%S)%s+[oO]n%s+(%S.*)$", "not", true },
@@ -200,7 +201,7 @@ local function on_its_days(said, env, daily_only)
         local name, text = bare:match(form[1])
         local days, _, plural = nil, nil, nil
         if name then days, _, plural = days_in(text) end
-        local one = days and (plural or n > 0 or not form[3]) and the_one(name, env) or nil
+        local one = days and (plural and not (form[1]:find("ee", 1, true)) or n > 0 or not form[3]) and the_one(name, env) or nil
         local has, daily = nil, nil
         if one then has, daily = comes_on(one) end
         if has and daily == daily_only then
@@ -263,7 +264,7 @@ end
 
 local OPEN = {
     "^[pP]ause%s+(%S.*)$", "^(.-%S)%s+[iI]s%s+[pP]aused$", "^(.-%S)%s+[pP]aused$", "^(.-%S)%s+[iI]s%s+[oO]n%s+[hH]old$", "^(.-%S)%s+[oO]n%s+[hH]old$", "^[pP]ut%s+(.-%S)%s+[oO]n%s+[hH]old$",
-    "^[nN]o%s+(.-%S)%s+[uU]ntil%s+[fF]urther%s+[nN]otice$", "^[nN]o%s+(.-%S)%s+[fF]or%s+[nN]ow$", "^[nN]o%s+(.-%S)%s+[fF]or%s+[tT]he%s+[tT]ime%s+[bB]eing$", "^[nN]o%s+(.-%S)%s+[fF]or%s+a%s+while$",
+    "^(.-%S)%s+[iI]s%s+[oO]ff$", "^[nN]o%s+(.-%S)%s+[uU]ntil%s+[fF]urther%s+[nN]otice$", "^[nN]o%s+(.-%S)%s+[fF]or%s+[nN]ow$", "^[nN]o%s+(.-%S)%s+[fF]or%s+[tT]he%s+[tT]ime%s+[bB]eing$", "^[nN]o%s+(.-%S)%s+[fF]or%s+a%s+while$",
 }
 -- "Pause climbing", and nobody knows for how long.
 local function for_how_long(said, env)
@@ -272,8 +273,11 @@ local function for_how_long(said, env)
         local name = said:match(form)
         local one = name and the_one(name:gsub("^[tT]he%s+", ""), env) or nil
         if one then
-            local choices, ids = {}, {}
+            local choices, ids, first = {}, {}, nil
             for i = 2, #one.rows do ids[i - 1] = one.rows[i].row.id end
+            for _, at in ipairs(one.rows) do if not first or at.round < first then first = at.round end end
+            local once = K.cancelled(C.parse("skip " .. one.title .. " on " .. first, opts_of(env)), env, "skip " .. one.title .. " on " .. first)
+            if once and once.op then choices[1] = { label = "Only " .. D.short(first, env.today), op = once.op, clears = true } end
             for _, weeks in ipairs({ 2, 4 }) do
                 local text = "no " .. one.title .. " for " .. weeks .. " weeks"
                 local off = K.cancelled(C.parse(text, opts_of(env)), env, text)
@@ -284,6 +288,56 @@ local function for_how_long(said, env)
         end
     end
     return nil
+end
+
+-- "Hoover twice a week", which is every Saturday: on which days?
+local TIMES = { twice = 2, ["two times"] = 2, ["2 times"] = 2, ["three times"] = 3, ["3 times"] = 3, ["four times"] = 4, ["4 times"] = 4 }
+local function how_often(said, env)
+    local bare = said:gsub("%s+[fF]rom%s+now%s+on$", "")
+    local name, times = bare:match("^(.-%S)%s+(%a+)%s+a%s+week$")
+    if not name or not TIMES[times:lower()] then name, times = bare:match("^(.-%S)%s+(%w+%s+times)%s+a%s+week$") end
+    local n = name and TIMES[times:lower()]
+    local one = n and the_one(name:gsub("%s+[oO]nly$", ""), env) or nil
+    local has = one and comes_on(one)
+    if not has then return nil end
+    local all, choices = { { 1, 4 }, { 2, 5 }, { 3, 6 }, { 1, 3, 5 }, { 2, 4, 6 }, { 1, 2, 4, 5 }, { 1, 3, 5, 6 } }, {}
+    -- What it is on already comes first.
+    for pass = 1, 2 do
+        for _, days in ipairs(all) do
+            local set, kept = {}, true
+            for _, day in ipairs(days) do set[day] = true end
+            for i = 0, 6 do if has[i] and not set[i] then kept = false end end
+            if #days == n and kept == (pass == 1) and #choices < 3 then
+                local there = on_its_days(one.title .. " only on " .. FH.shopping.names((function() local out = {} for i, day in ipairs(days) do out[i] = D.long(D.add("2024-01-07", day)):match("^%a+") .. "s" end return out end)()) .. " from now on", env, select(2, comes_on(one)))
+                if there and there.op then choices[#choices + 1] = { label = K.names_of(set), op = there.op, clears = true } end
+            end
+        end
+    end
+    if #choices == 0 then return nil end
+    choices[#choices + 1] = new_one(one)
+    return { kind = "move", title = one.title, says = A.brief(one.title) .. " " .. times .. " a week from now on: on which days?", asks = "Or write them, “" .. A.brief(one.title) .. " only on Mondays”:", choices = choices }
+end
+
+-- "Lena can't do the school run on Fridays": who does, from now on?
+local function not_on_that_day(said, env)
+    local bare = said:gsub("%s+[fF]rom%s+now%s+on$", "")
+    local whose, word, name, on = bare:match("^(%a+)%s+(%a+%S*)%s+do%s+(.-%S)%s+on%s+(%a+days)$")
+    if not whose or not word:lower():find("^can.?.?.?t$") and word:lower() ~= "cannot" then return nil end
+    local mine = C.person_named(env.people, whose:lower())
+    name = name:gsub("^[tT]he%s+", "")
+    local one = mine and the_one(name, env) or nil
+    local has, daily = nil, nil
+    if one then has, daily = comes_on(one) end
+    if not has or one.rule ~= "todo_due" or not days_in(on) or not has[(next((days_in(on))))] then return nil end
+    local choices = {}
+    for _, p in ipairs(env.people) do
+        local there = p.id ~= mine.id and #choices < 5 and has_the_day(p.name:match("^%S+") .. " does " .. name .. " on " .. on .. " from now on", env, daily)
+        if there and there.op then choices[#choices + 1] = { label = p.name:match("^%S+"), op = there.op, clears = true } end
+    end
+    local none = on_its_days("no " .. name .. " on " .. on, env, daily)
+    if none and none.op then choices[#choices + 1] = { label = "Leave it out then", op = none.op, clears = true } end
+    if #choices == 0 then return nil end
+    return { kind = "move", title = one.title, says = "“" .. A.brief(one.title) .. "” on " .. on .. ": who does it, when " .. mine.name:match("^%S+") .. " can't?", asks = "From now on:", choices = choices }
 end
 
 local AGAIN = { "^(.-%S)%s+[sS]tarts%s+again%s*(.*)$", "^(.-%S)%s+[bB]egins%s+again%s*(.*)$", "^(.-%S)%s+[iI]s%s+back%s+on%s*(.*)$", "^(.-%S)%s+[iI]s%s+on%s+again%s*(.*)$", "^(.-%S)%s+[iI]s%s+back%s*(.*)$",
@@ -330,20 +384,125 @@ local function cannot(said, env)
     return who .. " " .. word .. " do the " .. verb .. rest
 end
 
+-- The same change in other words, in those that are read: "skip the hoover on Fridays" is "no hoover on Fridays".
+local OFF = R.set_of("skip pause stop delete remove cancel drop no")
+local SHORT_OFF = R.set_of("pause delete remove drop no")
+-- "An hour", "half an hour", "20 minutes": how many minutes.
+local function minutes_of(text)
+    local words = text:lower()
+    if words == "an hour" or words == "one hour" then return 60 elseif words == "half an hour" then return 30 elseif words == "an hour and a half" then return 90 elseif words == "a quarter of an hour" then return 15 end
+    local n, unit = words:match("^(%d+)%s+(%a+)$")
+    if not n or #n > 2 then return nil end
+    return unit:find("^h") and n * 60 or unit:find("^m") and n * 1 or nil
+end
+local function put_off(said, env)
+    local bare = said:gsub("%s+[fF]rom%s+now%s+on$", "")
+    for _, form in ipairs({ "^(.-%S)%s+([aA]n%s+[hH]our)%s+(%a+)%s*(.*)$", "^(.-%S)%s+([oO]ne%s+[hH]our)%s+(%a+)%s*(.*)$", "^(.-%S)%s+([hH]alf%s+an%s+hour)%s+(%a+)%s*(.*)$", "^(.-%S)%s+([aA]n%s+hour%s+and%s+a%s+half)%s+(%a+)%s*(.*)$",
+        "^(.-%S)%s+(a%s+quarter%s+of%s+an%s+hour)%s+(%a+)%s*(.*)$", "^(.-%S)%s+(%d+%s+[hH]ours?)%s+(%a+)%s*(.*)$", "^(.-%S)%s+(%d+%s+[mM]inu?t?e?s?)%s+(%a+)%s*(.*)$" }) do
+        local name, long, way, on = bare:match(form)
+        local count = name and minutes_of(long)
+        local sign = count and (way:lower() == "later" and 1 or way:lower() == "earlier" and -1) or nil
+        name = sign and name:gsub("%s+[iI]s$", ""):gsub("%s+[sS]tarts$", "") or nil
+        -- "Football tomorrow an hour later"
+        local day = nil
+        if name and on == "" and not the_one(name, env) then
+            local before, behind = name:match("^(.-%S)%s+([oO]n%s+%S+)$")
+            if not before then before, behind = name:match("^(.-%S)%s+(%S+)$") end
+            if before and K.says_day(behind, env.today) then name, day = before, behind end
+        end
+        local one = name and (day or on == "" or K.says_day(on, env.today)) and the_one(name, env) or nil
+        -- (There is none on that day: then it is asked what is meant.)
+        if one and (day or on ~= "") then
+            local read, comes = C.parse("x " .. (day or on), opts_of(env)), comes_on(one)
+            if not read.date or comes and not comes[D.weekday(read.date)] then one = nil end
+        end
+        local hour, minute = tostring(one and one.rows[1].row.meta.time or ""):match("^(%d%d):(%d%d)$")
+        if hour then
+            local at = hour * 60 + minute + sign * count
+            if at < 0 or at >= 1440 then return nil end
+            local clock = string.format("%02d:%02d", math.floor(at / 60), at % 60)
+            if bare ~= said then return one.title .. " at " .. clock .. " from now on" end
+            local first = nil
+            for _, each in ipairs(one.rows) do if not first or each.round < first then first = each.round end end
+            on = day or on ~= "" and on or "on " .. first
+            return one.title .. " at " .. clock .. " " .. on
+        end
+    end
+    return nil
+end
+local function in_plain_words(text, env)
+    local said = trimmed(text)
+    if #said > 90 or said:find("[\n%?]") then return nil end
+    local plain = said:gsub("^[nN]o%s+more%s+", "no ")
+    local word, rest = plain:match("^(%a+)%s+(%S.*)$")
+    if word then word = word:lower() end
+    if word and OFF[word] then
+        rest = rest:gsub("^[tT]he%s+", "")
+        -- "Skip the hoover on Fridays", "stop football every Friday"
+        local name, on = rest:gsub("%s+from%s+now%s+on$", ""):match("^(.-%S)%s+on%s+(%S.*)$")
+        if not name then name, on = rest:match("^(.-%S)%s+(every%s+%S.*)$") end
+        local days, _, plural = nil, nil, nil
+        if name then days, _, plural = days_in(on) end
+        if days and (plural or rest:find("%sfrom%s+now%s+on$")) and the_one(name, env) then return "no " .. name .. " on " .. on:gsub("^every%s+", ""):gsub("^(%a+day)$", "%1s") .. (rest:find("%sfrom%s+now%s+on$") and " from now on" or "") end
+        -- "No football from now on" is its end.
+        name = rest:match("^(.-%S)%s+from%s+now%s+on$")
+        if name and the_one(name, env) then return "stop " .. name end
+        -- "Pause football next week", "delete the school run tomorrow"
+        for _, form in ipairs({ "^(.-%S)%s+([nNtT]%S+%s+[wW]eek)$", "^(.-%S)%s+([oO]n%s+%S+)$", "^(.-%S)%s+([tT]o%a+)$" }) do
+            name, on = rest:match(form)
+            if name and (SHORT_OFF[word] and word ~= "no" or plain ~= said) and K.says_day(on, env.today) and the_one(name, env) then return "skip " .. name .. " " .. on end
+        end
+        return nil
+    end
+    -- "The hoover is Theo's job on Mondays", "hoover every Monday Theo", "hoover on Mondays Theo from now on"
+    local bare = said:gsub("%s+[fF]rom%s+now%s+on$", "")
+    local name, whose, on = bare:match("^(.-%S)%s+[iI]s%s+(%a+)['’]?s?%s+[jJ]ob%s*(.*)$")
+    if not name then name, whose, on = bare:match("^(.-%S)%s+[iI]s%s+(%a+)['’]s%s*(.*)$") end
+    if not name then name, on, whose = bare:match("^(.-%S)%s+([oO]n%s+%a+day)s%s+(%a+)$") end
+    if not name then name, on, whose = bare:match("^(.-%S)%s+([eE]very%s+%a+day)%s+(%a+)$") end
+    if name and whose then
+        name = name:gsub("^[tT]he%s+", "")
+        local person = C.person_named(env.people, whose:lower()) or whose:find("s$") and C.person_named(env.people, whose:sub(1, -2):lower()) or nil
+        local days = person and on ~= "" and days_in(on) or nil
+        local one = person and (on == "" or days) and the_one(name, env) or nil
+        if one and (one.rule == "todo_due" and not on:lower():find("^every") or select(2, comes_on(one))) then
+            local who = person.name:match("^%S+")
+            if on == "" then return who .. " does " .. name .. " from now on" end
+            return who .. " does " .. name .. " on " .. on:gsub("^%a+%s+", ""):gsub("s$", "") .. "s"
+        end
+    end
+    return put_off(said, env)
+end
+K.in_plain_words = in_plain_words
+
 -- A change, by its words, of something that is there, and not one that the hub knows: it says so before it is there twice.
-local CHANGE = R.set_of("only except but not no can't cannot cant won't doesn't instead later earlier again paused pause resume resumes swap swaps skip skips skipped different longer anymore less often off stops stop starts changes changed")
-local SAYS_NOTHING = R.set_of("is are on at in to from now the a an of for and this next every each week weeks day days time times does do has have will be it any more please other another more than with by")
-local function not_understood(said, env)
+local CHANGE = R.set_of("only except but not no can't cannot cant won't doesn't instead later earlier sooner again paused pause resume resumes swap swaps skip skips skipped different longer shorter anymore less often off stops stop starts starting changes changed change move moves moved until during half alternate alternates turns too also always normally usually same mornings evenings afternoons undone whose job done finished over")
+local SAYS_NOTHING = R.set_of("is are on at in to from now the a an of for and this next last every each week weeks day days time times does do has have will be it any more please other another more than with by hour hours minutes mins further")
+-- (A name may begin with such a word: "change the sheets less often". Then `named` keeps it.)
+local TRAILS = R.set_of("school term holidays holiday morning evening notice")
+local function change_of(said, env, named)
     local change, left = false, {}
-    for word in said:gsub("[,:;]", " "):gmatch("%S+") do
+    for word in trimmed(said):gsub("[,:;]", " "):gmatch("%S+") do
         local key = word:lower():gsub("’", "'")
-        if CHANGE[key] then change = true
-        elseif not (SAYS_NOTHING[key] and #left == 0 or C.person_named(env.people, key) or R.WEEKDAYS[key] or R.WEEKDAYS[key:match("^(%a+day)s$") or ""] or key:find("^week%a*$") or key:find("%d") or key == "today" or key == "tomorrow" or key == "tonight") then
+        if CHANGE[key] and not (named and #left == 0) then change = true
+        elseif named and #left == 0 then left[1] = word
+        elseif not (SAYS_NOTHING[key] and #left == 0 or C.person_named(env.people, key) or C.person_named(env.people, key:match("^(%a+)'s$") or "") or R.WEEKDAYS[key] or R.WEEKDAYS[key:match("^(%a+day)s$") or ""] or R.MONTHS[key] or key:find("^week%a*$") or key:find("^%d") or key == "today" or key == "tomorrow" or key == "tonight") then
             left[#left + 1] = word
         end
     end
-    while #left > 0 and SAYS_NOTHING[left[#left]:lower()] do left[#left] = nil end
-    local one = change and #left > 0 and the_one(table.concat(left, " "), env) or nil
+    -- "Hoover with Theo from now on", "hoover week by week"
+    for _, words in ipairs({ "from now on", "week by week", "for the next " }) do if said:lower():find(words, 1, true) then change = true end end
+    while change and #left > 0 do
+        local one = the_one(table.concat(left, " "), env)
+        if one then return one end
+        local last = left[#left]:lower()
+        if not (SAYS_NOTHING[last] or TRAILS[last]) then return nil end
+        left[#left] = nil
+    end
+    return nil
+end
+local function not_understood(said, env)
+    local one = change_of(said, env, false) or change_of(said, env, true)
     if not one then return nil end
     local first = nil
     for _, at in ipairs(one.rows) do if not first or at.round < first then first = at.round end end
@@ -355,7 +514,7 @@ local move = K.move
 function K.move(text, env, day, office, this_week)
     local said = not day and not office and not this_week and #tostring(text or "") < 100 and trimmed(text) or nil
     if not said or said == "" or said:find("[\n%?]") then return move(text, env, day, office, this_week) end
-    local there = on_its_days(said, env, true) or has_the_day(said, env, true) or for_how_long(said, env)
+    local there = on_its_days(said, env, true) or has_the_day(said, env, true) or for_how_long(said, env) or how_often(said, env) or not_on_that_day(said, env)
     if there then return there end
     local again = cannot(said, env)
     return again and move(again, env, day, office, this_week) or move(text, env, day, office, this_week) or on_its_days(said, env, false) or has_the_day(said, env, false) or begins_again(said, env)
@@ -373,6 +532,11 @@ end
 local parse, HERS = C.parse, R.set_of("his her their")
 function C.parse(text, opts)
     local read = parse(text, opts)
+    -- (What is new begins now, and says so with its day.)
+    if (read.kind == "todo" or read.kind == "event") and read.title:lower():find("from now on", 1, true) then
+        local title = read.title:gsub(",?%s+[fF]rom%s+now%s+on$", ""):gsub("^[fF]rom%s+now%s+on,?%s+", "")
+        if title ~= "" then read.title = title end
+    end
     if read.kind ~= "todo" or not read.repeats or not read.person_name then return read end
     local who, verb, rest = read.title:match("^(%a+)%s+(%a+)%s+(%S.*)$")
     if not who or HERS[rest:lower():match("^%a+") or ""] or who:lower() ~= read.person_name:match("^%S+"):lower() then return read end
@@ -384,3 +548,10 @@ function C.parse(text, opts)
 end
 
 K.not_understood = not_understood
+
+-- "Resume football on Fridays", "Lena can't do football on Fridays": of something that is there, although it has a rhythm.
+local ORDERS = R.set_of("resume move swap pause skip stop change")
+function K.said_as_change(text)
+    local said = trimmed(text):lower()
+    return ORDERS[said:match("^%a+") or ""] or said:find("^%a+ can.?.?.?t ") ~= nil or said:find("^%a+ cannot ") ~= nil
+end

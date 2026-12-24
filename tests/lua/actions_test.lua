@@ -2581,7 +2581,7 @@ do
   eq(two.message .. " " .. lib.group[judo].meta.skips, "Judo: not on Wed 23 Dec and Wed 6 Jan. 2026-12-23, 2027-01-06", "both are left out")
   send(two.undo)
   eq(lib.group[judo].meta.skips, nil, "and come back")
-  eq(parse("no judo 24 dec and 6 jan").kind, "todo", "there is none on the first day")
+  eq(parse("no judo 24 dec and 6 jan").says, "Judo is there already, next on Wed 23 Dec: what changes?", "there is none on the first day")
   lib.group[judo] = nil
 
   -- Bin day, before it is a chore.
@@ -6213,7 +6213,7 @@ do
     eq(each_off, 4, "each of them has the holidays off")
     for _ = 1, 4 do clear("spelling practice") end
     seen = parse("ballet is paused")
-    eq(seen.says .. " " .. seen.ask.choices[1].label .. " " .. seen.ask.choices[3].label, "Pause ballet: until when? 2 weeks Until I say so", "asked")
+    eq(seen.says .. " " .. seen.ask.choices[1].label .. " " .. seen.ask.choices[4].label, "Pause ballet: until when? Only Wed 23 Dec Until I say so", "asked")
     eq(parse("no ballet for the next 3 weeks").says, parse("no ballet for 3 weeks").says, "however it is said")
     truthy(parse("ballet less often").says:find("^ballet is there already"), "a change that it does not know is no new entry")
     eq(parse("buy new ballet shoes").kind, "shopping", "and what only names it is none")
@@ -6232,6 +6232,55 @@ do
     clear("water the bonsai")
   end
   its_days() end
+
+  -- Whatever is written behind the name of something, nothing breaks on it. (Not what it answers, only that it does.)
+  do local function read_at_all()
+    line("dust the lamps every day Lena")
+    line("Theo fencing every Thursday 17:00")
+    local broken = {}
+    local function try(text)
+      local got = parse(text)
+      if not got or got.error == "That could not be read." then broken[#broken + 1] = text end
+    end
+    for _, name in ipairs({ "dust the lamps", "fencing" }) do
+      for _, words in ipairs({ "only on weekends", "on weekends from now on", "except Sundays", "every other day from now on", "with Theo from now on", "at 17:00 from now on", "until June", "is off until March", "starts again on 5 March",
+        "is Lena's job on Mondays", "on Mondays Lena from now on", "for the next 3 weeks", "an hour later tomorrow", "during the holidays too", "on Tuesday instead of Thursday", "less often", "5:30", "6:30 tomorrow" }) do try(name .. " " .. words) end
+      for _, words in ipairs({ "no ", "Theo does ", "Lena can't do ", "skip ", "pause ", "resume ", "no more ", "from now on " }) do
+        for _, day in ipairs({ "", " on Fridays", " next week", " from now on" }) do try(words .. name .. day) end
+      end
+    end
+    -- An hour that may be of the morning or of the evening.
+    for _, text in ipairs({ "flight 5:30 Tuesday", "run 6:30 tomorrow", "train to Berlin 6:15 Tuesday", "run with Lena tomorrow 6:30", "chess every Monday 15:00, Lena or Mira picks him up" }) do try(text) end
+    eq(table.concat(broken, "; "), "", "each of them is read")
+    -- The same change in other words, and what is asked where the words leave something open.
+    line("sweep the stairs every Saturday Theo")
+    for words, want in pairs({
+      ["skip dust the lamps on Fridays"] = "dust the lamps not on Fri from now on", ["delete dust the lamps every Friday"] = "dust the lamps not on Fri from now on",
+      ["dust the lamps on weekends from now on"] = "dust the lamps only on Sat and Sun from now on", ["pause fencing next week"] = parse("skip fencing next week").says,
+      ["no more fencing from now on"] = parse("stop fencing").says, ["fencing half an hour later from now on"] = parse("fencing at 17:30 from now on").says,
+      ["fencing on Thursday an hour earlier"] = parse("fencing at 16:00 on Thursday").says, ["dust the lamps is Theo's job on Mondays"] = "“dust the lamps” on Mondays: Theo, from now on. Lena the other days",
+      ["dust the lamps every Monday Theo"] = "“dust the lamps” on Mondays: Theo, from now on. Lena the other days", ["fencing is off"] = "Pause fencing: until when? | Only Thu 24 Dec, 2 weeks, 4 weeks, Until I say so",
+      ["sweep the stairs twice a week"] = "sweep the stairs twice a week from now on: on which days? | Wed and Sat, Mon and Thu, Tue and Fri, Make a new entry",
+      ["Lena can't do dust the lamps on Fridays"] = "“dust the lamps” on Fridays: who does it, when Lena can't? | Mira, Theo, Leave it out then",
+      ["fencing during the holidays too"] = "fencing is there already, next on Thu 24 Dec: what changes? | Make a new entry", ["fencing on Monday an hour later"] = "fencing is there already, next on Thu 24 Dec: what changes? | Make a new entry",
+      ["move sweep the stairs"] = "sweep the stairs is there already, next on Sat 26 Dec: what changes? | Make a new entry",
+    }) do
+      local got, given_labels = parse(words), {}
+      for i, choice in ipairs(got.ask and got.ask.choices or {}) do given_labels[i] = choice.label end
+      eq(want:find(" | ", 1, true) and tostring(got.says) .. " | " .. table.concat(given_labels, ", ") or tostring(got.says), want, words)
+    end
+    -- One of them is one tap, and one undo.
+    local twice_a = send(parse("sweep the stairs twice a week").ask.choices[1].op)
+    truthy(twice_a.message:find("Wed", 1, true), twice_a.message)
+    send(twice_a.undo)
+    for _, plain in ipairs({ "buy fencing gloves", "wash the fencing jacket tomorrow", "ask about more fencing", "sweep the cellar twice a week" }) do
+      truthy(not tostring(parse(plain).says):find("is there already", 1, true) and parse(plain).kind ~= "move", "a thing of its own: " .. plain)
+    end
+    clear("sweep the stairs")
+    clear("dust the lamps")
+    clear("fencing")
+  end
+  read_at_all() end
 
   local function some_months()
     -- Somebody takes over the bedding while Jonas is away, and does not get to it: it is late, until its next round comes.

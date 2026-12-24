@@ -291,6 +291,7 @@ local function reading(args, env)
     -- "Hi all, Ben's party is on Saturday, please rsvp by 3 Jan": what it says, without what it is
     -- written around. What she made a memory or a note stays the message it was.
     text = FH.asks.on_calendar(text, env)
+    if not kind and not opts.photos and not opts.day then text = FH.asks.in_plain_words(text, env) or text end
     local letter = not opts.photos and (not kind or kind == "event" or kind == "todo") and FH.capture.message(text, env.people, env.today) or nil
     local typed = text
     if letter then text = letter.line end
@@ -359,7 +360,7 @@ local function reading(args, env)
     local there = not (moves or kind or opts.photos or opts.day or args.touched and args.touched ~= "") and FH.asks.there_already(read, env, text)
     if there then return there end
     -- A change of something that is there, in words the hub does not know: it asks, before that is there twice.
-    if not (moves or kind or opts.photos or opts.day or args.touched and args.touched ~= "") and (read.kind == "todo" or read.kind == "event" or read.kind == "note") then
+    if not (moves or kind or opts.photos or opts.day or args.touched and args.touched ~= "") and (not read.repeats or FH.asks.said_as_change(text)) and (read.kind == "todo" or read.kind == "event" or read.kind == "note") then
         local known = FH.asks.not_understood(text, env)
         if known and not FH.asks.preview(read, args, env) then return known end
     end

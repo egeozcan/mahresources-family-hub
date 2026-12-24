@@ -896,7 +896,7 @@ function C.parse(text, opts)
         local head, one, two = either_goes(text, opts.people)
         local read = head and parse(head, opts) or nil
         if read and read.kind == "event" and read.date and not read.with and not read.more and read.person_id and read.person_id ~= one.id and read.person_id ~= two.id then
-            read.either = { one, two }
+            read.either_of = { one, two }
             return read
         end
     end
@@ -1014,8 +1014,8 @@ end
 
 local preview = K.preview
 function K.preview(read, args, env)
-    if read and read.either and tostring(args.with or "") == "" and not tostring(args.touched):find("with", 1, true) then
-        local one, two = read.either[1].name:match("^%S+"), read.either[2].name:match("^%S+")
+    if read and read.either_of and tostring(args.with or "") == "" and not tostring(args.touched):find("with", 1, true) then
+        local one, two = read.either_of[1].name:match("^%S+"), read.either_of[2].name:match("^%S+")
         local choices = { { label = one, set = { with = one } }, { label = two, set = { with = two } } }
         if read.repeats then choices[3] = { label = "In turns", set = { with = FH.rules.TURNS .. one .. ", " .. two } } end
         return { text = "Who goes along?", choices = choices }
