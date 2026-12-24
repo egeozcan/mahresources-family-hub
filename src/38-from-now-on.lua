@@ -444,7 +444,7 @@ local function chore_named(verb, what, env)
     end
     if #found == 1 then return FH.rules.as_of(found[1], env.today, env.people) end
     local same = #found > 1
-    for _, one in ipairs(found) do same = same and one.name == found[1].name and one.ownerId == found[1].ownerId and one.meta.repeats == "weekly" or false end
+    for _, one in ipairs(found) do same = same and one.name == found[1].name and FH.rules.whose(one.meta, one.ownerId, env.people) == FH.rules.whose(found[1].meta, found[1].ownerId, env.people) and one.meta.repeats == "weekly" or false end
     if #found > 0 or not bins or not LIGHT[verb] then return nil, nil, same and found or nil end
     local homes = {}
     for _, row in ipairs(FH.hub.fetch({ { key = "homes", query = FH.rules.entity_clause("residence", env.tax) .. " ORDER BY name ASC", complete = true } }).homes.items) do

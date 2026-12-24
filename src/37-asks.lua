@@ -415,7 +415,7 @@ A.op("end_pause", function(args, env)
     for _, one in ipairs(by) do seen["id" .. U.int(one.row.id)] = true end
     for _, other in ipairs(others) do
         local same = other.name == row.name
-        local at = type(other.meta) == "table" and not (row.meta.series and other.meta.series == row.meta.series) and not seen["id" .. U.int(other.id)] and other.ownerId == row.ownerId and K.first_off(other.meta, D.add(days[1], same and -6 or -3), days[#days], env)
+        local at = type(other.meta) == "table" and not (row.meta.series and other.meta.series == row.meta.series) and not seen["id" .. U.int(other.id)] and FH.rules.whose(other.meta, other.ownerId, env.people) == FH.rules.whose(row.meta, row.ownerId, env.people) and K.first_off(other.meta, D.add(days[1], same and -6 or -3), days[#days], env)
         if at and #choices < 3 then
             choices[#choices + 1] = { label = "Also " .. (same and D.long(at):match("^%S+") or A.brief(other.name)),
                 op = { op = "end_pause", rule = same and rule.id or "todo_due", id = other.id, date = at, from = args.from and D.add(from, same and -6 or -3) or nil } }
@@ -480,7 +480,7 @@ function K.series(found)
             local item = one.item
             local id = item.stands_for or item.id
             if (item.stands_for ~= nil) == stand_in and ((item.repeats or "") ~= "" or stand_in) then
-                local name = item.rule .. item.title:lower() .. tostring(item.owner_id)
+                local name = item.rule .. item.title:lower() .. (item.rule == "todo_due" and item.whose or tostring(item.owner_id))
                 local group = at[item.rule .. id] or not stand_in and at[name]
                 if not group then
                     group = { item = item, ids = {}, rounds = {} }

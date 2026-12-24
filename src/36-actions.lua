@@ -76,7 +76,7 @@ function A.entry(kind, id, carrier, tax, raw)
         local found = mah.db.mrql_query(FH.rules.entity_clause("todo", tax) .. " AND " .. FH.rules.TODO_OPEN .. ' AND name = "' .. row.name .. '"', { limit = 20, scope = "global" })
         local list = { row }
         for _, other in ipairs(found and found.items or {}) do if other.id ~= row.id then list[#list + 1] = other end end
-        FH.rules.one_of_days(list, mah.util.today())
+        FH.rules.one_of_days(list, mah.util.today(), function() return U.people(tax) end)
         row = list[1]
     end
     return row
@@ -1640,15 +1640,16 @@ local function sooner(row, nxt, env)
         if one.meta.due < nxt and one.meta.due >= env.today then nxt = one.meta.due:sub(1, 10) end
     end
     if row.meta.repeats ~= "weekly" or not nxt or (row.name or ""):find('["\\]') then return nil end
+    local whose, gets = FH.rules.whose(row.meta, row.ownerId, env.people), nil
     local found = mah.db.mrql_query(FH.rules.entity_clause("todo", env.tax) .. " AND " .. FH.rules.TODO_OPEN .. ' AND name = "' .. row.name .. '"', { limit = 20, scope = "global" })
     for _, other in ipairs(found and found.items or {}) do
         local due = type(other.meta) == "table" and other.meta.due
-        if other.id ~= row.id and other.meta.repeats == "weekly" and (other.ownerId or 0) == (row.ownerId or 0) and D.parse(due) then
+        if other.id ~= row.id and other.meta.repeats == "weekly" and D.parse(due) and FH.rules.whose(other.meta, other.ownerId, env.people) == whose then
             if due < env.today then due = D.next_round(FH.rules.todo_series(other.meta), "weekly", D.add(env.today, 1), other.meta.skips, other.meta.repeats_until) end
-            if due and due < nxt then nxt = due:sub(1, 10) end
+            if due and due < nxt then nxt, gets = due:sub(1, 10), (A.whose_round(other, due:sub(1, 10), env)) end
         end
     end
-    return nxt
+    return nxt, gets
 end
 
 -- Ticks a row off, and returns what to say and the undo.
@@ -1728,14 +1729,18 @@ A.op("done", function(args, env)
     -- (As it was: what is written changes the row.)
     local due, repeats, from_done = row.meta.due, row.meta.repeats, row.meta.from_done
     local nxt, _, near = A.next_due(args.rule == "todo_due" and row.meta or {}, env.today)
-    local first = sooner(row, nxt, env)
+    local first, gets = sooner(row, nxt, env)
     -- It was his turn, and she did it: then he can have her next one.
     local swap = args.rule == "todo_due" and env.me and nxt and A.swap(FH.rules.get("todo_due"), row, { only = tostring(row.meta.due):sub(1, 10), person_id = env.me.id }, env) or nil
     local had = swap and FH.hub.person_in(env, (A.whose_round(row, tostring(row.meta.due):sub(1, 10), env))) or nil
     local message, undo, next_id = tick(row, args.rule, env)
     -- Counted from the round that is next now: with some that were missed, it is not the one that it was before.
     if had and next_id then swap = A.turn_back(FH.rules.get("todo_due"), { id = row.id, meta = row.meta, ownerId = next_id }, had, env.me.id, D.add(nxt, -1), env) end
-    if first and first ~= nxt then message = message:gsub("Next time .-%.$", function() return "Next time " .. D.short(first, env.today) .. "." end) end
+    if first and first ~= nxt then message = message:gsub("Next time .-%.$", function() return "Next time " .. D.short(first, env.today) .. "." end)
+        -- In turns the other weekday is somebody else's.
+        local who = gets and FH.hub.person_in(env, gets)
+        if who then message = message:gsub("Next: .-%.$", function() return "Next: " .. (env.me and env.me.id == who.id and "you" or who.short) .. ", " .. D.short(first, env.today) .. "." end) end
+    end
     -- It was late, and the usual day is close.
     local offer = near and { label = "Leave out " .. D.short(near, env.today), op = { op = "skip", rule = "todo_due", id = row.id, date = near } } or nil
     -- The freezer is defrosted three months from now, whatever the plan was; the rent is not.
@@ -2213,7 +2218,7 @@ local function also_on(rule, kind, row, weekday, seen, env)
     if D.weekday(row.now) == day then A.fail("It is on " .. D.long(date):match("^%S+") .. " already.") end
     for _, other in ipairs(weekly and weekly.items or {}) do
         local at = other.meta and other.meta[rule.field]
-        if other.id ~= row.id and other.name == row.name and D.parse(at) and D.weekday(at) == day and other.ownerId == row.ownerId and (other.meta.status or "") ~= "done"
+        if other.id ~= row.id and other.name == row.name and D.parse(at) and D.weekday(at) == day and FH.rules.whose(other.meta, other.ownerId, env.people) == FH.rules.whose(row.meta, row.ownerId, env.people) and (other.meta.status or "") ~= "done"
             and not (D.parse(other.meta.repeats_until) and D.diff(date, other.meta.repeats_until) < 0) then
             A.fail("It is on " .. D.long(date):match("^%S+") .. " already.")
         end
@@ -2815,7 +2820,8 @@ local function same_elsewhere(rule, row, before, args, env)
     for _, other in ipairs(others) do
         local meta = type(other.meta) == "table" and other.meta or {}
         local at = D.parse(meta[rule.field]) and D.weekday(meta[rule.field])
-        if other.id ~= row.id and other.name == before.name and meta.repeats == "weekly" and (not meta.series or meta.series ~= row.meta.series) and at and at ~= day and (other.ownerId or 0) == (before.owner or 0) then
+        if other.id ~= row.id and other.name == before.name and meta.repeats == "weekly" and (not meta.series or meta.series ~= row.meta.series) and at and at ~= day
+            and ((other.ownerId or 0) == (before.owner or 0) or not given and FH.rules.whose(other.meta, other.ownerId, env.people) == FH.rules.whose({ with = before.with or row.meta.with, usually = row.meta.usually }, before.owner, env.people)) then
             -- From the same week on as this one.
             local since = A.date(args.since) or A.date(args.only)
             local from = (timed or given) and since and since > env.today and since or env.today
@@ -3004,7 +3010,7 @@ local function not_on(rule, kind, row, weekday, seen, env)
     local weekly = mah.db.mrql_query(head .. ' AND meta.repeats = "weekly" ORDER BY name ASC', { limit = 100, scope = "global" })
     for _, other in ipairs(weekly and weekly.items or {}) do
         local at = other.meta and other.meta[rule.field]
-        if other.id ~= row.id and other.name == row.name and D.parse(at) and D.weekday(at) == weekday and other.ownerId == row.ownerId and (other.meta.status or "") ~= "done"
+        if other.id ~= row.id and other.name == row.name and D.parse(at) and D.weekday(at) == weekday and FH.rules.whose(other.meta, other.ownerId, env.people) == row.whose and (other.meta.status or "") ~= "done"
             and not (D.parse(other.meta.repeats_until) and other.meta.repeats_until < from) then
             if at >= from then return A.OPS.delete({ carrier = rule.carrier, id = other.id, part = true }, env).undo, from end
             local out = { undo = A.set_meta(kind, other, { repeats_until = D.add(from, -1) }), message = "" }
@@ -3035,7 +3041,7 @@ A.op("move", function(args, env)
     if args.repeats_until ~= nil and args.repeats_until ~= (row.meta.repeats_until or "") then A.not_stopped(row.id, env) end
     local now, from, old = {}, row.meta[rule.field], row.meta
     for k, v in pairs(args) do now[k] = v end
-    local before = { name = row.name, owner = row.ownerId, repeats = row.meta.repeats, time = row.meta.time, with = row.meta.with, date = row.meta[rule.field], meta = row.meta }
+    local before = { name = row.name, owner = row.ownerId, whose = FH.rules.whose(row.meta, row.ownerId, env.people), repeats = row.meta.repeats, time = row.meta.time, with = row.meta.with, date = row.meta[rule.field], meta = row.meta }
     -- "And on Friday": an entry of its own for each, with what was changed at the same time.
     -- args.also_was are the days that were ticked when the form was drawn.
     local ticked, was, also, off = type(args.also) == "table" and args.also or nil, type(args.also_was) == "table" and args.also_was or {}, {}, {}
@@ -3076,7 +3082,7 @@ A.op("move", function(args, env)
         end
         local ends, less = {}, nil
         for _, weekday in ipairs(off) do
-            local undo, since_day = not_on(rule, kind, { id = row.id, name = like.name, ownerId = before.owner }, weekday, args.only, env)
+            local undo, since_day = not_on(rule, kind, { id = row.id, name = like.name, whose = before.whose }, weekday, args.only, env)
             if undo then
                 ops[#ops + 1] = undo
                 ends[#ends + 1], less = D.long(D.add("2024-01-07", weekday)):match("^%a+"), since_day

@@ -209,7 +209,7 @@ function H.lapse(data, today)
         return people
     end
     for i, row in ipairs(todos and todos.items or {}) do todos.items[i] = FH.rules.as_of(row, today, named) end
-    if todos then FH.rules.one_of_days(todos.items or {}, today) end
+    if todos then FH.rules.one_of_days(todos.items or {}, today, named) end
 end
 
 function H.fetch(list)
@@ -587,7 +587,8 @@ end
 -- "Piano every Monday and Thursday" is two entries of one name: each item gets the other
 -- weekdays as `also_days`, { [weekday] = true }.
 function H.pair_days(items, data, today)
-    local groups, mine, parts = {}, {}, {}
+    local groups, mine, parts, people = {}, {}, {}, {}
+    for _, row in ipairs(data.persons and data.persons.items or {}) do people[#people + 1] = { id = row.id, name = row.name or "" } end
     for carrier, key in pairs({ event = "events", todo = "todos" }) do
         for _, row in ipairs(data[key] and data[key].items or {}) do
             local meta = meta_of(row)
@@ -600,16 +601,17 @@ function H.pair_days(items, data, today)
             local at = meta.repeats == "weekly" and begins
             if at and meta.status ~= "done" and not (iso_day(meta.repeats_until) and meta.repeats_until < today) then
                 if carrier == "todo" then at = select(2, FH.rules.todo_series(meta)) or at end
-                local name = carrier .. ":" .. (row.name or "") .. ":" .. tostring(row.ownerId)
+                local name = carrier .. ":" .. (row.name or "") .. ":" .. (carrier == "todo" and FH.rules.whose(meta, row.ownerId, people) or tostring(row.ownerId))
                 groups[name] = groups[name] or {}
                 local one = { id = row.id, day = D.weekday(at), series = meta.series, from = begins, till = iso_day(meta.repeats_until) }
                 table.insert(groups[name], one)
-                mine[carrier .. ":" .. int(row.id)] = { group = groups[name], one = one, series = meta.series }
+                mine[carrier .. ":" .. int(row.id)] = { group = groups[name], one = one, series = meta.series, whose = carrier == "todo" and FH.rules.whose(meta, row.ownerId, people) or nil }
             end
         end
     end
     for _, item in ipairs(items) do
         local own = (item.repeats or "") ~= "" and mine[item.carrier .. ":" .. int(item.id)]
+        if own then item.whose = own.whose end
         -- The part before "from now on" ends, and the course does not.
         for _, part in ipairs(own and own.series and item.until_day and parts[own.series] or {}) do
             if part.id ~= item.id and part.from > item.until_day and not (item.goes_on and item.goes_on.from < part.from) then item.goes_on = part end
@@ -699,7 +701,7 @@ function H.agenda(today, data, from, to, opts)
                     if D.diff(today, due) < 0 and not as_dated then
                         item.late = -D.diff(today, due)
                         -- Its day has come round again since: that it was never ticked is no debt that grows.
-                        local again = (meta.repeats or "") ~= "" and not FH.rules.EVERY_DAY[meta.repeats] and D.next_round(anchor, meta.repeats, D.add(due, 1), meta.skips, meta.repeats_until)
+                        local again = (meta.repeats or "") ~= "" and not FH.rules.EVERY_DAY[meta.repeats] and D.next_round(anchor, meta.repeats, D.add(due, 1), meta.skips)
                         item.unticked = again and again <= today or nil
                         put(item, today)
                     else
@@ -1417,7 +1419,8 @@ function H.turns_html(item, env, id, op)
         third[#third + 1] = U.option(p.short, p.short, rest[1] == p.short)
         fourth[#fourth + 1] = U.option(p.short, p.short, #rest == 2 and rest[2] == p.short)
     end
-    local on = not item.undated and (event and item.first or item.date) or nil
+    -- One that is late is the first of them.
+    local on = not item.undated and (event and item.first or item.due or item.date) or nil
     return U.form(id .. "-turns", op or "move", { rule = item.rule, id = item.id, span = "every", first_on = not event and on or nil, only = not item.bins and on or nil }) .. '<div class="fh-pair">'
         .. U.field(id .. "-turns-a", on and "On " .. D.short(on, env.today) or "First", U.select(id .. "-turns-a", event and "takes" or "person_id", table.concat(first)))
         .. U.field(id .. "-turns-b", "Then", U.select(id .. "-turns-b", "with", table.concat(second))) .. "</div>"
@@ -1546,6 +1549,14 @@ function H.pauses_html(item, starts, ids, env)
     end
     if ends then add("After the holidays", D.add(ends, 1), ", on ") end
     return #out > 0 and '<div class="fh-actions fh-pause__for">' .. table.concat(out) .. "</div>" or ""
+end
+
+-- What the folded part of the form says of itself: what is in it for this one.
+local function seldom_of(html, weekdays)
+    local out = { weekdays and "other weekdays" or nil }
+    if html:find('name="term"', 1, true) then out[#out + 1] = "holidays" end
+    if html:find('name="let_go"', 1, true) then out[#out + 1] = "if it is missed" end
+    return ((table.concat(out, ", ") .. (#out > 0 and ", " or "") .. "last day, name, "):gsub("^%l", string.upper))
 end
 
 local function move_form(item, id, env)
@@ -1714,7 +1725,7 @@ local function move_form(item, id, env)
         end
         -- What does not repeat yet has its last day beside the rhythm.
         if not only then rhythm, seldom = rhythm .. seldom, "" end
-        about = '<details class="fh-about"><summary>' .. (seldom ~= "" and (weekdays ~= "" and item.repeats == "weekly" and "Other weekdays, " or "") .. "holidays, " .. (item.carrier == "todo" and "if it is missed, " or "") .. "last day, name, " or "Name, ") .. (event and "place" or "") .. (only and (event and "" or "with whom") or (event and "" or "with whom")) .. (event and not only and not starts_on and ", last day" or "") .. (item.repeats and " (every time)" or night and " (all days)" or "") .. '</summary>'
+        about = '<details class="fh-about"><summary>' .. (seldom ~= "" and seldom_of(seldom, weekdays ~= "" and item.repeats == "weekly") or "Name, ") .. (event and "place" or "") .. (only and (event and "" or "with whom") or (event and "" or "with whom")) .. (event and not only and not starts_on and ", last day" or "") .. (item.repeats and " (every time)" or night and " (all days)" or "") .. '</summary>'
             .. seldom .. U.field(id .. "-name", "Name", U.input(id .. "-name", "name", "text", item.title, 'required maxlength="1000"'))
             .. (company or "") .. (event and U.field(id .. "-where", "Where", U.input(id .. "-where", "location", "text", item.location, 'maxlength="200"')) or "")
             .. (event and not only and not starts_on and U.field(id .. "-ends-on", "Last day, if it takes several", U.input(id .. "-ends-on", "ends_on", "date", item.last)) or "")

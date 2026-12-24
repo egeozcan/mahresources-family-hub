@@ -5737,6 +5737,34 @@ do
   end
   days_and_ends()
 
+  local function turns_on_days()
+    -- One chore on three days in turns: whoever has the day, the days belong together.
+    line("Polish the taps every Mon, Wed and Fri Lena and Mira in turns")
+    local by = {}
+    for id, row in pairs(lib.note) do if row.name == "Polish the taps" then by[row.meta.due] = id end end
+    local on_wed, on_fri, on_mon = by["2026-12-23"], by["2026-12-25"], by["2026-12-28"]
+    eq(lib.note[on_wed].ownerId .. " " .. lib.note[on_fri].ownerId .. " " .. lib.note[on_mon].ownerId, lena .. " " .. mira .. " " .. lena, "in turns")
+    local res = send({ op = "done", rule = "todo_due", id = on_wed, due = "2026-12-23" })
+    eq(res.message, "Done: Polish the taps. Next: you, Fri 25 Dec.", "the next one is another weekday, and hers")
+    send(res.undo)
+    eq(parse("pause polish the taps until 20 January").says, "Pause Polish the taps until Wed 20 Jan: 12 times", "all three days")
+    local ours = env().people
+    for id, due in pairs({ [on_wed] = "2026-12-16", [on_fri] = "2026-12-18", [on_mon] = "2026-12-21" }) do lib.note[id].meta.due = due end
+    local list = { lib.note[on_wed], lib.note[on_fri], lib.note[on_mon] }
+    FH.rules.one_of_days(list, TODAY, ours)
+    eq(list[1].meta.due .. " " .. list[2].meta.due .. " " .. list[3].meta.due, "2026-12-23 2026-12-25 2026-12-21", "only Monday's is late")
+    eq(list[1].ownerId .. " " .. list[1].meta.with, mira .. " in turns with Lena", "and the turn after the missed one is the other's")
+    eq(FH.rules.whose({ with = "in turns with Lena" }, mira, ours), FH.rules.whose({ with = "in turns with Mira" }, lena, ours), "the same two")
+    truthy(FH.rules.whose({}, mira, ours) ~= FH.rules.whose({ with = "in turns with Lena" }, mira, ours), "hers alone is another")
+    for _, id in ipairs({ on_wed, on_fri, on_mon }) do lib.note[id] = nil end
+
+    -- "Take turns" on one that is late begins with that one.
+    local overdue = { id = 77, rule = "todo_due", carrier = "todo", date = TODAY, due = "2026-12-20", late = 2, days = 0, repeats = "weekly", title = "Polish the taps" }
+    local turns_form = FH.hub.turns_html(overdue, env(), "x")
+    truthy(turns_form:find("2026-12-20", 1, true) and not turns_form:find(TODAY, 1, true), "the day it was due")
+  end
+  turns_on_days()
+
   -- (A function of its own: the host's engine has room for so many locals in one.)
   local function some_months()
     -- Somebody takes over the bedding while Jonas is away, and does not get to it: it is late, until its next round comes.

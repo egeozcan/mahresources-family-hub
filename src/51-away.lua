@@ -1217,6 +1217,7 @@ A.op("away", function(args, env)
     local list = Y.list(env, trip)
     if not list then A.fail("That" .. (event and "" or " trip") .. " is over.") end
     local wanted, gives, ops, names, dishes, stay, dinner, given, out_now = {}, {}, {}, {}, {}, {}, {}, {}, left_out(trip.meta)
+    local who_has_it = {}
     for _, key in ipairs(type(args.items) == "table" and args.items or {}) do
         key = tostring(key)
         -- "group:7+group:9" is one job on two weekdays.
@@ -1257,6 +1258,7 @@ A.op("away", function(args, env)
                 note_down(out_now, part.kind .. ">" .. U.int(part.row.id), part.rounds)
             end
             local whole = one.daily and not one.turns
+            who_has_it[#who_has_it + 1] = { name = A.brief(name), who = other.short }
             given[#given + 1] = " " .. A.brief(name) .. ": " .. (one.ask == "child" and "with " or "") .. other.short .. ", "
                 .. (whole and D.short(one.rounds[1], env.today) .. (one.rounds[2] and " to " .. D.short(list.to, env.today) or "") or Y.when(one.rounds)) .. "." .. (swap and A.has_next(swap, other.id, one.row, one.rounds[1], env) or "")
             fair[#fair + 1] = swap
@@ -1287,6 +1289,16 @@ A.op("away", function(args, env)
     ops[#ops + 1] = A.set_meta("group", trip, { goes_on = left or A.NONE, skipped = written(out_now) })
     env.away_now = trip
     local message = #names + #dishes == 0 and "" or "Skipped " .. ((event or list.some) and (list.from == list.to and "on " or "from ") .. D.short(list.from, env.today) .. (list.from ~= list.to and " to " .. D.short(list.to, env.today) or "") or "while you are away") .. ": " .. in_full(#names > 0 and names or dishes) .. "." .. (#names > 0 and #dishes > 0 and " Dinners, too: " .. in_full(dishes) .. "." or "")
+    -- Of many the days stand on the Week page, and here only who has what.
+    if #given > 3 then
+        local by, order = {}, {}
+        for _, one in ipairs(who_has_it) do
+            if not by[one.who] then by[one.who], order[#order + 1] = {}, one.who end
+            if not FH.util.contains(by[one.who], one.name) then by[one.who][#by[one.who] + 1] = one.name end
+        end
+        for i, who in ipairs(order) do order[i] = " " .. who .. " has " .. FH.shopping.names(by[who]) .. "." end
+        given = order
+    end
     message = FH.util.trim(message .. table.concat(given))
     local out = next(dinner) and W.set_days(env, message, dinner) or { message = message }
     for _, op in ipairs(out.undo and (out.undo.op == "undo_all" and out.undo.ops or { out.undo }) or {}) do ops[#ops + 1] = op end

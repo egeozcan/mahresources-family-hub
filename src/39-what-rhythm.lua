@@ -48,13 +48,13 @@ local function series_named(name, named, env, from, but)
                 local round = D.next_round(begins, meta.repeats, start > from and start or from, meta.skips, meta.repeats_until)
                 if chore and start >= from then round = start end
                 if round then
-                    local same = nil
-                    for _, one in ipairs(found) do if one.rule == rule.id and one.title:lower() == row.name:lower() and one.owner == row.ownerId and WEEKS[meta.repeats] and WEEKS[one.rows[1].row.meta.repeats] then same = one end end
+                    local same, whose = nil, chore and FH.rules.whose(meta, row.ownerId, env.people) or tostring(row.ownerId)
+                    for _, one in ipairs(found) do if one.rule == rule.id and one.title:lower() == row.name:lower() and one.whose == whose and WEEKS[meta.repeats] and WEEKS[one.rows[1].row.meta.repeats] then same = one end end
                     if not same then
                         -- "Litter box" is "Clean the litter box", and "piano" is not "Practise piano".
                         local verb = K.telling(tostring(row.name):match("^%S+") or "", env.people)
                         local job = chore and m == n + 1 and n > 1 and next(verb) ~= nil and not words[next(verb)]
-                        same = { rule = rule.id, title = row.name, owner = row.ownerId, whole = m == n, job = job, rows = {} }
+                        same = { rule = rule.id, title = row.name, owner = row.ownerId, whose = whose, whole = m == n, job = job, rows = {} }
                         found[#found + 1] = same
                     end
                     -- A Thursday that has another time from March on is two entries: the one that comes next.
