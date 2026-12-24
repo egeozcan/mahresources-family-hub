@@ -522,7 +522,7 @@ local function that_lasts(there, env)
         local rule = op and op.op == "move" and op.id and FH.rules.get(op.rule) or nil
         if not rule then
             -- "Climbing is on Friday already" is the one that was moved.
-            if op then return there end
+            if op and op.op ~= "keep_old" then return there end
         else
             local row = A.entry(rule.id == "todo_due" and "note" or "group", op.id, rule.carrier, env.tax)
             if name and row.name ~= name then return there end

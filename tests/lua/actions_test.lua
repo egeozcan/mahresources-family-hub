@@ -5556,6 +5556,90 @@ do
   eq(lib.note[ferns].meta.due, "2026-12-19", "undone")
   lib.note[ferns], lib.group[in_bed] = nil, nil
 
+  -- (A function of its own: the host's engine has room for so many locals in one.)
+  local function some_months()
+    -- Somebody takes over the bedding while Jonas is away, and does not get to it: it is late, until its next round comes.
+    local bedding = add("note", "todo", "Change the sheets", { due = "2026-12-24", repeats = "biweekly", status = "open" }, mira)
+    local gone_for = add("group", "event", "Mira away", { date = "2026-12-23", ends_on = "2026-12-26" }, mira)
+    calendar()
+    one = nil
+    for _, row in ipairs(FH.away.list(env(), lib.group[gone_for]).rows) do if row.row.id == bedding then one = row end end
+    r = send({ op = "away", carrier = "event", id = gone_for, starts = "2026-12-23", ends = "2026-12-26", meanwhile = { FH.away.key(one) .. " " .. lena } })
+    local cover = nil
+    for _, row in pairs(lib.note) do if row.meta.round_of == bedding then cover = row end end
+    eq(cover.meta.over_after .. " " .. cover.ownerId, "2027-01-06 " .. lena, "till the day before the next one")
+    eq(FH.rules.as_of(cover, "2026-12-29", env().people).meta.status, "open", "home again, and still to do")
+    eq(FH.rules.as_of(cover, "2027-01-07", env().people).meta.status, "done", "then the next one is there")
+    send(r.undo)
+    lib.note[bedding], lib.group[gone_for] = nil, nil
+
+    -- Given to somebody for one time and never ticked: the next one is its owner's again.
+    local hoover = add("note", "todo", "Hoover the attic", { due = "2026-12-15", repeats = "weekly", status = "open", usually = lib.group[mira].name }, lena)
+    by_now = FH.rules.as_of(lib.note[hoover], TODAY, env().people)
+    eq(by_now.meta.due .. " " .. by_now.ownerId .. " " .. tostring(by_now.meta.usually), TODAY .. " " .. mira .. " nil", "hers")
+    lib.note[hoover] = nil
+
+    -- A new hour or weekday is meant for the one that Mira takes him to as well, and not for one that was moved itself.
+    line("rowing Theo every Tuesday 16:00")
+    local rows_on = named("group", "rowing").id
+    line("Mira takes Theo to rowing on 29 December")
+    send({ op = "move", rule = "event_date", id = rows_on, only = "2027-01-05", date = "2027-01-06", span = "once" })
+    local regatta, with_her, by_itself
+    for _, row in pairs(lib.group) do
+      if row.name == "rowing" and row.meta.repeats then regatta = row elseif row.name == "rowing" and row.meta.date == "2026-12-29" then with_her = row elseif row.name == "rowing" then by_itself = row end
+    end
+    eq(parse("new time for rowing 16:30").says:match(", from then on.*$"), ", from then on, and Tue 29 Dec as well", "said before")
+    r = line("rowing now 16:30")
+    eq(tostring(with_her.meta.time) .. " " .. tostring(by_itself.meta.time) .. " " .. regatta.meta.time .. " " .. tostring(with_her.meta.with), "16:30 16:00 16:30 Mira", r.message)
+    truthy(r.message:find("Tue 29 Dec as well.", 1, true) and r.message:find("Wed 6 Jan", 1, true), r.message)
+    send(r.undo)
+    eq(with_her.meta.time .. " " .. regatta.meta.time, "16:00 16:00", "undone")
+    r = line("rowing on Thursdays instead of Tuesdays")
+    eq(with_her.meta.date .. " " .. with_her.meta.round .. " " .. tostring(with_her.meta.with), "2026-12-31 2026-12-31 Mira", r.message)
+    eq(regatta.meta.date > "2026-12-31" or tostring(regatta.meta.skips):find("2026-12-31", 1, true) ~= nil, true, "and there is one that week")
+    send(r.undo)
+    eq(with_her.meta.date .. " " .. regatta.meta.date .. " " .. tostring(regatta.meta.skips), "2026-12-29 2026-12-22 2026-12-29, 2027-01-05", "undone")
+    -- It may be once, too.
+    local asked = parse("rowing now 16:30")
+    eq(asked.ask.choices[1].label:match("^Only") .. " " .. tostring(asked.ask.choices[1].op.span), "Only nil", "only this time")
+    for _, words in ipairs({ "rowing is now always at 16:30", "rowing now always 16:30", "new time for rowing: 16:30", "rowing from now on 16:30" }) do truthy(parse(words).says:find("16:30, from then on", 1, true), words) end
+    clear("rowing")
+    line("trampoline lesson Lena every Tuesday 17:00")
+    send({ op = "move", rule = "event_date", id = named("group", "trampoline lesson").id, only = "2026-12-29", time = "17:30", span = "once" })
+    truthy(parse("trampoline lesson from now on 17:30").says:find("17:30, from then on", 1, true), "at the hour that one of them has already")
+    clear("trampoline lesson")
+    -- "Half past five" is in the afternoon.
+    line("handball Lena every Monday 17:00")
+    truthy(parse("handball at 5:30 from now on").says:find("17:30, from then on", 1, true), parse("handball at 5:30 from now on").says)
+    truthy(parse("handball on Mondays and Wednesdays at 5:30 from now on").says:find("17:30", 1, true), parse("handball on Mondays and Wednesdays at 5:30 from now on").says)
+    clear("handball")
+    -- Said on a Tuesday: the first one after Thursday's.
+    line("fencing Lena every Thursday 17:00")
+    truthy(parse("fencing moves to Fridays").says:find("Fri 25 Dec 17:00, from then on", 1, true), parse("fencing moves to Fridays").says)
+    send({ op = "skip", rule = "event_date", id = named("group", "fencing").id, date = "2026-12-24" })
+    truthy(parse("fencing moves to Tuesdays").says:find("Tue 29 Dec 17:00, from then on", 1, true), parse("fencing moves to Tuesdays").says)
+    clear("fencing")
+
+    -- Done, in short words; no chores for some days; and how often without a day.
+    line("empty the washing machine every day Theo")
+    line("sort the socks every Saturday Lena")
+    line("feed the hamster every day Lena")
+    for _, words in ipairs({ "washing machine done", "the washing machine is done", "Theo did the washing machine", "I did the washing machine" }) do eq(parse(words).says, "Tick off empty the washing machine", words) end
+    eq(parse("Theo did the washing machine").ask.choices[1].set.kind, "memory", "or it is one")
+    eq(parse("Theo did a handstand").kind, "memory", "and nothing else is ticked")
+    local skipped, left_on = parse("no chores next week").says:match("^Skip Mon 28 Dec to Sun 3 Jan: (.+)%. Still on: (.+)$")
+    truthy(tostring(skipped):find("empty the washing machine and sort the socks", 1, true) and left_on:find("feed the hamster", 1, true), "all of them, and the hamster is fed")
+    eq(parse("no chores for Lena on Saturday").says:match("^[^.]+"), "Skip what Lena has, Sat 26 Dec: sort the socks", "hers")
+    r = line("skip all chores this week")
+    eq(tostring(named("note", "sort the socks").meta.due) .. " " .. named("note", "empty the washing machine").meta.due, "2027-01-02 2026-12-28", r.message)
+    send(r.undo)
+    eq(named("note", "sort the socks").meta.due .. " " .. named("note", "empty the washing machine").meta.due, "2026-12-26 " .. TODAY, "undone")
+    clear("empty the washing machine") clear("sort the socks") clear("feed the hamster")
+    eq(parse("water the ferns twice a week").ask.choices[1].op.text, "water the ferns every Monday and Thursday", "which days")
+    eq(parse("dust every weekend Mira").ask.choices[1].op.text, "dust every Saturday and Sunday Mira", "both of them")
+  end
+  some_months()
+
   -- The same said in other words.
   for words, want in pairs({ ["piano each Monday 4pm term time only"] = "piano weekly 2026-12-28", ["dishwasher daily Lena weekdays only"] = "dishwasher weekdays 2026-12-22", ["dentist Thursday 15 o clock"] = "dentist nil 2026-12-24" }) do
     local said = FH.capture.parse(words, { today = TODAY, people = env().people })

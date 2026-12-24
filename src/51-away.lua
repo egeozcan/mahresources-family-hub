@@ -736,8 +736,15 @@ function Y.give(one, to, person, env)
     for _, k in ipairs({ "yearly", "called_off", "skips", "series", "skipped", "goes_on" }) do meta[k] = nil end
     meta.repeats, meta.repeats_until, meta.round_of, meta.round = nil, nil, one.row.id, rounds[1]
     meta[event and "date" or "due"] = rounds[1]
-    -- Home again, nobody asks any more whether Grandma put the bins out.
-    if not event then meta.over_after = to end
+    -- Home again, nobody asks any more whether Grandma put the bins out or fed the cat. The bedding that nobody changed
+    -- is still to do, until its next round comes.
+    if not event then
+        meta.over_after = to
+        local series = one.row.meta
+        local nxt = not one.daily and not series.bins_of and not FH.rules.passes(series, one.row.name)
+            and D.next_round(FH.rules.todo_series(series), series.repeats, D.add(rounds[#rounds], 1), series.skips, series.repeats_until)
+        if nxt and D.add(nxt, -1) > to then meta.over_after = D.add(nxt, -1) end
+    end
     if event then
         if not one.hands then meta.with = person.short end
         if day(meta.ends_on) then meta.ends_on = D.add(rounds[1], D.diff(day(one.row.meta.date), day(meta.ends_on))) end

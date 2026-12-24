@@ -63,7 +63,7 @@ function A.entry(kind, id, carrier, tax, raw)
         end
     end
     if type(row.meta) ~= "table" then row.meta = {} end
-    if carrier == "todo" and not raw and (FH.rules.passes(row.meta, row.name) or row.meta.over_after or tostring(row.meta.with):find(FH.rules.TURNS, 1, true) == 1) then
+    if carrier == "todo" and not raw and (FH.rules.passes(row.meta, row.name) or row.meta.over_after or FH.rules.changes_hands(row.meta)) then
         local now = FH.rules.as_of(row, mah.util.today(), function() return U.people(tax) end)
         if now.meta.status == row.meta.status then row = now end
     end
@@ -1616,6 +1616,9 @@ end
 -- "Hoover every Monday and Thursday" is two entries: after Monday's comes Thursday's. The day
 -- of the other one if it is due before `nxt`.
 local function sooner(row, nxt, env)
+    for _, one in ipairs(nxt and A.stand_ins("todo", "note", row, env) or {}) do
+        if one.meta.due < nxt then nxt = one.meta.due:sub(1, 10) end
+    end
     if row.meta.repeats ~= "weekly" or not nxt or (row.name or ""):find('["\\]') then return nil end
     local found = mah.db.mrql_query(FH.rules.entity_clause("todo", env.tax) .. " AND " .. FH.rules.TODO_OPEN .. ' AND name = "' .. row.name .. '"', { limit = 20, scope = "global" })
     for _, other in ipairs(found and found.items or {}) do
@@ -2621,8 +2624,6 @@ local function moved(rule, kind, row, args, env)
     return out
 end
 
-A.moved = moved
-
 -- Rounds that were called off take place after all: args.date, or several of them as
 -- args.dates.
 A.op("put_back", function(args, env)
@@ -2854,6 +2855,14 @@ local function whose(kind, row, round, env)
     return owner, with
 end
 
+-- What was changed for one time stands beside the series, and a new hour or weekday is meant for it as well where only the
+-- person differs: Mira takes Theo on 5 January, at the new time. The day it gets, or nil; one that was moved stays.
+function A.goes_along(one, field, time, shift, env)
+    local meta, on = one.meta, one.meta[field]:sub(1, 10)
+    local date = shift % 7 ~= 0 and D.add(D.week_start(on), (D.diff(D.week_start(on), on) + shift) % 7) or on
+    return (meta.repeats or "") == "" and not meta.ends_on and meta.round == on and (meta.time or "") == (time or "") and date >= env.today and date or nil
+end
+
 -- The rounds that were put on another day, when the series they stand in for changes: what ends
 -- before them takes them along, a new name is theirs as well, and of the rest it is said that
 -- they stay as they are.
@@ -2863,9 +2872,20 @@ local function follow(out, rule, kind, row, before, now, env)
     local renamed = now.name ~= nil and A.text(now.name) ~= before.name
     if (before.repeats or "") == "" or not (renamed or D.parse(now.repeats_until) or now.span == "every") then return end
     local undo, gone, stay, along, timed = out.undo.op == "undo_all" and out.undo.ops or { out.undo }, {}, {}, {}, {}
-    local mine = #undo
+    local mine, moves = #undo, {}
+    local new_time = now.span == "every" and now.time ~= nil and now.time ~= (before.time or "")
     for _, one in ipairs(A.stand_ins(rule.carrier, kind, { id = row.id, meta = { repeats = before.repeats } }, env)) do
-        if D.parse(now.repeats_until) and tostring(one.meta.round) > now.repeats_until then
+        local goes = (new_time or shift % 7 ~= 0) and not now.gone and not renamed and now.person_id == nil and now.with == nil and now.repeats_until == nil and A.goes_along(one, rule.field, before.time, shift, env)
+        if goes then
+            local changes, was = {}, one.meta[rule.field]
+            if new_time then changes.time, changes.time_to = row.meta.time or A.NONE, row.meta.time_to or one.meta.time_to and A.NONE or nil end
+            changes[rule.field], changes.round, changes.usual = goes, goes, D.short(goes):match("^%a+") .. (row.meta.time and " " .. row.meta.time or "")
+            -- Its day of the series is the new one.
+            local skips = tostring(row.meta.skips or "")
+            if goes ~= was and goes >= (row.meta[rule.field] or "") and not skips:find(goes, 1, true) then A.join_undo(undo, A.set_meta(kind, row, { skips = (skips ~= "" and skips .. ", " or "") .. goes })) end
+            undo[#undo + 1] = A.set_meta(kind, one, changes)
+            moves[#moves + 1] = D.short(goes, env.today)
+        elseif D.parse(now.repeats_until) and tostring(one.meta.round) > now.repeats_until then
             undo[#undo + 1] = A.OPS.delete({ carrier = rule.carrier, id = one.id, once = true, along = true }, env).undo
             gone[#gone + 1] = one
         else
@@ -2911,6 +2931,7 @@ local function follow(out, rule, kind, row, before, now, env)
         end
     end
     if #undo > mine then out.undo = { op = "undo_all", ops = undo } end
+    if #moves > 0 then out.message = out.message .. " " .. FH.shopping.names(moves) .. " as well." end
     if #gone > 0 then
         local days, many = A.days_of(gone, env)
         out.message = out.message .. " " .. days:gsub("^%l", string.upper) .. (many and " are" or " is") .. " off, too."

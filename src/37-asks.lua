@@ -1145,8 +1145,10 @@ local function move_op(one, to, from, env)
         if not again then return nil end
         op.span = "every"
         -- "Now on Fridays", and it is off until school begins: the Friday of its next round, and not Christmas Day.
-        if to.repeats == "weekly" and D.diff(date, item.date) > 6 then
-            date = D.add(D.week_start(item.date), D.diff(D.week_start(date), date))
+        -- And "to Thursdays", said on a Thursday, is the one after Tuesday's.
+        local there = D.add(D.week_start(item.date), D.diff(D.week_start(date), date))
+        if to.repeats == "weekly" and (D.diff(date, item.date) > 6 or there > env.today) then
+            date = there
             op.date = date
         end
     end
