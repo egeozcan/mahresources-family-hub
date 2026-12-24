@@ -415,7 +415,7 @@ function H.done_once()
     return '<div class="fh-done-once" x-data="{ busy: false, said: null, ' .. send .. ' }" '
         .. "x-init=\"const s = JSON.parse(sessionStorage.getItem('fh-said') ?? 'null'); if (s?.id === entity.ID) { said = s; sessionStorage.removeItem('fh-said'); }\">"
         .. "<button type=\"button\" class=\"fh-btn\" :disabled=\"busy\" @click=\"run({ op: 'done', rule: 'todo_due', id: entity.ID, due: entity.Meta?.due })\">Done this time</button> "
-        .. "<a class=\"fh-btn\" :href=\"'/plugins/family-hub/week?week=' + String(entity.Meta?.due ?? '').slice(0, 10)\">Skip, move or pause it</a> "
+        .. "<a class=\"fh-btn\" :href=\"'/plugins/family-hub/week?week=' + String(entity.Meta?.due ?? '').slice(0, 10) + '#do-todo-' + entity.ID\">Skip, move or pause it</a> "
         .. '<span role="status"><template x-if="said"><span><span x-text="said.message"></span> '
         .. '<button type="button" class="fh-btn" x-show="said.undo" :disabled="busy" @click="run(said.undo)">Undo</button></span></template></span></div>'
 end

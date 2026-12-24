@@ -6048,6 +6048,83 @@ do
   end
   who_cannot() end
 
+  do local function from_then_on()
+    local function next_of(name)
+      local best = nil
+      for key, each in pairs(lib.note) do if each.name == name and each.meta.status == "open" and not (best and lib.note[best].meta.due <= each.meta.due) then best = key end end
+      return best
+    end
+    local function dues(name)
+      local out_of = {}
+      for _, each in pairs(lib.note) do if each.name == name and each.meta.status == "open" and not each.meta.repeats_until then out_of[#out_of + 1] = each.meta.due:sub(6) .. " " .. tostring(each.ownerId) .. (each.meta.with and " turns" or "") end end
+      table.sort(out_of)
+      return table.concat(out_of, ", ")
+    end
+
+    -- Theo from now on, who takes turns with Mira already: the turns are over, and can be kept.
+    line("scrub the tiles every Friday Mira and Theo take turns")
+    local key = next_of("scrub the tiles")
+    local said = send({ op = "move", rule = "todo_due", id = key, only = "2026-12-25", span = "every", person_id = tostring(theo) })
+    eq(said.message .. said.offer.label, "scrub the tiles: only Theo from Fri 25 Dec on, no more turns.Keep the turns, Theo first", "not in turns with himself")
+    eq(lib.note[key].meta.with, nil, "his alone")
+    eq(send(said.offer.op).message, "scrub the tiles: from now on Theo in turns with Mira. Theo has Fri 25 Dec.", "or he begins")
+    clear("scrub the tiles")
+
+    -- A weekday more: all of them are dealt out again.
+    line("sweep the steps every Tuesday and Friday Lena and Theo take turns")
+    eq(dues("sweep the steps"), "12-22 2, 12-25 3", "a day each")
+    said = line("sweep the steps also on Sundays")
+    truthy(said.message:find("In turns from Tue 22 Dec on: Tue Lena, Fri Theo, Sun Lena.", 1, true), "said: " .. said.message)
+    eq(dues("sweep the steps"), "12-22 2 turns, 12-25 3 turns, 12-27 2 turns", "one after the other")
+    send(said.undo)
+    eq(dues("sweep the steps"), "12-22 2, 12-25 3", "one undo")
+    said = send({ op = "move", rule = "todo_due", id = next_of("sweep the steps"), only = "2026-12-29", span = "every", also = { "5", "0" }, also_was = { 5 } })
+    eq(said.message, "sweep the steps: every Sun as well. In turns from Tue 29 Dec on: Tue Lena, Fri Theo, Sun Lena.", "from a later week on")
+    eq(dues("sweep the steps"), "01-01 3 turns, 01-03 2 turns, 12-29 2 turns", "all of them")
+    send(said.undo)
+
+    -- Two missed days of one chore are late once.
+    local rows_of = {}
+    for _, each in pairs(lib.note) do if each.name == "sweep the steps" then rows_of[#rows_of + 1] = each end end
+    FH.rules.one_of_days(rows_of, "2026-12-26", { { id = mira, name = "Mira Example" }, { id = lena, name = "Lena Example" }, { id = theo, name = "Theo Example" } })
+    local due_on = {}
+    for _, each in ipairs(rows_of) do due_on[#due_on + 1] = each.meta.due end
+    table.sort(due_on)
+    eq(table.concat(due_on, " "), "2026-12-25 2026-12-29", "Tuesday's is over")
+    for _ = 1, 2 do clear("sweep the steps") end
+
+    -- What was changed from a later week on: once that has come, what was before it is over.
+    line("oil the hinges every Monday Mira")
+    send({ op = "move", rule = "todo_due", id = next_of("oil the hinges"), only = "2027-01-11", span = "every", person_id = tostring(theo) })
+    local function open_on(day)
+      local out_of = {}
+      for _, each in pairs(lib.note) do if each.name == "oil the hinges" then out_of[#out_of + 1] = each end end
+      FH.rules.come_round(out_of, day)
+      local n = 0
+      for _, each in ipairs(out_of) do if each.meta.status ~= "done" then n = n + 1 end end
+      return n
+    end
+    eq(open_on("2027-01-10") .. " " .. open_on("2027-01-12"), "2 1", "one late row")
+    for _ = 1, 2 do clear("oil the hinges") end
+
+    -- Removed and back, it is still what a trip gave away.
+    local fish = add("note", "todo", "feed the guppies", { due = "2026-12-24", repeats = "weekly", status = "open", skips = "2026-12-31" }, theo)
+    local absent = add("group", "event", "Theo away", { date = "2026-12-28", ends_on = "2027-01-02", skipped = "note>" .. fish .. " 2026-12-31" }, theo)
+    said = send({ op = "delete", carrier = "todo", id = fish })
+    send(said.undo)
+    eq(lib.group[absent].meta.skipped, "note>" .. next_of("feed the guppies") .. " 2026-12-31", "under its new id")
+    lib.group[absent] = nil
+    clear("feed the guppies")
+
+    -- Lines that made a second entry.
+    line("Lena bassoon every Wednesday 17:00")
+    eq(parse("bassoon is every Wednesday now").says, "bassoon is on Wed already.", "nothing new")
+    eq(parse("bassoon is every Thursday now").says, "bassoon only on Thu from now on, no longer on Wed", "changed")
+    clear("bassoon")
+    eq(parse("Football training Theo Mon and Wed 16:00-17:30 except holidays").says, parse("Football training Theo every Mon and Wed 16:00-17:30 except holidays").says, "every week")
+  end
+  from_then_on() end
+
   local function some_months()
     -- Somebody takes over the bedding while Jonas is away, and does not get to it: it is late, until its next round comes.
     local bedding = add("note", "todo", "Change the sheets", { due = "2026-12-24", repeats = "biweekly", status = "open" }, mira)

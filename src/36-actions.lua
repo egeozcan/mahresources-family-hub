@@ -577,7 +577,7 @@ function CREATE.todo(read, _, env)
     return "note", A.create_note(env.tax, "todo", {
         name = name, description = in_full(read, text), owner_id = read.person_id,
         meta = { status = "open", due = due, time = read.time, with = read.with, turns_by = read.turns_by and tostring(read.with):find(FH.rules.TURNS, 1, true) == 1 and FH.rules.by_week({ turns_by = "week", repeats = repeats }) and "week" or nil, repeats = repeats, repeats_until = read.until_day, repeat_from = from, skips = skips, called_off = skips, school_days = read.school_days or nil,
-            let_go = read.let_go and repeats and not FH.hub.DAILY[repeats] or nil, from_done = repeats and read.from_done or nil },
+            shares = repeats and read.shares or nil, let_go = read.let_go and repeats and not FH.hub.DAILY[repeats] or nil, from_done = repeats and read.from_done or nil },
     }), "To-do added"
 end
 
@@ -787,7 +787,7 @@ local function save(read, args, env, alone)
         local whose, along = read.person_id, read.with
         local turn = #days > 1 and iso and A.turn_days(read, days, env) or nil
         if turn then
-            if turn[iso] then read.with, read.person_id = turn[iso].with, turn[iso].person_id end
+            if turn[iso] then read.with, read.person_id, read.shares = turn[iso].with, turn[iso].person_id, turn.shares end
         elseif #days > 1 and iso and read.repeats == "weekly" then
             local k = 0
             for _, day in ipairs(days) do k = math.max(k, math.floor(D.diff(D.week_start(day), D.week_start(iso)) / 7)) end
@@ -1364,7 +1364,7 @@ A.op("delete", function(args, env)
         local rule = FH.rules.get(kind == "group" and "event_date" or "todo_due")
         offer, also = A.same_elsewhere(rule, row, { name = row.name or "", owner = row.ownerId, repeats = row.meta.repeats, time = row.meta.time, date = row.meta[rule.field] }, { gone_for_good = true }, env)
     end
-    local back = { op = "recreate", resource_ids = #photos > 0 and photos or nil, carrier = args.carrier, name = row.name, description = full.description,
+    local back = { op = "recreate", was = row.id, resource_ids = #photos > 0 and photos or nil, carrier = args.carrier, name = row.name, description = full.description,
         owner_id = row.ownerId, meta = row.meta, tags = #tags > 0 and tags or nil, memories = #memories > 0 and FH.memories.lib.ids_of(memories) or nil }
     table.insert(parts, 1, back)
     -- A round that was changed first and skipped then is one that was called off, like any
@@ -1450,6 +1450,7 @@ A.op("recreate", function(args, env)
         owner_id = U.positive_int(args.owner_id), meta = type(args.meta) == "table" and args.meta or {},
     })
     if type(args.tags) == "table" then A.must(mah.db.add_tags(kind, row.id, args.tags)) end
+    if U.positive_int(args.was) and (args.carrier == "todo" or args.carrier == "event") then FH.away.known_as(kind, U.positive_int(args.was), row.id, env) end
     if type(args.resource_ids) == "table" and #args.resource_ids > 0 then FH.memories.hold_again(env, kind, row.id, args.resource_ids) end
     for _, one in ipairs(type(args.stand_ins) == "table" and args.stand_ins or {}) do
         if one.carrier ~= args.carrier or type(one.meta) ~= "table" then A.fail("That cannot be undone here.") end
@@ -2424,6 +2425,10 @@ local function move(rule, kind, row, args, env)
             changes.turns_by = by or A.NONE
             if turns then parts[#parts + 1] = by and "a week each" or "changing every time" end
         end
+        -- Whoever has a day of their own shares it with the others, until it is said anew who does it.
+        if args.shares ~= nil then
+            if args.shares ~= (meta.shares or "") then changes.shares = args.shares ~= "" and args.shares or A.NONE end
+        elseif with ~= meta.with and meta.shares then changes.shares = A.NONE end
         if with ~= meta.with then
             changes.with = with or A.NONE
             if with or meta.with ~= FH.rules.ALL_OF_US then
@@ -3087,7 +3092,9 @@ A.op("move", function(args, env)
     local rule, _, kind = rule_of(args, "move")
     if args.span == "all" then return A.on_all_days(rule, kind, args, env) end
     local stop = args.stop and D.parse(args.repeats_until) and args.repeats_until or nil
-    args.all, args.stop = nil, nil
+    -- (`deal`: whose each weekday is, from src/51-turns-on-days.lua and from nowhere else.)
+    local deal = env.deal
+    args.all, args.stop, env.deal = nil, nil, nil
     local row = A.entry(kind, args.id, rule.carrier, env.tax)
     if args.repeats_until ~= nil and args.repeats_until ~= (row.meta.repeats_until or "") then A.not_stopped(row.id, env) end
     local now, from, old = {}, row.meta[rule.field], row.meta
@@ -3125,6 +3132,8 @@ A.op("move", function(args, env)
         if args.repeats_until ~= nil then like.meta.repeats_until = A.date(args.repeats_until) end
         local ops, days, since, url = {}, {}, nil, nil
         for _, weekday in ipairs(also) do
+            local dealt = deal and deal[tonumber(weekday)]
+            if dealt then like.ownerId, like.meta.with, like.meta.shares = dealt.person_id, dealt.with, deal.shares end
             local copy, date = also_on(rule, kind, like, weekday, args.only, env)
             ops[#ops + 1] = { op = "remove", carrier = rule.carrier, id = copy.id }
             days[#days + 1] = D.short(date, env.today):match("^%a+")

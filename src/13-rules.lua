@@ -163,7 +163,10 @@ end
 -- Monday and Theo's on Wednesday, and one chore. (An event stays whose it is, whoever takes turns going along.)
 function FH.rules.whose(meta, owner, people)
     local id, turns = owner or 0, type(meta.with) == "string" and meta.with:sub(1, #FH.rules.TURNS) == FH.rules.TURNS
-    if meta.date or not turns and (meta.usually or "") == "" then return tostring(id) end
+    if meta.date then return tostring(id) end
+    -- (Two of them on two days have a day each, and it is one chore.)
+    if type(meta.shares) == "string" and meta.shares ~= "" then return "shares " .. meta.shares end
+    if not turns and (meta.usually or "") == "" then return tostring(id) end
     people = type(people) == "function" and people() or people or {}
     if meta.usually == "Everyone" then id = 0 end
     for _, p in ipairs((meta.usually or "") ~= "" and people or {}) do if p.name == meta.usually then id = p.id end end
@@ -297,11 +300,25 @@ end
 
 -- Mira's one time of cleaning the bathroom was never ticked, and since then it was Lena's turn: that is one chore, and
 -- not late twice. The bill that was put off is still to be paid. Changes `rows` in place, with copies.
+-- It is the same with what was changed from some day on: once that day has come, the part before it is over.
 function FH.rules.come_round(rows, today)
-    local series = {}
+    local series, parts = {}, {}
     for _, row in ipairs(rows) do if type(row.meta) == "table" and (row.meta.repeats or "") ~= "" then series[FH.ui.int(row.id)] = row end end
+    for _, row in ipairs(rows) do
+        local meta = type(row.meta) == "table" and row.meta or {}
+        local begins = meta.series and not meta.round_of and (meta.repeats or "") ~= "" and FH.rules.todo_series(meta) or nil
+        if begins and begins <= today and not (parts[meta.series] and parts[meta.series] >= begins) then parts[meta.series] = begins end
+    end
     for i, row in ipairs(rows) do
         local meta = type(row.meta) == "table" and row.meta or {}
+        local ended = meta.series and not meta.round_of and (meta.repeats or "") ~= "" and meta.status ~= "done" and D.parse(meta.repeats_until) and D.parse(meta.due) and meta.due:sub(1, 10) < today
+        if ended and parts[meta.series] and parts[meta.series] > meta.repeats_until:sub(1, 10) and not FH.capture.has_its_day(row.name) then
+            local copy, now = {}, {}
+            for k, v in pairs(row) do copy[k] = v end
+            for k, v in pairs(meta) do now[k] = v end
+            now.status, copy.meta = "done", now
+            rows[i] = copy
+        end
         local due = meta.round_of and (meta.repeats or "") == "" and meta.status ~= "done" and D.parse(meta.due) and meta.due:sub(1, 10) or nil
         local whole = due and due < today and series[FH.ui.int(meta.round_of)]
         if whole and not whole.meta.from_done and not COUNTED[whole.meta.repeats] and not FH.capture.has_its_day(row.name) then

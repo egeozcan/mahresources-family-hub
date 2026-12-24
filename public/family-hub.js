@@ -2656,6 +2656,19 @@
       document.getElementById(id)?.scrollIntoView();
       if (id === 'memory-photos') document.getElementById(id)?.focus();
     }
+    // From its own page: the menu of that chore, on its day.
+    const wanted = /^do-(\w+)-(\d+)$/.exec(id);
+    if (wanted) {
+      const panels = [...document.querySelectorAll('details.fh-pop')].filter((one) => new RegExp(`-${wanted[1]}-${wanted[2]}(-|$)`).test(one.id) && !one.closest('.fh-paused'));
+      const panel = panels.find((one) => one.checkVisibility?.() ?? true) ?? panels[0];
+      if (panel) {
+        for (let fold = panel.parentElement?.closest('details'); fold; fold = fold.parentElement?.closest('details')) fold.open = true;
+        panel.open = true;
+        panel.querySelector('summary').focus({ preventScroll: true });
+        (panel.closest('li') ?? panel).scrollIntoView({ block: 'center' });
+      }
+      return;
+    }
     // A day gone by, on a phone.
     if (document.getElementById(id)?.matches('.fh-week__col--past')) {
       const earlier = document.getElementById('week-earlier');

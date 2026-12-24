@@ -702,6 +702,14 @@ function K.move(text, env, day, office, this_week)
         local there = K.move(other, env, day, office, this_week)
         if there then return there end
     end
+    -- "Choir is every Thursday now", and it is on Wednesdays.
+    local what, days = nil, nil
+    if said then what, days = said:match("^(.-%S)%s+[iI]s%s+[eE]very%s+(.+)%s+[nN]ow$") end
+    if said and not what then what, days = said:match("^(.-%S)%s+[iI]s%s+[nN]ow%s+[eE]very%s+(.+)$") end
+    if what and R.WEEKDAYS[days:lower():match("^%a+")] and the_one(what, env) then
+        local change = move(what .. " only on " .. days .. " from now on", env, day, office, this_week)
+        if change then return change end
+    end
     -- "Gym only on Mondays", which is there on Mondays and Wednesdays: said of what comes again it is for good.
     local bare = said and (said:match("^(.-%S)%s+[oO]nly%s+[oO]n%s+%a+$") or said:match("^(.-%S)%s+[oO]n%s+%a+%s+[oO]nly$"))
     if bare and the_one(bare, env) then
@@ -870,6 +878,18 @@ function C.parse(text, opts)
         if before and U.trim(before) ~= "" then
             local read = parse(U.trim(before .. " today until tomorrow " .. behind), opts)
             if read.kind == "event" and read.ends_on and FH.away.sort_of(read.title, opts.people, read.person_id, read.with) then return read end
+        end
+    end
+    -- "Football Theo Mon and Wed 16:00-17:30 except holidays": what has holidays comes every week.
+    local low_line = " " .. text:lower() .. " "
+    if opts.people and not text:find("\n") and not opts.repeats and (low_line:find("%sexcept%s+[%a%s]-holidays%s") or low_line:find("%snot%s+[id][nu]%a*%s+[%a%s]-school%s+holidays%s") or low_line:find("%sin%s+term%s*%-?time%s"))
+        and not low_line:find("%severy%s") and not low_line:find("%seach%s") and not low_line:find("%sweekly") and not low_line:find("%sdaily") and not low_line:find("%sweekdays") and not low_line:find("%smonth") then
+        for at, word in text:gmatch("()(%a+)") do
+            if R.WEEKDAYS[word:lower()] then
+                local all = C.parse(text:sub(1, at - 1) .. "every " .. text:sub(at), opts)
+                if all.repeats == "weekly" and all.school_days and not all.more then return all end
+                break
+            end
         end
     end
     -- "Piano lesson 10 times from 12 January" is once a week, as with "from Thursday".

@@ -339,6 +339,7 @@ end
 function H.stands_in(item, meta)
     item.stands_for, item.school_days, item.let_go = U.positive_int(meta.round_of) or nil, meta.school_days, item.carrier == "todo" and FH.rules.lets_go(meta, item.title) or nil
     item.goes_alone = meta.goes_alone == true or nil
+    item.shares = type(meta.shares) == "string" and (meta.with or "") == "" and meta.shares or nil
     item.off = type(meta.called_off) == "string" and meta.called_off ~= "" and meta or nil
     if meta.round_of and type(meta.usual) == "string" and meta.usual ~= "" and not item.repeats then
         item.usual = meta.usual
@@ -1425,12 +1426,19 @@ function H.turns_html(item, env, id, op)
     end
     -- One that is late is the first of them.
     local on = not item.undated and (event and item.first or item.due or item.date) or nil
+    -- And the way out of it.
+    local only = {}
+    for i, p in ipairs(turns and on and order or {}) do
+        only[i] = U.action(p.short, { op = "move", rule = item.rule, id = item.id, only = on, span = "every", person_id = not event and U.int(p.id) or nil, with = event and p.short or "" }, { name = item.title .. ", no more turns" })
+    end
+    local ends = '<div class="fh-actions fh-turns-end" role="group" aria-label="No more turns, only"><span class="fh-muted fh-this-time">No more turns, only:</span>' .. table.concat(only) .. "</div>"
     return U.form(id .. "-turns", op or "move", { rule = item.rule, id = item.id, span = "every", first_on = not event and on or nil, only = not item.bins and on or nil }) .. '<div class="fh-pair">'
         .. U.field(id .. "-turns-a", on and "On " .. D.short(on, env.today) or "First", U.select(id .. "-turns-a", event and "takes" or "person_id", table.concat(first)))
         .. U.field(id .. "-turns-b", "Then", U.select(id .. "-turns-b", "with", table.concat(second))) .. "</div>"
         .. (#third > 3 and U.field(id .. "-turns-c", "And then", U.select(id .. "-turns-c", "third", table.concat(third))) or "")
         .. (#fourth > 4 and #rest > 0 and U.field(id .. "-turns-d", "After that", U.select(id .. "-turns-d", "fourth", table.concat(fourth))) or "")
         .. (H.DAILY[item.repeats or ""] and U.field(id .. "-turns-by", "They change", U.select(id .. "-turns-by", "turns_by", U.option("", "every time", not item.by_week) .. U.option("week", "every week, on Mondays", item.by_week))) or "") .. '<button type="submit" class="fh-btn">' .. (turns and "Change the turns" or "Take turns") .. "</button></form>"
+        .. (turns and not op and on and ends or "")
 end
 
 function H.in_turns(item) return (item.with or ""):find(FH.rules.TURNS, 1, true) == 1 end
@@ -2085,6 +2093,12 @@ function H.item_html(item, env, scope)
     -- Somebody has the round of whoever takes turns with them.
     local covers = item.usually and item.usually ~= "Everyone" and ((item.with or "") == "" or item.with:find(FH.rules.TURNS, 1, true) == 1)
     if item.with or covers then meta[#meta + 1] = "<span>" .. esc(covers and ("instead of " .. first_word(item.usually) .. " this time") or H.goes_text(item)) .. "</span>" end
+    -- She has the Tuesdays, and Theo the Fridays.
+    if item.shares and not item.with and not covers and item.owner_id then
+        local others, own = {}, env and H.person_in(env, item.owner_id)
+        for name in item.shares:gmatch("[^,]+") do if own and FH.util.trim(name) ~= own.short then others[#others + 1] = FH.util.trim(name) end end
+        if #others > 0 then meta[#meta + 1] = "<span>" .. esc("in turns with " .. table.concat(others, ", ")) .. "</span>" end
+    end
     local names, alone = H.who_goes(item, env)
     if alone and not (names and env.can_write) then
         meta[#meta + 1] = '<span class="fh-due fh-due--soon">nobody with ' .. esc(alone.short) .. " yet</span>"
@@ -2437,6 +2451,8 @@ local function fresh_start(items, m, env)
     return '<div class="fh-notice fh-fresh"><p>' .. #ids .. " chores that repeat are late.</p>" .. U.action("Let them go until their next day", { op = "fresh_start", ids = ids }) .. "</div>"
 end
 
+local EVERY_DAY = { daily = true, weekdays = true }
+
 -- Today and tomorrow, by person, with tonight's dinner on top.
 function H.today_html(m, data, env)
     local err = section_error(data, { "persons", "events", "todos", "trips", "residences" }) or ""
@@ -2454,8 +2470,19 @@ function H.today_html(m, data, env)
     for i, day in ipairs({ { "today", "" }, { "tomorrow", "Tomorrow, " } }) do
         local date = D.add(m.today, i - 1)
         local mine = {}
+        -- What was said today already, and comes every day, is one line tomorrow.
+        local daily, said, again = {}, {}, ""
         for _, item in ipairs(m.days) do
             if item.date == date then mine[#mine + 1] = item end
+            if i == 2 and item.date == date and item.rule == "todo_due" and EVERY_DAY[item.repeats or ""] and not (item.with or item.instead or item.usual or item.usually or item.clashes or item.may_be_away) then daily[#daily + 1] = item end
+        end
+        if #daily > 2 then
+            local rest = {}
+            for _, item in ipairs(mine) do if not FH.util.contains(daily, item) then rest[#rest + 1] = item end end
+            for _, item in ipairs(daily) do if not FH.util.contains(said, item.title) then said[#said + 1] = item.title end end
+            local names = #said > 4 and table.concat(said, ", ", 1, 3) .. " and " .. (#said - 3) .. " more" or FH.shopping.names(said)
+            again = '<details class="fh-reveal fh-again-daily" id="daily-tomorrow"><summary class="fh-link">Every day: ' .. esc(names) .. "</summary>" .. H.day_html(daily, env, day[1], m.person) .. "</details>"
+            mine = rest
         end
         local dinner, list_html = FH.week.dinner_html(env, date), H.day_html(mine, env, day[1], m.person)
         local done, count = nil, 0
@@ -2470,7 +2497,7 @@ function H.today_html(m, data, env)
         local back, jump = "", ""
         if i == 1 then back, jump = FH.memories.hub_section(env, m.person) end
         cols[#cols + 1] = '<div data-day="' .. day[1] .. '">' .. subheading(day[2] .. D.long(date)) .. (#mine > 3 and jump or "") .. dinner .. (i == 1 and fresh_start(mine, m, env) or "")
-            .. (list_html ~= "" and list_html or '<p class="fh-muted">Nothing planned.</p>')
+            .. (list_html ~= "" and list_html or again == "" and '<p class="fh-muted">Nothing planned.</p>' or "") .. again
             .. (done and ('<details class="fh-reveal" id="done-today"><summary class="fh-link">Done today (' .. count .. ")</summary>" .. done .. "</details>") or "")
             .. (i == 1 and H.skipped_html(m, data, env) or "") .. back .. "</div>"
     end

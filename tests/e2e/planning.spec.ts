@@ -1828,6 +1828,37 @@ test('who does it when somebody cannot is one tap, and the list of a week of shi
   await hub.admin.postForm(`/v1/group/delete?Id=${shift}`, {});
 });
 
+test('turns end where one of them gets the chore, its own page leads to its menu, and daily chores are one line tomorrow', async () => {
+  const today = seeded!.today;
+  const made: number[] = [];
+  const chore = async (name: string, meta: object) => {
+    const id = await createNote(hub.admin, { name, noteTypeId: tax!.notes.todo, ownerId: seeded!.ids.mira, meta: { status: 'open', due: today, ...meta } });
+    made.push(id);
+    return id;
+  };
+  const rugs = await chore('Beat the rugs', { due: addDays(today, 3), repeats: 'weekly', with: 'in turns with Jonas' });
+  for (const name of ['Feed the guinea pig', 'Air the attic', 'Wipe the hob']) await chore(name, { repeats: 'daily' });
+  await page.goto(HUB_PATH);
+  const daily = page.locator('#daily-tomorrow');
+  await expect(daily.locator('summary').first()).toContainText('Every day:');
+  await expect(daily.getByRole('link', { name: 'Wipe the hob' })).toBeHidden();
+  await daily.locator('summary').first().click();
+  await expect(daily.getByRole('link', { name: 'Wipe the hob' })).toBeVisible();
+  await expect(page.locator('[data-day="today"]').getByRole('link', { name: 'Wipe the hob' })).toBeVisible();
+  expect((await new AxeBuilder({ page }).include('#today').analyze()).violations).toEqual([]);
+  // From its own page to its menu, on its day.
+  await page.goto(`/note?id=${rugs}`);
+  await page.getByRole('link', { name: 'Skip, move or pause it' }).click();
+  const panel = page.locator('details.fh-pop[open]');
+  await expect(panel).toHaveCount(1);
+  await expect(panel.locator('summary').first()).toBeFocused();
+  await panel.getByText('Change the turns', { exact: true }).first().click();
+  await panel.getByRole('group', { name: 'No more turns, only' }).getByRole('button', { name: /^Mira/ }).click();
+  await expect(status()).toContainText('Beat the rugs');
+  expect((await (await hub.admin.get('/v1/note', { id: rugs })).json()).Meta.with).toBeUndefined();
+  for (const id of made) await hub.admin.postForm(`/v1/note/delete?Id=${id}`, {});
+});
+
 test('after a bad stretch the late chores are let go at once, and a missed collection is ticked for its own day', async () => {
   const today = seeded!.today;
   const made: number[] = [];

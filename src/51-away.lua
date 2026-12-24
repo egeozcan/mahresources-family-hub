@@ -819,6 +819,17 @@ end
 
 Y.left_out, Y.written, Y.note_down = left_out, written, note_down
 
+-- What was removed is back under another id: what a trip did with it is still about it.
+function Y.known_as(kind, old, id, env)
+    for _, row in ipairs(away_rows(env)) do
+        local list, found = left_out(type(row.meta) == "table" and row.meta or {}), false
+        for _, one in ipairs(list) do
+            if one.kind == kind and one.id == old then one.key, found = kind .. (one.given and ">" or ":") .. U.int(id), true end
+        end
+        if found then A.set_meta("group", row, { skipped = written(list) }) end
+    end
+end
+
 local function on_its_days(meta, iso)
     local first = first_day(meta)
     return first ~= nil and iso >= first and iso <= (day(meta.ends_on) or first)
@@ -1233,7 +1244,7 @@ A.op("away", function(args, env)
     local list = Y.list(env, trip)
     if not list then A.fail("That" .. (event and "" or " trip") .. " is over.") end
     local wanted, gives, ops, names, dishes, stay, dinner, given, out_now = {}, {}, {}, {}, {}, {}, {}, {}, left_out(trip.meta)
-    local who_has_it, usual = {}, {}
+    local who_has_it, usual, told = {}, {}, {}
     for _, key in ipairs(type(args.items) == "table" and args.items or {}) do
         key = tostring(key)
         -- "group:7+group:9" is one job on two weekdays.
@@ -1288,8 +1299,17 @@ A.op("away", function(args, env)
             end
             local whole = one.daily and not one.turns
             who_has_it[#who_has_it + 1] = { name = A.brief(name), who = other.short }
-            given[#given + 1] = " " .. A.brief(name) .. ": " .. (one.ask == "child" and "with " or "") .. other.short .. ", "
-                .. (whole and D.short(one.rounds[1], env.today) .. (one.rounds[2] and " to " .. D.short(list.to, env.today) or "") or Y.when(one.rounds)) .. "." .. (swap and A.has_next(swap, other.id, one.row, one.rounds[1], env) or "")
+            -- Mondays and Fridays of one chore are said once.
+            local head = " " .. A.brief(name) .. ": " .. (one.ask == "child" and "with " or "") .. other.short .. ", "
+            local too = swap and A.has_next(swap, other.id, one.row, one.rounds[1], env) ~= "" and swap.op.only or nil
+            local at = not whole and told[head] or { n = #given + 1, days = {}, too = {} }
+            if not whole then told[head] = at end
+            for _, iso in ipairs(one.rounds) do at.days[#at.days + 1] = iso end
+            at.too[#at.too + 1] = too
+            table.sort(at.days)
+            table.sort(at.too)
+            given[at.n] = head .. (whole and D.short(one.rounds[1], env.today) .. (one.rounds[2] and " to " .. D.short(list.to, env.today) or "") or Y.when(at.days)) .. "."
+                .. (#at.too > 0 and " " .. other.short .. " has " .. FH.asks.days_text(at.too, env) .. " as well." or "")
             fair[#fair + 1] = swap
             for i = #stay, 1, -1 do if stay[i] == plain(name) then table.remove(stay, i) end end
         elseif wanted[Y.key(one)] then
