@@ -71,6 +71,14 @@ function A.entry(kind, id, carrier, tax, raw)
         local now = FH.rules.as_of(row, mah.util.today(), function() return U.people(tax) end)
         if now.meta.status == row.meta.status then row = now end
     end
+    -- "Mondays and Thursdays" are two entries, of which one counts (FH.rules.one_of_days).
+    if carrier == "todo" and not raw and row.meta.repeats == "weekly" and row.meta.status ~= "done" and D.parse(row.meta.due) and row.meta.due < mah.util.today() and not (row.name or ""):find('["\\]') then
+        local found = mah.db.mrql_query(FH.rules.entity_clause("todo", tax) .. " AND " .. FH.rules.TODO_OPEN .. ' AND name = "' .. row.name .. '"', { limit = 20, scope = "global" })
+        local list = { row }
+        for _, other in ipairs(found and found.items or {}) do if other.id ~= row.id then list[#list + 1] = other end end
+        FH.rules.one_of_days(list, mah.util.today())
+        row = list[1]
+    end
     return row
 end
 
@@ -1621,13 +1629,16 @@ end
 -- of the other one if it is due before `nxt`.
 local function sooner(row, nxt, env)
     for _, one in ipairs(nxt and A.stand_ins("todo", "note", row, env) or {}) do
-        if one.meta.due < nxt then nxt = one.meta.due:sub(1, 10) end
+        if one.meta.due < nxt and one.meta.due >= env.today then nxt = one.meta.due:sub(1, 10) end
     end
     if row.meta.repeats ~= "weekly" or not nxt or (row.name or ""):find('["\\]') then return nil end
     local found = mah.db.mrql_query(FH.rules.entity_clause("todo", env.tax) .. " AND " .. FH.rules.TODO_OPEN .. ' AND name = "' .. row.name .. '"', { limit = 20, scope = "global" })
     for _, other in ipairs(found and found.items or {}) do
         local due = type(other.meta) == "table" and other.meta.due
-        if other.id ~= row.id and other.meta.repeats == "weekly" and (other.ownerId or 0) == (row.ownerId or 0) and D.parse(due) and due < nxt and due >= env.today then nxt = due:sub(1, 10) end
+        if other.id ~= row.id and other.meta.repeats == "weekly" and (other.ownerId or 0) == (row.ownerId or 0) and D.parse(due) then
+            if due < env.today then due = D.next_round(FH.rules.todo_series(other.meta), "weekly", D.add(env.today, 1), other.meta.skips, other.meta.repeats_until) end
+            if due and due < nxt then nxt = due:sub(1, 10) end
+        end
     end
     return nxt
 end
@@ -1999,8 +2010,12 @@ function A.skip_item(rule, kind, row, round, env)
     local turns = tostring(with):find(FH.rules.TURNS, 1, true) == 1 and mine and not row.meta.usually
     local whose = turns and (undo.owner_now and FH.hub.person_in(env, undo.owner_now) or mine) or nil
     local pass = whose and whose.id ~= mine.id and { label = mine.short .. " does that one", op = { op = "move", rule = rule.id, id = row.id, span = "every", first_on = nxt, person_id = tostring(mine.id), with = with } } or nil
+    -- What she leaves out once it was missed may be let go by itself, from now on.
+    local often = D.REPEAT_DAYS[row.meta.repeats] or 0
+    local lets = not pass and kind == "note" and D.diff(round, env.today) > 0 and often > 6 and often < 28 and not row.meta.from_done and row.meta.let_go == nil and not FH.rules.passes(row.meta, row.name)
+    lets = lets and { label = "Always let it go when missed", op = { op = "move", rule = "todo_due", id = row.id, span = "every", let_go = "1" } } or nil
     return { message = nxt == env.today and A.brief(row.name) .. ": what was missed is skipped. Today's is still to do." or A.brief(row.name) .. ": skipped. Next time " .. D.short(nxt, env.today) .. (pass and (", " .. whose.short .. "'s turn") or whose and (", " .. whose.short .. "'s turn again") or "") .. ".", undo = undo,
-        offer = pass }
+        offer = pass or lets }
 end
 -- The rule "bin_day 2026-12-23" is that day of bins which are no chore yet.
 function A.bin_round(args) return tostring(args.rule):match("^bin_day (%d%d%d%d%-%d%d%-%d%d)$") end
@@ -2109,6 +2124,12 @@ local function move_round(kind, row, args, env)
     if often then
         meta.round_of, meta.round = row.id, round
         meta.usual = D.short(round):match("^%a+") .. (row.meta.time and (" " .. row.meta.time) or "")
+    end
+    -- When the next one of them has come, nobody asks for this one any more.
+    if often and not event then
+        local anchor = FH.rules.todo_series(row.meta)
+        local nxt = anchor and D.next_round(anchor, row.meta.repeats, D.add(date > round and date or round, 1), nil, row.meta.repeats_until)
+        meta.over_after = nxt and D.add(nxt, -1) or nil
     end
     local undo, back
     if night then undo, back = cut_day(row, night, env)
@@ -2283,6 +2304,14 @@ local function move(rule, kind, row, args, env)
             args.only = row.meta.due
             return move_round(kind, row, args, env)
         end
+    end
+    -- Another hour is one of this round as well, and the next one is at its own.
+    local again = not event and not every and not later and args.only and (row.meta.repeats or "") ~= "" and D.parse(row.meta.due) and args.date ~= ""
+    local at_time, _, till = time_and_company({ time = args.time, time_to = args.time_to }, row.meta)
+    if again and (at_time ~= row.meta.time or till ~= row.meta.time_to) and D.next_round(FH.rules.todo_series(row.meta), row.meta.repeats, D.add(row.meta.due, 1), row.meta.skips, row.meta.repeats_until) then
+        args.only = row.meta.due:sub(1, 10)
+        local once = move_round(kind, row, args, env)
+        if once then return once end
     end
     if (later or night) and not every then return move_round(kind, row, args, env) end
     local parts, changes = {}, {}

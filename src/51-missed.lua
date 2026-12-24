@@ -7,6 +7,14 @@ local PACKS = { pack = true, bring = true, prepare = true, lay = true, packing =
 -- "Wash the PE kit" on Friday is still to do on Sunday.
 local STAYS = FH.when.set_of("wash clean dry iron mend repair fix sew check buy order sort label return find hang fold")
 local ALONE = { kit = true, lunchbox = true, lunchboxes = true, satchel = true }
+local BINS, OUT = FH.when.set_of("bin bins trash garbage rubbish recycling"), FH.when.set_of("the out take put bring to street kerb curb and bio paper plastic glass general waste residual yellow blue green brown black grey food garden")
+function C.puts_out(title)
+    local bins = false
+    for word in tostring(title):gsub(":.*$", ""):lower():gmatch("%a+") do
+        if BINS[word] then bins = true elseif not OUT[word] then return false end
+    end
+    return bins
+end
 function C.no_use_later(title)
     local packs, thing, first = false, false, nil
     for word in tostring(title):lower():gmatch("%a+") do
@@ -14,6 +22,8 @@ function C.no_use_later(title)
         packs, thing, first = packs or PACKS[word] or false, thing or THINGS[word] or false, first or word
         if ALONE[word] then return true end
     end
+    -- The bins are collected on their day, or they are not. ("Clean the bins" is none of that, nor "buy bin bags".)
+    if C.puts_out(title) then return true end
     return first == "pack" or packs and thing
 end
 

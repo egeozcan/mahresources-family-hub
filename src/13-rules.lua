@@ -221,6 +221,51 @@ function FH.rules.as_of(row, today, people)
     return copy
 end
 
+-- "Take out the trash on Mondays and Thursdays" is an entry for each day and one chore: on Thursday nobody takes out
+-- Monday's any more, and on Friday Thursday's is the one that is late. Of the rows of one name, hour and person that come
+-- every week on different days, the last one that has come stays, and the others are at their next day. What was
+-- ticked on a day covers all that were due before it. Changes `rows` in place, with copies.
+function FH.rules.one_of_days(rows, today)
+    local groups, order = {}, {}
+    for i, row in ipairs(rows) do
+        local meta = type(row.meta) == "table" and row.meta or {}
+        if meta.repeats == "weekly" and meta.status ~= "done" and D.parse(meta.due) and not meta.round_of and not meta.from_done then
+            local key = (row.name or "") .. "\0" .. tostring(row.ownerId) .. "\0" .. (meta.time or "")
+            if not groups[key] then groups[key], order[#order + 1] = {}, key end
+            local anchor = FH.rules.todo_series(meta)
+            table.insert(groups[key], { at = i, row = row, meta = meta, anchor = anchor, due = meta.due:sub(1, 10), day = D.weekday(anchor) })
+        end
+    end
+    for _, key in ipairs(order) do
+        local group, last, days, n = groups[key], nil, {}, 0
+        for _, one in ipairs(group) do
+            if not days[one.day] then days[one.day], n = true, n + 1 end
+            local on = one.due
+            if on <= today then
+                local all = D.occurrences(one.anchor, "weekly", D.add(on, 1), D.add(today, 1), one.meta.skips, one.meta.repeats_until)
+                on = all[#all] or on
+                one.now = on
+            else on = nil end
+            local did = D.parse(one.meta.done_on) and one.meta.done_on:sub(1, 10) or nil
+            if did and not (last and last >= did) then last = did end
+            if on and not (last and last >= on) then last = on end
+        end
+        -- (Two at the same weekday are two chores.)
+        for _, one in ipairs(last and n > 1 and n == #group and group or {}) do
+            local due = one.now
+            if due and due < last then due = D.next_round(one.anchor, "weekly", D.add(last, 1), one.meta.skips, one.meta.repeats_until) end
+            if due and due ~= one.due then
+                local copy, now = {}, {}
+                for k, v in pairs(one.row) do copy[k] = v end
+                for k, v in pairs(one.meta) do now[k] = v end
+                now.due, now.moved = due, nil
+                copy.meta, copy.lapsed = now, one.row.lapsed or { due = one.due, owner = one.row.ownerId, missed = one.now ~= due and one.now or nil }
+                rows[one.at] = copy
+            end
+        end
+    end
+end
+
 function FH.rules.goes_along(meta, date) return FH.rules.turned(meta.with, FH.rules.rounds_since(meta, date)) end
 
 -- Rule fields:

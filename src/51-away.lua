@@ -380,6 +380,12 @@ function Y.takers(env, date)
     return #out > 0 and out or #elsewhere > 0 and elsewhere or all, true, gone
 end
 
+-- The same outside of a page, which has read who is away.
+function Y.able(env, date)
+    away_rows(env)
+    return (Y.takers(env, date))
+end
+
 -- The dinners planned from day to day, one row for each dish, in the shape of Y.list.
 local function dinners(env, trip, from, to, plans)
     local query, out, at = W.plans_query(env.tax, D.week_start(from), D.add(to, 1)), {}, {}
@@ -473,7 +479,7 @@ function Y.list(env, trip, plans, homes, data)
     local from, to = Y.days(trip.meta, env.today)
     data = from and (data or Y.repeating(env)) or nil
     if not from or not data then return nil end
-    local out = { from = from, to = to, rows = {}, off = {}, back = {}, given = {}, apart = {}, all = {}, others = {}, err = data.events.err or data.todos.err }
+    local out = { from = from, to = to, rows = {}, off = {}, back = {}, given = {}, apart = {}, apart_at = {}, all = {}, others = {}, err = data.events.err or data.todos.err }
     local given_on, sort_ill = {}, false
     -- Of the trip, and no lesson that stops.
     -- Who is ill needs no lunch box for school.
@@ -531,6 +537,7 @@ function Y.list(env, trip, plans, homes, data)
                 if on_day and on_day >= from and on_day <= to and ours(kind, row) then
                     local who = kind == "note" and owner and owner.short or kind == "group" and with[1] and "with " .. H.person_in(env, with[1]).short
                     out.apart[#out.apart + 1] = (row.name or "") .. " on " .. D.short(on_day, env.today) .. (who and " (" .. who .. ")" or "")
+                    out.apart_at[#out.apart_at + 1] = FH.core.entity_url(kind, U.int(row.id))
                 end
             -- What is only somebody's who stays behind goes on, and is nothing to ask about.
             elseif #rounds > 0 and (some or sort ~= "away" or out.one or not owner and #with == 0 or Y.travels(env, going, row.ownerId, with) or idle_lift(kind, row)) then
@@ -741,7 +748,8 @@ function Y.give(one, to, person, env)
     if not event then
         meta.over_after = to
         local series = one.row.meta
-        local nxt = not one.daily and not series.bins_of and not FH.rules.passes(series, one.row.name)
+        -- (Whoever lives elsewhere ticks nothing, and it is not asked of her when they are back.)
+        local nxt = person.home and not one.daily and not series.bins_of and not FH.rules.passes(series, one.row.name)
             and D.next_round(FH.rules.todo_series(series), series.repeats, D.add(rounds[#rounds], 1), series.skips, series.repeats_until)
         if nxt and D.add(nxt, -1) > to then meta.over_after = D.add(nxt, -1) end
     end
@@ -1554,7 +1562,11 @@ function Y.week_html(view)
             end
             local off = #list.off > 0 and ('<div class="fh-away__off"><span class="fh-muted">Skipped already:</span><ul role="list">' .. table.concat(ways) .. "</ul></div>") or ""
             if #list.given > 0 then off = off .. '<p class="fh-muted">Somebody does it meanwhile: ' .. esc(FH.shopping.names(list.given)) .. ".</p>" end
-            if #list.apart > 0 then off = off .. '<p class="fh-muted">Changed for one time, and still on: ' .. esc(FH.shopping.names(list.apart)) .. ". Skip it on its day if it is off.</p>" end
+            if #list.apart > 0 then
+                local links = {}
+                for i, text in ipairs(list.apart) do links[i] = '<a href="' .. esc(list.apart_at[i]) .. '">' .. esc(text) .. "</a>" end
+                off = off .. '<p class="fh-muted">Changed for one time, and still on: ' .. table.concat(links, ", ") .. ". Open it to skip it or to give it to somebody.</p>"
+            end
             local here = off_for(trip, list)
             local done = here + #list.given
             local on = done == 0 and undecided(list) == 0 and tostring(trip.meta.goes_on or "") ~= ""

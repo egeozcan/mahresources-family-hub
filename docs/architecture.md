@@ -171,6 +171,10 @@ the ops, and the first write of an op (`A.set_meta`) writes the day and the owne
 `done` takes an older `due` for today's round, and with `on` writes down the round of that day (`done_before`); so it does
 with `days_ago`, of a tick that the browser could not send at the time.
 
+A weekly chore on two weekdays is two notes. `FH.rules.one_of_days(rows, today)` (in `H.lapse` and `A.entry`) puts the
+older of them on its next day once another of them has come or was ticked, so that one row asks for it. What is changed for one time
+is a note of its own (`round_of`), and `over_after` ends it when the series comes again.
+
 Two more lapse in the same way. With `let_go` (`FH.rules.passes`) a round is over a day after it was due, for a bag that is packed
 for something; where nobody has said it, the name decides (`FH.capture.no_use_later`). `over_after` is the last day of the trip for
 which somebody has a job "Meanwhile": after it the entry reads as done.

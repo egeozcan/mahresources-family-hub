@@ -1066,7 +1066,7 @@ local function who_then(read, env)
     end
     if not there[1] and not (about and FH.capture.fetches(read.cannot)) then return nil end
     local choices, time = {}, read.time or there[1] and there[1].time
-    for _, p in ipairs(FH.hub.takers(env)) do
+    for _, p in ipairs(FH.away.able(env, read.date)) do
         if p.id ~= read.person_id and not (about and about.id == p.id) then
             choices[#choices + 1] = { label = p.short, op = { op = "capture", text = read.cannot, touched = "kind date time person_id repeats", kind = "todo", date = read.date, time = time or "", person_id = p.id, repeats = "" } }
         end

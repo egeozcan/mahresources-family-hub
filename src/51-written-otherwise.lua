@@ -408,7 +408,7 @@ local done = K.done
 function K.done(read, env, text)
     local there = done(read, env, text)
     if there or read.kind ~= "todo" and read.kind ~= "note" and read.kind ~= "memory" or read.explicit or read.repeats then return there end
-    local said = U.trim(tostring(text or "")):gsub("[%.!]+$", ""):gsub("%s+already$", ""):gsub("%s+today$", "")
+    local said = U.trim(tostring(text or "")):gsub("[%.!]+$", ""):gsub("%s+already$", ""):gsub("%s+today$", ""):gsub("%s+was%s+done%s+yesterday$", " done"):gsub("%s+done%s+yesterday$", " done")
     if #said > 60 or said:find("[\n%?:]") then return nil end
     local what = said:match("^(.-%S)%s+is%s+[aA]?l?l?%s*[dD]one$") or said:match("^(.-%S)%s+are%s+[aA]?l?l?%s*[dD]one$") or said:match("^(.-%S)%s+[dD]one$") or said:match("^[dD]one:?%s+(.+)$") or said:match("^[dD]id%s+(.+)$")
     if not what then

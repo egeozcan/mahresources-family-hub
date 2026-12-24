@@ -130,7 +130,7 @@ local function without(line, env)
     local function by(label, with)
         choices[#choices + 1] = { label = label, op = { op = "move", rule = "event_date", id = item.id, only = item.date, with = with }, clears = true }
     end
-    for _, p in ipairs(FH.hub.takers(env)) do if p.id ~= read.person_id and p.id ~= item.owner_id then by(p.short, p.short) end end
+    for _, p in ipairs(FH.away.able(env, read.date)) do if p.id ~= read.person_id and p.id ~= item.owner_id then by(p.short, p.short) end end
     by("Nobody yet", "")
     return { kind = "move", title = item.title, says = A.brief(item.title) .. ", " .. D.short(item.date, env.today) .. (item.time and " " .. item.time or "") .. ", without " .. who.short .. ": who does it then?", asks = "Tap who does it:", choices = choices }
 end

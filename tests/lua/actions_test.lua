@@ -4369,7 +4369,7 @@ do
   lib.group[tue].meta.skips = "2026-12-29"
   add("group", "event", "Football", { date = "2026-12-29", time = "17:00", round_of = tue, round = "2026-12-29", usual = "Tue 17:00", with = "Jonas" }, theo)
   local env = { tax = tax, today = TODAY, people = FH.ui.people(tax), can_write = true, ctx = {} }
-  truthy(FH.away.week_html({ env = env, monday = "2026-12-28", data = { events = { items = { lib.group[free] } } } }):find("Changed for one time, and still on: Football on Tue 29 Dec (with Jonas).", 1, true), "listed")
+  truthy(FH.away.week_html({ env = env, monday = "2026-12-28", data = { events = { items = { lib.group[free] } } } }):find("Changed for one time, and still on: <a href=\"[^\"]+\">Football on Tue 29 Dec %(with Jonas%)</a>%."), "listed")
 end
 
 -- Every school day, and a single day without school ---------------------------------------------------------
@@ -5627,6 +5627,84 @@ do
     for _, name in ipairs({ "oboe", "archery", "walking bus", "school bus" }) do clear(name) end
   end
   there_already()
+
+  local function one_round()
+    -- Another hour this time is one of this time, also for the round that is due now.
+    line("mop the hall every Thursday Mira")
+    local hall = named("note", "mop the hall")
+    local res = send({ op = "move", rule = "todo_due", id = hall.id, only = "2026-12-24", time = "09:00", span = "once" })
+    eq(res.message .. " " .. tostring(hall.meta.time) .. " " .. hall.meta.due, "mop the hall: this time on Thu 24 Dec 09:00. nil 2026-12-31", "the next one is at no time")
+    local copy = nil
+    for _, row in pairs(lib.note) do if row.meta.round_of == hall.id then copy = row end end
+    eq(FH.rules.as_of(copy, "2026-12-30").meta.status .. " " .. FH.rules.as_of(copy, "2026-12-31").meta.status, "open done", "missed, it is over when the next one comes")
+    send(res.undo)
+    eq(hall.meta.due, "2026-12-24", "undone")
+    res = send({ op = "move", rule = "todo_due", id = hall.id, only = "2026-12-24", date = "2026-12-26", time = "15:00", span = "once" })
+    eq(res.message .. " " .. tostring(hall.meta.time), "mop the hall: this time on Sat 26 Dec 15:00, instead of Thu 24 Dec. nil", "with its day")
+    send(res.undo)
+    send({ op = "move", rule = "todo_due", id = hall.id, only = "2026-12-24", time = "09:00", span = "every" })
+    eq(hall.meta.time .. " " .. hall.meta.due, "09:00 2026-12-24", "from now on is every one of them")
+    clear("mop the hall")
+
+    -- Two weekdays are one chore: the last one that came is the one to do.
+    local function put(due) return add("note", "todo", "scrub the steps", { due = due, repeats = "weekly", status = "open" }, mira) end
+    local steps_a, steps_b = put("2026-12-19"), put("2026-12-22")
+    local function seen_as()
+      local list = { lib.note[steps_a], lib.note[steps_b] }
+      FH.rules.one_of_days(list, TODAY)
+      return list[1].meta.due .. " " .. list[2].meta.due
+    end
+    eq(seen_as(), "2026-12-26 " .. TODAY, "Saturday's was missed, and today's is there")
+    res = send({ op = "done", rule = "todo_due", id = steps_b, due = TODAY })
+    eq(res.message .. " " .. seen_as(), "Done: scrub the steps. Next time Sat 26 Dec. 2026-12-26 2026-12-29", "one tick for both")
+    send(res.undo)
+    eq(lib.note[steps_a].meta.due .. " " .. lib.note[steps_b].meta.due, "2026-12-19 " .. TODAY, "undone")
+    lib.note[steps_b].meta.due = "2026-12-29"
+    eq(seen_as(), "2026-12-19 2026-12-29", "the last one is late as long as no other came")
+    lib.note[steps_a].ownerId = lena
+    lib.note[steps_b].meta.due = TODAY
+    eq(seen_as(), "2026-12-19 " .. TODAY, "hers and Mira's are two")
+    lib.note[steps_a], lib.note[steps_b] = nil, nil
+
+    -- What Grandma had for these days is over when they are back.
+    local sheets = add("note", "todo", "Iron the sheets", { due = "2026-12-24", repeats = "weekly", status = "open" }, mira)
+    local off_mira = add("group", "event", "Mira away", { date = "2026-12-23", ends_on = "2026-12-26" }, mira)
+    for _, here in ipairs({ true, false }) do
+      local their = env()
+      local who = { id = lena, name = "Lena Example", short = "Lena", home = here }
+      for _, row in ipairs(FH.away.list(their, lib.group[off_mira]).rows) do
+        if row.row.id == sheets then FH.away.give(row, "2026-12-26", who, their) end
+      end
+      local top = 0
+      for id, row in pairs(lib.note) do if row.meta.round_of == sheets then top = math.max(top, id) end end
+      eq(lib.note[top].meta.over_after, here and "2026-12-30" or "2026-12-26", "at home, or elsewhere")
+      lib.note[top] = nil
+      lib.note[sheets].meta = { due = "2026-12-24", repeats = "weekly", status = "open" }
+    end
+    lib.note[sheets], lib.group[off_mira] = nil, nil
+
+    -- What is left out once it was missed may be let go by itself.
+    local carpets = add("note", "todo", "beat the carpets", { due = "2026-12-17", repeats = "weekly", status = "open" }, mira)
+    res = send({ op = "skip", rule = "todo_due", id = carpets, date = "2026-12-17" })
+    eq(res.offer.label, "Always let it go when missed", "offered")
+    eq(send(res.offer.op).message, "beat the carpets: let go a day after it was missed.", "from now on")
+    lib.note[carpets] = nil
+
+    -- The bins were collected, or they were not.
+    for name, passes in pairs({ ["Take out trash"] = true, ["paper bin"] = true, ["Recycling out"] = true, ["Put the bins out"] = true, ["Clean the bins"] = false, ["buy bin bags"] = false, ["bin day calendar"] = false }) do eq(FH.capture.puts_out(name), passes, name) end
+
+    -- Words.
+    eq(parse("vacuum the loft every Saturday, Lena and me take turns").title, "vacuum the loft", "me is I")
+    eq(parse("chess camp Theo Mon Wed Fri 14:00-16:00 except school holidays").says:match("^[^·]+· .-(every week)"), "every week", "every one of them")
+    line("dust the loft every Tuesday Mira")
+    eq(parse("dust the loft was done yesterday").says, "Tick off dust the loft", "done yesterday")
+    send({ op = "delete", carrier = "todo", id = named("note", "dust the loft").id })
+    eq(parse("restart dust the loft").says, "dust the loft comes back, as it was", "back again")
+    line("dust the loft again")
+    truthy(named("note", "dust the loft"), "it is there")
+    clear("dust the loft")
+  end
+  one_round()
 
   -- (A function of its own: the host's engine has room for so many locals in one.)
   local function some_months()

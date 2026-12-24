@@ -167,9 +167,10 @@ local function goes_on(said, env)
         if not name then name, on = said:match("^(.-%S)" .. words .. "(%S.*)$") end
     end
     if not name then
-        for _, words in ipairs({ "^(.-%S)%s+[gG]oes%s+[oO]n%s*a?f?t?e?r?%s*a?l?l?$", "^(.-%S)%s+[cC]ontinues$", "^[dD]on'?t%s+[sS]top%s+(.+)$", "^[dD]o%s+[nN]ot%s+[sS]top%s+(.+)$", "^[kK]eep%s+(.+)%s+going$" }) do name = name or said:match(words) end
+        for _, words in ipairs({ "^(.-%S)%s+[gG]oes%s+[oO]n%s*a?f?t?e?r?%s*a?l?l?$", "^(.-%S)%s+[cC]ontinues$", "^[dD]on'?t%s+[sS]top%s+(.+)$", "^[dD]o%s+[nN]ot%s+[sS]top%s+(.+)$", "^[kK]eep%s+(.+)%s+going$", "^[rR]estart%s+(.+)$", "^[rR]esume%s+(.+)$", "^(.-%S)%s+again$" }) do name = name or said:match(words) end
     end
-    if not name or K.says_day(name, env.today) then return nil end
+    -- (What is paused is taken up by K.goes_on.)
+    if not name or K.says_day(name, env.today) or K.goes_on(said, env) then return nil end
     local day = nil
     if on then
         local read = C.parse("x until " .. on, opts_of(env, "event"))
@@ -177,6 +178,11 @@ local function goes_on(said, env)
         if not day then return nil end
     end
     local one = the_one(name, env)
+    -- It is over already: what the Week page offers as well.
+    for _, was in ipairs(not (on or one) and A.removed(env.today) or {}) do
+        local title = tostring(was.text):match("^(.-), ") or tostring(was.text)
+        if title:lower() == name:lower() then return { kind = "move", title = title, says = title .. (was.stopped and " goes on" or " comes back, as it was"), op = { op = "bring_back", key = was.key } } end
+    end
     for _, at in ipairs(one and one.rows or {}) do
         local last = tostring(at.row.meta.repeats_until):sub(1, 10)
         if not D.parse(last) or day and day <= last then return nil end
@@ -343,7 +349,21 @@ function C.parse(text, opts)
             if read.kind == "event" and read.ends_on and FH.away.sort_of(read.title, opts.people, read.person_id, read.with) then return read end
         end
     end
+    -- "Jonas and me take turns", "club Theo Mon Wed Fri except school holidays": every one of them.
+    text = text:gsub("(%s[aA]nd%s+)me(%s+take%s+turns)", "%1I%2"):gsub("(%s[aA]nd%s+)me(%s+in%s+turns)", "%1I%2")
     local read = parse(text, opts)
+    if read.kind == "event" and read.also and not read.repeats and not text:find("\n") and not text:lower():find("%severy%s") then
+        local low = " " .. text:lower() .. " "
+        if low:find("%sexcept%s+t?h?e?%s*school%s+holidays") or low:find("%snot%s+[id][nu]%a*%s+t?h?e?%s*school%s+holidays") or low:find("%sin%s+term%s*%-?time") then
+            for at, word in text:gmatch("()(%a+)") do
+                if R.WEEKDAYS[word:lower()] then
+                    local all = parse(text:sub(1, at - 1) .. "every " .. text:sub(at), opts)
+                    if all.repeats == "weekly" and all.school_days then read = all end
+                    break
+                end
+            end
+        end
+    end
     if read.repeats and (read.kind == "todo" or read.kind == "event") then
         local title = read.title
         -- "Gym also on Thursdays", and there is none yet.
