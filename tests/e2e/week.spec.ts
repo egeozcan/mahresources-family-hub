@@ -2116,7 +2116,7 @@ test('school holidays pause the lessons of the children, and an event can get a 
   await page.getByRole('button', { name: 'Skip what repeats then' }).click();
   await expect(page).toHaveURL(/skip=\d+#away-\d+$/);
   const list = page.locator('.fh-away', { hasText: 'School holidays' });
-  await expect(list.locator('details')).toHaveAttribute('open', '');
+  await expect(list.locator('details').first()).toHaveAttribute('open', '');
   await expect(list).toContainText('Ticked is what the children go to, and what is for school');
   await expect(list.getByRole('checkbox', { name: /ballet/i })).toBeChecked();
   const results = await new AxeBuilder({ page }).include('.fh-away').analyze();
@@ -3461,6 +3461,8 @@ test('somebody else drives this once, a whole week of dishes changes hands, and 
   await page.goto(`${WEEK}?week=${at(7)}`);
   const list = page.locator('.fh-away', { hasText: 'School holidays' });
   await list.getByText('Skip what repeats on these days').click();
+  // What is done at home goes on, and is folded below what the children go to.
+  await list.getByText(/^Goes on as usual \(\d+\)$/).click();
   for (const name of ['Scour the pots', 'Sweep the porch']) await list.locator('li', { hasText: name }).getByRole('checkbox').check();
   await list.getByRole('button', { name: 'Skip what is ticked' }).click();
   await expect(status()).toContainText('Skipped from');
