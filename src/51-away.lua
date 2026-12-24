@@ -512,6 +512,12 @@ function Y.list(env, trip, plans, homes, data)
             local kind, meta = key == "todos" and "note" or "group", row.meta
             out.all[kind .. U.int(row.id)] = row
             local rounds, now = Y.rounds(kind, meta, from, to, env.today)
+            -- What she has not got round to yet is hers on these days as well.
+            local late = some and kind == "note" and from == env.today and (meta.repeats or "") ~= "" and not Y.daily(meta.repeats) and day(meta.due) and day(meta.due) < from
+            if late then
+                table.insert(rounds, 1, day(meta.due))
+                now = true
+            end
             local owner, with = H.person_in(env, row.ownerId), FH.rules.company(meta.with, env.people)
             local freq = kind == "note" and meta.repeats or FH.rules.event_repeats(meta)
             local on_day = day(kind == "note" and meta.due or meta.date)
@@ -574,6 +580,7 @@ function Y.list(env, trip, plans, homes, data)
                 -- The bins are there, whoever is not.
                 one.on = ours(kind, row) and (Y.routine(freq) or school and Y.on_school_days(row.meta)) and not (kind == "note" and Y.daily(freq) and not school and not (sort == "away" and not out.one and not some and Y.needs_them(row.name)))
                     and not (kind == "note" and not school and not out.one and Y.house_needs(row.name)) and not meta.bins_of and not (ill and kind == "note") and not stays[(row.name or ""):lower()] or false
+                if late then one.on = false end
                 -- Nobody has to be picked up, whoever does it. Nor from school, when there is none.
                 if one.hands and not idle then one.on = false end
                 if (idle or school and kind == "note" and Y.from_school(env, trip, row)) and not stays[(row.name or ""):lower()] then one.on = true end
@@ -1225,6 +1232,9 @@ A.op("away", function(args, env)
         local name, other = one.row.name or "", one.ask and gives[Y.key(one)] or nil
         if #ops >= 90 then A.fail("These are too many at once. Untick some of them.") end
         if other then
+            -- Of those who take turns: two in a row, unless they swap.
+            local swap = one.kind == "note" and #one.rounds == 1 and A.swap(FH.rules.get("todo_due"), one.row, { only = one.rounds[1], person_id = other.id }, env) or nil
+            if swap and swap.op.only <= list.to then swap = nil end
             for _, part in ipairs(one.kind == "bins" and bin_chores(one, ops, env) or { one }) do
                 local copy, skip = Y.give(part, list.to, other, env)
                 table.insert(ops, 1, copy)
@@ -1233,7 +1243,8 @@ A.op("away", function(args, env)
             end
             local whole = one.daily and not one.turns
             given[#given + 1] = " " .. A.brief(name) .. ": " .. (one.ask == "child" and "with " or "") .. other.short .. ", "
-                .. (whole and D.short(one.rounds[1], env.today) .. (one.rounds[2] and " to " .. D.short(list.to, env.today) or "") or Y.when(one.rounds)) .. "."
+                .. (whole and D.short(one.rounds[1], env.today) .. (one.rounds[2] and " to " .. D.short(list.to, env.today) or "") or Y.when(one.rounds)) .. "." .. (swap and A.has_next(swap, other.id, one.row, one.rounds[1], env) or "")
+            fair[#fair + 1] = swap
             for i = #stay, 1, -1 do if stay[i] == plain(name) then table.remove(stay, i) end end
         elseif wanted[Y.key(one)] then
             if one.kind == "dinner" then
@@ -1526,8 +1537,12 @@ function Y.week_html(view)
         if list and not (event and trip.id ~= view.skip and #list.rows + #list.off + #list.given + #list.apart + #gone == 0) then
             local id, first = "away-" .. U.int(trip.id), first_day(trip.meta)
             local ways = {}
+            local named = {}
+            for _, one in ipairs(list.back) do named[one.name] = (named[one.name] or 0) + 1 end
             for i, one in ipairs(list.back) do
-                ways[i] = '<li><span class="fh-muted">' .. esc(one.name) .. "</span> " .. (#one.dates > 0
+                -- Football on Tuesdays, and the one on Thursdays.
+                local on = named[one.name] > 1 and one.dates[1] and " on " .. D.short(one.dates[1]):match("^%a+") or ""
+                ways[i] = '<li><span class="fh-muted">' .. esc(one.name .. on) .. "</span> " .. (#one.dates > 0
                     and U.action("Put back", { op = "away_put_back", trip = trip.id, carrier = event and "event" or nil, rule = one.rule, id = one.id, dates = one.dates }, { name = one.name, class = "fh-link" }) or "") .. "</li>"
             end
             local off = #list.off > 0 and ('<div class="fh-away__off"><span class="fh-muted">Skipped already:</span><ul role="list">' .. table.concat(ways) .. "</ul></div>") or ""

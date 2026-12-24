@@ -5503,6 +5503,64 @@ do
   local lent = FH.away.give(one, "2027-01-13", { id = lena, short = "Lena" }, env())
   eq(lib.group[lent.id].ownerId .. " " .. tostring(lib.group[lent.id].meta.with), lena .. " nil", "hers for these days")
   lib.group[lent.id], lib.group[ride], lib.group[without_her] = nil, nil, nil
+
+  -- Lena's Saturday was never ticked: when the next one has come it is Theo's, as Friday said.
+  local mop_hall = add("note", "todo", "Mop the hall", { due = "2026-12-15", repeats = "weekly", status = "open", with = "in turns with Theo" }, lena)
+  local by_now = FH.rules.as_of(lib.note[mop_hall], TODAY, env().people)
+  eq(by_now.meta.due .. " " .. by_now.ownerId .. " " .. by_now.lapsed.missed, TODAY .. " " .. theo .. " 2026-12-15", "his turn, and hers is not ticked")
+  eq(FH.rules.as_of(lib.note[mop_hall], "2026-12-21", env().people).ownerId, lena, "until then it is hers")
+  r = send({ op = "done", rule = "todo_due", id = mop_hall, due = "2026-12-15", on = "2026-12-15" })
+  eq(lib.note[mop_hall].meta.due .. " " .. lib.note[mop_hall].ownerId, TODAY .. " " .. theo, "only the tick was forgotten: " .. r.message)
+  send(r.undo)
+  r = send({ op = "done", rule = "todo_due", id = mop_hall, due = TODAY })
+  eq(lib.note[mop_hall].meta.due .. " " .. lib.note[mop_hall].ownerId, "2026-12-29 " .. lena, "and the next one is hers")
+  -- The kettle is counted from the day it was done, and waits.
+  lib.note[mop_hall].meta = { due = "2026-12-01", repeats = "weekly", status = "open", with = "in turns with Theo", from_done = true }
+  eq(FH.rules.as_of(lib.note[mop_hall], TODAY, env().people).ownerId, lib.note[mop_hall].ownerId, "not what is counted from when it was done")
+  lib.note[mop_hall] = nil
+
+  -- Swapping, in one line and with one undo; covering says who has two in a row.
+  line("sweep the stairs every Saturday Lena and Theo take turns")
+  local stair_job = named("note", "sweep the stairs")
+  for _, words in ipairs({ "swap sweep the stairs Lena and Theo", "Lena and Theo swap sweep the stairs", "swap sweeping the stairs Theo with Lena" }) do
+    eq(parse(words).says, "Swap “sweep the stairs”: Theo Sat 26 Dec, Lena Sat 2 Jan", words)
+  end
+  r = line("swap sweep the stairs Lena and Theo")
+  eq(r.message, "sweep the stairs: Theo has Sat 26 Dec, and Lena Sat 2 Jan.", "swapped")
+  eq(stair_job.ownerId .. " " .. tostring(stair_job.meta.skips), theo .. " 2027-01-02", "Theo has the first, and the second is an entry of its own")
+  send(r.undo)
+  eq(stair_job.ownerId .. " " .. tostring(stair_job.meta.skips) .. " " .. tostring(stair_job.meta.usually), lena .. " nil nil", "undone")
+  r = line("Theo sweeps the stairs on Saturday")
+  truthy(r.message:find("Theo has Sat 2 Jan as well.", 1, true) and r.offer, r.message)
+  send(r.undo)
+  local sick = add("group", "event", "Lena at Helga", { date = "2026-12-26" }, lena)
+  calendar()
+  for _, row in ipairs(FH.away.list(env(), lib.group[sick]).rows) do if row.row.id == stair_job.id then one = row end end
+  eq(tostring(one.ask) .. " " .. one.rounds[1], "job 2026-12-26", "Saturday's is hers")
+  r = send({ op = "away", carrier = "event", id = sick, starts = "2026-12-26", ends = "2026-12-26", meanwhile = { FH.away.key(one) .. " " .. theo } })
+  truthy(r.message:find("Theo has Sat 2 Jan as well.", 1, true) and r.offer and r.offer.label == "Lena takes Sat 2 Jan instead", r.message)
+  send(r.undo)
+  lib.group[sick] = nil
+  clear("sweep the stairs")
+
+  -- What Lena has not got round to is hers on the day she is ill as well.
+  local ferns = add("note", "todo", "Water the ferns", { due = "2026-12-19", repeats = "weekly", status = "open" }, lena)
+  local in_bed = add("group", "event", "Lena sick", { date = TODAY }, lena)
+  calendar()
+  one = nil
+  for _, row in ipairs(FH.away.list(env(), lib.group[in_bed]).rows) do if row.row.id == ferns then one = row end end
+  eq(tostring(one and one.rounds[1]) .. " " .. tostring(one and one.on) .. " " .. tostring(one and one.ask), "2026-12-19 false job", "and may be given away")
+  r = send({ op = "away", carrier = "event", id = in_bed, starts = TODAY, ends = TODAY, meanwhile = { FH.away.key(one) .. " " .. mira } })
+  eq(lib.note[ferns].meta.due, "2026-12-26", r.message)
+  send(r.undo)
+  eq(lib.note[ferns].meta.due, "2026-12-19", "undone")
+  lib.note[ferns], lib.group[in_bed] = nil, nil
+
+  -- The same said in other words.
+  for words, want in pairs({ ["piano each Monday 4pm term time only"] = "piano weekly 2026-12-28", ["dishwasher daily Lena weekdays only"] = "dishwasher weekdays 2026-12-22", ["dentist Thursday 15 o clock"] = "dentist nil 2026-12-24" }) do
+    local said = FH.capture.parse(words, { today = TODAY, people = env().people })
+    eq(said.title .. " " .. tostring(said.repeats) .. " " .. tostring(said.date), want, words)
+  end
 end
 
 -- Metadata survives a round trip through Lua -------------------------------------------------

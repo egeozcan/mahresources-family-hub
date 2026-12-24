@@ -58,11 +58,30 @@ local function two_days(line, today)
     return line
 end
 
+-- "Piano each Monday", "dishwasher daily Lena weekdays only", "Thursday 15 o clock".
+local function plain_rhythm(line)
+    line = line:gsub("(%s)[eE]ach(%s+)(%a+)%s", function(gap, space, day)
+        local word = day:lower()
+        return (R.WEEKDAYS[word:gsub("s$", "")] or word == "day" or word == "week" or word == "month" or word == "year" or word == "morning" or word == "evening") and gap .. "every" .. space .. day .. " " or nil
+    end)
+    line = line:gsub("(%d)%s+[oO]%s+[cC]lock%s", "%1 o'clock ")
+    local lower = line:lower()
+    for _, only in ipairs({ "%s*,?%s+weekdays%s+only%s", "%s*,?%s+only%s+on%s+weekdays%s", "%s*,?%s+on%s+weekdays%s+only%s", "%s*,?%s+only%s+weekdays%s" }) do
+        local from, to = lower:find(only)
+        local daily = from and (lower:find("%sdaily%s") or lower:find("%severy%s+day%s"))
+        if daily then
+            line = line:sub(1, from - 1) .. " " .. line:sub(to + 1)
+            return (line:gsub("%s[dD]aily%s", " every weekday "):gsub("%s[eE]very%s+[dD]ay%s", " every weekday "))
+        end
+    end
+    return line
+end
+
 local parse = C.parse
 C.parse = function(text, opts)
     if type(text) ~= "string" or not D.parse(opts.today) or opts.photos or #text > 300 or text:find("\n") then return parse(text, opts) end
     local line, ends = until_school_ends(until_easter(" " .. text .. " ", opts.today))
-    line = two_days(line, opts.today)
+    line = plain_rhythm(two_days(line, opts.today))
     -- "Bins this week on Saturday": the week says no more than the day.
     line = line:gsub("%s[tT]his%s+week(%s+[oO]n%s+)(%a+)%s", function(on, day) return R.WEEKDAYS[day:lower()] and on .. day .. " " or nil end)
     local read = parse(line == " " .. text .. " " and text or U.trim(line), opts)
@@ -156,7 +175,9 @@ end
 -- { text, label, op } for a single thing that has the name of what comes back; nil without one.
 function K.near(read, args, env)
     if read.kind ~= "event" and read.kind ~= "todo" or not read.date or read.repeats or read.also or read.more or read.ends_on or read.op or read.explicit or read.date < env.today then return nil end
-    if tostring(args.touched or ""):find("kind", 1, true) or args.day or args.cell then return nil end
+    -- She has answered a question about it, or chosen its day herself.
+    local touched = tostring(args.touched or "")
+    if touched:find("kind", 1, true) or touched:find("date", 1, true) or args.day or args.cell then return nil end
     -- "Skip bins on Friday", and there is none that day: nothing to move.
     local first = tostring(args.text or ""):lower():match("%a+")
     if first == "skip" or first == "no" or first == "cancel" or first == "stop" or first == "pause" then return nil end
@@ -231,9 +252,46 @@ end
 -- One line in another order, and what ends now
 -- ---------------------------------------------------------------------------
 
+-- "Swap the bathroom Lena and Theo", "Lena and Theo swap the bathroom": whoever does not have the next one has it, and
+-- what is offered then gives the one after it back.
+local function swaps(said, env)
+    local what, one, other = said:match("^[sS]wap%s+(.+)%s+(%a+)%s+and%s+(%a+)$")
+    if not what then what, one, other = said:match("^[sS]wap%s+(.+)%s+(%a+)%s+with%s+(%a+)$") end
+    if not what then one, other, what = said:match("^(%a+)%s+and%s+(%a+)%s+swap%s+(.+)$") end
+    local a, b = one and C.person_named(env.people, one:lower()), other and C.person_named(env.people, other:lower())
+    if not a or not b or a.id == b.id then return nil end
+    what = what:gsub("^the%s+", ""):gsub("%s+turns?$", ""):gsub("%s+between$", ""):gsub("%s+for$", "")
+    local row = K.chore_named(nil, what, env)
+    if not row or tostring(row.meta.with):find(FH.rules.TURNS, 1, true) ~= 1 or FH.rules.by_week(row.meta) then return nil end
+    local date = row.meta.due:sub(1, 10)
+    if date < env.today then return nil end
+    local has = A.whose_round(row, date, env)
+    local gets, had = has == a.id and b or has == b.id and a or nil, has == a.id and a or b
+    local swap = gets and A.swap(FH.rules.get("todo_due"), row, { only = date, person_id = gets.id }, env)
+    if not swap then return nil end
+    local name, on, back = A.brief(row.name), D.short(date, env.today), D.short(swap.op.only, env.today)
+    return { kind = "move", title = name, says = "Swap “" .. name .. "”: " .. gets.short .. " " .. on .. ", " .. had.short .. " " .. back,
+        op = { op = "swap_turns", id = row.id, date = date, person_id = tostring(gets.id) } }
+end
+
+A.op("swap_turns", function(args, env)
+    local rule, row, date = FH.rules.get("todo_due"), A.entry("note", args.id, "todo", env.tax), A.need_date(args.date)
+    local gets = A.person(args.person_id, env)
+    local had = H.person_in(env, (A.whose_round(row, date, env)))
+    local swap = gets and had and row.meta.due == date and A.swap(rule, row, { only = date, person_id = gets.id }, env)
+    if not swap then A.fail("That was changed meanwhile. Reload the page.") end
+    -- The later one first: it is an entry of its own, and leaves whose turn it is alone.
+    local ops, back = {}, swap.op.only
+    A.join_undo(ops, A.moved(rule, "note", row, { id = row.id, only = back, person_id = tostring(had.id), span = "once" }, env).undo)
+    A.join_undo(ops, A.moved(rule, "note", row, { id = row.id, only = date, person_id = tostring(gets.id), span = "once" }, env).undo)
+    return { message = A.brief(row.name) .. ": " .. gets.short .. " has " .. D.short(date, env.today) .. ", and " .. had.short .. " " .. D.short(back, env.today) .. ".", undo = #ops == 1 and ops[1] or { op = "undo_all", ops = ops } }
+end)
+
 -- "Bins this week on Saturday" is "bins on Saturday this week".
 local move = K.move
 function K.move(text, env, day, office, this_week)
+    local swapped = not day and not office and not this_week and #tostring(text) < 100 and swaps((U.trim(tostring(text or "")):gsub("[%.!]+$", "")), env)
+    if swapped then return swapped end
     local there = move(text, env, day, office, this_week)
     if there or day or office or this_week then return there end
     local said = U.trim(tostring(text or "")):gsub("[%.!]+$", "")

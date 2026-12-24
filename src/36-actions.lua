@@ -63,7 +63,7 @@ function A.entry(kind, id, carrier, tax, raw)
         end
     end
     if type(row.meta) ~= "table" then row.meta = {} end
-    if carrier == "todo" and not raw and (FH.rules.passes(row.meta, row.name) or row.meta.over_after) then
+    if carrier == "todo" and not raw and (FH.rules.passes(row.meta, row.name) or row.meta.over_after or tostring(row.meta.with):find(FH.rules.TURNS, 1, true) == 1) then
         local now = FH.rules.as_of(row, mah.util.today(), function() return U.people(tax) end)
         if now.meta.status == row.meta.status then row = now end
     end
@@ -1681,7 +1681,7 @@ end
 A.op("done", function(args, env)
     local rule, _, kind = rule_of(args, "done")
     local row = A.entry(kind, args.id, rule.carrier, env.tax)
-    if rule.id == "todo_due" and FH.rules.passes(row.meta, row.name) and row.meta.status ~= "done" and D.parse(args.due) and D.parse(row.meta.due) and args.due < row.meta.due then
+    if rule.id == "todo_due" and (row.lapsed or FH.rules.passes(row.meta, row.name)) and row.meta.status ~= "done" and D.parse(args.due) and D.parse(row.meta.due) and args.due < row.meta.due then
         -- "It was done yesterday" (args.on), or a tap of yesterday that is only sent now.
         local ago, on, late = tonumber(args.days_ago), D.parse(args.on) and args.on < env.today and args.on or nil, row.lapsed
         if not on and ago and ago >= 1 and ago <= 30 then on = D.add(env.today, -math.floor(ago)) end
@@ -2056,6 +2056,12 @@ function A.turn_back(rule, row, had, taker, round, env)
         end
     end
     return nil
+end
+
+function A.has_next(swap, taker, row, round, env)
+    local p = FH.hub.person_in(env, U.positive_int(taker))
+    if not p or D.next_round(round, row.meta.repeats, D.add(round, 1), row.meta.skips) ~= swap.op.only then return "" end
+    return " " .. p.short .. " has " .. D.short(swap.op.only, env.today) .. " as well."
 end
 
 -- One round on another day, at another time or for somebody else: that round is left
@@ -2946,6 +2952,8 @@ local function not_on(rule, kind, row, weekday, seen, env)
     return nil
 end
 
+A.moved = moved
+
 -- "Jonas takes this one" of a job that goes in turns: then Lena can have the next one of his.
 -- nil when the round was hers to begin with, or he has none.
 function A.swap(rule, row, args, env)
@@ -3035,6 +3043,8 @@ A.op("move", function(args, env)
         local offer, stays = same_elsewhere(rule, row, before, args, env)
         if offer and not out.offer then out.offer, out.message = offer, out.message .. stays end
     end
+    -- Theo stands in for Lena, and the next one is his own.
+    if fine and swap and not out.offer then out.message = out.message .. A.has_next(swap, args.person_id, row, now.only or from, env) end
     out.offer = out.offer or fine and swap or nil
     if fine and rule.id == "event_date" and shift ~= 0 then out.offer = A.move_too(out.offer, { name = before.name, meta = before.meta }, now.only or from, shift, env) end
     if fine and rule.id == "event_date" and not out.offer and D.parse(now.repeats_until) then out.offer = A.stop_too({ name = before.name, meta = before.meta }, D.add(now.repeats_until, 1), env) end

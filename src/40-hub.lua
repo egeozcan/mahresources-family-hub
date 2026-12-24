@@ -361,6 +361,7 @@ function H.make_item(rule, row, date, days, owners)
         item.done_on = iso_day(meta_of(row).done_on)
         -- Its first round, which nobody has seen yet.
         item.missed = row.lapsed and row.lapsed.missed or nil
+        if row.lapsed and row.lapsed.turn and row.lapsed.missed == row.lapsed.due and owners[row.lapsed.owner or 0] and row.lapsed.owner ~= row.ownerId then item.missed_by = first_word(owners[row.lapsed.owner].name) end
         item.starts = item.repeats and not item.done_on and not row.lapsed and iso_day(meta_of(row).due) == date and not meta_of(row).repeat_from
         H.stands_in(item, meta_of(row))
         H.with_of(item, meta_of(row), owners)
@@ -697,7 +698,7 @@ function H.agenda(today, data, from, to, opts)
                     if D.diff(today, due) < 0 and not as_dated then
                         item.late = -D.diff(today, due)
                         -- Its day has come round again since: that it was never ticked is no debt that grows.
-                        local again = D.REPEAT_DAYS[meta.repeats or ""] and not H.DAILY[meta.repeats] and D.next_round(anchor, meta.repeats, D.add(due, 1), meta.skips, meta.repeats_until)
+                        local again = (meta.repeats or "") ~= "" and not FH.rules.EVERY_DAY[meta.repeats] and D.next_round(anchor, meta.repeats, D.add(due, 1), meta.skips, meta.repeats_until)
                         item.unticked = again and again <= today or nil
                         put(item, today)
                     else
@@ -2021,7 +2022,9 @@ end
 -- "tomorrow" (a day of its own, so the date is left out) or "week".
 -- "not ticked yesterday", of what comes every day: no more than that, for today's is there by now.
 function H.missed_text(item, today)
-    return "not ticked " .. (D.diff(item.missed, today) == 1 and "yesterday" or "last " .. D.short(item.missed):match("^%a+"))
+    local ago = D.diff(item.missed, today)
+    if item.missed_by then return item.missed_by .. "'s turn on " .. D.short(item.missed, today) .. " is not ticked" end
+    return "not ticked " .. (ago == 1 and "yesterday" or ago > 7 and "on " .. D.short(item.missed, today) or "last " .. D.short(item.missed):match("^%a+"))
 end
 
 -- What is let go a day after it was missed, on that day: it may still be ticked, and is nothing to be red about.

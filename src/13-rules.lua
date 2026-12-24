@@ -156,15 +156,38 @@ function FH.rules.was_on(meta, iso)
     local _, round = FH.rules.todo_series(meta)
     return round ~= nil and iso <= round and D.next_repeat(iso, meta.repeats, round) == round and not tostring(meta.skips):find(iso, 1, true)
 end
+
+-- What goes in turns and has its own days: when the next one has come, it is the turn of whoever comes then, as the days
+-- before have said all along, whether or not somebody forgot to tick the last one. Returns the round that counts now and
+-- the last one before it, or nil. What is counted from the day it was done waits for whoever has it.
+local COUNTED = { other_day = true, third_day = true, four_day = true, five_day = true, six_day = true }
+function FH.rules.turned_over(meta, today)
+    if type(meta.with) ~= "string" or meta.with:sub(1, #FH.rules.TURNS) ~= FH.rules.TURNS or COUNTED[meta.repeats or ""] or meta.from_done or (meta.repeats or "") == "" then return nil end
+    local anchor, round = FH.rules.todo_series(meta)
+    if not anchor then return nil end
+    local now, before = nil, round
+    for _, iso in ipairs(D.occurrences(anchor, meta.repeats, D.add(round, 1), D.add(today, 1), meta.skips, meta.repeats_until)) do
+        if now then before = now end
+        now = iso
+    end
+    return now, before
+end
+
 function FH.rules.as_of(row, today, people)
     local meta = row.meta
     if type(meta) ~= "table" or meta.status == "done" or not D.parse(meta.due) or meta.due:sub(1, 10) >= today then return row end
     local over = D.parse(meta.over_after) and meta.over_after:sub(1, 10) < today
-    if not over and not FH.rules.passes(meta, row.name) then return row end
+    local passes = FH.rules.passes(meta, row.name)
+    local over_to, before = nil, nil
+    if not over and not passes then
+        over_to, before = FH.rules.turned_over(meta, today)
+        if not over_to then return row end
+    end
     -- The bag of Monday evening may still be packed on Tuesday morning.
     -- Whoever was picked up yesterday is at home, and nobody ticks that off.
     local lift = meta.let_go == true and FH.hub.is_lift(row.name) or FH.capture.is_run(row.name)
     local from = not FH.rules.EVERY_DAY[meta.repeats or ""] and not over and not lift and D.add(today, -1) or today
+    if over_to then from = over_to end
     if meta.due:sub(1, 10) >= from then return row end
     local now, copy, due = {}, {}, meta.due:sub(1, 10)
     for k, v in pairs(meta) do now[k] = v end
@@ -180,6 +203,7 @@ function FH.rules.as_of(row, today, people)
         local iso = D.add(today, -i)
         if not copy.lapsed.missed and iso >= due and iso < nxt and FH.rules.was_on(meta, iso) then copy.lapsed.missed = iso end
     end
+    if over_to then copy.lapsed.missed, copy.lapsed.turn = before, true end
     now.due, now.moved, now.repeat_from = nxt, nil, nil
     local usually, turns = (meta.usually or "") ~= "", type(meta.with) == "string" and meta.with:sub(1, #FH.rules.TURNS) == FH.rules.TURNS
     if usually or turns then

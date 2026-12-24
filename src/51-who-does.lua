@@ -78,7 +78,7 @@ end
 
 -- "Climbing is over": it stops.
 local function is_over(line)
-    for _, words in ipairs({ "is%s+over", "is%s+finished", "has%s+ended", "is%s+over%s+now", "is%s+no%s+more" }) do
+    for _, words in ipairs({ "is%s+over", "is%s+finished", "has%s+ended", "is%s+over%s+now", "is%s+no%s+more", "stops", "has%s+stopped", "ends" }) do
         local what = line:lower():match("^(.+)%s+" .. words .. "$")
         if what then return "stop " .. what end
     end

@@ -2856,7 +2856,7 @@ test('a pause typed in the box says until when, and ends in one tap', async () =
   await expect(off(2)).toHaveCount(1);
   await page.setViewportSize({ width: 1280, height: 800 });
   await box('stop handball');
-  await expect(page.locator('#fh-capture-says')).toContainText('Stop Handball after ');
+  await expect(page.locator('#fh-capture-says')).toContainText('Stop Handball now, without ');
 });
 
 test('what came every day and was not ticked is over, and today it is the next one in the turns', async () => {
