@@ -11,7 +11,7 @@ All screenshots in this repository show fictional data.
 Running setup creates, in one go:
 
 - 25 carriers: 8 group categories, 10 note types and 7 resource categories (table below). Each has a metadata schema, a section layout and a full set of display templates (detail header, card summary, avatar, hover card, list header and more), all generated from one table in the plugin.
-- Relation types between the group categories (parent of, partner of, lives in, drives, covers and others), each with its inverse.
+- Relation types between the group categories (parent of, partner of, relative of, friend of, lives in, drives, covers and others), each with its inverse.
 - Three functional tags: `important` (the hub's Pinned section), `to-file` (the hub's Needs attention and a saved query) and `tax` (a saved query and a Browse tile).
 - Nine saved MRQL queries named "Family: ..." (open to-dos by due date, contracts by cancel-by date, ID documents by expiry, receipts by warranty end, vehicles by inspection, trips by start, things to file, tax documents). They take no parameters and are found by the Cmd+K search.
 - One stylesheet, written into each carrier's CSS, so the styling survives a disabled plugin.
@@ -50,7 +50,7 @@ Ownership links things together: an ID document, a medical record or a gift idea
 
 ### The hub
 
-The hub lives at `/plugins/family-hub` and works on a phone. Its pages are Today, Week, Shopping, Memories and the next 12 months, linked at the top of each. You may want to set `/plugins/family-hub` as your browser start page.
+The hub lives at `/plugins/family-hub` and works on a phone. Its pages are Today, Week, Shopping, Memories, People and the next 12 months, linked at the top of each. You may want to set `/plugins/family-hub` as your browser start page.
 
 **One line in, the right thing out.** The box at the top of the hub takes what is on your mind:
 
@@ -84,6 +84,7 @@ The hub lives at `/plugins/family-hub` and works on a phone. Its pages are Today
 | `stuff for lentil soup` | The ingredients of that recipe on the shopping list |
 | `eye clinic moved to 14 Jan`, `climbing moved to Thursday 17:30` | The entry that is there moves, of a series one time |
 | `Lena led her first 6a today!` | A memory |
+| `Paul is Theo's friend`, `Karl and Ute are Jonas's parents` | Who belongs to whom, on the People page. Somebody the hub does not know yet is added |
 | `Theo's teacher is called Mrs Example`, `Theo allergic to cashews` | A note about Theo, or one tap adds it to his allergies |
 
 Before you press Add, the box shows how it read the line, and you can correct it. Every change to your plans, dinners, shopping and memories offers Undo.
@@ -93,6 +94,7 @@ Before you press Add, the box shows how it read the line, and you can correct it
 - **Week** puts seven days side by side, one row per person, with one dinner a day. Add straight onto a day or into somebody's cell. Before a trip, one list skips what repeats while you are away.
 - **Dinners** come from your recipes or are typed in any words. What a recipe needs and is not on the shopping list goes there in one press.
 - **Shopping** is one list for the household, in the order of your shop, and goes on working without reception once the page is open.
+- **People** says who belongs to whom: parents, partners, grandparents, friends, the babysitter. The hub asks one short question at a time and works out the rest, such as whose sister Lena is.
 - **Memories** saves a sentence, the people in it and photos in one step, and brings them back: on this day in other years, in an album by month, and as a printed year.
 
 ![The Week page: seven days, one row per person, a dinner a day](docs/screenshots/week.jpg)
@@ -100,6 +102,8 @@ Before you press Add, the box shows how it read the line, and you can correct it
 ![The shopping list, with what each thing is for](docs/screenshots/shopping.jpg)
 
 A dinner or recipe that names an allergy of somebody at home is marked. That compares words and is no check: **without a mark it says nothing about what is in it**.
+
+![The People page: who lives here, who belongs to the family, and how](docs/screenshots/people.jpg)
 
 [docs/using-the-hub.md](docs/using-the-hub.md) describes each page in detail.
 
@@ -113,7 +117,7 @@ A small "Family" block in the global sidebar links to the hub and the main lists
 
 ## Install
 
-You need a mahresources build that includes the Lua saved-query API (`mah.db.create_saved_mrql_query` and its siblings) and the relation-type list and get APIs. The Shopping page also needs the note block functions (`mah.db.create_note_block` and `update_note_block`); on a build without them it shows the list but cannot change it. On a build without the saved-query API the plugin loads, but setup refuses with "this mahresources is too old; update it first" and creates nothing. The hub and `GET /v1/plugins/family-hub/api/status` say the host is too old.
+You need a mahresources build that includes the Lua saved-query API (`mah.db.create_saved_mrql_query` and its siblings) and the relation-type list and get APIs. The Shopping page also needs the note block functions (`mah.db.create_note_block` and `update_note_block`); on a build without them it shows the list but cannot change it. The People page needs `mah.db.list_group_relations`; on a build without it the page lists everybody and says what is missing. On a build without the saved-query API the plugin loads, but setup refuses with "this mahresources is too old; update it first" and creates nothing. The hub and `GET /v1/plugins/family-hub/api/status` say the host is too old.
 
 1. In the plugin manager, install from the git URL `https://github.com/egeozcan/mahresources-family-hub`. Git install must be allowed on the server (https is allowed by default).
 2. Enable the plugin and approve its capabilities: `db:read`, `db:write`, `kv`, `api`, `pages`, `render` and `inject`.
@@ -128,6 +132,7 @@ Setup needs an administrator. Everyone else sees the hub once it has run; with t
 Setup is idempotent. Run it again after updating the plugin. Setup records the plugin version it ran under, and after an update the hub shows administrators "Family hub was updated; run setup again" with a setup button:
 
 - A re-run with nothing to change changes nothing.
+- Coming from 0.2, setup adds the relation types for relatives and friends. Until an administrator has run it again, as every page of the hub says then, the People page keeps the other ties, and a line such as `Paul is Theo's friend` becomes a note that says why.
 - Coming from 0.1, setup also rewrites the "every year" checkbox of your events to the new Repeats field, and says how many it moved.
 - The plugin keeps a ledger (in its key-value store) of a hash of every field it wrote. On a re-run it rewrites a field only when the field is empty or still equals what the plugin last wrote. A field you edited is left alone and reported as "kept (customized)".
 - An existing category or note type with the same name that the plugin did not create is adopted: only its empty fields are filled.
@@ -144,9 +149,9 @@ Setup is idempotent. Run it again after updating the plugin. Setup records the p
 | Template slots (header, sidebar, summary, avatar, hover card, panel summary, MRQL result, cell, lightbox, list header, detail footer) | Generated for all 25 carriers. |
 | Inline editing (`[meta editable]`, `[pills]`, `[datetime]`) | The facts grid of every detail header. The five shareable note types keep their editors in the sidebar, because their public header is read-only. |
 | `[mrql]`, `[lazy]`, `[tabs]`, `[similar]` | Detail footers (documents, notes, photos, ID documents). |
-| `[relations]` and typed relation types | Group footers and the Person tabs. |
+| `[relations]` and typed relation types | Group footers and the Person tabs. The People page reads and writes those between people. |
 | `[conditional]`, `[calc]`, value formats (`relative`, `age`, `currency`, `duration`) | Headers: ages, yearly cost, remaining budget, "since" lines. |
-| Plugin shortcodes | `due` (countdown badge), `list-overview` (list header summary), `who` (the people of a memory) and `album` (from a person to their album). |
+| Plugin shortcodes | `due` (countdown badge), `list-overview` (list header summary), `who` (the people of a memory), `album` (from a person to their album) and `kin` (who belongs to a person). |
 | Saved MRQL queries | Nine "Family: ..." queries. |
 | Tags | `important`, `to-file`, `tax`. |
 | `ApplyTemplatesToShares` and custom header CSS | The five shareable note types render a public-safe header on share pages. |
@@ -160,6 +165,7 @@ Query cost of each generated slot is in [docs/costs.md](docs/costs.md).
 ## Things to know
 
 - Sensitive meta is visible to everyone who can open the entity. Health details, blood type, insurance numbers, customer numbers, VINs and meter readings are kept out of cards, hover cards and shared note headers, but anyone signed in who can open a Person or a Contract sees them on its detail page. Only share pages hide them. One exception: an allergy of a parent, partner or child is named, with the first name, at the dinners, recipes and shopping items it may concern (Today, Week, Shopping, the page of a recipe), for everyone who can open that Person.
+- Who belongs to whom is kept as relations of mahresources, which editors and administrators can change, in the hub and on the page of the relation. An account that is limited to one group sees the ties between the people it can open, and no others.
 - A missing allergy mark at a dinner proves nothing. Only the words of the dish and its ingredients are compared with the words of the allergy.
 - Ticks and lines that could not be sent wait unencrypted in the browser of that device, for that account, until it opens the hub again (100 at most). So do dinners. Other forms are not kept: they say that the connection was lost.
 - Gift ideas are not secret. A Gift Idea shows on the hub's lists and in search like any note, and the recipient can open it if they can open notes. The hub's Pinned section leaves gift ideas out, nothing more.

@@ -43,6 +43,11 @@ notice, so `compat_test.lua` looks for it.
 | 39-this-time | C | Wraps `K.move`, `cancelled` and `preview` of `FH.asks`: one time that changes ("bins on Friday this week", "Mira does the bins this week", "no swimming 29 Dec and 5 Jan", op `skip_days`), and "is now at 17:00" for all that are to come |
 | 39-what-rhythm | C | Wraps `K.move`, `preview` and `saved` of `FH.asks`: another rhythm, weekdays or end for what is there already ("judo every two weeks from now on", "judo until end of June"), with the op `new_rhythm`; "Change it to …" where a line has the name of a series |
 | 40-hub | C | `FH.hub`: the hub's queries, model, agenda and sections, the upcoming page |
+| 41-kin | C | `FH.kin`: who belongs to whom, without the host: the kinds and their words, the graph (`N.graph`), what is worked out (`N.work_out`), lines and phrases, what cannot be (`N.refuse`), the Role that follows. And reading the ties (`N.fetch`) |
+| 42-kin-ops | C | The ops `relate`, `unrelate`, `kin_back`, `kin_home` and `kin_skip`, and the writing of relations |
+| 43-kin-questions | C | `N.questions`: what the hub asks about the people, on the page People and one a day on Today |
+| 44-kin-lines | C | "Paul is Theo's friend": wraps `K.move` (`N.read`). Who "Mum" and "Oma" are (`N.answer`, `N.meant_by`) |
+| 45-kin-page | C | The page People, the panel of a person, the ties in the header of a Person (shortcode `kin`) and beside a birthday (`N.outside`) |
 | 47-allergens | C | `FH.week`: the allergies at home and the words, English and German, that name them |
 | 48-dishes | C | `FH.week`: what the words of a dinner mean: recipes, sides, ready made, nothing to cook |
 | 49-recipes | C | `FH.week`: reading and writing the ingredients of a recipe, one shopping line per ingredient |
@@ -110,6 +115,11 @@ recipe, checklist, itinerary, house_manual, memory.
   for each choice, so two people who choose at once overwrite nothing of each other
   (`M.print_choices`, `M.choose_print`). The print of one person has its own, with
   the person after the year: `print:<year>:p<person>:out:<key>`. It starts with none.
+
+- `kin_asked`: `{[key] = true}`, the questions about people that were answered with "No" or "Don't ask": `home:<id>`, `who:<id>`,
+  `parents:<id>`, `alone:<id>`, `calls:<id>:<id>`, `couple:<id>-<id>` (`N.asked`, op `kin_skip`).
+- `kin_today:<user id>`: the day from which Today may ask this account such a question again. The next day after an
+  answer, a week after "Not now".
 
 ### Slots (lane B)
 
@@ -527,6 +537,35 @@ Without JavaScript the pages still read, and every item links to its own page. W
 plain click or tap (not Enter) on a name opens the panel of its row (`H.name_link`, `data-fh-opens`), and the panel
 has the link to the page.
 
+### Who belongs to whom
+
+The ties are group relations of the host, of the types `parent_of`, `partner_of`, `sibling_of`, `relative_of` and
+`friend_of` between two people. What the type does not say stands in the name of the relation, a word for what the
+`from` side is to the other: `mother`, `stepfather`, `godmother`, `babysitter`; several with a comma. An empty name on
+`parent_of` is "parent". A person's page of the host shows them as any relation, and a tie made there is read here.
+
+The host makes a mirror for every relation (`child_of` for `parent_of`, the same type for the others) and deletes both
+together, so `42-kin-ops` compares couples, not rows: `N.joined`, `N.parted` and `N.settled` say what the rows should
+be, `write` brings the host there. The undo `kin_back` keeps the rows of the couples it changed. It refuses when
+one of them has changed since. The host cannot clear a name; such a relation is made anew.
+
+Words of ours are those of `N.WORDS`. Anything else in a name, and the description, belongs to whoever wrote it:
+`N.settled`, which moves a word that nobody asked to move, never deletes a relation that has either.
+
+Three things hold everywhere:
+
+- What is worked out is never written down.
+- Nobody's sex is guessed, neither from a name nor from a birthday. It comes from the words of the ties and from "Also called".
+- No tie gives somebody the Role parent, partner or child. Those three mean "lives here", and the Week, the turns and
+  the allergies go by them. Only `kin_home` and a person's page set them. A tie may turn "other", or a Role that itself
+  came from a tie, into "grandparent", "relative" or "friend" (`N.follow`).
+
+`mah.db.list_group_relations` is optional: without it `N.can_read()` is false, and the page, the box, Today and
+the Person header do as they did before. Relations need the role of an editor on the host (`N.can_edit`).
+
+Inside a transaction `mah.db.mrql_query` does not see what the transaction has written, while
+`list_group_relations` does. So `create` in `42-kin-ops` keeps the row it has made.
+
 ### Dinners and the shopping list
 
 A week plan remembers what the list holds for it: `on_list` (put there), `on_list_bought`
@@ -621,7 +660,7 @@ photos of a recipe that has no text (`W.recipe_photos`), before the host says th
 Classes are defined in `src/14-css.lua`: fh-card, fh-family-*, fh-crumb,
 fh-title-row, fh-avatar, fh-facts, fh-fact, fh-pill--*, fh-due--*, fh-chip,
 fh-muted, fh-actions, fh-btn, fh-notice, fh-list, fh-item, fh-grid, fh-tile,
-fh-hub, fh-section, fh-month, fh-sr-only. The share stylesheet scopes every
+fh-hub, fh-section, fh-month, fh-kin, fh-sr-only. The share stylesheet scopes every
 rule under `.fh-share` and uses no `url()`, `@import` or color-scheme query.
 
 ## Setup
@@ -657,7 +696,7 @@ refused with "this mahresources is too old; update it first".
   `LUA` set to `scripts/host-lua`, which is gopher-lua, the engine of the host. Plain Lua does not
   show what goes wrong only there: `x = f() and y` keeps the old value of the local `x` when `f()`
   gives nothing (end it with `or nil`; `compat_test.lua` looks for these); what a function assigns
-  to a local around it is lost once an error was caught (use a table); `t[#t + 1] = nil` leaves a
+  to a local around it is lost once an error was caught (use a table); `a, b = b, a` gives both the old `b` (use `FH.util.swap`; `compat_test.lua` looks for these, too); `t[#t + 1] = nil` leaves a
   hole that `table.sort` cannot pass; `table.concat(t, sep, i, j)` with `i` behind the end gives the last
   element and not `""`; and in a very large function
   `for a in f():gmatch(...)` loops over the wrong string (put `f()` in a local first).

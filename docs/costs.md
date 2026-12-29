@@ -20,6 +20,7 @@ are cached and charged once.
 | `[plugin:family-hub:due]` | One serialized plugin VM call, no database query. |
 | `[plugin:family-hub:recipe-allergies]` | One VM call with up to four queries: the people, the recipe, and the dinners of the coming days with the recipes they name; and one for its photos when its ingredients or its steps are not written down. |
 | `[plugin:family-hub:album]` | One VM call and one query, on a Person page. |
+| `[plugin:family-hub:kin]` | One VM call, on a Person page: the people in one query, and the ties between them, one read for each 100 of them (each couple counts twice). Nothing on a host without `mah.db.list_group_relations`. |
 | `[plugin:family-hub:who]` | One VM call and three queries, on a Memory page: the note, the people, and who is linked to it. |
 | `[plugin:family-hub:list-overview]` | One VM call, plus one `mah.db.mrql_query` per rule of the carrier. A contract list adds one grouped summary query. |
 
@@ -50,7 +51,7 @@ prints the current table.
 
 | Carrier | Detail query shortcodes | Of which deferred | Detail plugin calls | Due badges | List header query shortcodes | List-overview queries |
 |---|---|---|---|---|---|---|
-| person | 6 | 5 | 2 | 1 | 1 | 1 |
+| person | 6 | 5 | 3 | 1 | 1 | 1 |
 | residence | 3 | 2 | 0 | 0 | 1 | 0 |
 | vehicle | 3 | 2 | 2 | 2 | 1 | 2 |
 | contract | 3 | 2 | 1 | 1 | 1 | 2 |
@@ -116,6 +117,18 @@ files, four at a time and 128 KB of each. Each file is read once, not once a vis
 Today and Upcoming run one more query when they show a birthday: the open gift ideas, 100 at most,
 read once for the page and counted by person in Lua. The one whose birthday it is gets no such
 query for their own row.
+
+## Who belongs to whom
+
+The ties between all people are read once for a page, one `list_group_relations` for each 100, with
+at most 50 of them. Twelve people in two families of three generations have 34 rows, 60 people in ten
+such families 178, because the host keeps each tie from both sides. What follows from them is worked
+out in Lua: 0.002 seconds with 12 people, 0.03 with 60 and 0.1 with 120. The People page reads
+nothing else. Today, the People section and Upcoming read the ties for the words beside a birthday,
+and for the question of the day.
+
+The capture box reads them only for a line that has the form of such a sentence, or a word such as
+"Mum" that nobody is known by yet.
 
 ## The capture box
 
