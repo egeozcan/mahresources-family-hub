@@ -22,6 +22,7 @@
 --   fh-actions         row of links; fh-btn is a link styled as a button, fh-btn--tap one of 44 px
 --   fh-notice          a boxed note; add fh-notice--warn for cautions
 --   fh-list            plain list of fh-item rows (fh-item__main, fh-item__meta)
+--   fh-kin             who belongs to somebody, one flowing line: a word (span) and names
 --   fh-grid            responsive grid of fh-tile blocks
 --   fh-hub             hub page root; fh-section is one section, fh-section__title
 --   fh-month           month grid table of the hub; fh-month__day, --today, --other
@@ -107,6 +108,12 @@ local RULES = {
     { ".fh-kv__v", "color:var(--fh-ink);font-weight:500" },
     { ".fh-extras", "display:flex;flex-wrap:wrap;gap:.25rem 1rem;margin:.75rem 0 0;padding-top:.5rem;border-top:1px solid var(--fh-line);font-size:.8125rem;color:var(--fh-muted)" },
     { ".fh-extra", "display:inline-block" },
+    { ".fh-kin", "list-style:none;margin:.1rem 0 0;padding:0;font-size:.9375rem;line-height:1.45" },
+    { ".fh-actions>.fh-kin", "flex:1 0 100%;margin:0" },
+    { ".fh-kin li", "display:inline" },
+    { ".fh-kin li:not(:last-child)::after", "content:\" \\00b7  \";color:var(--fh-muted)" },
+    { ".fh-kin a", "color:var(--fh-link);text-decoration:underline" },
+    { ".fh-kin span", "color:var(--fh-muted)" },
     { ".fh-facts--owner", "margin-top:.75rem" },
     { ".fh-section--footer:has(> .fh-section__body:empty)", "display:none" },
     { ".fh-section--footer:has(.mrql-results:empty)", "display:none" },

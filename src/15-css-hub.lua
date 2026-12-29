@@ -28,7 +28,7 @@ local PAGE = { [[
 @media(max-width:40rem){.fh-hub .fh-item--wide{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:0}.fh-item--wide .fh-tick{grid-row:1;margin-right:.35rem}.fh-item--wide .fh-item__main{grid-column:2}.fh-hub .fh-item--wide .fh-item__meta.fh-item__meta{grid-column:2;grid-row:2;max-width:none;justify-content:flex-start;padding-bottom:.5rem}.fh-item--wide .fh-item__actions{grid-column:3;grid-row:1}#today-h{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
 .fh-hub :is(a,button,input,select,textarea,summary):focus-visible{outline:2px solid var(--fh-link);outline-offset:2px}
 .fh-field label,.fh-kinds legend{display:block;font-size:.8125rem;color:var(--fh-muted);margin:0 0 .15rem;padding:0}
-.fh-strip ul{display:flex;gap:.25rem;list-style:none;margin:0 0 .75rem;padding:.15rem;overflow-x:auto}
+.fh-strip ul{position:relative;display:flex;gap:.25rem;list-style:none;margin:0 0 .75rem;padding:.15rem;overflow-x:auto}
 .fh-strip a{display:flex;align-items:center;padding:.25rem .85rem;border-radius:.5rem;text-decoration:none;white-space:nowrap;font-weight:500}
 .fh-strip a:hover{background:var(--fh-soft)}
 .fh-strip a[aria-current]{background:var(--fh-info-bg);color:var(--fh-info-ink);font-weight:700}

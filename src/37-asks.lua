@@ -37,6 +37,8 @@ local function names_of(me)
     local own = mah.kv.get(names_key(me))
     return type(own) == "table" and own or {}
 end
+-- What somebody calls their own family, { mum = "5" }.
+K.called_by = names_of
 
 -- Puts the names the reader uses to the people of `env`, which are read anew for each request.
 -- Where nobody knows who is reading, those on the pages hold for all of them.
@@ -73,11 +75,19 @@ local function candidates(env, name, memory)
         for word in pairs(p.called or {}) do if kin[word] and (HE[word] or false) ~= he then return true end end
         return false
     end
+    -- Whose mother is whose may say more than that.
+    local fitting, not_these = FH.kin.meant_by(env, name)
+    if memory then fitting = nil end
     for _, p in ipairs(env.people) do
-        if p.role ~= "child" and (memory or not (env.me and env.me.id == p.id)) and not other(p) then table.insert(p.home and home or out, p) end
+        local fits = not not_these[p.id] and (not fitting or fitting[p.id])
+        if fits and p.role ~= "child" and (memory or not (env.me and env.me.id == p.id)) and not other(p) then table.insert(p.home and home or out, p) end
     end
     for _, p in ipairs(home) do out[#out + 1] = p end
-    return out
+    if not fitting then return out end
+    -- Those whose ties fit come before those of whom nothing is known.
+    local sorted = {}
+    for rank = 1, 3 do for _, p in ipairs(out) do if fitting[p.id] == rank then sorted[#sorted + 1] = p end end end
+    return sorted
 end
 
 -- The people to choose from, or nothing when the answer would not change the entry:
@@ -136,7 +146,7 @@ A.op("call_name", function(args, env)
             undo[#undo + 1] = { op = "restore", kind = kind, id = entry.id, owner_id = 0, owner_now = read.person_id }
         end
     end
-    return { message = message, undo = #undo == 1 and undo[1] or #undo > 1 and { op = "undo_all", ops = undo } or nil }
+    return { message = message, undo = #undo == 1 and undo[1] or #undo > 1 and { op = "undo_all", ops = undo } or nil, offer = FH.kin.offer_after(env, person, name) }
 end)
 
 -- ---------------------------------------------------------------------------

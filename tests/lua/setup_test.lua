@@ -119,7 +119,7 @@ eq(#rows(host, "category"), 8, "8 group categories")
 eq(#rows(host, "note_type"), 10, "10 note types")
 eq(#rows(host, "resource_category"), 8, "7 resource categories plus the built-in Default")
 eq(#rows(host, "tag"), 3, "3 tags")
-eq(#rows(host, "relation_type"), 12 * 2 - 2, "relation types, with two self-inverse")
+eq(#rows(host, "relation_type"), 14 * 2 - 4, "relation types, with four self-inverse")
 eq(#rows(host, "saved"), 9, "9 saved queries")
 
 local tax = host.kv.cfg_taxonomy

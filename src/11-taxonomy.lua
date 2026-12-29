@@ -688,6 +688,9 @@ FH.RELATION_TYPES = {
     { key = "parent_of", name = "parent of", from = "person", to = "person", back_key = "child_of", back_name = "child of" },
     { key = "partner_of", name = "partner of", from = "person", to = "person", back_key = "partner_of", back_name = "partner of" },
     { key = "sibling_of", name = "sibling of", from = "person", to = "person", back_key = "sibling_of", back_name = "sibling of" },
+    -- What the tie is in particular stands in the relation's own name (src/41-kin.lua).
+    { key = "relative_of", name = "relative of", from = "person", to = "person", back_key = "relative_of", back_name = "relative of" },
+    { key = "friend_of", name = "friend of", from = "person", to = "person", back_key = "friend_of", back_name = "friend of" },
     { key = "lives_in", name = "lives in", from = "person", to = "residence", back_key = "residents", back_name = "residents" },
     { key = "drives", name = "drives", from = "person", to = "vehicle", back_key = "driven_by", back_name = "driven by" },
     { key = "travels_on", name = "travels on", from = "person", to = "trip", back_key = "travelers", back_name = "travelers" },

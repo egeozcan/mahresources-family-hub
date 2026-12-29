@@ -668,7 +668,7 @@
     // From the "+" of a cell of the week, far from the button of that panel: what is there
     // already, to know the new row by.
     const there = pop?.querySelector('.fh-pop__body')?.style.top ? new Set(rows.map((r) => r.dataset.key)) : null;
-    return { id: el.id, index: rows.indexOf(row), section: el.closest('section')?.id, cursor, key: row?.dataset.key, pop: pop?.id, there };
+    return { id: el.id, index: rows.indexOf(row), section: el.closest('section')?.id, cursor, key: row?.dataset.key, pop: pop?.id, there, asked: Boolean(el.closest('.fh-question')) };
   }
 
   function restorePlace(at) {
@@ -696,11 +696,27 @@
       target = row?.querySelector('button, a, input, summary') ?? section?.querySelector('h2');
       if (target?.tagName === 'H2') target.tabIndex = -1;
     }
+    // An answered question gives way to the next one, and after the last to what follows.
+    if (at.asked) {
+      target = document.getElementById('kin-question-text') ?? target ?? live().querySelector('h2');
+      if (target?.tagName === 'H2') target.tabIndex = -1;
+    }
     target?.focus({ preventScroll: true });
-    // A long panel was scrolled to its button.
-    const box = at.pop && (!at.there || added) && target?.getBoundingClientRect();
-    if (box && (box.top < 60 || box.bottom > innerHeight - 90)) target.scrollIntoView({ block: 'center' });
+    // A long panel was scrolled to its button, and so was a question with many answers.
+    if (at.asked || at.pop && (!at.there || added)) intoView(target);
     if (at.cursor && target?.id === at.id) target.setSelectionRange(...at.cursor);
+  }
+
+  function intoView(el) {
+    const box = el?.getBoundingClientRect();
+    if (box && (box.top < 60 || box.bottom > innerHeight - 90)) el.scrollIntoView({ block: 'center' });
+  }
+
+  // The next question stands where the last one was: a second tap that comes too soon is no answer to it.
+  function holdQuestion() {
+    const buttons = [...live().querySelectorAll('.fh-question button')];
+    buttons.forEach((button) => { button.disabled = true; });
+    setTimeout(() => buttons.forEach((button) => { button.disabled = false; }), 600);
   }
 
   function changed(el) {
@@ -1158,7 +1174,9 @@
       // It is saved from here on, whatever becomes of the page.
       own = true;
       const said = sayings;
+      const asked = Boolean(source?.closest('.fh-question'));
       const stale = await refresh({ from: source?.closest('.fh-pop') }).then(() => '', () => ' This page could not be brought up to date: reload it.');
+      if (asked) holdQuestion();
       // She sees what it has become, marked as by a link to it, and the way back is at hand.
       const back = came && document.getElementById(`note-${answer.memory}`) && document.querySelector('#way-back a');
       if (back) {
@@ -1699,9 +1717,21 @@
     act({ ...JSON.parse(el.dataset.fhChange), value: el.type === 'checkbox' ? el.checked : el.value }, el);
   });
 
+  // Pressed from the keyboard, a button of the message is gone with the message: on to what is
+  // asked next, there or on the page. To the words and not to a button, which a second Enter would press.
+  let byKey = false;
+  toast.addEventListener('click', (event) => { byKey = !event.detail; }, true);
+  function fromMessage() {
+    if (!byKey || document.activeElement !== document.body) return;
+    const next = choices.hidden && offerButton.hidden && document.getElementById('kin-question-text') || status;
+    status.tabIndex = -1;
+    next.focus({ preventScroll: true });
+    if (next !== status) intoView(next);
+  }
   undoButton.addEventListener('click', async () => {
     const taken = undo;
     if (!taken || !await act(taken, undoButton, undefined, taken)) return;
+    fromMessage();
     if (last?.undo === taken) {
       if (last.draft) fillMemory(last.draft);
       if (last.films) films.set('memory-photos', last.films);
@@ -1736,7 +1766,9 @@
       const next = answer.offer?.choices ?? (answer.offer ? [answer.offer] : []);
       return { choices: [...next, { label: 'Remove the entry', op: made }] };
     };
-    if (await act(op, button, undefined, null, more) && last?.undo === op) last.again?.();
+    if (!await act(op, button, undefined, null, more)) return;
+    fromMessage();
+    if (last?.undo === op) last.again?.();
   }
   // What nothing brings back is asked first, in the same place and without the Undo beside it.
   // "Keep" leads back to the message before, and has the cursor. A second tap that comes too
@@ -1785,11 +1817,16 @@
     if (!target.dataset.fhFind) return;
     const words = target.value.toLowerCase().split(/\s+/).filter(Boolean);
     let count = 0;
-    for (const row of document.getElementById(target.dataset.fhFind).children) {
-      const text = row.textContent.toLowerCase();
+    // Several lists, one below the other: what is folded away is found as well.
+    const lists = target.dataset.fhFind.split(' ').map((id) => document.getElementById(id)).filter(Boolean);
+    for (const row of lists.flatMap((list) => [...list.children])) {
+      // Not the words of a panel, which has everybody's name in it.
+      const text = [...row.children].filter((part) => !part.querySelector('.fh-pop')).map((part) => part.textContent).join(' ').toLowerCase();
       row.hidden = !words.every((word) => text.includes(word));
       if (!row.hidden) count += 1;
     }
+    // Of several, those with nothing in them make room.
+    if (lists.length > 1) for (const list of lists) list.closest('section').hidden = [...list.children].every((row) => row.hidden);
     document.getElementById(`${target.id}-says`).textContent = !words.length ? '' : count ? `${count} found` : 'Nothing found';
   });
 
@@ -1889,8 +1926,8 @@
   addEventListener('scroll', () => { looking ||= requestAnimationFrame(markDay); }, { passive: true });
   document.addEventListener('fh:refreshed', markDay);
 
-  // In a long row of filters the chosen one is in sight.
-  const showChosen = () => root.querySelectorAll('.fh-people-filter [aria-current]').forEach((a) => {
+  // In a long row of filters the chosen one is in sight, and so is the page among the pages.
+  const showChosen = () => root.querySelectorAll('.fh-people-filter [aria-current], .fh-strip [aria-current]').forEach((a) => {
     const row = a.closest('ul');
     row.scrollLeft = a.offsetLeft - (row.clientWidth - a.offsetWidth) / 2;
   });
@@ -2672,6 +2709,10 @@
         panel.open = true;
         panel.querySelector('summary').focus({ preventScroll: true });
         (panel.closest('li') ?? panel).scrollIntoView({ block: 'center' });
+        // "Somebody else…" has chosen what they are already: who it is comes next.
+        const next = panel.querySelector('[data-fh-first]');
+        next?.focus({ preventScroll: true });
+        next?.scrollIntoView({ block: 'center' });
       }
       return;
     }

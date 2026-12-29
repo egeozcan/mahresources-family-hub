@@ -178,6 +178,9 @@ function U.people(tax)
         p.short = U.first_name(p.name)
         p.allergies = type(meta.health) == "table" and type(meta.health.allergies) == "string" and meta.health.allergies or nil
         p.role = meta.role
+        -- As it stands on the page, for everybody the same: `called` is changed for each reader.
+        p.page_called = type(meta.called) == "string" and meta.called or nil
+        p.born, p.year_unknown = D.parse(meta.birthday) and meta.birthday or nil, meta.year_unknown == true
         if type(meta.called) == "string" and meta.called ~= "" then
             p.called = {}
             for word in meta.called:lower():gmatch("[^%s,;/]+") do p.called[word] = true end

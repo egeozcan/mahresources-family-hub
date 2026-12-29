@@ -8,7 +8,7 @@
 import { test, expect, Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
-import { startHub, Hub } from '../fixtures/hub';
+import { startHub, Hub, api } from '../fixtures/hub';
 import { prepare, seedHousehold, seedTagged, signedIn, addDays, HUB_PATH, Seeded } from '../fixtures/hub-data';
 import { createGroup, createNote, uploadResource } from '../fixtures/seed';
 import { createNoteFull, createTag, shareNote } from '../fixtures/tpl';
@@ -73,11 +73,18 @@ test.beforeAll(async ({ browser }) => {
   });
   await createNote(c, { name: 'Dentist follow-up', noteTypeId: tax.notes.visit_log, ownerId: ids.sam, meta: { kind: 'dentist', follow_up: addDays(today, 12) } });
 
+  // Who belongs to whom, as somebody would type it. An older mahresources keeps none of it.
+  for (const text of ['Alex and Sam are a couple', "Alex and Sam are Robin's parents", "Kim is Alex's mother", "Toni is Robin's friend"]) {
+    await c.postJSON(api('api/do'), { op: 'capture', text });
+  }
+
   const context = await signedIn(browser, hub, c);
   page = await context.newPage();
   shots = [
     { name: 'hub', url: HUB_PATH },
     { name: 'upcoming', url: `${HUB_PATH}/upcoming` },
+    { name: 'people', url: `${HUB_PATH}/people` },
+    { name: 'people_panel', url: `${HUB_PATH}/people?person=${ids.robin}#do-person-${ids.robin}` },
     { name: 'detail_person', url: `/group?id=${ids.alex}` },
     { name: 'detail_contract', url: `/group?id=${ids.contract}` },
     { name: 'detail_vehicle', url: `/group?id=${ids.vehicle}` },

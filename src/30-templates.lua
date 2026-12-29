@@ -292,7 +292,8 @@ end
 function H.crumb(spec, tax)
     local id = FH.core.carrier_id(tax, spec.key)
     local list = H.esc(spec.plural)
-    if id then list = '<a href="' .. FH.core.list_url(spec, id) .. '">' .. list .. "</a>" end
+    local url = spec.key == "person" and H.HUB_URL .. "/people" or id and FH.core.list_url(spec, id)
+    if url then list = '<a href="' .. url .. '">' .. list .. "</a>" end
     return '<nav class="fh-crumb" aria-label="Breadcrumb"><a href="' .. H.HUB_URL .. '">Family hub</a> › ' .. list .. "</nav>"
 end
 
@@ -469,7 +470,7 @@ function H.EXTRAS.contract()
 end
 
 function H.EXTRAS.person()
-    return '<p class="fh-actions">[plugin:family-hub:album]</p>'
+    return '<div class="fh-actions">[plugin:family-hub:kin][plugin:family-hub:album]</div>'
 end
 
 function H.EXTRAS.project()
@@ -1173,6 +1174,14 @@ function H.album_render(ctx)
     return '<a class="fh-btn fh-btn--tap" href="' .. H.HUB_URL .. "/memories?person=" .. id .. '">Album of ' .. H.esc(FH.ui.first_name(row.name)) .. "</a>"
 end
 
+-- Who belongs to somebody, with everything that follows from it, and the way to change it.
+function H.kin_render(ctx)
+    local tax = FH.core.taxonomy()
+    if not tax or ctx.entity_type ~= "group" or not FH.kin.can_read() then return "" end
+    local env = { tax = tax, today = mah.util.today(), people = FH.ui.people(tax) }
+    return FH.kin.header_html(env, FH.ui.positive_int(ctx.entity_id))
+end
+
 function T.register()
     mah.shortcode({
         name = "who",
@@ -1192,6 +1201,16 @@ function T.register()
         examples = { { title = "On a person's page", code = "[plugin:family-hub:album]" } },
         notes = { "Meant for the header of a Person." },
         render = H.guarded(H.album_render),
+    })
+
+    mah.shortcode({
+        name = "kin",
+        label = "Who belongs to a person",
+        description = "On the page of a Person: partner, parents, children, brothers and sisters, friends and the like, each a link, with what follows from them (grandparents, aunts and uncles, cousins, in-laws), and a link to the page People, where they are changed. Without any it is that link alone.",
+        attrs = {},
+        examples = { { title = "On a person's page", code = "[plugin:family-hub:kin]" } },
+        notes = { "Meant for the header of a Person.", "Only people the viewer may see are named.", "Runs one query for the people and one read of their relations." },
+        render = H.guarded(H.kin_render),
     })
 
     mah.shortcode({
