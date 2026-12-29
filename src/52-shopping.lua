@@ -441,7 +441,7 @@ end
 local function clean(items)
     local out, seen, extra, long = {}, {}, {}, nil
     for _, raw in ipairs(type(items) == "table" and items or {}) do
-        if #items > 1 and type(raw) == "string" and FH.util.ulen(raw) > S.LABEL_MAX then raw, long = "", FH.memories.cut(raw, 40) end
+        if #items > 1 and type(raw) == "string" and FH.util.ulen(raw) > S.LABEL_MAX then long, raw = FH.memories.cut(raw, 40), "" end
         local label, more = on_top(A.text(type(raw) == "string" and raw:gsub(";", ",") or raw, S.LABEL_MAX))
         if label ~= "" and not seen[norm(label)] then
             seen[norm(label)] = true

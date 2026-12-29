@@ -44,6 +44,9 @@ function FH.util.sorted_keys(t)
     return keys
 end
 
+-- a, b = FH.util.swap(a, b). The host's Lua spoils the plain a, b = b, a: both are the old b then.
+function FH.util.swap(a, b) return b, a end
+
 function FH.util.contains(list, value)
     for _, v in ipairs(list or {}) do
         if v == value then return true end

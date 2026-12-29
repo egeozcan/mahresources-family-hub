@@ -97,6 +97,9 @@ function FH.util.sorted_keys(t)
     return keys
 end
 
+-- a, b = FH.util.swap(a, b). The host's Lua spoils the plain a, b = b, a: both are the old b then.
+function FH.util.swap(a, b) return b, a end
+
 function FH.util.contains(list, value)
     for _, v in ipairs(list or {}) do
         if v == value then return true end
@@ -19912,7 +19915,7 @@ function K.move(text, env, day, office, this_week)
     for _, turned in ipairs({ false, true }) do
         for before, behind in bare:gmatch("()%s+()") do
             local one, two = bare:sub(1, before - 1), bare:sub(behind)
-            if turned then one, two = two, one end
+            if turned then one, two = FH.util.swap(one, two) end
             there = that_lasts(move(one .. " moved to " .. two, env, day), env)
             if there and there.op and there.op.only then
                 return K.for_good(there, env)
@@ -33349,7 +33352,7 @@ local function swap(env, line)
     local dinners = plans_between(env, line.days[1], line.days[2])
     if not dinners then return nil end
     local a, b = line.days[1], line.days[2]
-    if not dinners[a] then a, b = b, a end
+    if not dinners[a] then a, b = FH.util.swap(a, b) end
     local dish, there = dinners[a], dinners[b] or ""
     if not dish then return change("Swap", nil, "No dinner is planned for " .. days_text(line.days, env) .. ".") end
     local parts = { { kind = "dinner", title = there, date = a }, { kind = "dinner", title = dish, date = b } }
@@ -33868,7 +33871,7 @@ local function said_plainly(line, people, me)
     end
     local function turns(head, one, other)
         -- Whoever writes it is named last when nobody knows who that is.
-        if one == "I" then one, other = other, one end
+        if one == "I" then one, other = FH.util.swap(one, other) end
         return head .. " " .. one .. " and " .. other .. " take turns every week" .. when .. " "
     end
     -- "One week Lena, the other week Theo", and "Lena one week, Theo the next".
@@ -37610,7 +37613,7 @@ local function one_each(text, opts)
     if not days and read.repeats ~= "weekly" then return nil end
     -- (Of what comes every day it is this week that says who begins.)
     local odd = D.week_number(D.add(read.date, 28)) % 2 == 1
-    if odd ~= parity(first) then one, two = two, one end
+    if odd ~= parity(first) then one, two = FH.util.swap(one, two) end
     return parse(head .. " " .. one .. " and " .. two .. " take turns" .. (days and ", a week each" or ""), opts)
 end
 
@@ -38450,7 +38453,7 @@ end
 local function clean(items)
     local out, seen, extra, long = {}, {}, {}, nil
     for _, raw in ipairs(type(items) == "table" and items or {}) do
-        if #items > 1 and type(raw) == "string" and FH.util.ulen(raw) > S.LABEL_MAX then raw, long = "", FH.memories.cut(raw, 40) end
+        if #items > 1 and type(raw) == "string" and FH.util.ulen(raw) > S.LABEL_MAX then long, raw = FH.memories.cut(raw, 40), "" end
         local label, more = on_top(A.text(type(raw) == "string" and raw:gsub(";", ",") or raw, S.LABEL_MAX))
         if label ~= "" and not seen[norm(label)] then
             seen[norm(label)] = true

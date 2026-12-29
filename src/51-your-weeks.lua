@@ -44,7 +44,7 @@ local function one_each(text, opts)
     if not days and read.repeats ~= "weekly" then return nil end
     -- (Of what comes every day it is this week that says who begins.)
     local odd = D.week_number(D.add(read.date, 28)) % 2 == 1
-    if odd ~= parity(first) then one, two = two, one end
+    if odd ~= parity(first) then one, two = FH.util.swap(one, two) end
     return parse(head .. " " .. one .. " and " .. two .. " take turns" .. (days and ", a week each" or ""), opts)
 end
 
