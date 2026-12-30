@@ -83,3 +83,23 @@ test('the person chips and month links are reachable and activate with Enter', a
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/person=\d+&month=\d{4}-\d{2}/);
 });
+
+test('Enter on an answer in the message answers it once, and a second Enter removes nothing', async () => {
+  test.skip(!seeded, 'this binary lacks the host APIs the hub needs');
+  await page.goto(HUB_PATH);
+  const box = page.locator('#fh-capture-text');
+  await box.fill('Water the plants tomorrow');
+  await box.press('Enter');
+  const status = page.locator('#fh-status');
+  await expect(status).toContainText('Whose job is it?');
+  await page.locator('#fh-choices button').first().focus();
+  await page.keyboard.press('Enter');
+  await expect(status).toContainText('Water the plants: given to');
+  // The words are focused: the button that comes first now takes the entry away.
+  await expect(page.getByRole('button', { name: 'Remove the entry' })).toBeVisible();
+  await expect(status).toBeFocused();
+  await page.keyboard.press('Enter');
+  await tabTo(page, 'Undo', `(el) => el && el.id === 'fh-undo'`, 3);
+  await expect(status).toContainText('Water the plants: given to');
+  await expect(page.locator('#fh-live')).toContainText('Water the plants');
+});

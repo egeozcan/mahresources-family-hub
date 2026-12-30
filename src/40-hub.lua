@@ -1936,7 +1936,7 @@ function H.item_actions(item, env, scope)
 end
 
 -- The entry as mahresources shows it, with all its fields.
-function H.page_link(url) return '<p class="fh-pop__page">' .. link(url, "Open its page") .. "</p>" end
+function H.page_link(url, label) return '<p class="fh-pop__page">' .. link(url, label or "Open its page") .. "</p>" end
 
 -- The name of a row: a tap on it opens the row's panel, which has the link to the page. The
 -- link itself is for a new tab, and for a browser without scripts.
@@ -2185,6 +2185,9 @@ function H.item_html(item, env, scope)
     if item.location and (scope == "today" or scope == "tomorrow") then table.insert(below, 1, '<span class="fh-clash fh-muted">' .. esc(item.location) .. "</span>") end
     if item.note then meta[#meta + 1] = "<span>" .. esc(item.note) .. "</span>" end
     if item.rule == "person_birthday" and scope ~= "week" then
+        -- "Sandra Example, Paul's mother".
+        local whose_who = env and FH.kin.outside(env, item.id)
+        if whose_who then table.insert(meta, 1, "<span>" .. esc(whose_who) .. "</span>") end
         local gifts = FH.asks.gifts_html(item, env)
         if gifts ~= "" then meta[#meta + 1] = gifts end
     end
@@ -2569,12 +2572,13 @@ function H.today_html(m, data, env)
         cols[#cols + 1] = '<div data-day="' .. day[1] .. '">' .. subheading(day[2] .. D.long(date)) .. (#mine > 3 and jump or "") .. dinner .. (i == 1 and fresh_start(mine, m, env) or "")
             .. (list_html ~= "" and list_html or again == "" and '<p class="fh-muted">Nothing planned.</p>' or "") .. again
             .. (done and ('<details class="fh-reveal" id="done-today"><summary class="fh-link">Done today (' .. count .. ")</summary>" .. done .. "</details>") or "")
-            .. (i == 1 and H.skipped_html(m, data, env) or "") .. back .. "</div>"
+            .. (i == 1 and H.skipped_html(m, data, env) or "") .. back .. (i == 1 and not m.person and FH.kin.today_html(env) or "") .. "</div>"
     end
     local ask = ""
-    if not env.me_known and env.can_write and not m.person and #env.people > 0 then
-        local names = {}
-        for _, p in ipairs(env.people) do if p.home then names[#names + 1] = U.action(p.short, { op = "me", person_id = p.id }) end end
+    local names = {}
+    for _, p in ipairs(env.people) do if p.home then names[#names + 1] = U.action(p.short, { op = "me", person_id = p.id }) end end
+    -- With nobody to choose, who lives here is asked first (43-kin-questions).
+    if not env.me_known and env.can_write and not m.person and #names > 0 then
         names[#names + 1] = U.action("None of them", { op = "me" })
         ask = '<div class="fh-actions fh-ask" role="group" aria-label="Who are you?"><p>Who are you? Your own day then comes first.</p>' .. table.concat(names) .. "</div>"
     end
@@ -2783,7 +2787,8 @@ function H.sections(tax, m, data, opts, env)
                 local when = p.days == 0 and "today" or (p.days == 1 and "tomorrow" or ("in " .. p.days .. " days"))
                 facts[#facts + 1] = "birthday " .. D.day_month(p.next_birthday) .. " (" .. when .. ")"
             end
-            if type(p.meta.role) == "string" and p.meta.role ~= "" then facts[#facts + 1] = (p.meta.role:gsub("_", " ")) end
+            local whose_who = FH.kin.outside(env, p.row.id)
+            if whose_who then facts[#facts + 1] = whose_who elseif type(p.meta.role) == "string" and p.meta.role ~= "" then facts[#facts + 1] = (p.meta.role:gsub("_", " ")) end
             items[#items + 1] = '<li class="fh-item" data-key="person:' .. int(p.row.id) .. '">'
                 .. '<span class="fh-avatar" aria-hidden="true">' .. esc(avatar) .. "</span>"
                 .. '<span class="fh-item__main">' .. link(url_of(p.row), p.name) .. "</span>"
@@ -2794,7 +2799,8 @@ function H.sections(tax, m, data, opts, env)
             local quick = quick_add_links(tax, { "person" })
             body = '<p class="fh-muted">No people yet.</p>' .. (#quick > 0 and ('<ul class="fh-actions" role="list">' .. quick[1] .. "</ul>") or "")
         end
-        sec.people = section("people", "People", body .. list(items), { fold = true, wide = true, count = #m.people })
+        local foot = #items > 0 and '<p class="fh-actions">' .. link(FH.kin.PATH, FH.kin.can_read() and "Who belongs to whom" or "Everybody", "fh-btn") .. "</p>" or ""
+        sec.people = section("people", "People", body .. list(items) .. foot, { fold = true, wide = true, count = #m.people })
     end
 
     -- Household ----------------------------------------------------------------
@@ -3086,7 +3092,7 @@ function H.sidebar_html()
         for _, p in ipairs(U.pages()) do
             if p.key ~= "hub" then links[#links + 1] = { p.path, p.label } end
         end
-        for _, key in ipairs({ "person", "contract", "recipe", "id_document" }) do
+        for _, key in ipairs({ "contract", "recipe", "id_document" }) do
             local spec, id = FH.carrier[key], FH.core.carrier_id(tax, key)
             if spec and id then
                 local label = key == "id_document" and "Documents" or spec.plural

@@ -263,7 +263,7 @@ end
 -- hand (args.touched names them, "date person_id"). A form for one day (args.day)
 -- keeps that day. What belongs on a list goes there all the same, and what somebody said is a
 -- memory, unless that day is still to come.
-local function reading(args, env)
+function A.read_line(args, env)
     local touched = {}
     for name in tostring(args.touched or ""):gmatch("[%a_]+") do touched[name] = true end
     local kind = one_of(touched.kind and args.kind or nil, FH.capture.KINDS)
@@ -501,6 +501,20 @@ local function reading(args, env)
     -- Under the "Add" of a day the job is one of that day.
     if read.job then read.day = opts.day end
     return read
+end
+
+-- The same, and "Mum" is who the hub knows as her mother.
+local function reading(args, env)
+    FH.kin.unanswer(env)
+    local read = A.read_line(args, env)
+    if not FH.kin.answer(env, read, A.text(args.text, A.LINE_MAX)) then return read end
+    local again = A.read_line(args, env)
+    -- "Theo and Mama in the snow" is no job of hers, and may be a memory.
+    if again.unsure or again.may_be_past and not again.date then
+        FH.kin.unanswer(env)
+        return read
+    end
+    return again
 end
 
 -- "Fri 25 Dec 15:30", "Mon 20 Jul 2027 to Mon 27 Jul 2027", "Tue 22 Dec and Thu 24 Dec,
@@ -945,7 +959,10 @@ local function save_all(dinners, others, env)
     local function add(one)
         out = out or one
         said[#said + 1] = one.message
-        for _, op in ipairs(one.undo and (one.undo.op == "undo_all" and one.undo.ops or { one.undo }) or {}) do ops[#ops + 1] = op end
+        for _, op in ipairs(one.undo and (one.undo.op == "undo_all" and one.undo.ops or { one.undo }) or {}) do
+            -- Who belongs to whom goes back the way it came: the second line may be about somebody the first one brought in.
+            table.insert(ops, op.op == "kin_back" and 1 or #ops + 1, op)
+        end
     end
     for _, part in ipairs(dinners) do if FH.week.link_of(part.title) then A.fail("Give the dinner that is a link to the box alone: the hub asks what it is called.") end end
     if #dinners > 0 then add(FH.asks.plan_dinners(env, dinners)) end
@@ -1544,12 +1561,15 @@ end)
 
 -- Several undos that belong together.
 A.op("undo_all", function(args, env)
+    local stays = {}
     for i, one in ipairs(type(args.ops) == "table" and args.ops or {}) do
         local run = i <= 100 and type(one) == "table" and one.op ~= "undo_all" and A.OPS[one.op]
         if not run then A.fail("That cannot be undone.") end
-        run(one, env)
+        local back = run(one, env)
+        -- "Paul stays in the hub": that is worth a word, also among others.
+        if type(back) == "table" and back.stays then stays[#stays + 1] = back.stays end
     end
-    return { message = "Undone." }
+    return { message = "Undone." .. table.concat(stays) }
 end)
 
 -- ---------------------------------------------------------------------------
@@ -3443,7 +3463,7 @@ function A.parse(ctx)
     local query, args = ctx.query or {}, {}
     for _, key in ipairs({ "text", "touched", "kind", "day", "cell", "date", "time", "time_to", "repeats", "until_day", "ends_on", "person_id", "person_ids", "photo_days", "photos", "no_event", "both", "sure", "week", "clock" }) do args[key] = U.first_value(query[key]) end
     local tax = FH.core.taxonomy()
-    local env = { tax = tax, today = mah.util.today(), people = U.people(tax) }
+    local env = { ctx = ctx, tax = tax, today = mah.util.today(), people = U.people(tax) }
     env.me = A.me(ctx, env.people)
     FH.asks.own_names(env)
     local good, read, line, ask = pcall(function()

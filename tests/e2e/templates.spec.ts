@@ -153,7 +153,9 @@ for (const row of ROWS) {
     // The crumb names the hub and the carrier's list, as real links.
     const crumb = page.locator('.fh-crumb').first();
     await expect(crumb.locator('a[href="/plugins/family-hub"]')).toHaveText('Family hub');
-    await expect(crumb.locator('a').nth(1)).toHaveAttribute('href', /\/(groups\?Categories|notes\?NoteTypeId|resources\?ResourceCategoryId)=\d+/);
+    // People have a page of their own in the hub.
+    const list = row.carrier === 'Person' ? /\/plugins\/family-hub\/people$/ : /\/(groups\?Categories|notes\?NoteTypeId|resources\?ResourceCategoryId)=\d+/;
+    await expect(crumb.locator('a').nth(1)).toHaveAttribute('href', list);
   });
 }
 

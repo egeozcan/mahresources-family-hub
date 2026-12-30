@@ -14,6 +14,7 @@ How the pages of the hub behave, in detail. [The README](../README.md) has the s
 - [Dinners and recipes](#dinners-and-recipes)
 - [Allergies](#allergies)
 - [Shopping](#shopping)
+- [Who belongs to whom](#who-belongs-to-whom)
 - [Memories](#memories)
 - [Photos](#photos)
 - [The printed year](#the-printed-year)
@@ -390,6 +391,38 @@ One list for the household. Type `milk, bread, eggs` to add three items, tick th
 - Without reception you can go on ticking and adding. Changes wait on the phone, marked "not sent yet", also when the page is closed, and are sent the next time you open the hub, which says so.
 
 What you bought before is one tap away, first what you bought more than once. The list is an ordinary Shopping List note with a Todos block, so it also opens and ticks as a note.
+
+## Who belongs to whom
+
+The page People has everybody in three lists: at home, family, and friends and others. Under each name stand the ties to the others: "Partner Jonas · Mother Helga · Children Lena, Theo".
+
+**The hub asks.** One question at a time stands at the top of the page, and a tap answers it: who lives here, who the parents of Lena and Theo are, whether Jonas and Mira are a couple, who Helga is. The next one follows. "Don't ask" is for what nobody needs to know. On Today there is at most one of these a day, below what is planned: who lives here, whose parents, grandparents and friends they are, and who is a couple. Who somebody else is waits on People. After "Not now" it is quiet on Today for a week.
+
+**Or you say it**, in the box at the top of Today, the Week and People:
+
+| You type | The hub keeps |
+| --- | --- |
+| `Paul is Theo's friend` | Paul and Theo are friends |
+| `Yara is Lena and Theo's babysitter`, `Yara is our babysitter` | Yara looks after both |
+| `Karl and Ute are Jonas's parents` | Two ties. Karl and Ute are added when they are new, and the line says so before you press Add |
+| `Helga is my mum` | Helga is the mother of whoever writes, once the hub knows who that is |
+| `Mira and Jonas are married`, `Lena and Theo are brother and sister` | One tie, read from either side |
+| `Ben is Jonas's stepson`, `Anna is Mira's sister-in-law` | Step-, half- and in-law, as you say it |
+
+The whole line has to say that and nothing else: `Theo is at Paul's` and `Mira's mum is ill` are read as ever. When you meant something else, "Keep it as a note" is beside it.
+
+**What follows from it is worked out.** Lena and Theo have the same parents, so they are brother and sister. Helga is Mira's mother, so she is their grandmother. The same goes for aunts and uncles, cousins, step-parents' children and in-laws. The list shows brothers and sisters; the panel of a person and their own page show the rest. Nothing of that is written down, so it is right again when a tie changes.
+
+- Mother or father, sister or brother: the hub says "parent" and "sibling" until somebody said which. After an answer about one person it asks once, "Mother or father?", with a tap for each. Later the panel of that person has it: "Mira is Lena and Theo's", with "mother" and "father" beside it.
+- A tap on a name, or the dots, opens the panel: each tie with "Remove", a line to add one ("Theo's friend is Paul", or somebody new), and whether the person lives here, and as what. "Find somebody" looks through all lists, also for whom somebody belongs to.
+- **Who lives here changes only when you say so.** Parent, partner and child are the roles of those at home. A tie moves nobody in or out: Helga stays outside when she becomes Mira's mother, and a new person counts as a grandparent, a relative or a friend at most.
+- What cannot be is refused with the reason, and with the way out where there is one: "Jonas is Mira's partner already", with "Make Jonas Mira's sibling instead".
+- What you wrote about two people in words of your own, on the page of the tie, stays when a word of the hub goes.
+- Every change offers Undo, which also takes away somebody who was added along with it, unless something was changed about them since.
+
+**What it is good for.** Elsewhere the hub says who somebody is: "Mira's mother" beside Helga's birthday and in the People section. `Coffee with Mum on Saturday` needs no question once your mother is known, and "Who is “Oma”?" offers the grandmothers first. In what a child says, `Theo: Mama, why is the moon following us?`, Mama is not your mother, so nobody is put down for it. The page of a person shows all of their ties, each with a link.
+
+Only editors and administrators can change ties. Everybody else who can open the hub sees them.
 
 ## Memories
 

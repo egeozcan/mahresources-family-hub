@@ -566,7 +566,7 @@ function K.move(text, env, day, office, this_week)
     for _, turned in ipairs({ false, true }) do
         for before, behind in bare:gmatch("()%s+()") do
             local one, two = bare:sub(1, before - 1), bare:sub(behind)
-            if turned then one, two = two, one end
+            if turned then one, two = FH.util.swap(one, two) end
             there = that_lasts(move(one .. " moved to " .. two, env, day), env)
             if there and there.op and there.op.only then
                 return K.for_good(there, env)

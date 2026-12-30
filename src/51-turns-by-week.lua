@@ -22,7 +22,7 @@ local function said_plainly(line, people, me)
     end
     local function turns(head, one, other)
         -- Whoever writes it is named last when nobody knows who that is.
-        if one == "I" then one, other = other, one end
+        if one == "I" then one, other = FH.util.swap(one, other) end
         return head .. " " .. one .. " and " .. other .. " take turns every week" .. when .. " "
     end
     -- "One week Lena, the other week Theo", and "Lena one week, Theo the next".

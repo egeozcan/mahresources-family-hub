@@ -15,7 +15,7 @@ do
 plugin = {
     name = "family-hub",
     label = "Family hub",
-    version = "0.2.0",
+    version = "0.3.0",
     description = "Household taxonomy, templates and an overview hub for family notes, documents and plans",
     api_version = 1,
     capabilities = { "db:read", "db:write", "kv", "api", "pages", "render", "inject" },
@@ -35,7 +35,7 @@ FH = FH or {}
 -- generated templates (money formatting, the `tz=` of the built-in age format),
 -- so changing them means editing this file and re-running setup.
 FH.NAME = "family-hub"
-FH.VERSION = "0.2.0"
+FH.VERSION = "0.3.0"
 FH.CURRENCY = "EUR"
 FH.TZ = "Europe/Berlin"
 
@@ -96,6 +96,9 @@ function FH.util.sorted_keys(t)
     table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
     return keys
 end
+
+-- a, b = FH.util.swap(a, b). The host's Lua spoils the plain a, b = b, a: both are the old b then.
+function FH.util.swap(a, b) return b, a end
 
 function FH.util.contains(list, value)
     for _, v in ipairs(list or {}) do
@@ -1368,6 +1371,9 @@ FH.RELATION_TYPES = {
     { key = "parent_of", name = "parent of", from = "person", to = "person", back_key = "child_of", back_name = "child of" },
     { key = "partner_of", name = "partner of", from = "person", to = "person", back_key = "partner_of", back_name = "partner of" },
     { key = "sibling_of", name = "sibling of", from = "person", to = "person", back_key = "sibling_of", back_name = "sibling of" },
+    -- What the tie is in particular stands in the relation's own name (src/41-kin.lua).
+    { key = "relative_of", name = "relative of", from = "person", to = "person", back_key = "relative_of", back_name = "relative of" },
+    { key = "friend_of", name = "friend of", from = "person", to = "person", back_key = "friend_of", back_name = "friend of" },
     { key = "lives_in", name = "lives in", from = "person", to = "residence", back_key = "residents", back_name = "residents" },
     { key = "drives", name = "drives", from = "person", to = "vehicle", back_key = "driven_by", back_name = "driven by" },
     { key = "travels_on", name = "travels on", from = "person", to = "trip", back_key = "travelers", back_name = "travelers" },
@@ -2120,6 +2126,7 @@ do
 --   fh-actions         row of links; fh-btn is a link styled as a button, fh-btn--tap one of 44 px
 --   fh-notice          a boxed note; add fh-notice--warn for cautions
 --   fh-list            plain list of fh-item rows (fh-item__main, fh-item__meta)
+--   fh-kin             who belongs to somebody, one flowing line: a word (span) and names
 --   fh-grid            responsive grid of fh-tile blocks
 --   fh-hub             hub page root; fh-section is one section, fh-section__title
 --   fh-month           month grid table of the hub; fh-month__day, --today, --other
@@ -2205,6 +2212,12 @@ local RULES = {
     { ".fh-kv__v", "color:var(--fh-ink);font-weight:500" },
     { ".fh-extras", "display:flex;flex-wrap:wrap;gap:.25rem 1rem;margin:.75rem 0 0;padding-top:.5rem;border-top:1px solid var(--fh-line);font-size:.8125rem;color:var(--fh-muted)" },
     { ".fh-extra", "display:inline-block" },
+    { ".fh-kin", "list-style:none;margin:.1rem 0 0;padding:0;font-size:.9375rem;line-height:1.45" },
+    { ".fh-actions>.fh-kin", "flex:1 0 100%;margin:0" },
+    { ".fh-kin li", "display:inline" },
+    { ".fh-kin li:not(:last-child)::after", "content:\" \\00b7  \";color:var(--fh-muted)" },
+    { ".fh-kin a", "color:var(--fh-link);text-decoration:underline" },
+    { ".fh-kin span", "color:var(--fh-muted)" },
     { ".fh-facts--owner", "margin-top:.75rem" },
     { ".fh-section--footer:has(> .fh-section__body:empty)", "display:none" },
     { ".fh-section--footer:has(.mrql-results:empty)", "display:none" },
@@ -2324,7 +2337,7 @@ local PAGE = { [[
 @media(max-width:40rem){.fh-hub .fh-item--wide{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:0}.fh-item--wide .fh-tick{grid-row:1;margin-right:.35rem}.fh-item--wide .fh-item__main{grid-column:2}.fh-hub .fh-item--wide .fh-item__meta.fh-item__meta{grid-column:2;grid-row:2;max-width:none;justify-content:flex-start;padding-bottom:.5rem}.fh-item--wide .fh-item__actions{grid-column:3;grid-row:1}#today-h{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
 .fh-hub :is(a,button,input,select,textarea,summary):focus-visible{outline:2px solid var(--fh-link);outline-offset:2px}
 .fh-field label,.fh-kinds legend{display:block;font-size:.8125rem;color:var(--fh-muted);margin:0 0 .15rem;padding:0}
-.fh-strip ul{display:flex;gap:.25rem;list-style:none;margin:0 0 .75rem;padding:.15rem;overflow-x:auto}
+.fh-strip ul{position:relative;display:flex;gap:.25rem;list-style:none;margin:0 0 .75rem;padding:.15rem;overflow-x:auto}
 .fh-strip a{display:flex;align-items:center;padding:.25rem .85rem;border-radius:.5rem;text-decoration:none;white-space:nowrap;font-weight:500}
 .fh-strip a:hover{background:var(--fh-soft)}
 .fh-strip a[aria-current]{background:var(--fh-info-bg);color:var(--fh-info-ink);font-weight:700}
@@ -12461,7 +12474,8 @@ end
 function H.crumb(spec, tax)
     local id = FH.core.carrier_id(tax, spec.key)
     local list = H.esc(spec.plural)
-    if id then list = '<a href="' .. FH.core.list_url(spec, id) .. '">' .. list .. "</a>" end
+    local url = spec.key == "person" and H.HUB_URL .. "/people" or id and FH.core.list_url(spec, id)
+    if url then list = '<a href="' .. url .. '">' .. list .. "</a>" end
     return '<nav class="fh-crumb" aria-label="Breadcrumb"><a href="' .. H.HUB_URL .. '">Family hub</a> › ' .. list .. "</nav>"
 end
 
@@ -12638,7 +12652,7 @@ function H.EXTRAS.contract()
 end
 
 function H.EXTRAS.person()
-    return '<p class="fh-actions">[plugin:family-hub:album]</p>'
+    return '<div class="fh-actions">[plugin:family-hub:kin][plugin:family-hub:album]</div>'
 end
 
 function H.EXTRAS.project()
@@ -13342,6 +13356,14 @@ function H.album_render(ctx)
     return '<a class="fh-btn fh-btn--tap" href="' .. H.HUB_URL .. "/memories?person=" .. id .. '">Album of ' .. H.esc(FH.ui.first_name(row.name)) .. "</a>"
 end
 
+-- Who belongs to somebody, with everything that follows from it, and the way to change it.
+function H.kin_render(ctx)
+    local tax = FH.core.taxonomy()
+    if not tax or ctx.entity_type ~= "group" or not FH.kin.can_read() then return "" end
+    local env = { tax = tax, today = mah.util.today(), people = FH.ui.people(tax) }
+    return FH.kin.header_html(env, FH.ui.positive_int(ctx.entity_id))
+end
+
 function T.register()
     mah.shortcode({
         name = "who",
@@ -13361,6 +13383,16 @@ function T.register()
         examples = { { title = "On a person's page", code = "[plugin:family-hub:album]" } },
         notes = { "Meant for the header of a Person." },
         render = H.guarded(H.album_render),
+    })
+
+    mah.shortcode({
+        name = "kin",
+        label = "Who belongs to a person",
+        description = "On the page of a Person: partner, parents, children, brothers and sisters, friends and the like, each a link, with what follows from them (grandparents, aunts and uncles, cousins, in-laws), and a link to the page People, where they are changed. Without any it is that link alone.",
+        attrs = {},
+        examples = { { title = "On a person's page", code = "[plugin:family-hub:kin]" } },
+        notes = { "Meant for the header of a Person.", "Only people the viewer may see are named.", "Runs one query for the people and one read of their relations." },
+        render = H.guarded(H.kin_render),
     })
 
     mah.shortcode({
@@ -13604,6 +13636,9 @@ function U.people(tax)
         p.short = U.first_name(p.name)
         p.allergies = type(meta.health) == "table" and type(meta.health.allergies) == "string" and meta.health.allergies or nil
         p.role = meta.role
+        -- As it stands on the page, for everybody the same: `called` is changed for each reader.
+        p.page_called = type(meta.called) == "string" and meta.called or nil
+        p.born, p.year_unknown = D.parse(meta.birthday) and meta.birthday or nil, meta.year_unknown == true
         if type(meta.called) == "string" and meta.called ~= "" then
             p.called = {}
             for word in meta.called:lower():gmatch("[^%s,;/]+") do p.called[word] = true end
@@ -14051,7 +14086,7 @@ end
 -- hand (args.touched names them, "date person_id"). A form for one day (args.day)
 -- keeps that day. What belongs on a list goes there all the same, and what somebody said is a
 -- memory, unless that day is still to come.
-local function reading(args, env)
+function A.read_line(args, env)
     local touched = {}
     for name in tostring(args.touched or ""):gmatch("[%a_]+") do touched[name] = true end
     local kind = one_of(touched.kind and args.kind or nil, FH.capture.KINDS)
@@ -14289,6 +14324,20 @@ local function reading(args, env)
     -- Under the "Add" of a day the job is one of that day.
     if read.job then read.day = opts.day end
     return read
+end
+
+-- The same, and "Mum" is who the hub knows as her mother.
+local function reading(args, env)
+    FH.kin.unanswer(env)
+    local read = A.read_line(args, env)
+    if not FH.kin.answer(env, read, A.text(args.text, A.LINE_MAX)) then return read end
+    local again = A.read_line(args, env)
+    -- "Theo and Mama in the snow" is no job of hers, and may be a memory.
+    if again.unsure or again.may_be_past and not again.date then
+        FH.kin.unanswer(env)
+        return read
+    end
+    return again
 end
 
 -- "Fri 25 Dec 15:30", "Mon 20 Jul 2027 to Mon 27 Jul 2027", "Tue 22 Dec and Thu 24 Dec,
@@ -14733,7 +14782,10 @@ local function save_all(dinners, others, env)
     local function add(one)
         out = out or one
         said[#said + 1] = one.message
-        for _, op in ipairs(one.undo and (one.undo.op == "undo_all" and one.undo.ops or { one.undo }) or {}) do ops[#ops + 1] = op end
+        for _, op in ipairs(one.undo and (one.undo.op == "undo_all" and one.undo.ops or { one.undo }) or {}) do
+            -- Who belongs to whom goes back the way it came: the second line may be about somebody the first one brought in.
+            table.insert(ops, op.op == "kin_back" and 1 or #ops + 1, op)
+        end
     end
     for _, part in ipairs(dinners) do if FH.week.link_of(part.title) then A.fail("Give the dinner that is a link to the box alone: the hub asks what it is called.") end end
     if #dinners > 0 then add(FH.asks.plan_dinners(env, dinners)) end
@@ -15332,12 +15384,15 @@ end)
 
 -- Several undos that belong together.
 A.op("undo_all", function(args, env)
+    local stays = {}
     for i, one in ipairs(type(args.ops) == "table" and args.ops or {}) do
         local run = i <= 100 and type(one) == "table" and one.op ~= "undo_all" and A.OPS[one.op]
         if not run then A.fail("That cannot be undone.") end
-        run(one, env)
+        local back = run(one, env)
+        -- "Paul stays in the hub": that is worth a word, also among others.
+        if type(back) == "table" and back.stays then stays[#stays + 1] = back.stays end
     end
-    return { message = "Undone." }
+    return { message = "Undone." .. table.concat(stays) }
 end)
 
 -- ---------------------------------------------------------------------------
@@ -17231,7 +17286,7 @@ function A.parse(ctx)
     local query, args = ctx.query or {}, {}
     for _, key in ipairs({ "text", "touched", "kind", "day", "cell", "date", "time", "time_to", "repeats", "until_day", "ends_on", "person_id", "person_ids", "photo_days", "photos", "no_event", "both", "sure", "week", "clock" }) do args[key] = U.first_value(query[key]) end
     local tax = FH.core.taxonomy()
-    local env = { tax = tax, today = mah.util.today(), people = U.people(tax) }
+    local env = { ctx = ctx, tax = tax, today = mah.util.today(), people = U.people(tax) }
     env.me = A.me(ctx, env.people)
     FH.asks.own_names(env)
     local good, read, line, ask = pcall(function()
@@ -17333,6 +17388,8 @@ local function names_of(me)
     local own = mah.kv.get(names_key(me))
     return type(own) == "table" and own or {}
 end
+-- What somebody calls their own family, { mum = "5" }.
+K.called_by = names_of
 
 -- Puts the names the reader uses to the people of `env`, which are read anew for each request.
 -- Where nobody knows who is reading, those on the pages hold for all of them.
@@ -17369,11 +17426,19 @@ local function candidates(env, name, memory)
         for word in pairs(p.called or {}) do if kin[word] and (HE[word] or false) ~= he then return true end end
         return false
     end
+    -- Whose mother is whose may say more than that.
+    local fitting, not_these = FH.kin.meant_by(env, name)
+    if memory then fitting = nil end
     for _, p in ipairs(env.people) do
-        if p.role ~= "child" and (memory or not (env.me and env.me.id == p.id)) and not other(p) then table.insert(p.home and home or out, p) end
+        local fits = not not_these[p.id] and (not fitting or fitting[p.id])
+        if fits and p.role ~= "child" and (memory or not (env.me and env.me.id == p.id)) and not other(p) then table.insert(p.home and home or out, p) end
     end
     for _, p in ipairs(home) do out[#out + 1] = p end
-    return out
+    if not fitting then return out end
+    -- Those whose ties fit come before those of whom nothing is known.
+    local sorted = {}
+    for rank = 1, 3 do for _, p in ipairs(out) do if fitting[p.id] == rank then sorted[#sorted + 1] = p end end end
+    return sorted
 end
 
 -- The people to choose from, or nothing when the answer would not change the entry:
@@ -17432,7 +17497,7 @@ A.op("call_name", function(args, env)
             undo[#undo + 1] = { op = "restore", kind = kind, id = entry.id, owner_id = 0, owner_now = read.person_id }
         end
     end
-    return { message = message, undo = #undo == 1 and undo[1] or #undo > 1 and { op = "undo_all", ops = undo } or nil }
+    return { message = message, undo = #undo == 1 and undo[1] or #undo > 1 and { op = "undo_all", ops = undo } or nil, offer = FH.kin.offer_after(env, person, name) }
 end)
 
 -- ---------------------------------------------------------------------------
@@ -19912,7 +19977,7 @@ function K.move(text, env, day, office, this_week)
     for _, turned in ipairs({ false, true }) do
         for before, behind in bare:gmatch("()%s+()") do
             local one, two = bare:sub(1, before - 1), bare:sub(behind)
-            if turned then one, two = two, one end
+            if turned then one, two = FH.util.swap(one, two) end
             there = that_lasts(move(one .. " moved to " .. two, env, day), env)
             if there and there.op and there.op.only then
                 return K.for_good(there, env)
@@ -22895,7 +22960,7 @@ function H.item_actions(item, env, scope)
 end
 
 -- The entry as mahresources shows it, with all its fields.
-function H.page_link(url) return '<p class="fh-pop__page">' .. link(url, "Open its page") .. "</p>" end
+function H.page_link(url, label) return '<p class="fh-pop__page">' .. link(url, label or "Open its page") .. "</p>" end
 
 -- The name of a row: a tap on it opens the row's panel, which has the link to the page. The
 -- link itself is for a new tab, and for a browser without scripts.
@@ -23144,6 +23209,9 @@ function H.item_html(item, env, scope)
     if item.location and (scope == "today" or scope == "tomorrow") then table.insert(below, 1, '<span class="fh-clash fh-muted">' .. esc(item.location) .. "</span>") end
     if item.note then meta[#meta + 1] = "<span>" .. esc(item.note) .. "</span>" end
     if item.rule == "person_birthday" and scope ~= "week" then
+        -- "Sandra Example, Paul's mother".
+        local whose_who = env and FH.kin.outside(env, item.id)
+        if whose_who then table.insert(meta, 1, "<span>" .. esc(whose_who) .. "</span>") end
         local gifts = FH.asks.gifts_html(item, env)
         if gifts ~= "" then meta[#meta + 1] = gifts end
     end
@@ -23528,12 +23596,13 @@ function H.today_html(m, data, env)
         cols[#cols + 1] = '<div data-day="' .. day[1] .. '">' .. subheading(day[2] .. D.long(date)) .. (#mine > 3 and jump or "") .. dinner .. (i == 1 and fresh_start(mine, m, env) or "")
             .. (list_html ~= "" and list_html or again == "" and '<p class="fh-muted">Nothing planned.</p>' or "") .. again
             .. (done and ('<details class="fh-reveal" id="done-today"><summary class="fh-link">Done today (' .. count .. ")</summary>" .. done .. "</details>") or "")
-            .. (i == 1 and H.skipped_html(m, data, env) or "") .. back .. "</div>"
+            .. (i == 1 and H.skipped_html(m, data, env) or "") .. back .. (i == 1 and not m.person and FH.kin.today_html(env) or "") .. "</div>"
     end
     local ask = ""
-    if not env.me_known and env.can_write and not m.person and #env.people > 0 then
-        local names = {}
-        for _, p in ipairs(env.people) do if p.home then names[#names + 1] = U.action(p.short, { op = "me", person_id = p.id }) end end
+    local names = {}
+    for _, p in ipairs(env.people) do if p.home then names[#names + 1] = U.action(p.short, { op = "me", person_id = p.id }) end end
+    -- With nobody to choose, who lives here is asked first (43-kin-questions).
+    if not env.me_known and env.can_write and not m.person and #names > 0 then
         names[#names + 1] = U.action("None of them", { op = "me" })
         ask = '<div class="fh-actions fh-ask" role="group" aria-label="Who are you?"><p>Who are you? Your own day then comes first.</p>' .. table.concat(names) .. "</div>"
     end
@@ -23742,7 +23811,8 @@ function H.sections(tax, m, data, opts, env)
                 local when = p.days == 0 and "today" or (p.days == 1 and "tomorrow" or ("in " .. p.days .. " days"))
                 facts[#facts + 1] = "birthday " .. D.day_month(p.next_birthday) .. " (" .. when .. ")"
             end
-            if type(p.meta.role) == "string" and p.meta.role ~= "" then facts[#facts + 1] = (p.meta.role:gsub("_", " ")) end
+            local whose_who = FH.kin.outside(env, p.row.id)
+            if whose_who then facts[#facts + 1] = whose_who elseif type(p.meta.role) == "string" and p.meta.role ~= "" then facts[#facts + 1] = (p.meta.role:gsub("_", " ")) end
             items[#items + 1] = '<li class="fh-item" data-key="person:' .. int(p.row.id) .. '">'
                 .. '<span class="fh-avatar" aria-hidden="true">' .. esc(avatar) .. "</span>"
                 .. '<span class="fh-item__main">' .. link(url_of(p.row), p.name) .. "</span>"
@@ -23753,7 +23823,8 @@ function H.sections(tax, m, data, opts, env)
             local quick = quick_add_links(tax, { "person" })
             body = '<p class="fh-muted">No people yet.</p>' .. (#quick > 0 and ('<ul class="fh-actions" role="list">' .. quick[1] .. "</ul>") or "")
         end
-        sec.people = section("people", "People", body .. list(items), { fold = true, wide = true, count = #m.people })
+        local foot = #items > 0 and '<p class="fh-actions">' .. link(FH.kin.PATH, FH.kin.can_read() and "Who belongs to whom" or "Everybody", "fh-btn") .. "</p>" or ""
+        sec.people = section("people", "People", body .. list(items) .. foot, { fold = true, wide = true, count = #m.people })
     end
 
     -- Household ----------------------------------------------------------------
@@ -24045,7 +24116,7 @@ function H.sidebar_html()
         for _, p in ipairs(U.pages()) do
             if p.key ~= "hub" then links[#links + 1] = { p.path, p.label } end
         end
-        for _, key in ipairs({ "person", "contract", "recipe", "id_document" }) do
+        for _, key in ipairs({ "contract", "recipe", "id_document" }) do
             local spec, id = FH.carrier[key], FH.core.carrier_id(tax, key)
             if spec and id then
                 local label = key == "id_document" and "Documents" or spec.plural
@@ -24077,6 +24148,2425 @@ function FH.hub.register()
     })
     mah.inject("sidebar_top", function() return H.sidebar_html() end, { max_wait = 0.25 })
 end
+end
+
+-- ===== src/41-kin.lua =====
+do
+-- FH.kin: who belongs to whom.
+--
+-- The ties are ordinary relations of the host between two people, of the types `parent of`
+-- (and `child of`), `partner of`, `sibling of`, `relative of` and `friend of`. This file is
+-- the model: it reads them into a graph, works out who follows from them, and says what a
+-- change makes of them. Nothing here writes. The files after it: 42 the ops, 43 the questions,
+-- 44 the typed lines, 45 the page.
+--
+-- A row is { type, from, to, name, description }, where `type` is the key of a relation type
+-- ("parent_of"). The word for a tie stands in the relation's own name, which is free text of
+-- the user's: it is read as a list with commas, only words of FORMS are read or written, and
+-- whatever else is in it stays. A word says what `from` is to `to`.
+--
+-- A tie is { kind, variant, sex, stored }: what one person is to the other.
+
+FH.kin = {}
+local N = FH.kin
+local U = FH.ui
+local trim = FH.util.trim
+
+-- ---------------------------------------------------------------------------
+-- The words
+-- ---------------------------------------------------------------------------
+
+-- Each kind with its word for anybody, for a woman and for a man, and what the other one is.
+-- `family` says which relation type keeps it. A `variant` is the same kind in other words.
+local FORMS = {
+    { kind = "partner", family = "partner", back = "partner", n = "partner" },
+    { kind = "partner", variant = "married", family = "partner", back = "partner", n = "partner", f = "wife", m = "husband" },
+    { kind = "partner", variant = "dating", family = "partner", back = "partner", n = "partner", f = "girlfriend", m = "boyfriend" },
+    { kind = "parent", family = "parent", back = "child", n = "parent", f = "mother", m = "father" },
+    { kind = "parent", variant = "step", family = "parent", back = "child", n = "step-parent", f = "stepmother", m = "stepfather" },
+    { kind = "child", family = "parent", back = "parent", n = "child", f = "daughter", m = "son" },
+    { kind = "child", variant = "step", family = "parent", back = "parent", n = "stepchild", f = "stepdaughter", m = "stepson" },
+    { kind = "sibling", family = "sibling", back = "sibling", n = "sibling", f = "sister", m = "brother" },
+    { kind = "sibling", variant = "half", family = "sibling", back = "sibling", n = "half-sibling", f = "half-sister", m = "half-brother" },
+    { kind = "sibling", variant = "step", family = "sibling", back = "sibling", n = "stepsibling", f = "stepsister", m = "stepbrother" },
+    { kind = "grandparent", family = "relative", back = "grandchild", n = "grandparent", f = "grandmother", m = "grandfather" },
+    { kind = "grandchild", family = "relative", back = "grandparent", n = "grandchild", f = "granddaughter", m = "grandson" },
+    { kind = "aunt", family = "relative", back = "niece", n = "aunt or uncle", f = "aunt", m = "uncle" },
+    { kind = "niece", family = "relative", back = "aunt", n = "niece or nephew", f = "niece", m = "nephew" },
+    { kind = "cousin", family = "relative", back = "cousin", n = "cousin" },
+    { kind = "parent_in_law", family = "relative", back = "child_in_law", n = "parent-in-law", f = "mother-in-law", m = "father-in-law" },
+    { kind = "child_in_law", family = "relative", back = "parent_in_law", n = "child-in-law", f = "daughter-in-law", m = "son-in-law" },
+    { kind = "sibling_in_law", family = "relative", back = "sibling_in_law", n = "brother- or sister-in-law", f = "sister-in-law", m = "brother-in-law" },
+    { kind = "godparent", family = "relative", back = "godchild", n = "godparent", f = "godmother", m = "godfather" },
+    { kind = "godchild", family = "relative", back = "godparent", n = "godchild", f = "goddaughter", m = "godson" },
+    { kind = "relative", family = "relative", back = "relative", n = "relative" },
+    { kind = "friend", family = "friend", back = "friend", n = "friend" },
+    { kind = "friend", variant = "best", family = "friend", back = "friend", n = "best friend" },
+    { kind = "neighbour", family = "friend", back = "neighbour", n = "neighbour" },
+    { kind = "babysitter", family = "friend", back = "minded", n = "babysitter" },
+    -- Whom a babysitter looks after. Kept as the word on the babysitter's side.
+    { kind = "minded", family = "friend", back = "babysitter", n = "child to look after" },
+}
+N.FORMS = FORMS
+
+-- The order in which ties are listed.
+local ORDER = {}
+for i, f in ipairs(FORMS) do ORDER[f.kind .. (f.variant or "")] = i end
+
+local FORM = {}
+for _, f in ipairs(FORMS) do
+    FORM[f.kind] = FORM[f.kind] or {}
+    FORM[f.kind][f.variant or ""] = f
+end
+function N.form(kind, variant)
+    local of = FORM[kind]
+    return of and (of[variant or ""] or of[""]) or nil
+end
+
+local function plural(word)
+    if word:find(" or ", 1, true) and not word:find("- or ", 1, true) then
+        local a, b = word:match("^(.-) or (.+)$")
+        return plural(a) .. " and " .. plural(b)
+    end
+    if word == "brother- or sister-in-law" then return "brothers- and sisters-in-law" end
+    local first, rest = word:match("^(.-)(%-in%-law)$")
+    if first then return plural(first) .. rest end
+    if word:find("child$") then return word .. "ren" end
+    if word == "child to look after" then return "children to look after" end
+    if word == "wife" then return "wives" end
+    return word .. "s"
+end
+N.plural = plural
+
+-- { word = { form, sex } }: every word a relation's name may keep, and what may be typed for it.
+local WORDS = {}
+for _, f in ipairs(FORMS) do
+    WORDS[f.n] = WORDS[f.n] or { form = f }
+    if f.f then WORDS[f.f] = { form = f, sex = "f" } end
+    if f.m then WORDS[f.m] = { form = f, sex = "m" } end
+end
+N.WORDS = WORDS
+
+local TYPED = {}
+for word, what in pairs(WORDS) do
+    TYPED[word] = what
+    TYPED[plural(word)] = what
+end
+for word, as in pairs({
+    mum = "mother", mummy = "mother", mom = "mother", mommy = "mother", mama = "mother", mumma = "mother", dad = "father", daddy = "father", papa = "father",
+    granny = "grandmother", gran = "grandmother", grandma = "grandmother", nana = "grandmother", nan = "grandmother", oma = "grandmother", omi = "grandmother",
+    grandad = "grandfather", granddad = "grandfather", grandpa = "grandfather", gramps = "grandfather", opa = "grandfather",
+    kid = "child", ["step-child"] = "stepchild", ["step-mother"] = "stepmother", ["step-father"] = "stepfather", stepmum = "stepmother", stepmom = "stepmother", stepdad = "stepfather",
+    stepparent = "step-parent", ["step-son"] = "stepson", ["step-daughter"] = "stepdaughter", ["step-sister"] = "stepsister", ["step-brother"] = "stepbrother",
+    ["brother or sister"] = "sibling", ["half sister"] = "half-sister", ["half brother"] = "half-brother", twin = "sibling", ["twin sister"] = "sister", ["twin brother"] = "brother",
+    ["fiancé"] = "partner", ["fiancée"] = "partner", fiance = "partner", fiancee = "partner", spouse = "partner", ["other half"] = "partner",
+    auntie = "aunt", aunty = "aunt", ["in-law"] = "parent-in-law", neighbor = "neighbour", ["best mate"] = "best friend", mate = "friend", buddy = "friend",
+    grannies = "grandmother", aunties = "aunt", buddies = "friend", nannies = "babysitter",
+    nanny = "babysitter", childminder = "babysitter", ["baby-sitter"] = "babysitter", sitter = "babysitter",
+}) do
+    TYPED[word] = WORDS[as]
+    TYPED[plural(word)] = WORDS[as]
+end
+TYPED["mother in law"], TYPED["father in law"] = WORDS["mother-in-law"], WORDS["father-in-law"]
+TYPED["sister in law"], TYPED["brother in law"] = WORDS["sister-in-law"], WORDS["brother-in-law"]
+TYPED["daughter in law"], TYPED["son in law"] = WORDS["daughter-in-law"], WORDS["son-in-law"]
+-- "Child to look after" is for the list of the panel and is nothing anybody types.
+TYPED["child to look after"], TYPED["children to look after"] = nil, nil
+N.TYPED = TYPED
+
+-- The word for this form and she or he, nil where the plain kind says it all already.
+local function word_of(form, sex)
+    return sex and form[sex] or form.n
+end
+N.word_of = word_of
+
+local function capital(text) return (text:gsub("^%l", string.upper)) end
+
+-- "Mother", "Aunt or uncle", "Looks after"; `many` for more than one of them.
+function N.label(form, sex, many)
+    if form.kind == "minded" then return "Looks after" end
+    local word = word_of(form, sex)
+    return capital(many and plural(word) or word)
+end
+
+-- ---------------------------------------------------------------------------
+-- Rows
+-- ---------------------------------------------------------------------------
+
+local FAMILY = { parent_of = "parent", child_of = "parent", partner_of = "partner", sibling_of = "sibling", relative_of = "relative", friend_of = "friend" }
+local BACK = { parent_of = "child_of", child_of = "parent_of", partner_of = "partner_of", sibling_of = "sibling_of", relative_of = "relative_of", friend_of = "friend_of" }
+N.TYPES = { "parent_of", "child_of", "partner_of", "sibling_of", "relative_of", "friend_of" }
+N.BACK = BACK
+-- For the same two people these say one thing or the other.
+local CLOSE = { parent = true, partner = true, sibling = true }
+
+-- The relation type that says `kind` of the one it comes from.
+local function type_of(kind)
+    local family = FORM[kind][""].family
+    return family == "parent" and (kind == "parent" and "parent_of" or "child_of") or family .. "_of"
+end
+N.type_of = type_of
+
+-- Whether this word may stand on a relation of this type: "son" is nothing a `parent of` says.
+local function fits(what, type)
+    return what ~= nil and type_of(what.form.kind) == type
+end
+
+local function parts_of(name)
+    local out = {}
+    for part in tostring(name or ""):gmatch("[^,]+") do
+        part = trim(part)
+        if part ~= "" then out[#out + 1] = part end
+    end
+    return out
+end
+
+-- The words of ours in a row's name.
+local function words_in(row)
+    local out = {}
+    for _, part in ipairs(parts_of(row.name)) do
+        local what = WORDS[part:lower()]
+        if fits(what, row.type) then out[#out + 1] = what end
+    end
+    return out
+end
+
+-- Whether a row's name says something in somebody's own words: "best man at our wedding".
+local function own_words(row)
+    for _, part in ipairs(parts_of(row.name)) do if not fits(WORDS[part:lower()], row.type) then return true end end
+    return false
+end
+
+-- The row's name with other words of ours: `keep(what)` says which stay, and `add` goes to the end.
+local function renamed(row, keep, add)
+    local out, there = {}, false
+    for _, part in ipairs(parts_of(row.name)) do
+        local what = WORDS[part:lower()]
+        if not fits(what, row.type) or keep(what) then
+            out[#out + 1] = part
+            there = there or part:lower() == add
+        end
+    end
+    if add and not there then out[#out + 1] = add end
+    return table.concat(out, ", ")
+end
+
+local function copy_row(row, name)
+    return { id = row.id, type = row.type, from = row.from, to = row.to, name = name or row.name, description = row.description }
+end
+
+local function of_pair(row, a, b)
+    return row.from == a and row.to == b or row.from == b and row.to == a
+end
+
+function N.pair(rows, a, b)
+    local out = {}
+    for _, row in ipairs(rows) do if of_pair(row, a, b) then out[#out + 1] = row end end
+    return out
+end
+
+-- The rows with those between two people put through `fn`, which returns the row, another one or
+-- nil; `more` are added.
+local function changed(rows, a, b, fn, more)
+    local out = {}
+    for _, row in ipairs(rows) do
+        local new = row
+        if of_pair(row, a, b) then new = fn(row) or nil end
+        if new then out[#out + 1] = new end
+    end
+    for _, row in ipairs(more or {}) do out[#out + 1] = row end
+    return out
+end
+
+-- ---------------------------------------------------------------------------
+-- The graph
+-- ---------------------------------------------------------------------------
+
+local function put(map, a, b, value)
+    map[a] = map[a] or {}
+    map[a][b] = value
+end
+local function get(map, a, b) return map[a] and map[a][b] or nil end
+
+local SHE, HE = {}, {}
+for word in ("mum mummy mom mommy mama grandma granny gran nana oma omi grandmother"):gmatch("%S+") do SHE[word] = true end
+for word in ("dad daddy papa grandpa grandad granddad gramps opa grandfather"):gmatch("%S+") do HE[word] = true end
+N.SHE, N.HE = SHE, HE
+
+-- What `a` is to `b`, stored: for each family of types its ties, worded on either side.
+local function stored_ties(own, other, family, close_kind)
+    local out, at = {}, {}
+    local function add(form, sex, from_other)
+        local kind, variant = form.kind, form.variant
+        if from_other then
+            -- "Husband" on his side makes her the wife; a stepson has a step-parent.
+            kind = form.back
+        end
+        local have = at[kind]
+        if have then
+            have.variant, have.sex = have.variant or variant, have.sex or sex
+        else
+            have = { kind = kind, variant = variant, sex = sex, stored = true }
+            out[#out + 1], at[kind] = have, have
+        end
+    end
+    for _, what in ipairs(own) do add(what.form, what.sex) end
+    for _, what in ipairs(other) do add(what.form, nil, true) end
+    if #out == 0 then out[1] = { kind = close_kind or family, stored = true } end
+    -- "Relative, aunt" is an aunt.
+    if #out > 1 and at.relative then
+        for i, tie in ipairs(out) do if tie == at.relative then table.remove(out, i) break end end
+    end
+    return out
+end
+
+local function by_order(a, b) return ORDER[a.kind .. (a.variant or "")] < ORDER[b.kind .. (b.variant or "")] end
+
+-- The graph of `rows` between `people`:
+--   by      { [id] = person }, place { [id] = position in people }
+--   ties    ties[a][b] = what a is to b, stored: a list
+--   worked  worked[a][b] = what a is to b, worked out: one tie, or nil
+--   raw     the same, without asking whether it is stored in so many words already
+--   sex     { [id] = "f" | "m" }, only where somebody said so and nobody said otherwise
+function N.graph(rows, people)
+    local g = { rows = rows, people = people, by = {}, place = {}, ties = {}, worked = {}, raw = {}, sex = {} }
+    for i, p in ipairs(people) do g.by[p.id], g.place[p.id] = p, i end
+    local pairs_of, order, said = {}, {}, {}
+    local function say(id, sex)
+        if sex then said[id] = said[id] == nil and sex or said[id] == sex and sex or "both" end
+    end
+    for _, row in ipairs(rows) do
+        if g.by[row.from] and g.by[row.to] and row.from ~= row.to then
+            local family = FAMILY[row.type]
+            -- A parent's tie has a direction of its own: from the parent to the child.
+            local a, b = row.from, row.to
+            if row.type == "child_of" or family ~= "parent" and a > b then a, b = FH.util.swap(a, b) end
+            local key = family .. ":" .. a .. ":" .. b
+            local one = pairs_of[key]
+            if not one then
+                one = { family = family, a = a, b = b, words = { [a] = {}, [b] = {} } }
+                pairs_of[key], order[#order + 1] = one, one
+            end
+            for _, what in ipairs(words_in(row)) do
+                table.insert(one.words[row.from], what)
+                say(row.from, what.sex)
+            end
+        end
+    end
+    for _, p in ipairs(people) do
+        for word in tostring(p.page_called or ""):lower():gmatch("[^%s,;/]+") do say(p.id, SHE[word] and "f" or HE[word] and "m" or nil) end
+    end
+    for id, sex in pairs(said) do if sex ~= "both" then g.sex[id] = sex end end
+    for _, one in ipairs(order) do
+        local a, b, up = one.a, one.b, one.family == "parent"
+        for _, way in ipairs({ { a, b, up and "parent" or nil }, { b, a, up and "child" or nil } }) do
+            local list = get(g.ties, way[1], way[2]) or {}
+            for _, tie in ipairs(stored_ties(one.words[way[1]], one.words[way[2]], one.family, way[3])) do list[#list + 1] = tie end
+            table.sort(list, by_order)
+            put(g.ties, way[1], way[2], list)
+        end
+    end
+    N.work_out(g)
+    return g
+end
+
+-- What `a` is to `b` of this kind, stored; any variant.
+function N.tie(g, a, b, kind)
+    for _, tie in ipairs(get(g.ties, a, b) or {}) do if tie.kind == kind then return tie end end
+    return nil
+end
+
+-- The same, also where it is only worked out: a parent's parent is a grandparent.
+function N.is(g, a, b, kind)
+    local worked = get(g.worked, a, b)
+    return N.tie(g, a, b, kind) ~= nil or worked ~= nil and worked.kind == kind
+end
+
+-- The ids of those who are somebody's `kind`, stored, in the order of the people. With `real`
+-- without step-parents, stepchildren and stepsiblings.
+function N.of(g, id, kind, real)
+    local out = {}
+    for _, p in ipairs(g.people) do
+        local tie = N.tie(g, p.id, id, kind)
+        if tie and not (real and tie.variant == "step") then out[#out + 1] = p.id end
+    end
+    return out
+end
+
+-- Whether the two are parent and child, a couple, or brother and sister in so many words.
+local function close(g, a, b)
+    for _, tie in ipairs(get(g.ties, a, b) or {}) do if CLOSE[FORM[tie.kind][""].family] then return tie end end
+    return nil
+end
+N.close = close
+
+-- Everything that follows from who is whose parent, partner and sibling. The nearer one
+-- counts where two would fit.
+function N.work_out(g)
+    local kin = { parent = {}, child = {}, partner = {}, sibling = {} }
+    for _, p in ipairs(g.people) do
+        for kind, of in pairs(kin) do of[p.id] = N.of(g, p.id, kind, true) end
+    end
+    local function add(a, b, kind, variant)
+        if a == b or close(g, a, b) or get(g.raw, a, b) then return end
+        put(g.raw, a, b, { kind = kind, variant = variant })
+        put(g.raw, b, a, { kind = FORM[kind][""].back, variant = variant })
+    end
+    local step = {}
+    for _, p in ipairs(g.people) do step[p.id] = N.of(g, p.id, "parent") end
+    -- A parent in common. Where one of them is only a step-parent, so is the tie.
+    for _, real in ipairs({ true, false }) do
+        for _, x in ipairs(g.people) do
+            for _, y in ipairs(g.people) do
+                for _, mine in ipairs(real and kin.parent[x.id] or step[x.id]) do
+                    if x.id < y.id and FH.util.contains(real and kin.parent[y.id] or step[y.id], mine) then add(x.id, y.id, "sibling", not real and "step" or nil) end
+                end
+            end
+        end
+    end
+    -- Stored and worked out ones, without stepsiblings.
+    local siblings = {}
+    for _, x in ipairs(g.people) do
+        siblings[x.id] = {}
+        for _, y in ipairs(g.people) do
+            local raw = get(g.raw, y.id, x.id)
+            if raw and raw.kind == "sibling" and raw.variant ~= "step" or FH.util.contains(kin.sibling[x.id], y.id) then table.insert(siblings[x.id], y.id) end
+        end
+    end
+    local function each(list, fn) for _, id in ipairs(list) do fn(id) end end
+    local function round(fn) for _, x in ipairs(g.people) do fn(x.id) end end
+    round(function(x) each(kin.parent[x], function(p) each(kin.parent[p], function(q) add(q, x, "grandparent") end) end) end)
+    round(function(x) each(kin.parent[x], function(p) each(siblings[p], function(s) add(s, x, "aunt") end) end) end)
+    round(function(x) each(kin.parent[x], function(p) each(siblings[p], function(s)
+        each(kin.partner[s], function(q) add(q, x, "aunt") end)
+        each(kin.child[s], function(c) add(c, x, "cousin") end)
+    end) end) end)
+    round(function(x) each(kin.partner[x], function(q)
+        each(kin.parent[q], function(p) add(p, x, "parent_in_law") end)
+        each(siblings[q], function(s) add(s, x, "sibling_in_law") end)
+    end) end)
+    for a, of in pairs(g.raw) do
+        for b, tie in pairs(of) do
+            local worded = N.tie(g, a, b, tie.kind)
+            if not worded then put(g.worked, a, b, tie) end
+        end
+    end
+end
+
+-- Every tie of somebody, what the other one is to them: { id, tie }, stored ones first and in
+-- the order in which they are listed. `wide` adds everything that is worked out, else only the
+-- brothers and sisters.
+function N.all(g, id, wide)
+    local out = {}
+    for i, p in ipairs(g.people) do
+        local worked = get(g.worked, p.id, id)
+        for _, tie in ipairs(get(g.ties, p.id, id) or {}) do
+            -- "Relative" says nothing beside what is known.
+            if not (tie.kind == "relative" and (worked or close(g, p.id, id))) then out[#out + 1] = { id = p.id, tie = tie, at = i } end
+        end
+        if worked and (wide or worked.kind == "sibling") then out[#out + 1] = { id = p.id, tie = worked, at = i } end
+    end
+    table.sort(out, function(a, b)
+        if (a.tie.stored or a.tie.kind == "sibling") ~= (b.tie.stored or b.tie.kind == "sibling") then return (a.tie.stored or a.tie.kind == "sibling") == true end
+        local x, y = ORDER[a.tie.kind .. (a.tie.variant or "")], ORDER[b.tie.kind .. (b.tie.variant or "")]
+        if x ~= y then return x < y end
+        return a.at < b.at
+    end)
+    return out
+end
+
+-- She or he of one entry of N.all: what the tie says, or else what is known of the person.
+function N.sex(g, one) return one.tie.sex or g.sex[one.id] end
+
+-- The entries of N.all as lines, { label, ids, form, sex, worked }: "Parents Mira, Jonas". `only`
+-- leaves out what is worked out ("stored"), or what is not ("worked").
+function N.lines(g, id, wide, only)
+    local out, at, list = {}, {}, {}
+    for _, one in ipairs(N.all(g, id, wide)) do
+        if not only or (only == "stored") == (one.tie.stored == true) then list[#list + 1] = one end
+    end
+    for _, one in ipairs(list) do
+        local form = N.form(one.tie.kind, one.tie.variant)
+        -- "Aunt Anna · Uncle Tom", where one word for both would be two.
+        local key = one.tie.kind .. (one.tie.variant or "") .. (form.n:find(" or ", 1, true) and N.sex(g, one) or "")
+        local line = at[key]
+        if not line then
+            line = { form = form, sexes = {}, ids = {}, worked = not one.tie.stored }
+            at[key], out[#out + 1] = line, line
+        end
+        line.ids[#line.ids + 1] = one.id
+        line.sexes[#line.sexes + 1] = N.sex(g, one) or "?"
+        line.worked = line.worked and not one.tie.stored
+    end
+    for _, line in ipairs(out) do
+        local sex = line.sexes[1]
+        for _, other in ipairs(line.sexes) do if other ~= sex then sex = "?" end end
+        line.sex = sex ~= "?" and sex or nil
+        line.label = N.label(line.form, line.sex, #line.ids > 1)
+    end
+    return out
+end
+
+-- What somebody is to whom, where nobody has said whether as a mother or a father: { form, ids }, or nil.
+function N.unsaid(g, id)
+    if g.sex[id] or not g.ties[id] then return nil end
+    local first, at = nil, {}
+    for _, p in ipairs(g.people) do
+        for _, tie in ipairs(get(g.ties, id, p.id) or {}) do
+            local form = N.form(tie.kind, tie.variant)
+            local rank = form.f and form.kind ~= "partner" and ORDER[form.kind .. (form.variant or "")] or nil
+            if rank then
+                at[rank] = at[rank] or { form = form, ids = {} }
+                table.insert(at[rank].ids, p.id)
+                if not first or rank < first then first = rank end
+            end
+        end
+    end
+    return first and at[first] or nil
+end
+
+-- "Mira", "Mira and Jonas", "Mira, Jonas and Lena".
+function N.names(g, ids)
+    local out = {}
+    for i, id in ipairs(ids) do out[i] = g.by[id].short end
+    return FH.shopping.names(out)
+end
+
+-- "Mira's mother", "Lena and Theo's babysitter": what somebody is, in the fewest words. The tie
+-- to somebody at home before all others, the nearest first, and what is stored before what is not.
+-- nil for somebody nobody is tied to.
+function N.phrase(g, id)
+    local best = nil
+    for _, p in ipairs(g.people) do
+        local list = {}
+        local worked = get(g.worked, id, p.id)
+        for _, tie in ipairs(get(g.ties, id, p.id) or {}) do if not (tie.kind == "relative" and worked) then list[#list + 1] = tie end end
+        list[#list + 1] = worked
+        for _, tie in ipairs(list) do
+            local rank = (p.home and 0 or 1000) + (tie.stored and 0 or 100) + ORDER[tie.kind .. (tie.variant or "")]
+            if not best or rank < best.rank then
+                best = { rank = rank, tie = tie, ids = { p.id } }
+            elseif rank == best.rank and #best.ids < 3 then
+                best.ids[#best.ids + 1] = p.id
+            end
+        end
+    end
+    if not best then return nil end
+    if best.tie.kind == "minded" then return "looked after by " .. N.names(g, best.ids) end
+    return N.names(g, best.ids) .. "'s " .. word_of(N.form(best.tie.kind, best.tie.variant), best.tie.sex or g.sex[id])
+end
+
+-- "Helga is Mira's mother", "Karl and Ute are Jonas's parents".
+function N.sentence(who, whose, form, sex)
+    local word = word_of(form, sex)
+    return FH.shopping.names(who) .. (#who > 1 and " are " or " is ") .. FH.shopping.names(whose) .. "'s " .. (#who > 1 and plural(word) or word)
+end
+
+-- ---------------------------------------------------------------------------
+-- What a change makes of the rows
+-- ---------------------------------------------------------------------------
+
+-- "Yara's child to look after is Theo" is "Yara is Theo's babysitter", and the word stands with her.
+-- Returns a, b, form.
+function N.turned(a, b, form)
+    if form.kind ~= "minded" then return a, b, form end
+    return b, a, FORM.babysitter[""]
+end
+
+-- Whether all that is said is there already.
+function N.known(g, a, b, form, sex)
+    local worked = get(g.worked, a, b)
+    local tie = N.tie(g, a, b, form.kind) or worked and worked.kind == form.kind and worked or nil
+    if not tie then
+        -- A relative of some kind is a relative.
+        if form.kind ~= "relative" then return false end
+        for _, other in ipairs(get(g.ties, a, b) or {}) do if FORM[other.kind][""].family ~= "friend" then return true end end
+        return worked ~= nil
+    end
+    if form.variant and tie.variant ~= form.variant then return false end
+    -- "Mother" of one who is a stepmother so far says something new, and "parent" does not.
+    if sex and tie.variant ~= form.variant then return false end
+    return not sex or (tie.sex or g.sex[a]) == sex
+end
+
+-- The rows after "a is b's <form>". What the two are to each other in another way of the same
+-- sort (partner, and now brother) goes; N.refuse says so before.
+function N.joined(rows, a, b, form, sex)
+    local type, close_one = type_of(form.kind), CLOSE[form.family]
+    local word = word_of(form, sex)
+    -- The plain word of these is what the type says by itself.
+    if close_one and not form.variant and not sex then word = nil end
+    local there, back, worded = false, false, false
+    for _, row in ipairs(N.pair(rows, a, b)) do
+        if row.type == type and row.from == a then there = true end
+        if row.type == BACK[type] and row.from == b then back = true end
+        if FAMILY[row.type] == form.family and #words_in(row) > 0 then worded = true end
+    end
+    -- A friend without a word is a friend, also when the babysitter comes on top.
+    local plain = form.family == "friend" and (there or back) and not worded and form.kind ~= "friend" and "friend" or nil
+    local function mine(row)
+        return renamed(row, function(what)
+            if close_one then return word == nil end
+            return what.form.kind ~= form.kind and what.form.kind ~= "relative"
+        end, word)
+    end
+    local out = changed(rows, a, b, function(row)
+        if close_one and CLOSE[FAMILY[row.type]] and not (row.type == type and row.from == a or row.type == BACK[type] and row.from == b) then return nil end
+        if row.type == type and row.from == a then
+            local new = copy_row(row, mine(row))
+            if plain then new.name = plain .. (new.name ~= "" and ", " .. new.name or "") end
+            return new
+        end
+        if row.type == BACK[type] and row.from == b then
+            if form.kind == "partner" and word and form.variant then
+                -- He is her husband now, so she is no girlfriend but his wife.
+                local hers = nil
+                for _, what in ipairs(words_in(row)) do if what.form.variant ~= form.variant and what.sex then hers = word_of(form, what.sex) end end
+                return copy_row(row, renamed(row, function(what) return what.form.variant == form.variant end, hers))
+            end
+            local other, add = form.kind ~= "partner" and word and form.variant or "", nil
+            if close_one and form.kind ~= "partner" and word then
+                -- He is her stepfather now, so she is no daughter but a stepdaughter.
+                for _, what in ipairs(words_in(row)) do
+                    if (what.form.variant or "") ~= other and what.sex then add = word_of(N.form(what.form.kind, form.variant), what.sex) end
+                end
+            end
+            return copy_row(row, renamed(row, function(what)
+                if close_one then return word == nil or form.kind == "partner" or (what.form.variant or "") == other end
+                return what.form.kind ~= "relative" and not (what.form.kind == form.back and what.form.kind == form.kind and (what.form.variant or "") ~= (form.variant or ""))
+            end, add))
+        end
+        return row
+    end)
+    if not there then out[#out + 1] = { type = type, from = a, to = b, name = (plain and plain .. ", " or "") .. (word or ""), description = "" } end
+    if not back then out[#out + 1] = { type = BACK[type], from = b, to = a, name = "", description = "" } end
+    return out
+end
+
+-- The rows without "a is b's <kind>": one word and its counterpart, or the tie where nothing else
+-- is said by it. What somebody wrote in words of their own stays. `gently` is for a change that nobody
+-- asked for: then a description keeps the tie as well, and one without a word of ours is left alone.
+function N.parted(rows, a, b, kind, gently)
+    local form = FORM[kind][""]
+    local type = type_of(kind)
+    if not CLOSE[form.family] then
+        local named, left, described = false, false, false
+        for _, row in ipairs(N.pair(rows, a, b)) do
+            if FAMILY[row.type] == form.family then
+                for _, what in ipairs(words_in(row)) do
+                    if what.form.kind == (row.from == a and kind or form.back) then named = true else left = true end
+                end
+                described = described or row.description ~= ""
+            end
+        end
+        -- "Relative" may be all that such a tie is to the hub. Then its own words are what goes.
+        for _, row in ipairs((named or gently) and N.pair(rows, a, b) or {}) do
+            if FAMILY[row.type] == form.family and own_words(row) then left = true end
+        end
+        if left or gently and described then
+            return changed(rows, a, b, function(row)
+                if FAMILY[row.type] ~= form.family then return row end
+                return copy_row(row, renamed(row, function(what) return what.form.kind ~= (row.from == a and kind or form.back) end))
+            end)
+        end
+    end
+    return changed(rows, a, b, function(row)
+        local this = row.type == type and row.from == a or row.type == BACK[type] and row.from == b
+        return not this and row or nil
+    end)
+end
+
+-- "Helga is Theo's grandmother" was said before the hub knew that she is Mira's mother. Now it
+-- follows, so the word goes from the one tie to the other. `old` is the graph before the change:
+-- only what follows since then moves. She or he is never lost: where the word finds no place, it stays.
+function N.settled(rows, old, people)
+    local g = N.graph(rows, people)
+    for _, x in ipairs(people) do
+        for _, y in ipairs(people) do
+            local raw = get(g.raw, x.id, y.id)
+            local now = raw or close(g, x.id, y.id)
+            local before = get(old.raw, x.id, y.id) or close(old, x.id, y.id)
+            for _, tie in ipairs(now and not before and get(g.ties, x.id, y.id) or {}) do
+                if raw and tie.kind == raw.kind or tie.kind == "relative" then
+                    local new = N.parted(rows, x.id, y.id, tie.kind, true)
+                    local after = N.graph(new, people)
+                    for _, id in ipairs({ x.id, y.id }) do
+                        if after and after.sex[id] ~= g.sex[id] then
+                            new = N.worded(new, after, id, g.sex[id], id == x.id and y.id or x.id)
+                            after = new and N.graph(new, people) or nil
+                        end
+                    end
+                    if new then rows, g = new, after end
+                end
+            end
+        end
+    end
+    return rows
+end
+
+-- The rows with she or he said on a tie of `id` that has no word yet, best on the one that leads to
+-- `toward`. nil when there is none.
+function N.worded(rows, g, id, sex, toward)
+    local best = nil
+    for _, kind in ipairs({ "parent", "child", "sibling" }) do
+        for _, p in ipairs(g.people) do
+            local tie = N.tie(g, id, p.id, kind)
+            if tie and not tie.sex then
+                local leads = close(g, p.id, toward) and 0 or 10
+                if not best or leads < best.rank then best = { rank = leads, to = p.id, form = N.form(kind, tie.variant) } end
+            end
+        end
+    end
+    return best and sex and N.joined(rows, id, best.to, best.form, sex) or nil
+end
+
+-- ---------------------------------------------------------------------------
+-- What cannot be
+-- ---------------------------------------------------------------------------
+
+-- How many years a parent is older, at least.
+N.PARENT_YEARS = 14
+-- Who is somebody's parent, partner or sibling is none of these as well.
+local NO_CLOSE = { grandparent = true, grandchild = true, aunt = true, niece = true, cousin = true, parent_in_law = true, child_in_law = true, sibling_in_law = true }
+local FAMILY_OF = {}
+for kind, of in pairs(FORM) do FAMILY_OF[kind] = of[""].family end
+
+local function above(g, a, b, seen)
+    seen = seen or {}
+    if seen[b] then return false end
+    seen[b] = true
+    for _, p in ipairs(N.of(g, b, "parent")) do if p == a or above(g, a, p, seen) then return true end end
+    return false
+end
+N.above = above
+
+-- Why "a is b's <form>" cannot be written down: { text, instead = true, turn = true }, or nil. `instead`
+-- says that it can be when the other tie goes, `turn` that it may be meant the other way round.
+function N.refuse(g, a, b, form, instead)
+    local p, q = g.by[a], g.by[b]
+    if a == b then return { text = "That is the same person twice." } end
+    local function already(tie) return N.sentence({ p.short }, { q.short }, N.form(tie.kind, tie.variant), tie.sex or g.sex[a]) .. " already." end
+    local there = close(g, a, b)
+    if CLOSE[form.family] and there and there.kind ~= form.kind then
+        -- Nobody turns a mother into a wife with one tap.
+        local couple = (form.kind == "partner") ~= (there.kind == "partner") and (FAMILY_OF[form.kind] == "parent" or FAMILY_OF[there.kind] == "parent")
+        if couple then return { text = already(there) } end
+        -- The way out is offered only where it is one.
+        if not instead then return { instead = N.refuse(g, a, b, form, true) == nil, text = already(there) } end
+    end
+    -- An aunt may be the stepmother, too.
+    if there and there.variant ~= "step" and NO_CLOSE[form.kind] then return { text = already(there) } end
+    -- "Theo is Helga's grandfather", where it is she who is his grandmother.
+    if form.back ~= form.kind and not CLOSE[form.family] then
+        local ties = { get(g.worked, a, b) }
+        for _, tie in ipairs(get(g.ties, a, b) or {}) do ties[#ties + 1] = tie end
+        for _, tie in ipairs(ties) do if tie.kind == form.back then return { text = already(tie) } end end
+    end
+    if form.kind == "grandparent" or form.kind == "grandchild" then
+        local old, young = p, q
+        if form.kind == "grandchild" then old, young = q, p end
+        if above(g, young.id, old.id) then return { text = "That goes round in a circle: " .. old.short .. " comes after " .. young.short .. "." } end
+        if old.birthday and young.birthday and old.birthday >= young.birthday then
+            return { text = old.short .. " is younger than " .. young.short .. ", so " .. old.short .. " cannot be " .. young.short .. "'s grandparent." }
+        end
+    end
+    if form.family ~= "parent" then return nil end
+    local up, down = p, q
+    if form.kind == "child" then up, down = q, p end
+    if above(g, down.id, up.id) and not (there and instead) then
+        return { text = "That goes round in a circle: " .. down.short .. " is " .. up.short .. "'s parent or grandparent already." }
+    end
+    if not form.variant and up.birthday and down.birthday and up.birthday >= down.birthday then
+        return { turn = true, text = up.short .. " is younger than " .. down.short .. ", so " .. up.short .. " cannot be " .. down.short .. "'s parent." }
+    end
+    local apart = not form.variant and up.birthday and down.birthday and FH.dates.age_on(up.birthday, down.birthday, false) or nil
+    if apart and apart < N.PARENT_YEARS then
+        return { text = up.short .. " is only " .. (apart < 1 and "months" or apart == 1 and "1 year" or string.format("%d", apart) .. " years") .. " older than " .. down.short .. ", so " .. up.short .. " cannot be " .. down.short .. "'s parent." }
+    end
+    return nil
+end
+
+-- ---------------------------------------------------------------------------
+-- Role follows
+-- ---------------------------------------------------------------------------
+
+-- What somebody outside the home is to it, from the ties: "grandparent", "relative", "friend" or "other".
+function N.role(g, id)
+    local role = "other"
+    for _, p in ipairs(g.people) do
+        if p.home and p.id ~= id then
+            local list = {}
+            for _, tie in ipairs(get(g.ties, id, p.id) or {}) do list[#list + 1] = tie end
+            list[#list + 1] = get(g.worked, id, p.id)
+            for _, tie in ipairs(list) do
+                if p.role == "child" and tie.kind == "grandparent" or p.role ~= "child" and tie.kind == "parent" then return "grandparent" end
+                if FORM[tie.kind][""].family ~= "friend" then role = "relative" elseif tie.kind == "friend" and role == "other" then role = "friend" end
+            end
+        end
+    end
+    return role
+end
+
+-- { [id] = role } for everybody, as the ties say.
+function N.roles(g)
+    local out = {}
+    for _, p in ipairs(g.people) do out[p.id] = N.role(g, p.id) end
+    return out
+end
+
+-- Whose Role follows from a change, { { id, was, now } }: people outside the home whose Role was
+-- "other", or just what the ties said before (`said`, of N.roles). One that was chosen differently
+-- stays, one that is missing is asked for, and nobody goes back to "other". `chosen` are those whose Role
+-- is being said right now, { [id] = true }.
+function N.follow(said, g, chosen)
+    local out = {}
+    for _, p in ipairs(g.people) do
+        if not p.home and type(p.role) == "string" and p.role ~= "" and not (chosen and chosen[p.id]) then
+            local now = N.role(g, p.id)
+            if now ~= p.role and now ~= "other" and now ~= said[p.id] and (p.role == "other" or p.role == said[p.id]) then out[#out + 1] = { id = p.id, was = p.role, now = now } end
+        end
+    end
+    return out
+end
+
+-- Whether somebody belongs to the family: by Role, or by a tie to somebody at home.
+function N.is_family(g, p)
+    if p.home or p.role == "grandparent" or p.role == "relative" then return true end
+    local role = N.role(g, p.id)
+    return role == "grandparent" or role == "relative"
+end
+
+-- ---------------------------------------------------------------------------
+-- Reading from the host
+-- ---------------------------------------------------------------------------
+
+-- Relations need the editor's role on the host, while a "user" may write entries.
+function N.can_edit(ctx)
+    local p = type(ctx) == "table" and ctx.principal or nil
+    return p == nil or p.role == "editor" or p.role == "admin"
+end
+
+function N.can_read() return mah.db.list_group_relations ~= nil end
+
+-- Whether setup has made the type that keeps this kind.
+function N.has_type(env, kind)
+    local types = env.tax.relation_types or {}
+    local type = type_of(kind)
+    return types[type] ~= nil and types[BACK[type]] ~= nil
+end
+
+-- All rows between the people of `env`, or nil and why.
+local function read_rows(env)
+    local ids, key_of, here = {}, {}, {}
+    for _, key in ipairs(N.TYPES) do
+        local id = (env.tax.relation_types or {})[key]
+        if id and not key_of[id] then ids[#ids + 1], key_of[id] = id, key end
+    end
+    for _, p in ipairs(env.people) do here[p.id] = true end
+    if #ids == 0 then return {} end
+    local out, offset = {}, 0
+    while true do
+        local rows, err = mah.db.list_group_relations({ relation_types = ids, limit = 100, offset = offset })
+        if not rows then return nil, tostring(err or "unknown error") end
+        for _, row in ipairs(rows) do
+            local type = key_of[row.relation_type_id]
+            if type and here[row.from_group_id] and here[row.to_group_id] and row.from_group_id ~= row.to_group_id then
+                out[#out + 1] = { id = row.id, type = type, from = row.from_group_id, to = row.to_group_id, name = row.name or "", description = row.description or "" }
+            end
+        end
+        offset = offset + 100
+        if #rows < 100 or offset >= 5000 then return out end
+    end
+end
+
+-- The graph for this request, read once. nil on a host that cannot tell, and nil with a
+-- text when reading failed.
+function N.fetch(env)
+    if not N.can_read() then return nil end
+    if env.kin == nil then
+        local rows, err = read_rows(env)
+        env.kin = rows and { graph = N.graph(rows, env.people) } or { error = err }
+    end
+    return env.kin.graph, env.kin.error
+end
+
+-- After a change, or when somebody has joined the people.
+function N.forget(env) env.kin = nil end
+
+-- The age somebody has, or nil.
+function N.age(p, today)
+    return p.birthday and FH.dates.age_on(p.birthday, today, false) or nil
+end
+
+-- Whether `p` can be a parent of `child`, as far as the birthdays say.
+function N.could_be_parent(p, child, today)
+    local a, b = N.age(p, today), N.age(child, today)
+    if a and b then return a - b >= N.PARENT_YEARS end
+    return not a or a >= N.PARENT_YEARS
+end
+
+-- Whether it is worth asking. Of two grown-ups at home only their birthdays can tell: Jonas is
+-- "Papa" there because the children call him so.
+local GROWN_UP = { parent = true, partner = true }
+function N.may_be_parent(p, child, today)
+    if GROWN_UP[p.role] and GROWN_UP[child.role] and not (N.age(p, today) and N.age(child, today)) then return false end
+    return N.could_be_parent(p, child, today)
+end
+
+-- "1 2", for the keys under which something is remembered of several.
+function N.key(...)
+    local ids = { ... }
+    table.sort(ids)
+    for i, id in ipairs(ids) do ids[i] = U.int(id) end
+    return table.concat(ids, "-")
+end
+end
+
+-- ===== src/42-kin-ops.lua =====
+do
+-- What the hub does about who belongs to whom: the ops behind the questions, the panel and
+-- the typed lines (FH.kin, src/41-kin.lua), and the writing of relations.
+--
+--   relate     "person_id is of's kind", one or several on either side
+--   unrelate   takes away one word, or the tie
+--   kin_back   undoes either of them
+--   kin_home   who lives here, and what somebody is in this home
+--   kin_skip   does not ask again, or not today
+
+local N, A, U = FH.kin, FH.actions, FH.ui
+local D = FH.dates
+
+N.ASKED, N.TODAY = "kin_asked", "kin_today:"
+-- How many people one tap or one line can be about, on either side.
+local MOST = 20
+
+-- The graph, or a refusal.
+local function need(env)
+    if not N.can_edit(env.ctx) then A.fail("Only editors can change who belongs to whom.") end
+    if not N.can_read() then A.fail("This mahresources cannot tell the hub yet who belongs to whom. Update it first.") end
+    local g, err = N.fetch(env)
+    if not g then A.fail("Who belongs to whom could not be read: " .. tostring(err)) end
+    return g
+end
+
+local function listed(v)
+    if type(v) == "table" then return v end
+    if v == nil or v == "" then return {} end
+    return { v }
+end
+
+local function refuse(message, offer, field) error({ user = message, offer = offer, field = field }, 0) end
+
+-- ---------------------------------------------------------------------------
+-- Writing relations
+-- ---------------------------------------------------------------------------
+
+-- A relation and its mirror belong together: the host makes and deletes them at once.
+local function couple_of(row)
+    local type, a, b = row.type, row.from, row.to
+    if type == "child_of" or type ~= "parent_of" and a > b then a, b = FH.util.swap(a, b) end
+    if type == "child_of" then type = "parent_of" end
+    return type .. ":" .. U.int(a) .. ":" .. U.int(b)
+end
+
+local function by_couple(rows)
+    local out = {}
+    for _, row in ipairs(rows) do
+        local key = couple_of(row)
+        out[key] = out[key] or {}
+        table.insert(out[key], row)
+    end
+    return out
+end
+
+local function signs(rows)
+    local out = {}
+    for i, row in ipairs(rows) do out[i] = table.concat({ row.type, U.int(row.from), row.name or "", row.description or "" }, "\1") end
+    table.sort(out)
+    return table.concat(out, "\2")
+end
+
+-- Makes the relations of one couple on the host what `want` says. A name cannot be cleared there,
+-- so what loses its name is made anew.
+local function write_couple(types, have, want)
+    local patches, used, fine = {}, {}, #have == #want
+    for _, row in ipairs(want) do
+        local hit = nil
+        for i, old in ipairs(have) do
+            if not hit and not used[i] and old.type == row.type and old.from == row.from then hit, used[i] = old, true end
+        end
+        if not hit or (row.name or "") == "" and hit.name ~= "" then
+            fine = false
+        elseif hit.name ~= row.name or hit.description ~= (row.description or "") then
+            patches[#patches + 1] = { id = hit.id, name = row.name, description = row.description or "" }
+        end
+    end
+    if fine then
+        for _, one in ipairs(patches) do A.must(mah.db.patch_group_relation(one)) end
+        return
+    end
+    -- The mirrors go along with the first.
+    for _, old in ipairs(have) do
+        if old.type == have[1].type and old.from == have[1].from then A.must(mah.db.delete_group_relation(old.id)) end
+    end
+    if #want == 0 then return end
+    -- The one with a word is made, and its mirror comes without.
+    local lead = want[1]
+    for _, row in ipairs(want) do if (lead.name or "") == "" and (row.name or "") ~= "" then lead = row end end
+    local front, mirror = {}, {}
+    for _, row in ipairs(want) do table.insert(row.type == lead.type and row.from == lead.from and front or mirror, row) end
+    for i = 1, math.max(#front, #mirror) do
+        local row = front[i] or { name = "", description = "" }
+        A.must(mah.db.create_group_relation({ from_group_id = lead.from, to_group_id = lead.to, relation_type_id = types[lead.type], name = row.name, description = row.description }))
+    end
+    local worded = {}
+    for _, row in ipairs(mirror) do if (row.name or "") ~= "" or (row.description or "") ~= "" then worded[#worded + 1] = row end end
+    if #worded == 0 then return end
+    local made = A.must(mah.db.list_group_relations({ from_group_id = lead.to, to_group_id = lead.from, relation_types = { types[N.BACK[lead.type]] }, limit = 100 }))
+    for i, row in ipairs(worded) do
+        if made[i] then A.must(mah.db.patch_group_relation({ id = made[i].id, name = row.name, description = row.description or "" })) end
+    end
+end
+
+local function write_pair(env, have, want)
+    local types, before, after = env.tax.relation_types or {}, by_couple(have), by_couple(want)
+    local keys = {}
+    for key in pairs(before) do keys[key] = true end
+    for key in pairs(after) do keys[key] = true end
+    for _, key in ipairs(FH.util.sorted_keys(keys)) do
+        local old, new = before[key] or {}, after[key] or {}
+        if signs(old) ~= signs(new) then write_couple(types, old, new) end
+    end
+end
+
+-- Rows as an undo keeps them: without ids, which a row that is made anew does not keep.
+local function plain(rows)
+    local out = {}
+    for i, row in ipairs(rows) do out[i] = { type = row.type, from = row.from, to = row.to, name = row.name or "", description = row.description or "" } end
+    return out
+end
+
+-- Writes the difference between the graph and `rows`. Returns the graph as it is now, and what an
+-- undo needs to know: { { a, b, was, now } }.
+local function write(env, g, rows)
+    local places, order = {}, {}
+    for _, list in ipairs({ g.rows, rows }) do
+        for _, row in ipairs(list) do
+            local a, b = math.min(row.from, row.to), math.max(row.from, row.to)
+            local key = U.int(a) .. ":" .. U.int(b)
+            if not places[key] then places[key], order[#order + 1] = { a = a, b = b }, key end
+        end
+    end
+    local touched = {}
+    for _, key in ipairs(order) do
+        local one = places[key]
+        local have, want = N.pair(g.rows, one.a, one.b), N.pair(rows, one.a, one.b)
+        if signs(have) ~= signs(want) then
+            write_pair(env, have, want)
+            touched[#touched + 1] = { a = one.a, b = one.b, was = plain(have) }
+        end
+    end
+    N.forget(env)
+    local now = need(env)
+    for _, one in ipairs(touched) do one.now = plain(N.pair(now.rows, one.a, one.b)) end
+    return now, touched
+end
+
+-- ---------------------------------------------------------------------------
+-- Who is meant
+-- ---------------------------------------------------------------------------
+
+-- The people behind ids and names, { { person } or { name } }: a name nobody has yet is somebody new.
+-- `strict` is for the panel, where "Somebody new" was chosen on purpose.
+local function refs(ids, names, env)
+    local out, seen, strict = {}, {}, false
+    local function add(p)
+        if not seen[p.id] then out[#out + 1], seen[p.id] = { person = p }, true end
+    end
+    for _, v in ipairs(listed(ids)) do
+        if v == "new" then strict = true else add(A.person(v, env) or refuse("Choose who it is first.", nil, "person_id")) end
+    end
+    for _, v in ipairs((strict or type(ids) ~= "string") and listed(names) or {}) do
+        local name = A.text(v)
+        -- "emil", typed with one thumb.
+        if strict then name = name:gsub("^%l", string.upper) end
+        if name ~= "" then
+            local there, several = N.named(env, name)
+            if strict then
+                for _, p in ipairs(env.people) do if p.name:lower() == name:lower() then there = p end end
+                if there or several then
+                    there = there or several[1]
+                    refuse(there.short .. " is in the hub already. Choose " .. there.short .. " from the list.", nil, "name")
+                end
+            elseif several then
+                refuse("There is more than one " .. A.brief(name) .. ". Write the whole name.")
+            end
+            if there then add(there) elseif not seen[name:lower()] then out[#out + 1], seen[name:lower()] = { name = name }, true end
+        end
+    end
+    if strict and #out == 0 then refuse("What is the name?", nil, "name") end
+    if #out > MOST then A.fail("That is too many people at once.") end
+    return out
+end
+
+-- Makes somebody a person of the hub. Outside the home, until somebody says otherwise.
+local function create(env, name)
+    local row = A.create_group(env.tax, "person", { name = name, meta = { role = "other" } })
+    -- An op is one transaction, and a query does not see yet what that has written: the row stays at hand.
+    local p = { id = row.id, name = name, short = U.first_name(name), role = "other", home = false, row = { id = row.id, name = name, meta = { role = "other" } } }
+    for _, other in ipairs(env.people) do if other.short == p.short then p.short = name end end
+    env.people[#env.people + 1] = p
+    return p
+end
+
+local function set_role(env, id, role)
+    local p = A.person(id, env)
+    local undo = A.set_meta("group", p.row or A.entry("group", id, "person", env.tax), { role = role })
+    p.role, p.home = role, role == "parent" or role == "partner" or role == "child"
+    return undo
+end
+
+local ROLE = { parent = "parent", child = "child", partner = "partner", grandparent = "grandparent", relative = "relative", friend = "friend", other = "other" }
+local COUNTS_AS = { grandparent = "a grandparent", relative = "a relative", friend = "a friend" }
+
+-- ---------------------------------------------------------------------------
+-- One a day
+-- ---------------------------------------------------------------------------
+
+local function today_key(env)
+    local me = A.me_key(env.ctx)
+    return N.TODAY .. (me and me:match("%d+") or "0")
+end
+
+-- Whether the hub may ask something on Today.
+function N.may_ask_today(env)
+    local from = mah.kv.get(today_key(env))
+    return not (type(from) == "string" and D.parse(from) and from > env.today)
+end
+
+local function rest(env, days)
+    local key = today_key(env)
+    local was = mah.kv.get(key)
+    mah.kv.set(key, D.add(env.today, days))
+    return { op = "kin_skip", today = true, off = true, was = type(was) == "string" and was or nil }
+end
+
+-- What was answered on Today is enough for the day. Adds that to the undo of `out`.
+local function answered(args, env, out)
+    if args.from ~= "today" then return out end
+    local ops = out.undo and (out.undo.op == "undo_all" and out.undo.ops or { out.undo }) or {}
+    ops[#ops + 1] = rest(env, 1)
+    out.undo = { op = "undo_all", ops = ops }
+    return out
+end
+
+-- ---------------------------------------------------------------------------
+-- relate
+-- ---------------------------------------------------------------------------
+
+local function relate(kind, who, whose, more)
+    local op = { op = "relate", kind = kind, person_id = who, of = whose }
+    for k, v in pairs(more or {}) do op[k] = v end
+    return op
+end
+N.relate_op = relate
+
+local function capital(text) return (text:gsub("^%l", string.upper)) end
+
+-- What somebody who has just been added may be at home, or nil: "Ben lives here".
+local function lives_as(g, id)
+    local at = {}
+    for _, p in ipairs(g.people) do
+        for _, kind in ipairs(p.home and { "partner", "child", "parent", "sibling" } or {}) do
+            local tie = N.tie(g, id, p.id, kind) or g.worked[id] and g.worked[id][p.id]
+            if tie and tie.kind == kind then at[kind .. (p.role == "child" and "_kid" or "")] = true end
+        end
+    end
+    if at.child or at.sibling_kid then return "child" end
+    if at.parent_kid then return "parent" end
+    return at.partner and "partner" or nil
+end
+
+-- Whether somebody has fewer than two parents, without the step-parents.
+local function has_room(g, id) return #N.of(g, id, "parent", true) < 2 end
+
+-- The one thing that is worth offering after "a is b's <form>": { offer, ask }, the first that fits.
+local function next_offer(env, g, who, whose, form, sex, made)
+    local a, by = who[1], g.by
+    for _, id in ipairs(made) do
+        local role = lives_as(g, id)
+        if role then return { offer = { label = by[id].short .. " lives here", op = { op = "kin_home", person_id = id, role = role } } } end
+    end
+    if form.kind == "grandparent" or form.kind == "grandchild" then
+        -- Whose side is it? The parents in between.
+        local up, down, out = form.kind == "grandparent" and who or whose, form.kind == "grandparent" and whose[1] or a, {}
+        local parents, open = N.of(g, down, "parent", true), {}
+        for _, id in ipairs(up) do
+            local known = false
+            -- And her great-grandchild's parents are her grandchildren, not her children.
+            for _, p in ipairs(parents) do known = known or N.is(g, id, p, "parent") or N.is(g, id, p, "grandparent") end
+            if not known then open[#open + 1] = id end
+        end
+        up = open
+        for _, p in ipairs(#up > 0 and parents or {}) do
+            local fine = #up + #N.of(g, p, "parent", true) <= 2
+            for _, id in ipairs(up) do fine = fine and not N.close(g, id, p) and N.could_be_parent(by[id], by[p], env.today) or false end
+            if fine then out[#out + 1] = { label = by[p].short .. "'s side", op = relate(N.word_of(N.form("parent"), #up == 1 and g.sex[up[1]] or nil), up, p) } end
+        end
+        if #out > 0 then return { offer = { choices = out }, ask = "Whose side?" } end
+    end
+    if #who == 1 and (form.kind == "parent_in_law" or form.kind == "child_in_law") then
+        local up, down = form.kind == "parent_in_law" and a or whose[1], form.kind == "parent_in_law" and whose[1] or a
+        for _, q in ipairs(N.of(g, down, "partner")) do
+            if not N.close(g, up, q) and has_room(g, q) then
+                local word = N.word_of(N.form("parent"), g.sex[up])
+                return { offer = { label = by[q].short .. "'s " .. word, op = relate(word, up, q) } }
+            end
+        end
+    end
+    local up, kids = form.kind == "parent" and who or whose, form.kind == "parent" and whose or who
+    if #up == 1 and (form.kind == "parent" or form.kind == "child") and not form.variant then
+        for _, q in ipairs(N.of(g, up[1], "partner")) do
+            local open = {}
+            for _, c in ipairs(kids) do
+                if not N.close(g, q, c) and has_room(g, c) and N.could_be_parent(by[q], by[c], env.today) then open[#open + 1] = c end
+            end
+            if #open > 0 then return { offer = { label = by[q].short .. " too", op = relate("parent", q, open) } } end
+        end
+    end
+    if #who == 1 and #whose == 1 and form.kind == "sibling" and not form.variant then
+        local x, y = a, whose[1]
+        if #N.of(g, x, "parent") > 0 then x, y = FH.util.swap(x, y) end
+        local parents = N.of(g, y, "parent", true)
+        if #N.of(g, x, "parent") == 0 and #parents > 0 then return { offer = { label = "Same parents", op = relate("parent", parents, x) } } end
+    end
+    if #who == 1 and form.f and not sex and not g.sex[a] then
+        return { ask = capital(form.f) .. " or " .. form.m .. "?", offer = { choices = {
+            { label = capital(form.f), op = relate(form.f, a, whose[1]) }, { label = capital(form.m), op = relate(form.m, a, whose[1]) },
+        } } }
+    end
+    return {}
+end
+
+local function shorts(g, ids)
+    local out = {}
+    for i, id in ipairs(ids) do out[i] = g.by[id].short end
+    return out
+end
+
+-- "Helga is Mira's mother": in the words the hub has for it by now.
+local function told(g, who, whose, form, sex)
+    local all = sex or g.sex[who[1]]
+    for _, id in ipairs(who) do if not sex and g.sex[id] ~= all then all = nil end end
+    return N.sentence(shorts(g, who), shorts(g, whose), form, all)
+end
+
+-- The people on both sides of a tie as ids, the right way round: { who, whose, form, sex }, or a
+-- refusal. `whom` and `of` are those of `refs`, with ids for everybody. With `both` the word is for either side.
+local function sides(whom, of, what, both)
+    local who, whose = {}, {}
+    for i, one in ipairs(whom) do who[i] = one.person.id end
+    for i, one in ipairs(of) do whose[i] = one.person.id end
+    if what.form.kind == "minded" then return { who = whose, whose = who, form = N.form("babysitter") } end
+    return { who = who, whose = whose, form = what.form, sex = what.sex, both = both }
+end
+
+-- Why it cannot be, with a way on where there is one, as { user, offer }; nil when it can.
+function N.why_not(g, one, instead)
+    for _, a in ipairs(one.who) do
+        for _, b in ipairs(one.whose) do
+            local no = N.refuse(g, a, b, one.form, instead)
+            if no then
+                local alone, offer = #one.who == 1 and #one.whose == 1, nil
+                local word = N.word_of(one.form, one.sex or g.sex[a])
+                if no.instead then
+                    offer = { label = alone and "Make " .. g.by[a].short .. " " .. g.by[b].short .. "'s " .. word .. " instead" or "Change it", op = relate(N.word_of(one.form, one.sex), one.who, one.whose, { instead = true }) }
+                elseif no.turn and alone then
+                    local up, down = a, b
+                    if one.form.kind == "child" then up, down = b, a end
+                    if not N.refuse(g, up, down, N.form("child")) then offer = { label = g.by[up].short .. " is " .. g.by[down].short .. "'s child", op = relate("child", up, down) } end
+                end
+                return { user = no.text, offer = offer }
+            end
+        end
+    end
+    return nil
+end
+
+-- Every couple that such a sentence is about, { a, b }: "Lena and Theo are sisters" has two.
+local function couples_of(one)
+    local out = {}
+    for _, a in ipairs(one.who) do
+        for _, b in ipairs(one.whose) do
+            out[#out + 1] = { a, b }
+            if one.both then out[#out + 1] = { b, a } end
+        end
+    end
+    return out
+end
+
+function N.all_known(g, one)
+    for _, two in ipairs(couples_of(one)) do if not N.known(g, two[1], two[2], one.form, one.sex) then return false end end
+    return true
+end
+
+-- Those who were added, as they are now: whoever has become somebody else since is not taken away.
+local function as_made(g, made)
+    local out = {}
+    for i, id in ipairs(made) do out[i] = { id = id, name = g.by[id].name, role = g.by[id].role } end
+    return out
+end
+
+A.op("relate", function(args, env)
+    local g = need(env)
+    local what = type(args.kind) == "string" and N.WORDS[args.kind:lower()]
+    if not what then A.fail("Choose what they are to each other first.") end
+    if not N.has_type(env, what.form.kind) then A.fail("Setup has to run again before this works. Ask an administrator.") end
+    local whom, of = refs(args.person_id, args.name, env), refs(args.of, args.of_name, env)
+    if #whom == 0 then refuse("Choose who it is first.", nil, "person_id") end
+    if args.most == 2 and #whom > 2 then A.fail("Tick one or two.") end
+    if #of == 0 then A.fail("Choose whose " .. N.word_of(what.form, what.sex) .. " that is first.") end
+    -- What cannot be is said before anybody is added.
+    local function known_ones(list)
+        local out = {}
+        for _, one in ipairs(list) do if one.person then out[#out + 1] = one end end
+        return out
+    end
+    local here = sides(known_ones(whom), known_ones(of), what)
+    local no = N.why_not(g, here, args.instead == true)
+    if no then error(no, 0) end
+    local made = {}
+    for _, list in ipairs({ whom, of }) do
+        for _, one in ipairs(list) do
+            if not one.person then
+                -- Named on both sides, it is one and the same.
+                one.person = N.named(env, one.name) or create(env, one.name)
+                if one.person.role == "other" and not g.by[one.person.id] then made[#made + 1] = one.person.id end
+            end
+        end
+    end
+    if #made > 0 then g = N.graph(g.rows, env.people) end
+    local one = sides(whom, of, what, args.both == true)
+    no = N.why_not(g, one, args.instead == true)
+    if no then error(no, 0) end
+    if #made == 0 and N.all_known(g, one) then
+        local offer = next_offer(env, g, one.who, one.whose, one.form, one.sex, made)
+        return answered(args, env, { message = "The hub knows that already: " .. told(g, one.who, one.whose, one.form, one.sex) .. "." .. (offer.ask and " " .. offer.ask or ""), offer = offer.offer })
+    end
+
+    local rows, now = g.rows, g
+    for _, two in ipairs(couples_of(one)) do
+        local a, b = two[1], two[2]
+        if not N.known(now, a, b, one.form, one.sex) then
+            -- "Lena is Theo's sister", and that they are brother and sister follows already: only she is new.
+            -- So with a grandmother, who is somebody's mother then.
+            local raw = now.worked[a] and now.worked[a][b]
+            local worded = raw and raw.kind == one.form.kind and (raw.variant or "") == (one.form.variant or "") and one.sex and N.worded(rows, now, a, one.sex, b)
+            rows = worded or N.joined(rows, a, b, one.form, one.sex)
+            now = N.graph(rows, env.people)
+        end
+    end
+    rows = N.settled(rows, g, env.people)
+    now = N.graph(rows, env.people)
+    local follows = N.follow(N.roles(g), now)
+    local after, pairs_now = write(env, g, rows)
+    local roles, says = {}, {}
+    for _, p in ipairs(follows) do
+        local new = FH.util.contains(made, p.id)
+        set_role(env, p.id, p.now)
+        if not new then
+            roles[#roles + 1] = p
+            says[#says + 1] = after.by[p.id].short .. " counts as " .. COUNTS_AS[p.now] .. " now."
+        end
+    end
+    -- "Karl and Ute are new in the hub, as grandparents."
+    local alike, order = {}, {}
+    for _, id in ipairs(made) do
+        local as = after.by[id].role
+        if not alike[as] then alike[as], order[#order + 1] = {}, as end
+        table.insert(alike[as], after.by[id].short)
+    end
+    for i, as in ipairs(order) do
+        local single, counts = #alike[as] == 1, COUNTS_AS[as]
+        table.insert(says, i, FH.shopping.names(alike[as]) .. (single and " is" or " are") .. " new in the hub" .. (counts and ", as " .. (single and counts or counts:gsub("^a ", "") .. "s") or "") .. ".")
+    end
+    -- Who is counted anew is worth a word, and not a list of them.
+    while #says > math.max(2, #made) do table.remove(says) end
+    local offer = next_offer(env, after, one.who, one.whose, one.form, one.sex, made)
+    local message = told(after, one.who, one.whose, one.form, one.sex) .. " now."
+    if #says > 0 then message = message .. " " .. table.concat(says, " ") end
+    return answered(args, env, { message = message .. (offer.ask and " " .. offer.ask or ""), offer = offer.offer,
+        undo = { op = "kin_back", pairs = pairs_now, made = #made > 0 and as_made(after, made) or nil, roles = #roles > 0 and roles or nil } })
+end)
+
+A.op("unrelate", function(args, env)
+    local g = need(env)
+    local what = type(args.kind) == "string" and N.WORDS[args.kind:lower()]
+    local a, b = A.person(args.person_id, env), A.person(args.of, env)
+    if not what or not a or not b then A.fail("That could not be read. Reload the page.") end
+    local from, to, form = N.turned(a.id, b.id, what.form)
+    local tie = N.tie(g, from, to, form.kind)
+    if not tie then A.fail("That is not there any more. Reload the page.") end
+    local said = N.sentence({ g.by[from].short }, { g.by[to].short }, N.form(tie.kind, tie.variant), tie.sex or g.sex[from]):gsub(" is ", " is not ", 1) .. " any more."
+    local after, pairs_now = write(env, g, N.parted(g.rows, from, to, form.kind))
+    local still = after.worked[from] and after.worked[from][to]
+    if still and still.kind == form.kind then
+        said = "Removed. " .. N.sentence({ g.by[from].short }, { g.by[to].short }, N.form(still.kind, still.variant), after.sex[from]):gsub(" is ", " is still ", 1) .. ", because of whose children they are."
+    end
+    return { message = said, undo = { op = "kin_back", pairs = pairs_now } }
+end)
+
+-- ---------------------------------------------------------------------------
+-- And back
+-- ---------------------------------------------------------------------------
+
+local MOVED_ON = "That was changed again in the meantime, so it was not undone."
+
+-- The rows of an undo came back from the browser: only what it was given is taken.
+local function given(list, a, b)
+    local out = {}
+    for i, row in ipairs(type(list) == "table" and list or {}) do
+        local fine = i <= MOST and type(row) == "table" and N.BACK[row.type] and type(row.name) == "string" and type(row.description) == "string"
+            and #row.name <= 2000 and #row.description <= 200000 and (row.from == a and row.to == b or row.from == b and row.to == a)
+        if not fine then A.fail("That cannot be undone here.") end
+        out[i] = { type = row.type, from = row.from, to = row.to, name = row.name, description = row.description }
+    end
+    return out
+end
+
+-- Whether anything hangs on somebody who was just added.
+local function untouched(env, p, one)
+    local id = p.id
+    local row = A.entry("group", id, "person", env.tax)
+    -- The Role as it is now: a query does not see what this undo has just put back.
+    if row.name ~= one.name or (p.role or "") ~= one.role then return false end
+    for key in pairs(row.meta) do if key ~= "role" then return false end end
+    if (row.description or "") ~= "" then return false end
+    for _, query in ipairs({ "type = note AND (owner = %d OR groups = %d)", "type = resource AND (owner = %d OR groups = %d)", "type = group AND parent = %d" }) do
+        local found = mah.db.mrql_query((query:gsub("%%d", U.int(id))), { limit = 1, scope = "global" })
+        if not found or #(found.items or {}) > 0 then return false end
+    end
+    return #A.must(mah.db.list_group_relations({ group_id = id, limit = 1 })) == 0
+end
+
+A.op("kin_back", function(args, env)
+    local g = need(env)
+    local rows = g.rows
+    if type(args.pairs) ~= "table" or #args.pairs > 400 then A.fail("That cannot be undone here.") end
+    for _, one in ipairs(args.pairs) do
+        local a, b = type(one) == "table" and A.person(one.a, env), type(one) == "table" and A.person(one.b, env)
+        if not a or not b then A.fail("That cannot be undone here.") end
+        if signs(N.pair(rows, a.id, b.id)) ~= signs(given(one.now, a.id, b.id)) then A.fail(MOVED_ON) end
+        local kept = {}
+        for _, row in ipairs(rows) do if not (row.from == a.id and row.to == b.id or row.from == b.id and row.to == a.id) then kept[#kept + 1] = row end end
+        for _, row in ipairs(given(one.was, a.id, b.id)) do kept[#kept + 1] = row end
+        rows = kept
+    end
+    write(env, g, rows)
+    for _, one in ipairs(type(args.roles) == "table" and args.roles or {}) do
+        local p = type(one) == "table" and ROLE[one.was] and A.person(one.id, env)
+        -- Who was given another Role by hand since then keeps it.
+        if p and p.role == one.now then set_role(env, p.id, one.was) end
+    end
+    local stays = {}
+    for i, one in ipairs(type(args.made) == "table" and args.made or {}) do
+        local p = i <= 2 * MOST and type(one) == "table" and A.person(one.id, env)
+        if p and untouched(env, p, one) then
+            A.must(mah.db.delete_group(p.id))
+            for k, other in ipairs(env.people) do if other.id == p.id then table.remove(env.people, k) break end end
+            N.forget(env)
+        elseif p then
+            stays[#stays + 1] = p.short
+        end
+    end
+    local says = #stays > 0 and " " .. FH.shopping.names(stays) .. (#stays == 1 and " stays" or " stay") .. " in the hub, because something was changed since." or nil
+    return { message = "Undone." .. (says or ""), stays = says }
+end)
+
+-- ---------------------------------------------------------------------------
+-- Who lives here
+-- ---------------------------------------------------------------------------
+
+local LIVES_AS = { parent = "a parent", partner = "a partner", child = "a child" }
+
+A.op("kin_home", function(args, env)
+    local g = need(env)
+    local said, ops, chosen = N.roles(g), {}, {}
+    local message, offer
+    if args.person_id then
+        local p, role = A.person(args.person_id, env), ROLE[args.role]
+        if not p or not role then A.fail("Choose what " .. (p and p.short or "that person") .. " is first.") end
+        if p.role ~= role then ops[1] = set_role(env, p.id, role) end
+        chosen[p.id] = true
+        message = p.short .. (LIVES_AS[role] and " lives here, as " .. LIVES_AS[role] or COUNTS_AS[role] and " is " .. COUNTS_AS[role] .. " and does not live here" or " does not live here") .. "."
+    else
+        local as, asked, home = {}, {}, {}
+        for _, list in ipairs({ { args.children, "child" }, { args.grown, "parent" } }) do
+            for _, id in ipairs(listed(list[1])) do
+                local p = A.person(id, env)
+                if p and as[p.id] and as[p.id] ~= list[2] then A.fail(p.short .. " is ticked twice. Choose one of the two.") end
+                if p and not as[p.id] then as[p.id], home[#home + 1] = list[2], p end
+            end
+        end
+        for _, id in ipairs(listed(args.asked)) do
+            local p = A.person(id, env)
+            if p and (p.role or "") == "" then asked[#asked + 1] = p end
+        end
+        if #home == 0 and args.nobody ~= true then A.fail("Tick who lives here first.") end
+        if #home == 0 and #asked == 0 then A.fail("That was answered already. Reload the page.") end
+        local child = false
+        for _, p in ipairs(env.people) do child = child or p.role == "child" or as[p.id] == "child" end
+        for _, p in ipairs(home) do ops[#ops + 1] = set_role(env, p.id, as[p.id] == "parent" and not child and "partner" or as[p.id]) end
+        g = N.graph(g.rows, env.people)
+        for _, p in ipairs(asked) do chosen[p.id] = true end
+        for _, p in ipairs(asked) do if not as[p.id] then ops[#ops + 1] = set_role(env, p.id, N.role(g, p.id)) end end
+        local names = {}
+        for _, p in ipairs(#home > 0 and env.people or asked) do if #home == 0 or as[p.id] then names[#names + 1] = p.short end end
+        message = FH.shopping.names(names) .. (#home > 0 and (#names == 1 and " lives here." or " live here.") or (#names == 1 and " does not live here." or " do not live here."))
+    end
+    -- Who belongs to somebody that lives here now.
+    g = N.graph(g.rows, env.people)
+    for _, one in ipairs(N.follow(said, g, chosen)) do ops[#ops + 1] = set_role(env, one.id, one.now) end
+    local p = args.person_id and A.person(args.person_id, env)
+    -- "Emma is Mira's daughter", and she lives here now: Jonas may be her father.
+    if p and p.role == "child" then
+        local now = N.graph(g.rows, env.people)
+        local parents = N.of(now, p.id, "parent", true)
+        for _, id in ipairs(#parents == 1 and N.of(now, parents[1], "partner") or {}) do
+            local other = now.by[id]
+            if not offer and other.home and not N.close(now, id, p.id) and N.could_be_parent(other, p, env.today) then
+                offer = { label = other.short .. " is " .. p.short .. "'s parent, too", op = relate("parent", id, p.id) }
+            end
+        end
+    end
+    return answered(args, env, { message = message, offer = offer, undo = #ops > 0 and { op = "undo_all", ops = ops } or nil })
+end)
+
+-- ---------------------------------------------------------------------------
+-- Not again, and not today
+-- ---------------------------------------------------------------------------
+
+-- { [key] = true }: what was answered with "No", or is not to be asked any more.
+function N.asked()
+    local asked = mah.kv.get(N.ASKED)
+    return type(asked) == "table" and asked or {}
+end
+
+A.op("kin_skip", function(args, env)
+    if not N.can_edit(env.ctx) then A.fail("Only editors can change who belongs to whom.") end
+    if args.today == true then
+        if args.off == true then
+            local was = type(args.was) == "string" and D.parse(args.was) and args.was or nil
+            if was then mah.kv.set(today_key(env), was) else mah.kv.delete(today_key(env)) end
+            return { message = "Undone." }
+        end
+        return { message = "The hub asks again in a week. On People you can answer at any time.", undo = rest(env, 7) }
+    end
+    local asked, keys = N.asked(), listed(args.key)
+    if #keys == 0 or #keys > 200 then A.fail("That could not be read. Reload the page.") end
+    for _, key in ipairs(keys) do
+        if type(key) ~= "string" or #key > 60 or not key:find("^%a+:[%d:%-]+$") then A.fail("That could not be read. Reload the page.") end
+        asked[key] = args.off ~= true or nil
+    end
+    if next(asked) then mah.kv.set(N.ASKED, asked) else mah.kv.delete(N.ASKED) end
+    if args.off == true then return { message = "Undone." } end
+    local undo = { op = "kin_skip", key = keys, off = true }
+    -- That is no answer yet: the first of them is asked right away.
+    if args.apart == true then return { message = "Then one after the other.", undo = undo } end
+    return answered(args, env, { message = "All right. The hub does not ask that again.", undo = undo })
+end)
+end
+
+-- ===== src/43-kin-questions.lua =====
+do
+-- What the hub asks about who belongs to whom (FH.kin): one question at a time, each answered with
+-- a tap, on the page People and, one a day, on Today.
+--
+-- A question is { id, text, choices = { { label, op } or { label, url } }, skip = { key, ... }, today }.
+-- `skip` is what "Don't ask" remembers, and `today` whether it is worth asking on Today. "Who
+-- lives here?" has `grown` and `children` in place of choices, the people to tick in either row,
+-- and one about more than two grown-ups has `ticks`, with the op `sends`.
+
+local N, U = FH.kin, FH.ui
+local int = U.int
+
+N.PATH = U.ROOT .. "/people"
+
+-- Under this age somebody is one of the children, from the other one on none of them.
+local GROWN, OLD = 16, 31
+-- A couple is hardly further apart, as far as the hub guesses.
+local COUPLE_YEARS = 16
+local NAMES_SHOWN = 5
+
+-- The panel of somebody on People, with a kind chosen: "Theo's Parent is ...".
+function N.panel_url(id, kind)
+    return N.PATH .. "?person=" .. int(id) .. (kind and "&tie=" .. kind or "") .. "#do-person-" .. int(id)
+end
+
+local function no_role(p) return (p.role or "") == "" end
+local function is_grown(p) return p.role == "parent" or p.role == "partner" end
+
+local function select_of(people, fn)
+    local out = {}
+    for _, p in ipairs(people) do if fn(p) then out[#out + 1] = p end end
+    return out
+end
+local function ids_of(people)
+    local out = {}
+    for i, p in ipairs(people) do out[i] = p.id end
+    return out
+end
+local function names_of(people)
+    local out = {}
+    for i, p in ipairs(people) do out[i] = p.short end
+    return FH.shopping.names(out)
+end
+local function keys_of(head, people)
+    local out = {}
+    for i, p in ipairs(people) do out[i] = head .. ":" .. int(p.id) end
+    return out
+end
+
+local function no(key) return { label = "No", op = { op = "kin_skip", key = { key } } } end
+
+-- Whether nothing is known of how the two belong together.
+local function strangers(g, a, b)
+    return not (g.ties[a] and g.ties[a][b]) and not (g.raw[a] and g.raw[a][b])
+end
+
+-- 0. Who lives here?
+local function who_lives_here(env, asked)
+    local open = select_of(env.people, function(p) return no_role(p) and not asked["home:" .. int(p.id)] end)
+    if #open == 0 then return nil end
+    local grown, children = {}, {}
+    for _, p in ipairs(open) do
+        local age = N.age(p, env.today)
+        if not age or age >= GROWN then grown[#grown + 1] = p end
+        if not age or age < OLD then children[#children + 1] = p end
+    end
+    local q = { id = "home", today = true, skip = keys_of("home", open) }
+    if #open > 1 then
+        q.text, q.grown, q.children, q.asked = "Who lives here?", grown, children, ids_of(open)
+        return q
+    end
+    local p = open[1]
+    local function yes(label, field) return { label = label, op = { op = "kin_home", asked = { p.id }, [field] = { p.id } } } end
+    q.text, q.choices = "Does " .. p.short .. " live here?", {}
+    if #children > 0 then q.choices[1] = yes("Yes, a son or daughter", "children") end
+    if #grown > 0 then q.choices[#q.choices + 1] = yes("Yes, a grown-up", "grown") end
+    q.choices[#q.choices + 1] = { label = "No", op = { op = "kin_home", asked = { p.id }, nobody = true } }
+    return q
+end
+
+-- 1. "You call Helga “Mum”. Is Helga your mother?" Only the reader's own words.
+local function you_call(env, g, asked, out)
+    local me = env.me
+    if not me or not g.by[me.id] then return end
+    local own = FH.asks.called_by(me)
+    for _, p in ipairs(env.people) do
+        for _, word in ipairs(FH.util.sorted_keys(own)) do
+            local what = FH.capture.FAMILY[word] == "parent" and N.TYPED[word]
+            local key = "calls:" .. int(me.id) .. ":" .. int(p.id)
+            if what and tostring(own[word]) == int(p.id) and p.id ~= me.id and not asked[key] and not N.close(g, p.id, me.id) and not N.above(g, me.id, p.id) and N.may_be_parent(p, me, env.today) then
+                asked[key] = true
+                out[#out + 1] = { id = "calls", today = true, skip = { key }, text = "You call " .. p.short .. " “" .. word:gsub("^%l", string.upper) .. "”. Is " .. p.short .. " your " .. N.word_of(what.form, what.sex) .. "?",
+                    choices = { { label = "Yes", op = N.relate_op(N.word_of(what.form, what.sex), p.id, me.id) }, no(key) } }
+            end
+        end
+    end
+end
+
+-- 2. The parents of the sons and daughters at home, all at once where they may be the same.
+local function parents_of(env, g, asked, out)
+    local grown = select_of(env.people, is_grown)
+    local function fitting(child)
+        return select_of(grown, function(p) return strangers(g, p.id, child.id) and N.could_be_parent(p, child, env.today) end)
+    end
+    local open = select_of(env.people, function(p) return p.role == "child" and not asked["parents:" .. int(p.id)] and #N.of(g, p.id, "parent") == 0 end)
+    local groups, at = {}, {}
+    for _, child in ipairs(open) do
+        local list = fitting(child)
+        if #list > 0 then
+            local key = asked["alone:" .. int(child.id)] and "alone:" .. int(child.id) or table.concat(keys_of("p", list), " ")
+            if not at[key] then
+                at[key] = { children = {}, grown = list }
+                groups[#groups + 1] = at[key]
+            end
+            table.insert(at[key].children, child)
+        end
+    end
+    -- Several at once before one alone.
+    for _, many in ipairs({ true, false }) do
+        for _, one in ipairs(groups) do
+            if (#one.children > 1) == many then
+                local ids, list = ids_of(one.children), one.grown
+                local q = { id = "parents", today = true, skip = keys_of("parents", one.children),
+                    text = many and "Who are the parents of " .. names_of(one.children) .. "?" or "Who are " .. one.children[1].short .. "'s parents?" }
+                q.choices = {}
+                local function say(label, who) q.choices[#q.choices + 1] = { label = label, op = N.relate_op("parent", ids_of(who), ids) } end
+                if #list > 2 then
+                    q.ticks, q.sends = list, N.relate_op("parent", nil, ids, { most = 2 })
+                elseif #list == 2 then
+                    say(names_of(list), list)
+                    say("Only " .. list[1].short, { list[1] })
+                    say("Only " .. list[2].short, { list[2] })
+                else
+                    say(list[1].short, list)
+                end
+                q.choices[#q.choices + 1] = many and { label = "Not the same for " .. (#ids == 2 and "both" or "all"), op = { op = "kin_skip", key = keys_of("alone", one.children), apart = true } }
+                    or { label = "Somebody else…", url = N.panel_url(ids[1], "parent") }
+                out[#out + 1] = q
+            end
+        end
+    end
+end
+
+-- 3. A couple? Only where a child in common says so, or where there are no others.
+local function couples(env, g, asked, out)
+    local grown = select_of(env.people, is_grown)
+    for i, a in ipairs(grown) do
+        for k = i + 1, #grown do
+            local b, key = grown[k], "couple:" .. N.key(a.id, grown[k].id)
+            local common = false
+            for _, c in ipairs(N.of(g, a.id, "child")) do common = common or N.tie(g, b.id, c, "parent") ~= nil end
+            local x, y = N.age(a, env.today), N.age(b, env.today)
+            if (common or #grown == 2) and not asked[key] and strangers(g, a.id, b.id) and #N.of(g, a.id, "partner") == 0 and #N.of(g, b.id, "partner") == 0
+                and not (x and y and math.abs(x - y) >= COUPLE_YEARS) then
+                out[#out + 1] = { id = "couple", today = true, skip = { key }, text = "Are " .. a.short .. " and " .. b.short .. " a couple?",
+                    choices = { { label = "Yes", op = N.relate_op("partner", a.id, b.id) }, no(key) } }
+            end
+        end
+    end
+end
+
+-- Whose grandparent, brother, sister or friend somebody outside the home is, as their Role says:
+-- { text, choices }, or nil where there is nobody to choose.
+function N.whose(env, g, p)
+    if next(g.ties[p.id] or {}) then return nil end
+    local choices = {}
+    local function each(list, kind)
+        for i, one in ipairs(list) do if i <= NAMES_SHOWN then choices[i] = { label = one.short, op = N.relate_op(kind, p.id, one.id) } end end
+    end
+    local grown = select_of(env.people, is_grown)
+    if p.role == "grandparent" then
+        each(select_of(grown, function(one) return N.could_be_parent(p, one, env.today) and #N.of(g, one.id, "parent", true) < 2 end), "parent")
+        if #choices == 0 then return nil end
+        choices[#choices + 1] = { label = "Somebody else…", url = N.panel_url(p.id, "child") }
+        return { text = "Whose parent is " .. p.short .. "?", choices = choices }
+    elseif p.role == "relative" then
+        -- A little cousin is no brother of anybody who is grown up.
+        if (N.age(p, env.today) or GROWN) < GROWN then return nil end
+        each(grown, "sibling")
+        if #choices == 0 then return nil end
+        choices[#choices + 1] = { label = "Something else…", url = N.panel_url(p.id, "relative") }
+        return { text = "Whose brother or sister is " .. p.short .. "?", choices = choices }
+    elseif p.role == "friend" then
+        local list = select_of(env.people, function(one) return one.role == "child" end)
+        for _, one in ipairs(grown) do list[#list + 1] = one end
+        each(list, "friend")
+        if #choices == 0 then return nil end
+        choices[#choices + 1] = { label = "Somebody else…", url = N.panel_url(p.id, "friend") }
+        return { text = "Whose friend is " .. p.short .. "?", choices = choices }
+    end
+    return nil
+end
+
+-- 4. Who is that? Everybody outside the home whom nothing ties to anybody.
+local function who_is_that(env, g, asked, out)
+    local grown = select_of(env.people, is_grown)
+    if #select_of(env.people, function(p) return p.home end) == 0 then return end
+    local function ask(p)
+        local key = "who:" .. int(p.id)
+        if p.home or no_role(p) or asked[key] or next(g.ties[p.id] or {}) then return end
+        local q = N.whose(env, g, p)
+        if not q and (p.role == "other") then
+            q = { text = "Who is " .. p.short .. "?", choices = {} }
+            for i, one in ipairs(grown) do
+                if i <= 3 and N.could_be_parent(p, one, env.today) and #N.of(g, one.id, "parent", true) < 2 then
+                    q.choices[#q.choices + 1] = { label = one.short .. "'s parent", op = N.relate_op("parent", p.id, one.id) }
+                end
+            end
+            q.choices[#q.choices + 1] = { label = "A relative", op = { op = "kin_home", person_id = p.id, role = "relative" } }
+            q.choices[#q.choices + 1] = { label = "A friend", op = { op = "kin_home", person_id = p.id, role = "friend" } }
+            q.choices[#q.choices + 1] = { label = "Something else…", url = N.panel_url(p.id) }
+        end
+        if q then
+            q.id, q.skip, q.today = "who", { key }, p.role == "grandparent" or p.role == "friend"
+            out[#out + 1] = q
+        end
+    end
+    -- A grandmother first: most follows from her. The others stay where they are in the row, also
+    -- once "A friend" has made another question of it.
+    for _, p in ipairs(env.people) do if p.role == "grandparent" then ask(p) end end
+    for _, p in ipairs(env.people) do if p.role ~= "grandparent" then ask(p) end end
+end
+
+-- Everything that is open, in the order in which it is asked.
+function N.questions(env, g)
+    if not g or not N.can_edit(env.ctx) or not N.has_type(env, "parent") then return {} end
+    local asked, out = FH.util.copy(N.asked()), {}
+    out[1] = who_lives_here(env, asked)
+    you_call(env, g, asked, out)
+    parents_of(env, g, asked, out)
+    if N.has_type(env, "partner") then couples(env, g, asked, out) end
+    if N.has_type(env, "relative") and N.has_type(env, "friend") then who_is_that(env, g, asked, out) end
+    return out
+end
+
+-- ---------------------------------------------------------------------------
+-- As a card
+-- ---------------------------------------------------------------------------
+
+local esc = FH.util.esc
+
+-- One row of names to tick.
+local function tick_row(id, legend, name, people)
+    local out = {}
+    for i, p in ipairs(people) do
+        out[i] = '<label class="fh-kind"><input type="checkbox" id="' .. id .. "-" .. int(p.id) .. '" name="' .. name .. '[]" value="' .. int(p.id) .. '"> <span>' .. esc(p.short) .. "</span></label>"
+    end
+    return '<fieldset class="fh-kinds fh-tickrow"><legend>' .. esc(legend) .. "</legend>" .. table.concat(out) .. "</fieldset>"
+end
+
+-- The card of a question. opts.today: on Today, where it can wait; opts.more: how many others are
+-- open, which Today leads to and People counts.
+function N.question_html(q, opts)
+    local today = opts and opts.today
+    local function op_of(op)
+        if not today then return op end
+        local out = FH.util.copy(op)
+        out.from = "today"
+        return out
+    end
+    local save = '<div class="fh-actions"><button type="submit" class="fh-btn fh-btn--main">Save</button></div></form>'
+    local body = ""
+    if q.grown then
+        body = U.form("kin-home", "kin_home", op_of({ asked = q.asked })) .. (#q.grown > 0 and tick_row("kin-grown", "Grown-ups", "grown", q.grown) or "")
+            .. (#q.children > 0 and tick_row("kin-children", "Sons and daughters, of any age", "children", q.children) or "")
+            .. '<p class="fh-muted fh-worked">Whoever is not ticked lives elsewhere.</p>' .. save
+    elseif q.ticks then
+        body = U.form("kin-parents", "relate", op_of(q.sends)) .. tick_row("kin-parent", "Tick one or two", "person_id", q.ticks) .. save
+    end
+    local buttons = {}
+    for i, one in ipairs(q.choices or {}) do
+        buttons[i] = one.op and U.action(one.label, op_of(one.op)) or U.link(one.url, one.label, "fh-btn")
+    end
+    if #buttons > 0 then body = body .. '<div class="fh-actions">' .. table.concat(buttons) .. "</div>" end
+    local quiet = today and U.action("Not now", { op = "kin_skip", today = true }, { class = "fh-link" }) or ""
+    quiet = quiet .. U.action("Don't ask", op_of({ op = "kin_skip", key = q.skip }), { class = "fh-link", name = q.text })
+    local more = opts and opts.more or 0
+    if more > 0 and today then
+        quiet = quiet .. U.link(N.PATH, int(more) .. " more on People", "fh-link")
+    elseif more > 0 then
+        quiet = quiet .. '<span class="fh-muted">' .. int(more) .. (more == 1 and " more question" or " more questions") .. "</span>"
+    end
+    return '<div class="fh-question" id="kin-question" role="group" aria-labelledby="kin-question-text"><p id="kin-question-text" tabindex="-1">' .. esc(q.text) .. "</p>"
+        .. body .. '<div class="fh-quiet">' .. quiet .. "</div></div>"
+end
+
+-- The one question of the day, for the end of today's list, or "".
+function N.today_html(env)
+    -- Who is reading is asked first, as soon as somebody lives here whom she can be.
+    local home = false
+    for _, p in ipairs(env.people) do home = home or p.home end
+    if home and not env.me_known or not N.can_edit(env.ctx) or not N.can_read() or #env.people < 2 or not N.may_ask_today(env) then return "" end
+    local g = N.fetch(env)
+    local open = N.questions(env, g)
+    for _, q in ipairs(open) do
+        if q.today then return N.question_html(q, { today = true, more = #open - 1 }) end
+    end
+    return ""
+end
+end
+
+-- ===== src/44-kin-lines.lua =====
+do
+-- "Paul is Theo's friend": a typed line that says who belongs to whom (FH.kin). The whole line has
+-- to be one of a few sentences, with a word of src/41-kin.lua in it; every other line is read as
+-- it always was. It is a "move" like "dentist moved to Monday": the preview says what will be
+-- there, and Add runs the op.
+
+local N, K = FH.kin, FH.asks
+local C = FH.capture
+local trim = FH.util.trim
+
+local TYPED = N.TYPED
+
+-- What two are to each other: { word, sex of both }.
+local COUPLES = {}
+for text, what in pairs({
+    ["a couple"] = { "partner" }, married = { "partner" }, ["married to each other"] = { "partner" }, engaged = { "partner" }, partners = { "partner" }, ["husband and wife"] = { "partner" }, ["wife and husband"] = { "partner" },
+    siblings = { "sibling" }, twins = { "sibling" }, brothers = { "brother", "m" }, sisters = { "sister", "f" }, ["brother and sister"] = { "sibling" }, ["sister and brother"] = { "sibling" },
+    ["half-siblings"] = { "half-sibling" }, ["half-sisters"] = { "half-sister", "f" }, ["half-brothers"] = { "half-brother", "m" }, cousins = { "cousin" },
+    friends = { "friend" }, ["good friends"] = { "friend" }, ["best friends"] = { "best friend" }, neighbours = { "neighbour" }, neighbors = { "neighbour" },
+}) do COUPLES[text] = what end
+
+local NO_NAME = {}
+for word in ("i me he she it they we you this that these those there here who what someone somebody nobody noone everyone everybody anyone anybody one none our my your his her their the a an "
+    .. "today tomorrow yesterday monday tuesday wednesday thursday friday saturday sunday and or not mr mrs ms dr"):gmatch("%S+") do NO_NAME[word] = true end
+
+-- "Auntie Anna", "Oma Helga": the name behind it.
+local function without_title(name)
+    local head, rest = name:match("^(%S+) (.+)$")
+    return head and (C.FAMILY[head:lower()] or TYPED[head:lower()]) and rest or name
+end
+
+-- The person of the hub behind a name as it was typed, or nil. The second value are those it
+-- may mean when there are several.
+function N.named(env, text)
+    local name = trim(text):gsub("^@", "")
+    local key = name:lower()
+    if key == "i" or key == "me" or key == "myself" then return env.me end
+    local hits = {}
+    for _, p in ipairs(env.people) do if p.name:lower() == key then hits[#hits + 1] = p end end
+    if #hits == 0 and not name:find(" ", 1, true) then
+        for _, p in ipairs(env.people) do if FH.ui.first_name(p.name):lower() == key then hits[#hits + 1] = p end end
+        if #hits == 0 then hits[1] = C.person_named(env.people, key) end
+    end
+    if #hits > 1 then return nil, hits end
+    if hits[1] then return hits[1] end
+    local bare = without_title(name)
+    if bare ~= name then return N.named(env, bare) end
+    return nil
+end
+
+-- A name somebody new may have, without "Auntie" in front, or nil: one to three words with a capital.
+local function new_name(text)
+    local name, count = without_title(trim(text)), 0
+    for word in name:gmatch("%S+") do
+        count = count + 1
+        if not (word:find("^%u") or word:find("^\195[\128-\158]")) or word:find("[^%a%-'\128-\255]") or NO_NAME[word:lower()] or C.FAMILY[word:lower()] or TYPED[word:lower()] then return nil end
+    end
+    return count >= 1 and count <= 3 and name or nil
+end
+
+-- "Lena and Theo's" as { "Lena", "Theo" }.
+local function split(text, whose)
+    local out, list = {}, text:gsub(" & ", " and ") .. " and "
+    for part in list:gmatch("(.-) and ") do
+        part = trim(part)
+        if whose then part = part:gsub("'s$", ""):gsub("s'$", "s") end
+        if part == "" then return nil end
+        out[#out + 1] = part
+    end
+    return out
+end
+
+-- The word at the end of such a sentence, and whether it is one the hub does not keep: "ex-husband".
+local function word(text)
+    local key = trim(text):lower()
+    if TYPED[key] then return TYPED[key], false end
+    local gone = key:match("^ex%-(.+)$") or key:match("^ex (.+)$") or key:match("^former (.+)$") or key:match("^late (.+)$")
+    if gone and TYPED[gone] then return TYPED[gone], true end
+    return nil
+end
+
+-- "Theo's friend", "my mum", "the mother of Theo": whose, what, and whether it is over.
+local function whose_what(text)
+    local low = text:lower()
+    if low:find("^my ") then
+        local what, gone = word(text:sub(4))
+        if what then return { "me" }, what, gone end
+        return nil
+    end
+    -- "Our babysitter" is the children's, "our neighbour" is hers. Whose mum "our mum" is, nobody knows.
+    if low:find("^our ") then
+        local what, gone = word(text:sub(5))
+        if what and what.form.family == "friend" then return { what.form.kind == "babysitter" and "our children" or "me" }, what, gone end
+    end
+    local who, rest = text:match("^(.+)'s (.+)$")
+    if not who then who, rest = text:match("^(.+s)' (.+)$") end
+    if who then
+        local what, gone = word(rest)
+        if what then return split(who, true), what, gone end
+        return nil
+    end
+    local kind, of = text:match("^(.-) [oO][fF] (.+)$")
+    if not kind then return nil end
+    local what, gone = word((kind:gsub("^[tT]he ", ""):gsub("^[aA]n? ", "")))
+    if not what then return nil end
+    return of:lower() == "mine" and { "me" } or split(of, true), what, gone
+end
+
+-- What a sentence says: { who = names, whose = names, what, gone, both }, or nil.
+local function sentence(text)
+    local s = trim((text:gsub("\226\128[\152\153]", "'"):gsub("%s+", " ")))
+    s = trim((s:gsub("[%.!]+$", "")))
+    if #s > 160 or s:find("[,;:?%d%(%)\"/]") then return nil end
+    s = s:gsub("^I'm ", "I am ")
+    local left, verb, right = nil, nil, nil
+    for _, v in ipairs({ " is ", " are ", " am " }) do
+        local at, stop = s:find(v, 1, true)
+        if at and (not left or at <= #left) then left, verb, right = s:sub(1, at - 1), trim(v), s:sub(stop + 1) end
+    end
+    if not left or left == "" or right == "" then return nil end
+    -- "Mira and Jonas are a couple."
+    local two = verb == "are" and COUPLES[right:lower()]
+    if two then
+        local names = split(left)
+        if not names or #names ~= 2 then return nil end
+        return { who = { names[1] }, whose = { names[2] }, what = TYPED[two[1]], both = two[2] ~= nil, married = right:lower():find("married", 1, true) ~= nil }
+    end
+    -- "Mira is married to Jonas", "Theo is best friends with Paul".
+    local to = right:match("^[mM]arried to (.+)$") or right:match("^[eE]ngaged to (.+)$")
+    local with = right:match("^[fF]riends with (.+)$")
+    local best = right:match("^[bB]est friends with (.+)$")
+    if to or with or best then return { who = split(left), whose = split(to or with or best), what = TYPED[to and "partner" or with and "friend" or "best friend"], married = right:lower():find("^married") ~= nil } end
+    local who, whose, what, gone = left, whose_what(right)
+    if not whose then
+        who = right
+        whose, what, gone = whose_what(left)
+    end
+    if not whose then return nil end
+    local all = split(who)
+    -- "Millers are Mira's neighbours" is a whole family, and nobody of that name.
+    if not all or verb == "are" and #all == 1 then return nil end
+    return { who = all, whose = whose, what = what, gone = gone }
+end
+
+-- The line as a note, for what the hub has no place for. A note is a deliberate reading: such a
+-- line is no job for whoever is named first.
+local function as_note(text, env, hint)
+    local read = C.parse(text, { today = env.today, people = env.people, me = env.me, kind = "note" })
+    read.hint = hint or read.hint
+    return read
+end
+
+local NOTE = { label = "Keep it as a note", set = { kind = "note" } }
+
+-- Reads a line. nil when it is none of these sentences.
+function N.read(text, env)
+    local said = sentence(text)
+    if not said or not said.who or not said.whose then return nil end
+    local op = { op = "relate", kind = N.word_of(said.what.form, said.what.sex), person_id = {}, name = {}, of = {}, of_name = {}, both = said.both or nil }
+    local known, which, names = { who = 0, whose = 0 }, nil, { who = {}, whose = {} }
+    env.coming = env.coming or {}
+    for _, side in ipairs({ "who", "whose" }) do
+        local ids, news = side == "who" and op.person_id or op.of, side == "who" and op.name or op.of_name
+        local all = said[side]
+        if all[1] == "our children" then
+            -- The eldest looks after the others.
+            local sits = {}
+            for _, name in ipairs(said.who) do
+                local p = N.named(env, name)
+                if p then sits[p.id] = true end
+            end
+            all = {}
+            for _, p in ipairs(env.people) do if p.role == "child" and not sits[p.id] then all[#all + 1] = p.name end end
+            if #all == 0 then return nil end
+        end
+        for _, name in ipairs(all) do
+            local p, several = N.named(env, name)
+            local coming = not p and not several and env.coming[without_title(name):lower()]
+            if p then
+                ids[#ids + 1] = p.id
+            elseif several then
+                if which then return as_note(text, env) end
+                which = { name = name, people = several, ids = ids }
+            elseif coming then
+                news[#news + 1] = coming
+            elseif name == "me" or name == "I" then
+                return as_note(text, env, "The hub does not know who you are yet, so this is only a note.")
+            else
+                local new = new_name(name)
+                -- "Theo's friend is ill" is no name.
+                if not new then return nil end
+                news[#news + 1], said.new = new, said.new or {}
+                table.insert(said.new, new)
+                known[side] = known[side] - 100
+            end
+            table.insert(names[side], p and p.short or coming or name)
+        end
+    end
+    if said.gone or not N.can_edit(env.ctx) or not N.can_read() then return as_note(text, env) end
+    if not N.has_type(env, said.what.form.kind) then
+        return as_note(text, env, "Setup has to run again before the hub can keep who is whose. Until then this is a note.")
+    end
+    if known.who < 0 and known.whose < 0 then
+        return as_note(text, env, "Add one of the two on People first, then the hub can keep who they are.")
+    end
+    local g = N.fetch(env)
+    if not g then return as_note(text, env) end
+    if which then
+        local choices = {}
+        for i, p in ipairs(which.people) do
+            local one = FH.util.copy(op)
+            local field = which.ids == op.of and "of" or "person_id"
+            one[field] = FH.util.copy(op[field])
+            table.insert(one[field], p.id)
+            choices[i] = { label = p.short, op = one, clears = true }
+        end
+        return { kind = "move", title = text, says = "There is more than one " .. which.name .. ".", asks = "Which one?", choices = choices }
+    end
+    for _, name in ipairs(said.new or {}) do env.coming[name:lower()] = name end
+    -- "Mira and Jonas are married", where the hub knows that she is a she: his wife.
+    if said.married and #op.name + #op.of_name == 0 and #op.person_id == 1 and #op.of == 1 then
+        if not g.sex[op.person_id[1]] and g.sex[op.of[1]] then
+            op.person_id, op.of = FH.util.swap(op.person_id, op.of)
+            names.who, names.whose = FH.util.swap(names.who, names.whose)
+        end
+        local sex = g.sex[op.person_id[1]]
+        if sex then
+            said.what = TYPED[sex == "f" and "wife" or "husband"]
+            op.kind = N.word_of(said.what.form, said.what.sex)
+        end
+    end
+    local one = { who = op.person_id, whose = op.of, form = said.what.form, sex = said.what.sex, both = said.both }
+    if #op.name == 0 and #op.of_name == 0 then
+        local no = N.why_not(g, one)
+        if no then return { kind = "move", title = text, says = no.user, asks = "Is it this?", choices = no.offer and { no.offer } or nil, ask = not no.offer and { text = "Something else?", choices = { NOTE } } or nil } end
+        if N.all_known(g, one) then
+            return { kind = "move", title = text, op = op, says = "The hub knows that already: " .. N.sentence(names.who, names.whose, one.form, one.sex) .. ".", ask = { text = "Something else?", choices = { NOTE } } }
+        end
+    end
+    local says = N.sentence(names.who, names.whose, one.form, one.sex) .. "."
+    if said.new then
+        local new = FH.shopping.names(said.new)
+        says = says .. " Adds " .. new .. (#said.new == 1 and " as a new person." or " as new people.")
+    end
+    return { kind = "move", title = text, op = op, says = says, ask = { text = said.new and "Not a person?" or "Something else?", choices = { NOTE } } }
+end
+
+-- ---------------------------------------------------------------------------
+-- Who is Mum?
+-- ---------------------------------------------------------------------------
+
+-- Whether somebody may be the "Mum" or "Oma" of whoever is reading, as far as the ties say: one
+-- of their parents, or a grandparent of theirs or of a child at home, and not known to be the
+-- other of she and he.
+local function may_be(g, me, what, p)
+    if g.sex[p.id] and what.sex and g.sex[p.id] ~= what.sex then return false end
+    if what.form.kind == "parent" then return N.tie(g, p.id, me.id, "parent") ~= nil end
+    for _, one in ipairs(g.people) do
+        if (one.id == me.id or one.role == "child") and N.is(g, p.id, one.id, what.form.kind) then return true end
+    end
+    return false
+end
+
+-- The people a family word may mean for whoever is reading, or nil where the hub has nothing to go by:
+-- { [id] = 1 } for those who fit, 2 for a grandparent, or somebody without a Role, of whom nothing more
+-- is known yet, and 3 for all others, where only one fits and may not. The second value are those it cannot be.
+local UNSAID = { [""] = true, grandparent = true }
+function N.meant_by(env, name)
+    local what = C.FAMILY[name:lower()] and TYPED[name:lower()]
+    if not what or not env.me or not N.can_read() then return nil, {} end
+    local g = N.fetch(env)
+    if not g or not g.by[env.me.id] then return nil, {} end
+    local rank, not_these, fitting, others, sure = {}, {}, 0, 0, false
+    for _, p in ipairs(g.people) do
+        if what.sex and g.sex[p.id] and g.sex[p.id] ~= what.sex then
+            not_these[p.id] = true
+        elseif p.id ~= env.me.id and may_be(g, env.me, what, p) then
+            rank[p.id], fitting, sure = 1, fitting + 1, sure or g.sex[p.id] ~= nil
+        elseif p.id ~= env.me.id and UNSAID[p.role or ""] and not next(g.ties[p.id] or {}) then
+            rank[p.id], others = 2, others + 1
+        end
+    end
+    if fitting == 0 then return nil, not_these end
+    -- One of whom nobody has said whether she is a she is no answer by herself.
+    if fitting + others == 1 and not sure then
+        for _, p in ipairs(g.people) do if not rank[p.id] and not not_these[p.id] then rank[p.id] = 3 end end
+    end
+    return rank, not_these
+end
+
+-- "Coffee with Mum", from somebody whose mother the hub knows: that is Mum, and nobody is asked. For
+-- a line that was read and would ask "Who is Mum?" (`read.whois`). In a memory "Mama" may be the writer
+-- herself. True when the line has to be read again, with a mother who answers to that name; the next line
+-- begins without.
+function N.answer(env, read, text)
+    local name = type(read.whois) == "string" and read.kind ~= "memory" and read.whois:lower() or nil
+    if not name or C.FAMILY[name] ~= "parent" or not TYPED[name] or not env.me or not N.can_read() then return false end
+    -- "Mum of Max", "mum group Monday 10".
+    local after = (" " .. text:lower()):match("[^%a]" .. name .. " (%a+)")
+    if after == "of" or after == "group" or after == "groups" then return false end
+    local g, found = N.fetch(env), {}
+    for _, id in ipairs(g and g.by[env.me.id] and N.of(g, env.me.id, "parent") or {}) do
+        if not N.tie(g, id, env.me.id, "parent").variant and g.sex[id] == TYPED[name].sex then found[#found + 1] = g.by[id] end
+    end
+    if #found ~= 1 then return false end
+    env.answers = { person = found[1], called = found[1].called }
+    local called = FH.util.copy(found[1].called or {})
+    called[name], found[1].called = true, called
+    return true
+end
+
+-- Nobody answers to such a name any more.
+function N.unanswer(env)
+    if env.answers then env.answers.person.called = env.answers.called end
+    env.answers = nil
+end
+
+-- What "Mum" says of her, once the hub knows who that is: the tie, as one more tap. Or nil.
+function N.offer_after(env, person, name)
+    local what = C.FAMILY[name:lower()] == "parent" and TYPED[name:lower()]
+    if not what or not env.me or not N.can_edit(env.ctx) or not N.can_read() or not N.has_type(env, "parent") then return nil end
+    local g = N.fetch(env)
+    local one = { who = { person.id }, whose = { env.me.id }, form = what.form, sex = what.sex }
+    if not g or not g.by[env.me.id] or not g.by[person.id] or N.all_known(g, one) or N.why_not(g, one) or not N.may_be_parent(person, env.me, env.today) then return nil end
+    return { label = N.sentence({ person.short }, { env.me.short }, what.form, what.sex), op = N.relate_op(N.word_of(what.form, what.sex), person.id, env.me.id) }
+end
+
+local move = K.move
+function K.move(text, env, day, office, this_week)
+    local read = not office and N.read(text, env) or nil
+    if read then return read end
+    return move(text, env, day, office, this_week)
+end
+end
+
+-- ===== src/45-kin-page.lua =====
+do
+-- The page People: who belongs to whom (FH.kin), changed there and nowhere else. A person's own
+-- page and the hub show it and lead here.
+--
+--   /plugins/family-hub/people                                    the page
+--   /plugins/family-hub/people?person=5&tie=parent#do-person-5    with that panel open, "Parent" chosen
+
+local N, U = FH.kin, FH.ui
+local H, D = FH.hub, FH.dates
+local esc, int = FH.util.esc, U.int
+
+-- From so many people on there is a field to find one.
+local FIND_FROM = 8
+-- With more than so many ties the form of a panel is behind "Add somebody".
+local TIES_OPEN = 4
+
+-- What can be chosen in a panel, in three groups. Each has its other side in the list, so that the
+-- sentence can be read from every row. Exact words come after it, or are typed.
+local CHOICES = {
+    { "Close family", { "parent", "child", "partner", "sibling" } },
+    { "Wider family", { "grandparent", "grandchild", "aunt", "niece", "cousin", "godparent", "godchild", "relative" } },
+    { "Others", { "friend", "neighbour", "babysitter", "minded" } },
+}
+
+local SAYS = { sibling = "Brother or sister", relative = "Other relative" }
+
+local ROLES = { { "parent", "Parent" }, { "partner", "Partner" }, { "child", "Child" }, { "grandparent", "Grandparent" }, { "relative", "Relative" }, { "friend", "Friend" }, { "other", "Other" } }
+local ROLE_WORD = {}
+for _, r in ipairs(ROLES) do ROLE_WORD[r[1]] = r[2]:lower() end
+
+-- "6, birthday 3 May (in 125 days)", or "" without a birthday.
+function N.birthday_text(p, today)
+    if not p.born then return "" end
+    local nxt = D.next_birthday(p.born, today, p.year_unknown)
+    if not nxt then return "" end
+    local days, age = D.diff(today, nxt), N.age(p, today)
+    return (age and int(age) .. ", " or "") .. "birthday " .. D.day_month(nxt) .. " (" .. (days == 0 and "today" or days == 1 and "tomorrow" or "in " .. int(days) .. " days") .. ")"
+end
+
+-- The ties of somebody on one flowing line: "Partner Jonas · Children Lena, Theo". `name` makes the
+-- name of each, from an id.
+function N.lines_html(lines, name)
+    if #lines == 0 then return "" end
+    local out = {}
+    for i, line in ipairs(lines) do
+        local names = {}
+        for k, id in ipairs(line.ids) do names[k] = name(id) end
+        out[i] = "<li><span>" .. esc(line.label) .. "</span> " .. table.concat(names, ", ") .. "</li>"
+    end
+    return '<ul class="fh-kin" role="list">' .. table.concat(out) .. "</ul>"
+end
+
+-- For the header of a person's page.
+function N.header_html(env, id)
+    local g = N.fetch(env)
+    local p = g and g.by[id]
+    if not p then return "" end
+    return N.lines_html(N.lines(g, id, true), function(other) return U.link(FH.core.entity_url("group", int(other)), g.by[other].short) end)
+        .. (N.can_edit(env.ctx) and U.link(N.PATH .. "?person=" .. int(id) .. "#do-person-" .. int(id), "Who belongs to whom", "fh-btn fh-btn--tap") or "")
+end
+
+-- "Paul's mother", for somebody outside the home, or nil.
+function N.outside(env, id)
+    for _, p in ipairs(env.people) do
+        if p.id == id then
+            local g = not p.home and N.fetch(env) or nil
+            return g and N.phrase(g, id) or nil
+        end
+    end
+    return nil
+end
+
+-- ---------------------------------------------------------------------------
+-- The panel
+-- ---------------------------------------------------------------------------
+
+-- One line for each word that somebody said, with a button that takes it away.
+local function ties_html(g, p)
+    local out = {}
+    for _, line in ipairs(N.lines(g, p.id, false, "stored")) do
+        for _, id in ipairs(line.ids) do
+            local other, form = g.by[id], line.form
+            local sex = N.sex(g, { id = id, tie = { kind = form.kind, variant = form.variant } }) or line.sex
+            local op, name = { op = "unrelate", kind = form.n, person_id = id, of = p.id }, p.short .. "'s " .. N.word_of(form, sex) .. " " .. other.short
+            if form.kind == "minded" then op, name = { op = "unrelate", kind = "babysitter", person_id = p.id, of = id }, other.short .. "'s babysitter " .. p.short end
+            out[#out + 1] = '<li><span><span class="fh-muted">' .. esc(N.label(form, sex)) .. "</span> " .. esc(other.short) .. "</span>" .. U.action("Remove", op, { name = name }) .. "</li>"
+        end
+    end
+    return #out > 0 and '<ul class="fh-ties" role="list">' .. table.concat(out) .. "</ul>" or "", #out
+end
+
+-- "Worked out from these: sister Lena, grandparents Karl and Ute."
+local function worked_html(g, p)
+    local out = {}
+    for _, line in ipairs(N.lines(g, p.id, true, "worked")) do
+        local word = N.word_of(line.form, line.sex)
+        out[#out + 1] = (#line.ids > 1 and N.plural(word) or word) .. " " .. N.names(g, line.ids)
+    end
+    return #out > 0 and '<p class="fh-muted fh-worked">Worked out from these: ' .. esc(table.concat(out, ", ")) .. ".</p>" or ""
+end
+
+-- "Mira is Lena and Theo's [mother] [father]", for as long as nobody has said which.
+local function which_html(g, p)
+    local one = N.unsaid(g, p.id)
+    if not one then return "" end
+    local names, buttons = N.names(g, one.ids), {}
+    for i, word in ipairs({ one.form.f, one.form.m }) do
+        buttons[i] = U.action(word, N.relate_op(word, p.id, one.ids), { name = "what " .. p.short .. " is to " .. names })
+    end
+    return '<p class="fh-which">' .. esc(p.short .. " is " .. names .. "'s ") .. "<span>" .. table.concat(buttons) .. "</span></p>"
+end
+
+-- "Theo's [Friend] is [Paul]".
+local function add_form(env, g, p, tie)
+    local id = "kin-add-" .. int(p.id)
+    local kinds, people = {}, { U.option("", "Choose…", true) }
+    local chosen = tie or (p.role == "child" and #N.of(g, p.id, "parent") == 0 and "parent") or "friend"
+    for _, group in ipairs(CHOICES) do
+        local options = {}
+        for _, kind in ipairs(group[2]) do
+            if N.has_type(env, kind) then
+                local form = N.form(kind)
+                options[#options + 1] = U.option(form.n, SAYS[kind] or (form.n:gsub("^%l", string.upper)), kind == chosen)
+            end
+        end
+        if #options > 0 then kinds[#kinds + 1] = '<optgroup label="' .. group[1] .. '">' .. table.concat(options) .. "</optgroup>" end
+    end
+    for _, one in ipairs(env.people) do if one.id ~= p.id then people[#people + 1] = U.option(int(one.id), one.short) end end
+    people[#people + 1] = U.option("new", "Somebody new…")
+    local who = '<select class="fh-input" id="' .. id .. '-who" name="person_id"' .. (tie and " data-fh-first" or "") .. ">" .. table.concat(people) .. "</select>"
+    return U.form(id, "relate", { of = p.id }) .. '<div class="fh-says"><label for="' .. id .. '-kind">' .. esc(p.short) .. '\'s<span class="fh-sr-only"> relation</span></label>'
+        .. U.select(id .. "-kind", "kind", table.concat(kinds)) .. '<label for="' .. id .. '-who">is<span class="fh-sr-only"> who</span></label>' .. who
+        .. '<label class="fh-says__new" for="' .. id .. '-name">called</label>' .. '<input class="fh-input fh-says__new" id="' .. id .. '-name" name="name" type="text" autocomplete="off" maxlength="100">'
+        .. '</div><p class="fh-muted fh-worked">For mother or father, step-, half- or in-law type it above: <em>Ben is Jonas\'s stepson</em>.</p>'
+        .. '<div class="fh-actions"><button type="submit" class="fh-btn fh-btn--main">Add</button></div></form>'
+end
+
+-- "Lives here: child", with the Role to change behind it.
+local function home_html(p)
+    local id, options, role = "kin-role-" .. int(p.id), {}, p.role or ""
+    if role == "" then options[1] = U.option("", "Choose…", true) end
+    for _, r in ipairs(ROLES) do options[#options + 1] = U.option(r[1], r[2], r[1] == role) end
+    return '<details class="fh-pop__foot fh-in" id="' .. id .. '-more"><summary>' .. (not ROLE_WORD[role] and "Lives here or elsewhere: not said yet" or (p.home and "Lives here: " or "Lives elsewhere: ") .. ROLE_WORD[role]) .. "</summary>"
+        .. U.form(id, "kin_home", { person_id = p.id }) .. U.field(id .. "-role", p.short .. "'s role. Parent, partner and child live here.", U.select(id .. "-role", "role", table.concat(options)))
+        .. '<div class="fh-actions"><button type="submit" class="fh-btn">Save</button></div></form></details>'
+end
+
+local function panel_html(env, g, p)
+    local wanted = U.positive_int(U.first_value(env.query.person)) == p.id
+    local tie = wanted and U.first_value(env.query.tie) or nil
+    if tie and not (N.form(tie) and N.has_type(env, tie)) then tie = nil end
+    local ties, count = ties_html(g, p)
+    local form = add_form(env, g, p, tie)
+    if count > TIES_OPEN then
+        form = '<details class="fh-pop__foot fh-in" id="kin-more-' .. int(p.id) .. '"' .. (tie and " open" or "") .. "><summary>Add somebody</summary>" .. form .. "</details>"
+    elseif count > 0 then
+        form = '<div class="fh-pop__foot">' .. form .. "</div>"
+    end
+    return U.pop("kin-person-" .. int(p.id), "Who belongs to them", p.short, ties .. worked_html(g, p) .. which_html(g, p) .. form .. home_html(p)
+        .. H.page_link(FH.core.entity_url("group", int(p.id)), "Open " .. p.short .. "'s page"), { quiet = true })
+end
+
+-- ---------------------------------------------------------------------------
+-- The page
+-- ---------------------------------------------------------------------------
+
+local function row_html(env, g, p, edits)
+    local url, pop = FH.core.entity_url("group", int(p.id)), "kin-person-" .. int(p.id)
+    local when = N.birthday_text(p, env.today)
+    local more = (when ~= "" and '<span class="fh-item__meta">' .. esc(when) .. "</span>" or "")
+        .. (g and N.lines_html(N.lines(g, p.id), function(id) return esc(g.by[id].short) end) or "")
+    return '<li class="fh-item fh-person" data-key="person:' .. int(p.id) .. '"><span class="fh-avatar" aria-hidden="true">' .. esc(p.emoji or H.first_char(p.name)) .. "</span>"
+        .. '<span class="fh-item__main">' .. (edits and H.name_link(url, p.name, pop) or U.link(url, p.name)) .. "</span>"
+        .. '<div class="fh-person__more">' .. more .. "</div>"
+        .. (edits and '<span class="fh-item__actions">' .. panel_html(env, g, p) .. "</span>" or "") .. "</li>"
+end
+
+function N.page_body(env)
+    local spec, tax = FH.carrier.person, env.tax
+    local id = FH.core.carrier_id(tax, "person")
+    local foot = '<p class="fh-actions">' .. (env.can_write and U.link(FH.core.new_url(spec, id), "Add " .. spec.name:lower(), "fh-btn") or "")
+        .. (#env.people > 0 and U.link(FH.core.list_url(spec, id), "All details of everyone", "fh-btn") or "") .. "</p>"
+    if #env.people == 0 then return '<p class="fh-muted">No people yet.</p>' .. foot end
+    local parts = {}
+    local g, err = N.fetch(env)
+    if N.can_read() then
+        if err then parts[1] = U.notice("Who belongs to whom could not be read: " .. esc(err) .. ". Reload the page to try again.", true, "alert") end
+    else
+        parts[1] = '<p class="fh-muted">This mahresources cannot tell the hub yet who belongs to whom. Update it to see and change it here.</p>'
+    end
+    local edits = g ~= nil and N.can_edit(env.ctx)
+    local open = N.questions(env, g)
+    local q = open[1]
+    if q then parts[#parts + 1] = N.question_html(q, { more = #open - 1 }) end
+    if edits then parts[#parts + 1] = "<p class=\"fh-muted fh-type-it\">You can also type it: <em>Paul is Theo's friend</em>.</p>" end
+
+    local home, family, others = {}, {}, {}
+    for _, p in ipairs(env.people) do
+        local to = p.home and home or (p.role == "grandparent" or p.role == "relative" or g and N.is_family(g, p)) and family or others
+        to[#to + 1] = row_html(env, g, p, edits)
+    end
+    if #env.people >= FIND_FROM then
+        parts[#parts + 1] = '<div class="fh-find">' .. U.field("kin-find", "Find somebody", U.input("kin-find", "find", "search", "", 'data-fh-find="people-home people-family people-others" autocomplete="off" maxlength="60"')
+            .. '<p class="fh-muted" id="kin-find-says" role="status"></p>') .. "</div>"
+    end
+    local function part(key, title, rows, opts)
+        return #rows > 0 and U.section(key, title, '<ul class="fh-list" id="people-' .. key .. '" role="list">' .. table.concat(rows) .. "</ul>", opts) or ""
+    end
+    if #home == 0 then
+        -- Nobody is said to live here yet: then "Family" and "Others" say nothing either.
+        for _, row in ipairs(others) do family[#family + 1] = row end
+        parts[#parts + 1] = part("others", "Everybody", family, q and q.id == "home" and { fold = true, count = #family } or nil)
+    else
+        parts[#parts + 1] = '<div class="fh-kins"><div>' .. part("home", "At home", home) .. "</div><div>" .. part("family", "Family", family)
+            .. part("others", "Friends and others", others) .. "</div></div>"
+    end
+    if #env.people >= 100 then parts[#parts + 1] = '<p class="fh-muted">The hub knows the first 100 people by name. “All details of everyone” has them all.</p>' end
+    parts[#parts + 1] = foot
+    return table.concat(parts)
+end
+
+U.PAGES[#U.PAGES + 1] = { key = "people", path = N.PATH, label = "People", order = 40 }
+
+function N.register()
+    mah.page("people", function(ctx)
+        return U.page(ctx, { key = "people", capture = true, body = N.page_body, after = function(env) return env.can_write and FH.memories.photos_dialog(env) or "" end })
+    end, {
+        title = "People", description = "Who belongs to whom: family, friends and everybody else.",
+        menu = false, parent = "index", hide_sidebar = true,
+    })
+end
+
+FH.css.add([[
+@media (min-width:64rem){.fh-kins{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 1rem;align-items:start}}
+.fh-type-it{margin:0 0 .75rem;font-size:.9375rem}.fh-find{max-width:30rem;margin:0 0 .75rem}.fh-find p{margin:0}
+.fh-hub .fh-person{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:0 .75rem;align-items:start;padding:.5rem 0}.fh-hub .fh-person[hidden]{display:none}
+.fh-person>.fh-avatar{grid-row:1/3;margin-top:.15rem}.fh-hub .fh-person>.fh-item__main{grid-column:2;grid-row:1;font-weight:600}.fh-hub .fh-person>.fh-item__main a{padding:.2rem 0;min-height:0}
+.fh-person__more{grid-column:2/4;grid-row:2}.fh-hub .fh-person__more .fh-item__meta{display:block;text-align:left;max-width:none;margin:0}
+.fh-hub .fh-person>.fh-item__actions{grid-column:3;grid-row:1;margin:-.5rem 0 -.6rem auto}
+.fh-hub .fh-question{border:1px solid var(--fh-line);border-left:.25rem solid var(--fh-link);background:var(--fh-surface);border-radius:.5rem;padding:.75rem;margin:0 0 .75rem}
+.fh-question>p{margin:0;font-weight:600}.fh-hub .fh-question .fh-actions{margin:.6rem 0 0;align-items:center;gap:.35rem .5rem}
+.fh-hub .fh-question .fh-quiet{display:flex;flex-wrap:wrap;align-items:center;gap:0 1rem;margin:.25rem 0 -.5rem}.fh-hub .fh-question .fh-link{background:none;border:0;padding:0;margin:0;display:inline-flex;align-items:center;font:inherit;font-size:.9375rem;color:var(--fh-muted);text-decoration:underline;min-height:2.75rem;cursor:pointer}
+.fh-hub .fh-question .fh-btn[disabled]{opacity:1}.fh-section .fh-question{margin-top:.75rem}.fh-hub .fh-tickrow{margin:.6rem 0 0}
+.fh-ties{list-style:none;margin:0;padding:0}.fh-ties li{display:flex;align-items:center;gap:.5rem;padding:.2rem 0;border-top:1px solid var(--fh-line)}.fh-ties li:first-child{border-top:0}.fh-ties li>span{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+.fh-ties .fh-btn{flex:none}.fh-hub .fh-worked{margin:.4rem 0;font-size:.875rem}
+.fh-which>span{display:inline-flex;gap:.5rem}.fh-hub .fh-which{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .5rem;margin:.4rem 0;font-size:.9375rem}
+.fh-says{display:grid;grid-template-columns:fit-content(40%) minmax(0,1fr);gap:.4rem .6rem;align-items:center}.fh-hub .fh-says label{margin:0;font-size:.9375rem;overflow-wrap:anywhere}
+.fh-says:not(:has(option[value=new]:checked)) .fh-says__new{display:none}
+.fh-in>summary{min-height:2.75rem;display:flex;align-items:center;gap:.4rem;cursor:pointer;font-size:.9375rem;list-style:none}.fh-in>summary::-webkit-details-marker{display:none}
+.fh-in>summary::before{content:"";border:.3rem solid transparent;border-left-color:currentColor;border-right:0}.fh-in[open]>summary::before{transform:rotate(90deg)}
+]])
 end
 
 -- ===== src/47-allergens.lua =====
@@ -33349,7 +35839,7 @@ local function swap(env, line)
     local dinners = plans_between(env, line.days[1], line.days[2])
     if not dinners then return nil end
     local a, b = line.days[1], line.days[2]
-    if not dinners[a] then a, b = b, a end
+    if not dinners[a] then a, b = FH.util.swap(a, b) end
     local dish, there = dinners[a], dinners[b] or ""
     if not dish then return change("Swap", nil, "No dinner is planned for " .. days_text(line.days, env) .. ".") end
     local parts = { { kind = "dinner", title = there, date = a }, { kind = "dinner", title = dish, date = b } }
@@ -33868,7 +36358,7 @@ local function said_plainly(line, people, me)
     end
     local function turns(head, one, other)
         -- Whoever writes it is named last when nobody knows who that is.
-        if one == "I" then one, other = other, one end
+        if one == "I" then one, other = FH.util.swap(one, other) end
         return head .. " " .. one .. " and " .. other .. " take turns every week" .. when .. " "
     end
     -- "One week Lena, the other week Theo", and "Lena one week, Theo the next".
@@ -37610,7 +40100,7 @@ local function one_each(text, opts)
     if not days and read.repeats ~= "weekly" then return nil end
     -- (Of what comes every day it is this week that says who begins.)
     local odd = D.week_number(D.add(read.date, 28)) % 2 == 1
-    if odd ~= parity(first) then one, two = two, one end
+    if odd ~= parity(first) then one, two = FH.util.swap(one, two) end
     return parse(head .. " " .. one .. " and " .. two .. " take turns" .. (days and ", a week each" or ""), opts)
 end
 
@@ -38450,7 +40940,7 @@ end
 local function clean(items)
     local out, seen, extra, long = {}, {}, {}, nil
     for _, raw in ipairs(type(items) == "table" and items or {}) do
-        if #items > 1 and type(raw) == "string" and FH.util.ulen(raw) > S.LABEL_MAX then raw, long = "", FH.memories.cut(raw, 40) end
+        if #items > 1 and type(raw) == "string" and FH.util.ulen(raw) > S.LABEL_MAX then long, raw = FH.memories.cut(raw, 40), "" end
         local label, more = on_top(A.text(type(raw) == "string" and raw:gsub(";", ",") or raw, S.LABEL_MAX))
         if label ~= "" and not seen[norm(label)] then
             seen[norm(label)] = true
@@ -43581,5 +46071,6 @@ function init()
     FH.week.register()
     FH.shopping.register()
     FH.memories.register()
+    FH.kin.register()
 end
 end

@@ -137,7 +137,7 @@ local function swap(env, line)
     local dinners = plans_between(env, line.days[1], line.days[2])
     if not dinners then return nil end
     local a, b = line.days[1], line.days[2]
-    if not dinners[a] then a, b = b, a end
+    if not dinners[a] then a, b = FH.util.swap(a, b) end
     local dish, there = dinners[a], dinners[b] or ""
     if not dish then return change("Swap", nil, "No dinner is planned for " .. days_text(line.days, env) .. ".") end
     local parts = { { kind = "dinner", title = there, date = a }, { kind = "dinner", title = dish, date = b } }

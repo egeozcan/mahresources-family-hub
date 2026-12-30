@@ -88,4 +88,5 @@ function init()
     FH.week.register()
     FH.shopping.register()
     FH.memories.register()
+    FH.kin.register()
 end

@@ -112,6 +112,41 @@ H.eq(keeps_old('  if a then x = f(a) and "z" end'), "x", "the rule finds one")
 H.eq(keeps_old('  x = f(a) and "z" or nil'), nil, "and not one with an end")
 H.eq(keeps_old('  local x = f(a) and "z"'), nil, "nor a new local")
 
+-- `a, b = b, a` leaves the old b in both: this VM sets the first local before it reads the next
+-- value. The first target that a later value of the same assignment reads, or nil.
+local function reads_new(line)
+  -- The brackets of a table are left: a value in one reads the local as well.
+  local bare = line:gsub("^%s*", "then "):gsub("%s+else%s", " then "):gsub("%s+elseif%s", " end if "):gsub("%f[%w]do%s", "then ") .. " end "
+  for names, values in bare:gmatch("%f[%w]then ([%a_][%w_%.%[%]#+]*, [%w_%.%[%]#+, ]-) = ([^=].-)%s+end%f[^%w_]") do
+    local list, depth, from = {}, 0, 1
+    for i = 1, #values do
+      local c = values:sub(i, i)
+      if c:find("[%(%[{]") then depth = depth + 1 elseif c:find("[%)%]}]") then depth = depth - 1 end
+      if c == "," and depth == 0 then
+        list[#list + 1] = values:sub(from, i - 1)
+        from = i + 1
+      end
+    end
+    list[#list + 1] = values:sub(from)
+    local n = 0
+    for name in names:gmatch("[^,%s]+") do
+      n = n + 1
+      for k = n + 1, #list do
+        -- Neither a field of that name nor a key in a table.
+        local value = (" " .. list[k]):gsub("[%.:]%s*[%a_][%w_]*", "."):gsub("[%a_][%w_]* =", "")
+        if name:find("^[%a_][%w_]*$") and value:find("%f[%w_]" .. name .. "%f[^%w_]") then return name end
+      end
+    end
+  end
+  return nil
+end
+H.eq(reads_new("  if x then a, b = b, a end"), "a", "the rule finds a swap")
+H.eq(reads_new("  a, b = f(b, 1), a + 1"), "a", "and a value made of the old one")
+H.eq(reads_new("  a, b = swap(a, b)"), nil, "but no single call")
+H.eq(reads_new("  local a, b = b, a"), nil, "nor new locals")
+H.eq(reads_new("  t.a, t.b = t.b, t.a"), nil, "nor fields")
+H.eq(reads_new("  best, at = part, round"), nil, "nor other values")
+
 for _, path in ipairs(files) do
   local code = code_only(read(path))
   for _, rule in ipairs(banned) do
@@ -125,6 +160,7 @@ for _, path in ipairs(files) do
   end
   for line in code:gmatch("[^\n]+") do
     H.eq(keeps_old(line), nil, path .. " may keep an old value: " .. line)
+    H.eq(reads_new(line), nil, path .. " reads a local after setting it in one assignment (FH.util.swap): " .. line)
   end
   -- The VM allows 200 live locals. Each source file is its own do-block in
   -- plugin.lua, so only one file's are live at once: count the largest block.
