@@ -1118,6 +1118,25 @@ test('a recipe is changed from its own page, and not over what somebody else wro
   await form.getByRole('button', { name: 'Save the recipe' }).click();
   await expect(status()).toContainText('Beet salad saved.');
   expect(await stored()).toBe(`Beet salad: ${text.replace('Cook them.', 'Roast them.')}`);
+
+  // How long it takes and what it is, the same way.
+  await page.locator('#change summary').click();
+  const cook = form.getByLabel('Minutes to cook it');
+  await form.getByLabel('Minutes to prepare it').fill('10');
+  await cook.fill('1 h 30');
+  await form.getByLabel('What it is').selectOption('side');
+  expect((await hub.admin.postJSON('/v1/plugins/family-hub/api/do', { op: 'recipe_change', id: beets, cook_minutes: '45' })).ok()).toBe(true);
+  await form.getByRole('button', { name: 'Save the recipe' }).click();
+  await expect(status()).toContainText('Beet salad was changed since you opened it, so yours was not saved.');
+  await page.getByRole('button', { name: 'Load the newer one' }).click();
+  await expect(cook).toHaveValue('45');
+  await expect(cook).toBeFocused();
+  await form.getByRole('button', { name: 'Save the recipe' }).click();
+  await expect(status()).toContainText('Beet salad saved.');
+  await page.reload();
+  await expect(form.getByLabel('Minutes to prepare it')).toHaveValue('10');
+  await expect(cook).toHaveValue('45');
+  await expect(form.getByLabel('What it is')).toHaveValue('side');
 });
 
 test('a recipe is planned from the top of its page, on a phone', async () => {
