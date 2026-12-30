@@ -49517,16 +49517,19 @@ local function begun(all, views, env)
     table.sort(may_be, function(a, b) return a.date < b.date or a.date == b.date and a.n < b.n end)
     for _, v in ipairs(may_be) do
         local known = false
-        for _, row in ipairs(out) do known = known or (row.meta.repeats_until or v.date) >= v.date and P.same_name(v, row, env.people) end
+        for _, row in ipairs(out) do
+            if (row.meta.repeats_until or v.date) >= v.date and P.same_name(v, row, env.people) then known = true end
+        end
         if not known then add(v) end
     end
     return out
 end
 local function changes_one(v, series, env)
+    local changes = v.kind == "event" and v.date and (v.change or v.cancelled or v.old_date or not v.repeats)
     local out = false
     for _, row in ipairs(series) do
         if -row.id == v.n then return false end
-        out = out or v.kind == "event" and v.date and (v.change or v.cancelled or v.old_date or not v.repeats) and P.same_name(v, row, env.people)
+        if changes and P.same_name(v, row, env.people) then out = true end
     end
     return out
 end
