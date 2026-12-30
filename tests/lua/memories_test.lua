@@ -1459,6 +1459,28 @@ do
   local tax = { groups = { event = 5, institution = 7 }, notes = { todo = 10 } }
   eq(M.loose({ groups = {} }), " AND notes IS EMPTY", "loose pictures before the setup")
   eq(M.loose(tax), " AND notes IS EMPTY AND (owner IS NULL OR (owner.category != 5 AND owner.category != 7))", "neither an appointment card nor a business card is one")
+
+  -- A photo opens in the viewer, a PDF in the browser.
+  local asked = {}
+  local files = { { id = 21, ownerId = 3, name = "card.jpg", contentType = "image/jpeg", hash = "aa" }, { id = 22, ownerId = 3, name = "letter.pdf", contentType = "application/pdf", hash = "bb" },
+    { id = 23, ownerId = 4, name = "one.pdf", contentType = "application/pdf", hash = "cc" }, { id = 24, ownerId = 4, name = "two.pdf", contentType = "application/pdf", hash = "dd" } }
+  _G.mah = { log = function(_, _, about) error(about.error) end, db = {
+    mrql_query = function(q)
+      asked[#asked + 1] = q
+      if q:find("^type = note") then return { items = { { id = 8 } } } end
+      return { items = q:find("owner.category = 5", 1, true) and files or { files[2] } }
+    end,
+    get_resource = function() return { notes = { { id = 8 } } } end } }
+  local env = { tax = tax }
+  local both = M.photo_link(env, { carrier = "event", id = 3, title = "Zoo <trip>" })
+  truthy(both:find('data-resource-id="21"', 1, true) and both:find('>photo</a></span> <a class="fh-seen" href="/v1/resource/view?id=22&amp;v=bb" aria-label="PDF: Zoo &lt;trip&gt;">PDF</a>', 1, true), both)
+  eq(select(2, both:gsub("data%-lightbox%-item", "")), 1, "the PDF is not for the viewer")
+  local two = M.photo_link(env, { carrier = "event", id = 4, title = "Fair" })
+  truthy(two:find('aria-label="PDF: Fair">PDF</a>', 1, true) and two:find('aria-label="PDF 2: Fair">PDF 2</a>', 1, true) and not two:find("lightbox", 1, true), two)
+  truthy(M.photo_link(env, { carrier = "todo", id = 8, title = "Return the form" }):find(">PDF</a>", 1, true), "that of a to-do as well")
+  eq(M.photo_link(env, { carrier = "event", id = 99, title = "x" }), "", "nothing for one that has none")
+  eq(#asked, 3, "read once for the page")
+  truthy(asked[1]:find('(contentType ~ "image/*" OR contentType = "application/pdf") AND owner.category = 5', 1, true), asked[1])
 end
 
 H.finish()

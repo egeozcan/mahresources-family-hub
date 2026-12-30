@@ -525,7 +525,7 @@ an event or a to-do made of it offers `to_memory` as well. `M.keep_with`
 puts the photos with a to-do or gift idea (linked to the note) or an event (owned by it), in
 the default resource category, so that the album leaves them out. `M.put_with` gives files of any kind to an entry that is there
 already, with `entry_unhold` as its undo. `entry_unsave` is the undo
-of both. `M.photo_link` shows them in a row and reads them once for a page, with at most two
+of both. `M.photo_link` shows them in a row, a PDF as a link of its own, and reads them once for a page, with at most two
 queries and one read for each photo of an open to-do. The inbox and the album's count of
 unfiled pictures leave out what belongs to a note, an event or an institution (`M.loose`), and a photo of the
 album is in the inbox neither (`H.unowned`): about nobody alone, it is about all of them.
