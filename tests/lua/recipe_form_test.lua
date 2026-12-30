@@ -97,7 +97,7 @@ do
   truthy(told({}):find("Read by AI from the text you pasted.", 1, true), "a text")
   local plain = form({ read = reading({ from_page = true, entry = { website = "https://example.org/x", servings = false } }).id })
   truthy(line_of(plain):find("Filled in from the page. Look it over, then save. It does not say for how many it is.", 1, true), "without an AI: " .. line_of(plain))
-  falsy(plain:find("fh-read fh-ai", 1, true) or data_of(plain).says, "and without its mark")
+  falsy(plain:find("fh-from__read fh-ai", 1, true) or data_of(plain).says, "and without its mark")
   truthy(told({ suggested = true, entry = { servings = false } }):find("Suggested by an AI, not tried yet. Look it over, then save.", 1, true), "a suggestion")
   local nuts = told({ entry = { lines = { "200 g peanuts" } } })
   truthy(nuts:find("Allergy,", 1, true) and nuts:find("no mark is no guarantee", 1, true), "what is in it for Theo, and that it is no check: " .. nuts)
