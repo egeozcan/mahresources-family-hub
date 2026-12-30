@@ -14,6 +14,7 @@ FH.read.saving = { NEW = {}, DO = {}, BACK = {} }
 local S, R, N = FH.read.saving, FH.read, FH.readings
 local A, M, D, U, H, C = FH.actions, FH.memories, FH.dates, FH.ui, FH.hub, FH.capture
 local contains, copy = FH.util.contains, FH.util.copy
+local P = R.parts
 
 local function quoted(name) return "\226\128\156" .. A.brief(name) .. "\226\128\157" end
 local function url_of(kind, id) return FH.core.entity_url(kind, U.int(id)) end
@@ -251,54 +252,112 @@ function DO.change(_, does, files, env)
 end
 DO.move = DO.change
 
--- From one day on, and with `back` only until another: then the series is three entries, one after the other, and the last
--- of them is as the first.
-function DO.series(v, does, files, env)
-    local item, set, event = does.item, does.set or {}, does.item.carrier == "event"
+-- The parts of a series as they are by now, in their order: an entry of the same letter may have divided it just before.
+local function parts_of(item, env)
     local kind = A.stored_as(item.carrier)
-    if does.on and does.on < does.from then error({ user = "It would end before it begins. Check the days.", field = "repeats_until" }, 0) end
-    local old, back, last = A.entry(kind, item.id, item.carrier, env.tax).meta, nil, nil
+    local row = A.entry(kind, item.id, item.carrier, env.tax)
+    local out = {}
+    for _, one in ipairs({ row, unpack(A.later_parts(item.carrier, kind, row, "1900-01-01", env)) }) do
+        local m = one.meta
+        if m.status ~= "done" and (m.repeats or "") ~= "" then
+            out[#out + 1] = { id = one.id, rule = item.rule, carrier = item.carrier, name = one.name, row = one, date = P.day_of(m.due) or P.day_of(m.date), time = H.event_time(m), repeats = m.repeats, until_day = P.day_of(m.repeats_until) }
+        end
+    end
+    table.sort(out, function(a, b) return a.date < b.date end)
+    return out
+end
+
+-- Sets the days on which a series does not take place: those that it has, but for the ones that `drop` says.
+local function not_on_days(part, days, drop, env)
+    local kind, left = A.stored_as(part.carrier), {}
+    local row = A.entry(kind, part.id, part.carrier, env.tax)
+    for iso in tostring(days or ""):gmatch("%d%d%d%d%-%d%d%-%d%d") do if not drop(iso) then left[#left + 1] = iso end end
+    left = #left > 0 and table.concat(left, ", ") or nil
+    return (row.meta.skips or "") ~= (left or "") and { undo = A.set_meta(kind, row, { skips = left or A.NONE }) } or nil
+end
+
+-- Who has the turn when all is as before again, as if nothing had been between.
+local function same_turns(part, day, env)
+    local old, kind = part.row.meta, A.stored_as(part.carrier)
+    local row = A.entry(kind, part.id, part.carrier, env.tax)
+    if part.carrier == "event" then
+        local with = select(2, FH.rules.goes_along(old, day))
+        return with and with ~= row.meta.with and { undo = A.set_meta(kind, row, { with = with }) } or nil
+    end
+    local who, with = FH.rules.turn(old.with, A.person_id_of(old.usually, env) or part.row.ownerId, env.people, FH.rules.turns_between(old, FH.rules.todo_series(old), old.due, day))
+    if not who or who == row.ownerId and with == row.meta.with then return nil end
+    local undo = A.set_meta(kind, row, { with = with })
+    if who ~= row.ownerId then
+        undo.owner_id, undo.owner_now = row.ownerId or 0, who
+        A.write(kind, row, { owner_id = who })
+    end
+    return { undo = undo }
+end
+
+-- One part of a series, from `one.from` on. With `does.back` it is as before behind the last day, and then the part has
+-- become up to three entries. Returns what was done and the entry that is the changed one.
+local function change_part(one, does, stop, env)
+    local part, set, event = one.item, does.set or {}, one.item.carrier == "event"
+    local old, repeats, back, last = part.row.meta, one.same and part.repeats or does.repeats, nil, nil
     if does.back then
         local after = D.add(does.on, 1)
-        back, last = D.next_round(item.date, item.repeats, after, old.skips, old.repeats_until), D.next_round(does.from, does.repeats, after, nil, old.repeats_until)
+        back, last = D.next_round(part.date, part.repeats, after, old.skips, old.repeats_until), D.next_round(one.from, repeats, after, nil, old.repeats_until)
         if not last then back = nil end
     end
-    -- The days on which it does not take place, but for those that `drop` says. (Rounds are counted without them.)
-    local function not_on_days(days, drop)
-        local row, left = A.entry(kind, item.id, item.carrier, env.tax), {}
-        for iso in tostring(days or ""):gmatch("%d%d%d%d%-%d%d%-%d%d") do if not drop(iso) then left[#left + 1] = iso end end
-        left = #left > 0 and table.concat(left, ", ") or nil
-        return (row.meta.skips or "") ~= (left or "") and { undo = A.set_meta(kind, row, { skips = left or A.NONE }) } or nil
-    end
     local function move(args)
-        args.rule, args.id, args.span, args.split, args.alone = item.rule, item.id, "every", true, back ~= nil
+        args.rule, args.id, args.span, args.split, args.alone = part.rule, part.id, "every", true, not stop
         if not event then args.location = nil end
         return A.OPS.move(args, env)
     end
-    local other = does.repeats ~= item.repeats
-    local out, at = move({ only = does.first, date = does.from, repeats = other and does.repeats or nil, repeats_until = not back and does.on or nil, time = set.time, time_to = set.time_to, location = set.location }), item
+    local other = repeats ~= part.repeats
+    local out, at = move({ only = one.first, date = one.from, repeats = other and repeats or nil, repeats_until = stop, time = set.time, time_to = set.time_to, location = set.location }), part
+    if out.message == "" then out.message = nil end
     if back then
-        out = join(out, not_on_days(A.entry(kind, item.id, item.carrier, env.tax).meta.skips, function(iso) return iso > does.on end))
-        local then_on = move({ only = last, date = back, repeats = other and item.repeats or nil, time = old.time or "", time_to = old.time_to or "", location = old.location or "" })
+        out = join(out, not_on_days(part, A.entry(A.stored_as(part.carrier), part.id, part.carrier, env.tax).meta.skips, function(iso) return iso > does.on end, env))
+        local then_on = move({ only = last, date = back, repeats = other and part.repeats or nil, time = old.time or "", time_to = old.time_to or "", location = old.location or "" })
         -- What it is meanwhile is an entry of its own by now.
         local made = ops_of(then_on.undo)[1]
         if made and made.op == "remove" then
-            at = copy(item)
+            at = copy(part)
             at.id = made.id
         end
-        out = join(out, { undo = then_on.undo, message = "From " .. D.short(back, env.today) .. " on it is as before." })
-        out = join(out, not_on_days(old.skips, function(iso) return iso < back end))
-        out.offer, out.url = nil, url_of(kind, at.id)
+        out = join(join(out, { undo = then_on.undo }), same_turns(part, back, env))
+        out = join(out, not_on_days(part, old.skips, function(iso) return iso < back end, env))
+        out.offer, out.url = nil, url_of(A.stored_as(part.carrier), at.id)
     end
+    return out, at
+end
+
+-- From one day on, or with `on` until another, and with `back` as before after that. A series that was changed before has
+-- several parts: each of them that lies in that time changes, and the others stay as they are.
+function DO.series(v, does, files, env)
+    if does.on and does.on < does.from then error({ user = "It would end before it begins. Check the days.", field = "repeats_until" }, 0) end
+    local parts = parts_of(does.item, env)
+    local list, out, at = P.changed(parts, does, env.today), nil, nil
+    if #list == 0 then error({ user = "It does not take place in that time any more. Check the days.", field = "date" }, 0) end
+    -- It ends on that day: what comes after it goes.
+    local ends = does.on and not does.back and does.on or nil
+    local last = parts[#parts]
+    for _, part in ipairs(ends and parts or {}) do if part.date <= ends then last = part end end
+    local after = does.back and P.next_of({ parts = parts }, D.add(does.on, 1)) or nil
+    for i, one in ipairs(list) do
+        local done, now = change_part(one, does, one.item.id == last.id and ends or nil, env)
+        done = not_on(join(done, add(now, nil, one.fields, env)), now, v.not_on, env)
+        at = at or now
+        out = i == 1 and done or join(out, { undo = done.undo, drop = done.drop })
+    end
+    if ends and list[#list].item.id ~= last.id then out = join(out, A.OPS.move({ rule = last.rule, id = last.id, span = "every", repeats_until = ends, split = true }, env)) end
     local since = "from " .. D.short(does.from, env.today)
-    if out.message == "" then out.message = nil end
-    out = not_on(join(out, add(at, nil, does.fields or {}, env)), at, v.not_on, env)
     if not tostring(out.message):find(since, 1, true) then out.message = since:gsub("^f", "F") .. " on: " .. (out.message or "") end
-    return with_files(out, item.carrier, at.id, files, env)
+    if after then out.message = out.message .. " From " .. D.short(after, env.today) .. " on it is as before." end
+    return with_files(out, does.item.carrier, at.id, files, env)
 end
 function DO.ends(_, does, files, env)
     local item = does.item
-    return with_files(A.OPS.move({ rule = item.rule, id = item.id, span = "every", repeats_until = does.on }, env), item.carrier, item.id, files, env)
+    -- (`split`: the one that has this day may end then as it is, and only those after it go.)
+    local out = A.OPS.move({ rule = item.rule, id = item.id, span = "every", repeats_until = does.on, split = true }, env)
+    if out.message == "" then out.message = A.brief(item.name) .. ": until " .. D.short(does.on, env.today) .. "." end
+    return with_files(out, item.carrier, item.id, files, env)
 end
 
 -- Called off, on one day or on all from one to another.

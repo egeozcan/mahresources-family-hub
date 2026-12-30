@@ -543,7 +543,7 @@ end
 do -- a series that changes for good, one that ends, twice a week
   reset()
   event(50, "Football", "2026-12-01", { time = "16:00", repeats = "weekly", owner = THEO })
-  local good = one({ title = "Football", date = "2027-02-04", time = "17:00", repeats = "weekly", change = "for_good" })
+  local good = one({ title = "Football", date = "2027-02-04", weekday = "thursday", time = "17:00", repeats = "weekly", change = "for_good" })
   eq(says(good, "series"), "\226\128\156Football\226\128\157, every Tue 16:00: from Thu 4 Feb every Thu 17:00.", "a new weekday for good")
   eq(buttons(good, "series"), "From then on* | Only this time | As well", "")
   eq(good.does.what .. good.does.first .. good.does.from .. good.does.set.time, "series2027-02-022027-02-0417:00", "from the round of that week on")
@@ -568,7 +568,7 @@ do -- a hall for the 19th and another weekday from February, in one letter and i
   reset()
   event(50, "Swimming", "2026-12-01", { time = "16:00", repeats = "weekly", owner = THEO })
   local hall = { kind = "event", title = "Swimming", date = "2027-01-19", day_from = "full", location = "North hall", about = { "Theo" }, change = "once" }
-  local february = { kind = "event", title = "Swimming", date = "2027-02-04", day_from = "full", time = "17:00", repeats = "weekly", change = "for_good", about = { "Theo" } }
+  local february = { kind = "event", title = "Swimming", date = "2027-02-04", weekday = "thursday", day_from = "full", time = "17:00", repeats = "weekly", change = "for_good", about = { "Theo" } }
   local view = letter({ hall, february })
   eq(view.entries[1].does.what .. tostring(view.entries[1].does.only) .. view.entries[2].does.what .. view.entries[2].does.from, "add2027-01-19series2027-02-04", "")
   eq(view.open, nil, "both are clear")
@@ -1317,7 +1317,7 @@ do
   local function receipt(store, files) return { kind = "receipt", store = store, amount = 2, date = "2026-12-28", files = files } end
   local function on(entries) local out = {} for i, e in ipairs(entries) do out[i] = table.concat(e.files, "+") .. "" end return table.concat(out, " ") end
   eq(on(check({ receipt("Bakery"), receipt("Garage") }, 2)), "1 2", "two receipts and two photos without a word which is on which: in their order")
-  eq(on(check({ receipt("Bakery"), { kind = "todo", title = "Pay the garage" }, receipt("Garage") }, 2)), "1  2", "")
+  eq(on(check({ receipt("Bakery"), { kind = "todo", title = "Pay the garage" }, receipt("Garage") }, 2)), "  ", "a letter is there as well, and may be on one of them")
   eq(on(check({ receipt("Bakery", { 2 }), receipt("Garage") }, 2)), "2 ", "with one word it is its own business")
   eq(on(check({ receipt("Bakery"), receipt("Garage"), receipt("Chemist") }, 2)), "  ", "three on two are no pairs")
   local view = letter({ receipt("Bakery"), receipt("Garage"), receipt("Chemist") }, { files = 2 })
@@ -1336,6 +1336,36 @@ do
   eq(e.date, "2027-02-22", "a Monday weeks off was printed")
   e = check({ { kind = "event", title = "Football", date = "2027-02-23", weekday = "monday", day_from = "words" } })[1]
   eq(e.date, "2027-01-04", "and one that is none was worked out wrong")
+  e = check({ { kind = "todo", title = "Pay for the trip", ends_on = "2027-02-05" } })[1]
+  eq(e.date, "2027-02-05", "the last day of a to-do is the day by which it is done")
+  e = check({ { kind = "todo", title = "Sell cakes", starts_on = "2027-02-01", ends_on = "2027-02-05" } })[1]
+  eq(e.date .. tostring(e.last_day), "2027-02-05nil", "")
+  e = check({ { kind = "todo", title = "Sell cakes", date = "2027-02-01", ends_on = "2027-02-05" } })[1]
+  eq(e.date, "2027-02-01", "a day of its own stays")
+  e = check({ { kind = "event", shift = "early", date = "2027-02-01", ends_on = "2027-02-05", repeats = "daily", about = { "Jonas" } } })[1]
+  eq(e.date .. e.ends_on .. tostring(e.repeats) .. tostring(e.repeats_until), "2027-02-012027-02-05nilnil", "five early shifts are not every day")
+
+  -- What is put right of what comes every week is about its rounds.
+  local env = environment()
+  local function corrected(entry, change)
+    entry.title = "Football"
+    change.n, change.kind = 1, entry.kind
+    local reading = { id = "r", kind = "letter", state = "open", entries = check({ entry }), side = { entries = {} }, files = {} }
+    return R.merge(reading, R.check({ entries = { change } }, env, { correction = true }), env).entries[1]
+  end
+  local function weekly() return { kind = "event", date = "2027-02-22", repeats = "weekly", repeats_until = "2027-03-08", day_from = "full" } end
+  e = corrected(weekly(), { ends_on = "2027-03-22" })
+  eq(tostring(e.ends_on) .. e.repeats_until, "nil2027-03-22", "until two weeks later")
+  e = corrected(weekly(), { ends_on = "2027-02-23" })
+  eq(e.ends_on .. e.repeats_until, "2027-02-232027-03-08", "each of them for two days")
+  e = corrected(weekly(), { ends_on = "2027-03-22", repeats_until = "2027-03-29" })
+  eq(e.repeats_until, "2027-03-29", "")
+  e = corrected({ kind = "event", date = "2027-02-22", ends_on = "2027-03-22", day_from = "full" }, { repeats = "weekly" })
+  eq(tostring(e.ends_on) .. e.repeats_until, "nil2027-03-22", "every week, and not four weeks long")
+  e = corrected({ kind = "todo", date = "2027-02-22", repeats = "weekly", day_from = "full" }, { ends_on = "2027-03-22" })
+  eq(e.date .. e.repeats_until, "2027-02-222027-03-22", "a job of every week")
+  e = corrected({ kind = "todo", date = "2027-02-22", day_from = "full" }, { ends_on = "2027-03-22" })
+  eq(e.date .. tostring(e.repeats_until), "2027-03-22nil", "and one of once")
 end
 
 H.finish()

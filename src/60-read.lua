@@ -552,12 +552,9 @@ local function clean(raw, k, people, files)
     local field = R.KIND[k.key].field
     if field.old_date and not named.date then
         e.date = R.value(field.date, raw.starts_on)
-        named.date = e.date and true
+        named.date = e.date and "starts_on"
     end
-    if field.repeats_until and not field.ends_on and not named.repeats_until and e.repeats then
-        e.repeats_until = R.value(field.repeats_until, raw.ends_on)
-        named.repeats_until = e.repeats_until and true
-    end
+    if field.repeats_until and not field.ends_on then e.last_day = R.value(field.date, raw.ends_on) end
     e.quote = R.tame(raw.quote, 300)
     e.day_from = DAY_FROM[raw.day_from] and raw.day_from or nil
     e.day_words = raw.day_words and R.tame(raw.day_words, 80) or nil
@@ -567,6 +564,16 @@ local function clean(raw, k, people, files)
         return n and n == math.floor(n) and n >= 1 and n <= (files or 0) and n or nil
     end)
     return e, named
+end
+
+-- A to-do has no last day: with one that comes again it is that of its rounds, and else the day by which it is done.
+local function settle_last_day(e, named, repeats)
+    local last, name = e.last_day, (e.repeats or repeats) and "repeats_until" or "date"
+    e.last_day = nil
+    if last and (not named[name] or named[name] == "starts_on") then
+        e[name] = last
+        named[name] = true
+    end
 end
 
 local function label_of(k, name, value)
@@ -690,12 +697,13 @@ local function tidy(entries)
     return out
 end
 
--- A small model does not say on which photo a receipt is. Two of them and two photos: one on each, in their order.
+-- A small model does not say on which photo a receipt is. Two of them and two photos, and nothing else that one of these
+-- may be: one on each, in their order.
 local function in_order(entries, files)
     local papers = {}
     for _, e in ipairs(entries) do
-        if e.files[1] then return end
-        if R.PAPERS[e.kind] then papers[#papers + 1] = e end
+        if e.files[1] or not R.PAPERS[e.kind] then return end
+        papers[#papers + 1] = e
     end
     if files < 2 or #papers ~= files then return end
     for n, e in ipairs(papers) do e.files = { n } end
@@ -717,9 +725,12 @@ function R.check(reply, env, opts)
         if e and k.key == "event" then
             if e.shift == "other" or not e.shift and e.event_kind == "shift" then e.shift = R.shift_of(e.title, true, env.people) end
             if e.shift then e.event_kind = "shift" end
+            -- Five days of it have a last day, and are not every day.
+            if e.shift and e.ends_on and e.repeats == "daily" then e.repeats = nil end
         end
         local free = e and is_free(e)
         if e and not (opts.correction and raw.n) then give_name(e, raw) end
+        if e and not opts.correction then settle_last_day(e, named) end
         if e and opts.correction then
             e.n = type(raw.n) == "number" and raw.n or nil
             e.named = named
@@ -772,6 +783,7 @@ function R.merge(reading, answer, env)
     for _, d in ipairs(answer.entries or {}) do
         local e, named = at[d.n or 0], d.named or {}
         d.named = nil
+        settle_last_day(d, named, e and e.repeats)
         if e then
             local hers = side.entries[tostring(e.n)] or {}
             local fields, was = hers.fields or {}, e.date
@@ -790,6 +802,9 @@ function R.merge(reading, answer, env)
                     e[f.name], fields[f.name] = d[f.name], nil
                 end
             end
+            -- "Until 22 March", said of what comes every week: that is the last day of the rounds, in place of the one they had.
+            local before_that = e.repeats_until
+            if named.ends_on and not named.repeats_until and R.KIND[e.kind].field.old_date then e.repeats_until = nil end
             if named.date or d.weekday then
                 for _, name in ipairs(WITH_DAY) do e[name] = d[name] end
                 if hers.answers then hers.answers.late = nil end
@@ -798,6 +813,8 @@ function R.merge(reading, answer, env)
                 if by ~= 0 and e.ends_on and not named.ends_on and R.KIND[e.kind].field.old_date then e.ends_on = D.add(e.ends_on, by) end
                 settle_days(e, reading.letter_date, env.today)
             end
+            settle_rounds(e)
+            e.repeats_until = e.repeats_until or not named.repeats_until and before_that or nil
             if d.quote ~= "" then e.quote = d.quote end
             if d.files[1] then e.files = d.files end
             if not next(e.changed) then e.changed = nil end

@@ -35,7 +35,7 @@ local low, meta, day_of, code, same_name, same_place = P.low, P.meta, P.day_of, 
 -- `instead` in one that is new lists the shifts it takes the place of, `parts` the stretches of days that are missing.
 
 local function ref(item)
-    return { id = item.id, rule = item.rule, carrier = item.carrier, name = item.name, date = item.date, time = item.time, time_to = item.time_to, owner_id = item.owner_id, repeats = item.repeats, first = item.first, last = item.last, until_day = item.until_day, url = item.url or item.row and FH.core.entity_url(item.row.entity_type or (item.carrier == "todo" and "note" or "group"), U.int(item.id)) }
+    return { series = item.row and meta(item.row).series or nil, id = item.id, rule = item.rule, carrier = item.carrier, name = item.name, date = item.date, time = item.time, time_to = item.time_to, owner_id = item.owner_id, repeats = item.repeats, first = item.first, last = item.last, until_day = item.until_day, url = item.url or item.row and FH.core.entity_url(item.row.entity_type or (item.carrier == "todo" and "note" or "group"), U.int(item.id)) }
 end
 
 local function quoted(name) return "\226\128\156" .. A.brief(name) .. "\226\128\157" end
@@ -98,7 +98,7 @@ local function compare(v, item, today)
         if v.repeats ~= item.repeats then
             out.set.repeats, out.set.repeats_until = v.repeats, v.repeats_until
             other[#other + 1] = (H.repeats_label(v.repeats, v.date) or "again and again") .. (as_said and " " .. as_said or "") .. " instead of " .. (item.repeats and H.repeats_label(item.repeats, item.date) or "only once")
-        elseif as_said and last ~= v.repeats_until then
+        elseif as_said and not P.same_end(item, last, v.repeats_until) then
             (last and out.set or out.fields).repeats_until = v.repeats_until
             if last then other[#other + 1] = as_said .. " instead of " .. D.day_month(last) else news[#news + 1] = as_said end
         end
@@ -133,6 +133,18 @@ local function compare(v, item, today)
     return out
 end
 
+-- The parts of a series that a change is about and that do not have it yet, each with the `fields` that are new there; all of
+-- them where nothing is.
+function P.changed(parts, does, today)
+    local all, out, set, more = P.stretch(parts, does), {}, does.set or {}, does.fields or {}
+    for _, one in ipairs(all) do
+        local new = compare({ kind = one.item.carrier, time = set.time, time_to = set.time_to, location = set.location, details = more.details, bring = more.bring }, one.item, today)
+        one.fields = { details = new.fields.details, bring = new.fields.bring }
+        if not one.same or next(new.fields) or next(new.set) then out[#out + 1] = one end
+    end
+    return #out > 0 and out or all
+end
+
 local function first_up(text) return (text:gsub("^%l", string.upper)) end
 
 -- "That was last week."
@@ -149,16 +161,6 @@ local function near_day(day, weekday)
         for _, at in ipairs({ D.add(day, -i), D.add(day, i) }) do if D.weekday_name(at) == weekday then return at end end
     end
     return day
-end
-
--- The round of a series that is nearest to a day.
-local function round_near(item, day)
-    local skips = item.row and meta(item.row).skips
-    local after = D.next_round(item.date, item.repeats, day, skips, item.until_day)
-    local before = nil
-    for _, at in ipairs(D.occurrences(item.date, item.repeats, D.add(day, -62), day, skips, item.until_day)) do before = at end
-    if not after or before and D.diff(before, day) <= D.diff(day, after) then return before or after end
-    return after
 end
 
 -- At the same time: who has to be in two places, and who is not there at all.
@@ -214,7 +216,7 @@ end
 local function value_of(verb, item, all)
     local twice = 0
     for _, one in ipairs(all or {}) do if low(one.name) == low(item.name) then twice = twice + 1 end end
-    return verb .. ":" .. low(item.name) .. (twice > 1 and "|" .. (item.time or item.date or U.int(item.id)) or "")
+    return verb .. ":" .. low(item.name) .. (twice > 1 and "|" .. (item.time or item.date or U.int(item.id)) .. (item.repeats and item.date and "|" .. item.date or "") or "")
 end
 
 -- The day: none, another weekday than the printed one, one that was worked out, one that is over. False when nothing more
@@ -447,6 +449,22 @@ end
 
 local function rhythm(repeats, day, time) return (H.repeats_label(repeats, day) or "again and again") .. (time and " " .. time or "") end
 
+-- "From 1 February in hall 2", of what is every Tuesday: 1 February is a Monday, and it is about the Tuesday after that. When
+-- the letter names a weekday, or she has chosen the day, it is meant. A day that is called off anyway is no first one. True
+-- when nothing but the day is new: then it is for her to say whether that is another weekday.
+local function on_a_round(v, found)
+    for _, item in ipairs(found) do
+        if item.same_name or v.change and #found == 1 then
+            local round, part = P.next_of(item, v.date, true)
+            local only_a_day = round and round ~= v.date and not v.weekday and not v.hers.date and (not v.repeats or v.repeats == part.repeats) and (v.change or not v.time or v.time == part.time)
+            local news = v.time_to or v.location or v.bring or v.details or v.repeats_until
+            for _, one in ipairs(v.time and item.parts or {}) do news = news or one.time ~= v.time end
+            if round == v.date or only_a_day and news then v.date = P.next_of(item, v.date) or v.date end
+            return only_a_day and not news
+        end
+    end
+end
+
 -- What comes every week: the same one, one that changes for good, one that ends, or one more. True when it is settled.
 local function look_for_series(look, known, env, all)
     local v, today = look.v, env.today
@@ -454,8 +472,13 @@ local function look_for_series(look, known, env, all)
     local ends = v.change == "for_good" and not v.repeats and (v.cancelled and D.add(v.date or today, -1) or (not v.date or v.date == v.repeats_until) and v.repeats_until) or nil
     if ends then
         local choices = {}
-        for i, item in ipairs(found) do choices[i] = { value = value_of("ends", item, found), label = #found == 1 and "End it then" or quoted(item.name) .. ", " .. rhythm(item.repeats, item.date, item.time), chosen = #found == 1 and item.same_name or nil, does = { what = "ends", item = ref(item), on = ends } } end
-        if #found == 0 or #found == 1 and found[1].until_day == ends then
+        for i, item in ipairs(found) do
+            local part = item
+            for _, one in ipairs(item.parts) do if one.date <= ends then part = one end end
+            choices[i] = { value = value_of("ends", item, found), label = #found == 1 and "End it then" or quoted(item.name) .. ", " .. rhythm(item.repeats, item.date, item.time), chosen = #found == 1 and item.same_name or nil, does = { what = "ends", item = ref(part), on = ends } }
+        end
+        local last = found[1] and found[1].parts[#found[1].parts]
+        if #found == 0 or #found == 1 and P.same_end(last, last.until_day, ends) then
             look.say("series", #found == 0 and "It ends on " .. D.day_month(ends) .. "; the hub does not have it." or "In the hub already: " .. quoted(found[1].name) .. " ends on " .. D.day_month(ends) .. ".")
             look.nothing()
             return true
@@ -466,53 +489,91 @@ local function look_for_series(look, known, env, all)
         return true
     end
     if not v.date or #found == 0 then return false end
+    local unclear = on_a_round(v, found)
     local set = { time = v.time, time_to = v.time_to, location = not v.maybe_there and v.location or nil }
-    -- What is different from that day on: { rhythm, other, news, fields }, the first three in words.
-    local function differs(item)
-        local rest = FH.util.copy(v)
-        rest.time, rest.repeats, rest.repeats_until, rest.not_on = nil, nil, nil, nil
-        local new, now = compare(rest, item, today), rhythm(v.repeats or item.repeats, v.date, v.time or item.time)
-        return { rhythm = now ~= rhythm(item.repeats, item.date, item.time) and now or nil, other = new.other, news = new.news, fields = { details = new.fields.details, bring = new.fields.bring } }
+    -- When the letter's day is one of its rounds as it is, each part of a series keeps its own weekday.
+    local function change_of(item)
+        local round, part = P.next_of(item, v.date, true)
+        return { what = "series", from = v.date, on = v.repeats_until, set = set, fields = { details = v.details, bring = v.bring },
+            repeats = (round ~= v.date or v.repeats and v.repeats ~= part.repeats) and (v.repeats or item.repeats) or nil }
     end
-    local function change(item) return { what = "series", item = ref(item), first = round_near(item, v.date), from = v.date, set = set, fields = differs(item).fields, repeats = v.repeats or item.repeats, on = v.repeats_until } end
+    -- What is different for a part from a day on: { rhythm, other, news }, in words.
+    local function differs(one, repeats)
+        local rest, item = FH.util.copy(v), one.item
+        rest.time, rest.repeats, rest.repeats_until, rest.not_on = nil, nil, nil, nil
+        local new, now = compare(rest, item, today), rhythm(repeats or item.repeats, one.from, v.time or item.time)
+        return { rhythm = (not one.same or now ~= rhythm(item.repeats, item.date, item.time)) and now or nil, other = new.other, news = new.news, fields = new.fields }
+    end
+    -- What Save has to do, and where it begins: with the first part for which anything is new. "Hall 2 until 22 March", said
+    -- while it is there until the 8th, is about the time after that. Also what is new, nil when nothing is, the part, and
+    -- whether the letter means it: one that only tells how it is anyway knows nothing of a hall for three weeks.
+    local function change(item)
+        local does = change_of(item)
+        local parts = P.stretch(item.parts, does)
+        local one, new, sure = parts[1] or { item = item, from = v.date, first = v.date }, nil, true
+        for i, part in ipairs(parts) do
+            local now = differs(part, does.repeats)
+            if not new and (now.other or v.change and (now.rhythm or now.news)) then one, new, sure = part, now, i == 1 or v.change ~= nil end
+        end
+        does.item, does.from, does.first = ref(one.item), one.from, one.first
+        return does, new, one.item, sure and not unclear and item.same_name
+    end
+    -- Nothing of it is new but perhaps its last day.
+    local function as_it_is(item)
+        local does, _, part = change(item)
+        -- That for a while all is as ever is no end of it, and neither is one behind which it goes on in another way.
+        local parts = P.stretch(item.parts, does)
+        local last = parts[#parts] and parts[#parts].item or item
+        if v.change == "once" or v.for_a_while or last ~= item.parts[#item.parts] then v.repeats_until = nil end
+        if v.change == "for_good" then v.repeats = v.repeats or part.repeats end
+        look_at_same(look, v.repeats_until and last or part, env, item.same_name)
+        return true
+    end
+    local function whole(id)
+        for _, item in ipairs(found) do for _, part in ipairs(item.parts) do if part.id == id then return item end end end
+        return nil
+    end
     -- "From 10 to 24 February in the other hall": the last day is that of the change, and seldom that of all of it.
     local function and_then()
         local does = look.out.does
-        if does.what ~= "series" or not does.on or does.item.until_day == does.on then return end
-        local text = "That is until " .. D.short(does.on, today) .. "."
-        if does.item.until_day and does.item.until_day < does.on then return look.say("after", text) end
+        if does.what ~= "series" or not does.on then return end
+        local item, text = whole(does.item.id), "That is until " .. D.short(does.on, today) .. "."
+        if not P.next_of(item, D.add(does.on, 1)) then
+            -- It ends then by itself, or goes on until then from now on.
+            local last = item.parts[#item.parts]
+            if P.same_end(does.repeats and { date = does.from, repeats = does.repeats } or last, last.until_day, does.on) then does.on = nil else look.say("after", text) end
+            return
+        end
         local back, over = FH.util.copy(does), FH.util.copy(does)
         back.back = true
         look.ask("after", text .. " And then?", { { value = "back", label = "As before", chosen = true, does = back }, { value = "ends", label = "It ends then", does = over } })
     end
-    local function from_then(item)
-        local new, first = differs(item), round_near(item, v.date)
-        local said = {}
+    local function from_then(whole_one)
+        local does, new, item, sure = change(whole_one)
+        if not new then return as_it_is(whole_one) end
+        local said, from, first = {}, does.from, does.first
         for _, part in ipairs({ new.rhythm or false, new.other or false }) do if part then said[#said + 1] = part end end
         local text = quoted(item.name) .. ", " .. rhythm(item.repeats, item.date, item.time)
-        text = text .. (#said > 0 and ": from " .. D.short(v.date, today) .. " " .. table.concat(said, ", ") .. "." .. (new.news and " New: " .. new.news .. "." or "") or ". New from " .. D.short(v.date, today) .. " on: " .. tostring(new.news) .. ".")
+        text = text .. (#said > 0 and ": from " .. D.short(from, today) .. " " .. table.concat(said, ", ") .. "." .. (new.news and " New: " .. new.news .. "." or "") or ". New from " .. D.short(from, today) .. " on: " .. tostring(new.news) .. ".")
         look.ask("series", text, {
-            { value = value_of("then", item), label = "From then on", chosen = item.same_name or nil, does = change(item) },
-            { value = "once", label = "Only this time", does = { what = first == v.date and "change" or "move", item = ref(item), from = first, to = first ~= v.date and v.date or nil, set = set, fields = new.fields, only = first }, set = {} },
+            { value = value_of("then", item), label = "From then on", chosen = sure or nil, does = does },
+            { value = "once", label = "Only this time", does = { what = first == from and "change" or "move", item = ref(item), from = first, to = first ~= from and from or nil, set = set, fields = new.fields, only = first }, set = {} },
             { value = "new", label = "As well" },
         })
         and_then()
         return true
     end
     local function same_round(item, e)
-        return D.next_repeat(item.date, item.repeats, e.date) == e.date and (not e.repeats or e.repeats == item.repeats) and (not e.time or not item.time or e.time == item.time)
+        local at, part = P.next_of(item, e.date, true)
+        return at == e.date and (not e.repeats or e.repeats == part.repeats) and (not e.time or not part.time or e.time == part.time)
     end
     for _, item in ipairs(found) do
         if item.same_name and same_round(item, v) then
             -- What was before that day stays as it was, and is not in the new hall since October.
-            local new = differs(item)
-            local later = v.date > item.date or v.repeats_until and v.repeats_until ~= item.until_day
-            if later and (new.other or v.change and (new.rhythm or new.news)) then return from_then(item) end
-            -- (That for a while all is as ever is no end of it.)
-            if v.change == "once" or v.for_a_while then v.repeats_until = nil end
-            if v.change == "for_good" then v.repeats = v.repeats or item.repeats end
-            look_at_same(look, item, env, true)
-            return true
+            local does, new = change(item)
+            local later = does.from > item.date or #item.parts > 1 or v.repeats_until and not P.same_end(item, item.until_day, v.repeats_until)
+            if later and new then return from_then(item) end
+            return as_it_is(item)
         end
     end
     -- "Tuesdays 16:00 and Thursdays 17:00", with Tuesday in the hub: Thursday is new, and nothing changes.
@@ -525,14 +586,14 @@ local function look_for_series(look, known, env, all)
     for _, item in ipairs(found) do if not one and v.old_date and D.next_repeat(item.date, item.repeats, v.old_date) == v.old_date then one = item end end
     if v.change == "for_good" or v.change and v.repeats then
         if one then return from_then(one) end
-        for i, item in ipairs(found) do choices[i] = { value = value_of("then", item, found) .. "|" .. item.date, label = quoted(item.name) .. ", " .. rhythm(item.repeats, item.date, item.time), does = change(item) } end
+        for i, item in ipairs(found) do choices[i] = { value = value_of("then", item, found) .. "|" .. item.date, label = quoted(item.name) .. ", " .. rhythm(item.repeats, item.date, item.time), does = (change(item)) } end
         choices[#choices + 1] = { value = "new", label = "As well" }
         look.ask("series", "From " .. D.short(v.date, today) .. " " .. rhythm(v.repeats or found[1].repeats, v.date, v.time) .. ". Which one changes?", choices)
         and_then()
         return true
     end
     if not v.repeats then return false end
-    for i, item in ipairs(found) do choices[i + 1] = { value = value_of("then", item, found) .. (#found > 1 and "|" .. item.date or ""), label = #found == 1 and "Instead" or "Instead of " .. rhythm(item.repeats, item.date, item.time), does = change(item) } end
+    for i, item in ipairs(found) do choices[i + 1] = { value = value_of("then", item, found) .. (#found > 1 and "|" .. item.date or ""), label = #found == 1 and "Instead" or "Instead of " .. rhythm(item.repeats, item.date, item.time), does = (change(item)) } end
     choices[1] = { value = "new", label = "As well" }
     look.ask("series", quoted(found[1].name) .. " is " .. rhythm(found[1].repeats, found[1].date, found[1].time) .. ". Is this", choices)
     and_then()
@@ -578,13 +639,12 @@ end
 local function in_that_time(v, known, env)
     local found = P.series_of(v, known, env)
     for _, item in ipairs(found) do
-        local skips = item.row and meta(item.row).skips
+        local first, part = P.next_of(item, v.date)
         -- One that says neither that it is a change nor on which weekday may be a week of its own, with the same name.
-        local is_it = item.same_name and (v.change or not v.time or v.weekday and v.weekday == D.weekday_name(item.date)) or v.change and #found == 1
-        local first = is_it and not (item.last and item.first and item.last > item.first) and D.next_round(item.date, item.repeats, v.date, skips, item.until_day)
-        if first and first <= v.ends_on then
-            local more = D.next_round(item.date, item.repeats, D.add(first, 1), skips, item.until_day)
-            if more and more <= v.ends_on then v.repeats, v.repeats_until, v.for_a_while = item.repeats, v.ends_on, true end
+        local is_it = item.same_name and (v.change or not v.time or v.weekday and first and v.weekday == D.weekday_name(part.date)) or v.change and #found == 1
+        if is_it and first and first <= v.ends_on and not (item.last and item.first and item.last > item.first) then
+            local more = P.next_of(item, D.add(first, 1))
+            if more and more <= v.ends_on then v.repeats, v.repeats_until, v.for_a_while = part.repeats, v.ends_on, true end
             v.date, v.ends_on = first, nil
             return
         end
@@ -751,7 +811,9 @@ local function look_at_file(look, seen)
     local same = (#v.files > 0 or #seen.files < 2) and "It is on the same " .. what .. " as " .. quoted(first and first.title or "") or "The AI did not say which " .. what .. " it is on"
     if not there then return first and look.ask("file", same .. ", and a " .. what .. " can be filed once.", { own }) end
     local new = there.carrier == R.KIND[v.kind].carrier and compare_paper(v, there.row, there.carrier) or nil
-    local fits = new and #new.differs == 0 and (new.same > 0 or low(there.name) == low(v.title)) or false
+    -- (The record of one child is not that of another.)
+    local whose, theirs = (v.kind == "id_document" or v.kind == "medical_record") and v.about and v.about[1], there.row.ownerId
+    local fits = new and not (whose and theirs and whose ~= theirs) and #new.differs == 0 and (new.same > 0 or low(there.name) == low(v.title)) or false
     if fits and not new.news and v.on ~= true then
         look.say("file", "In the hub already: " .. quoted(there.name) .. ".")
         return look.nothing()

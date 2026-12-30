@@ -1518,6 +1518,7 @@ A.op("recreate", function(args, env)
     })
     if type(args.tags) == "table" then A.must(mah.db.add_tags(kind, row.id, args.tags)) end
     if U.positive_int(args.was) and (args.carrier == "todo" or args.carrier == "event") then FH.away.known_as(kind, U.positive_int(args.was), row.id, env) end
+    if U.positive_int(args.was) then FH.readings.known_as(kind, U.positive_int(args.was), row.id) end
     if type(args.resource_ids) == "table" and #args.resource_ids > 0 then FH.memories.hold_again(env, kind, row.id, args.resource_ids) end
     for _, one in ipairs(type(args.stand_ins) == "table" and args.stand_ins or {}) do
         if one.carrier ~= args.carrier or type(one.meta) ~= "table" then A.fail("That cannot be undone here.") end
@@ -2470,7 +2471,7 @@ local function split_series(kind, row, args, env)
         A.write(kind, row, { owner_id = owner })
         row.ownerId = owner ~= 0 and owner or nil
     end
-    return { undo = undo, copy = { op = "remove", carrier = event and "event" or "todo", id = copy.id }, from = target }
+    return { undo = undo, copy = { op = "remove", carrier = event and "event" or "todo", id = copy.id, part_of = row.id }, from = target }
 end
 
 -- Another date, time, person or company. Of something that repeats only the round

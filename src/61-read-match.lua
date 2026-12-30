@@ -216,6 +216,9 @@ local function whose_is(item, e, env)
     local owner, named = H.person_in(env, item.owner_id), C.all_mentioned(item.name, env.people)
     local ids = { owner and owner.id }
     for _, id in ipairs(company) do ids[#ids + 1] = id end
+    -- Who takes turns with the one whose turn it is now has it as well.
+    local turns = tostring(item.with or item.row and meta(item.row).with or ""):match("^" .. FH.rules.TURNS .. "(.+)$")
+    for _, id in ipairs(FH.rules.company(turns, env.people)) do ids[#ids + 1] = id end
     for _, p in ipairs(named) do ids[#ids + 1] = p.id end
     for _, id in ipairs(ids) do if contains(about, id) then return "same" end end
     if #about == 0 then return #ids > 0 and "grown" or "nobody" end
@@ -337,17 +340,98 @@ local function coming(e, known, env)
     return out
 end
 
--- What comes again and again under this name, for one of those it is about: that of the same day and time first.
-local function series_of(e, known, env)
-    local out = {}
-    for _, item in ipairs(e.kind == "todo" and known.todos or known.series) do
-        local whose = whose_is(item, e, env)
-        if item.repeats and item.date and not item.done and whose ~= "other" and not (item.until_day and item.until_day < (e.date or env.today)) and (same_name(e, item, env.people) or e.change and R.shares(e.title, item.name, env.people)) then
-            item.same_name = same_name(e, item, env.people)
-            table.insert(out, item)
+-- A series that was changed from some day on is several entries, one after the other (`meta.series`). For a letter it is one:
+-- the first of them that is still to come, with all of them as its `parts`. Where they take turns the next one of them has
+-- another owner, and it is one of them all the same.
+local function as_one(found, all, from)
+    local out, seen = {}, {}
+    local function series(item) return (item.row and meta(item.row).series or "") ~= "" and meta(item.row).series or nil end
+    for _, item in ipairs(found) do
+        local key, parts = series(item), { item }
+        if not key or not seen[key] then
+            if key then
+                seen[key], parts = true, {}
+                for _, part in ipairs(all) do
+                    if series(part) == key and part.repeats and part.date and not part.done and not (part.until_day and part.until_day < from) then parts[#parts + 1] = part end
+                end
+                table.sort(parts, function(a, b) return a.date < b.date end)
+            end
+            local one, is_it = parts[1], item.is_it
+            for _, part in ipairs(found) do if key and series(part) == key then is_it = is_it or part.is_it end end
+            if one then
+                one.parts, one.same_name = parts, is_it
+                out[#out + 1] = one
+            end
         end
     end
     return out
+end
+
+local function skips_of(part) return part.row and meta(part.row).skips or nil end
+
+-- The first round of a series on a day or after it, and the part it belongs to. With `all` also one that was called off.
+local function next_of(item, day, all)
+    for _, part in ipairs(item.parts or { item }) do
+        local at = D.next_round(part.date, part.repeats, day, not all and skips_of(part) or nil, part.until_day)
+        if at then return at, part end
+    end
+    return nil
+end
+
+-- Whether a series ends on the one day as on the other: no round lies between them.
+local function same_end(part, a, b)
+    if a == b then return true end
+    if not a or not b then return false end
+    if a > b then a, b = FH.util.swap(a, b) end
+    return D.next_round(part.date, part.repeats, D.add(a, 1), nil, b) == nil
+end
+
+-- The round of a series that is nearest to a day. One that was called off is none: then it is the next one, or it is the
+-- last one before that.
+local function round_near(part, day)
+    local function around(skips)
+        local after, before = D.next_round(part.date, part.repeats, day, skips, part.until_day), nil
+        for _, at in ipairs(D.occurrences(part.date, part.repeats, D.add(day, -62), day, skips, part.until_day)) do before = at end
+        return before, after
+    end
+    local before, after = around(nil)
+    local near = (not after or before and D.diff(before, day) <= D.diff(day, after)) and before or after
+    return near and D.next_round(part.date, part.repeats, near, skips_of(part), part.until_day) or around(skips_of(part)) or near
+end
+
+-- What a change is about, { from, on, repeats }, from one day on and maybe until another: { item = a part of the series,
+-- from = the day on which the new one begins, first = the round in whose place it is, same = the rhythm stays }. Without
+-- `repeats` each part keeps its own.
+local function stretch(parts, does)
+    local out = {}
+    for _, part in ipairs(parts) do
+        local since = part.date > does.from and part.date or does.from
+        if (not part.until_day or part.until_day >= since) and not (does.on and since > does.on) then
+            local new = does.repeats and D.next_round(does.from, does.repeats, since) or nil
+            local same = not does.repeats or does.repeats == part.repeats and D.next_round(part.date, part.repeats, since) == new
+            local from = same and D.next_round(part.date, part.repeats, since, skips_of(part), part.until_day) or not same and new or nil
+            if from and not (does.on and from > does.on) then
+                -- (Of a part that begins later the new rhythm takes all.)
+                out[#out + 1] = { item = part, from = from, first = same and from or since == does.from and round_near(part, from) or next_of({ parts = { part } }, part.date), same = same }
+            end
+        end
+    end
+    return out
+end
+
+-- What comes again and again under this name, for one of those it is about: that of the same day and time first.
+local function series_of(e, known, env)
+    local out, all, from = {}, e.kind == "todo" and known.todos or known.series, e.date or env.today
+    for _, item in ipairs(all) do
+        local whose = whose_is(item, e, env)
+        -- (Of one that was changed before, a part that is over says as well that it is the one.)
+        local over = item.until_day and item.until_day < from and (item.row and meta(item.row).series or "") == ""
+        if item.repeats and item.date and not item.done and whose ~= "other" and not over and (same_name(e, item, env.people) or e.change and R.shares(e.title, item.name, env.people)) then
+            item.is_it = same_name(e, item, env.people)
+            table.insert(out, item)
+        end
+    end
+    return as_one(out, all, from)
 end
 
 -- ---------------------------------------------------------------------------
@@ -411,6 +495,6 @@ function R.match_paper(e, known, env)
     return out
 end
 
-for name, fn in pairs({ low = low, meta = meta, day_of = day_of, code = code, same_name = same_name, same_place = same_place, elsewhere = elsewhere, same_number = same_number, same_code = same_code, coming = coming, series_of = series_of, takes_place = takes_place }) do
+for name, fn in pairs({ next_of = next_of, same_end = same_end, stretch = stretch, low = low, meta = meta, day_of = day_of, code = code, same_name = same_name, same_place = same_place, elsewhere = elsewhere, same_number = same_number, same_code = same_code, coming = coming, series_of = series_of, takes_place = takes_place }) do
     R.parts[name] = fn
 end

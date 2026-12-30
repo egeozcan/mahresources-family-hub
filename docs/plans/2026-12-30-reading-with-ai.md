@@ -768,6 +768,18 @@ After the fourth one:
 - **A recipe page with a number of a thousand digits** as its time kept the hub busy for forty seconds.
 - **Two contracts with one company** and different numbers were taken for the same.
 
+After the fifth one:
+
+- **A second letter about a series that is in hall 2 until 8 March** took away all that came after that: the entry of these weeks was the only one the hub
+  looked at. All entries of a series are one series now. The same letter once more has nothing new, "until 22 March" adds two weeks, and another
+  hour over the end of the hall changes the time in both and leaves the place alone. Letters in chains of two to four, some 5,000 of them, were compared with
+  the calendar day by day, and each Undo with the day before.
+- **"From 1 February in hall 2"**, of what is on Tuesdays: 1 February is a Monday, and all of it was moved to Mondays. A day without a weekday is the first one on
+  which it can be so. Where nothing but the day is new, she is asked.
+- **The vaccination record of one child** became that of the other with one press on "Add it", when both are on one sheet.
+- An Undo of the first of two letters could take the lessons of a whole winter along when the entry they belong to had been deleted and brought back.
+- "Every fifth Friday" and "every 31st" are not told from the fourth and the 30th once a series begins on such a day. That is so with "from now on" in the box, too.
+
 What sixty entries cost, with 300 events and 300 to-dos in the hub: the page 2.6 seconds, Save about 3. With thirty, which is as many as the AI gives at once, the page takes 0.9.
 
 ### With a real model

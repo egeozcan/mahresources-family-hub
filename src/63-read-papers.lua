@@ -18,7 +18,7 @@ local quoted, url_of, below, has, join, ids_of = S.quoted, S.url_of, S.below, S.
 -- ---------------------------------------------------------------------------
 
 -- What a file is by now, and what of it changes: { carrier, name, owner_id, description, set, tags = { ids to have } }. The
--- "to-file" tag goes. Returns its undo.
+-- "to-file" tag goes. With `to.anew` it is written over another paper, of which nothing stays. Returns its undo.
 local function file_as(file, to, env)
     local row = A.entry("resource", file.id, nil, env.tax)
     local category = FH.core.carrier_id(env.tax, to.carrier)
@@ -33,9 +33,12 @@ local function file_as(file, to, env)
         undo.back.name, undo.back.name_now = row.name, to.name
         A.write("resource", row, { name = to.name })
     end
-    if to.description and to.description ~= (row.description or "") then
-        undo.back.description, undo.back.description_now = row.description or "", to.description
-        A.write("resource", row, { description = to.description })
+    local was = row.description or ""
+    local text = to.anew and FH.util.trim((was:gsub("Next due: [^\n]*", ""))) or was
+    if to.description and not text:find(to.description, 1, true) then text = below(text, to.description) end
+    if text ~= was then
+        undo.back.description, undo.back.description_now = was, text
+        A.write("resource", row, { description = text })
     end
     if to.owner_id and to.owner_id ~= row.ownerId then
         -- An event that has it keeps it, as one of its files.
@@ -52,6 +55,10 @@ local function file_as(file, to, env)
     if tags.to_file and there[tags.to_file] then
         A.must(mah.db.remove_tags("resource", row.id, { tags.to_file }))
         undo.back.tags = { tags.to_file }
+    end
+    if to.anew and not to.tax and tags.tax and there[tags.tax] then
+        A.must(mah.db.remove_tags("resource", row.id, { tags.tax }))
+        undo.back.tags = { tags.tax, unpack(undo.back.tags or {}) }
     end
     if to.tax and tags.tax and not there[tags.tax] then
         A.must(mah.db.add_tags("resource", row.id, { tags.tax }))
@@ -133,7 +140,8 @@ local function file_all(files, to, env, first_page, over)
         -- A name that she gave a file of the library stays.
         local hers = not over and not file.fresh and row.name ~= (A.must(mah.db.get_resource(file.id)).original_filename or row.name)
         one.name = not hers and (page > 1 and M.cut(to.name, A.TITLE_MAX - 12) .. ", page " .. U.int(page) or to.name) or nil
-        if page > 1 then one.set, one.tax, one.description = {}, nil, nil end
+        one.anew = over
+        if page > 1 then one.set, one.tax, one.description, one.anew = {}, nil, nil, nil end
         table.insert(ops, 1, file_as(file, one, env))
     end
     return #ops == 1 and ops[1] or { op = "undo_all", ops = ops }
@@ -148,6 +156,9 @@ local function paper(v, does, files, env)
     if v.kind == "receipt" then owner, says = belongs(v, env)
     elseif v.kind == "manual" then owner = home(env)
     else owner = type(v.about) == "table" and H.person_in(env, v.about[1]) or nil end
+    -- What is only added to one that is filed leaves it where she has put it.
+    local at = does.over == "" and A.entry("resource", files[1].id, nil, env.tax).ownerId or nil
+    if at then owner, says = A.must(mah.db.get_group(at)), nil end
     -- Of what stood there and is written over nothing stays, as the warranty of another receipt.
     local over = (does.over or "") ~= "" and FH.carrier[does.over] or nil
     for _, f in ipairs(over and over.fields or {}) do if set[f.key] == nil then set[f.key] = A.NONE end end

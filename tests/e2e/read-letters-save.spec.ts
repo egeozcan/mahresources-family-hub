@@ -247,6 +247,41 @@ test('a series that changes from a day on, and for a while', async ({ browser })
   await ctx.close();
 });
 
+test('a second letter about a series that is in another hall for a while', async ({ browser }) => {
+  const { ctx, page } = await own(browser, reading!);
+  const lessons = async () => (await groups('Chess')).map(({ Meta: m }) => [m.date, m.repeats_until ?? '', m.time, m.location].join(' ')).sort();
+  await createGroup(reading!.hub.admin, { name: 'Chess', categoryId: reading!.tax.groups.event, ownerId: family.lena, meta: { kind: 'activity', date: day(-28), time: '16:00', repeats: 'weekly', location: 'Gym' } });
+  // The letters print the day and no weekday, and that of the first one lies between two lessons.
+  const said = (from: number, until: number, more: object) => ({ letter: 'From the club', entries: [{ n: 1, kind: 'event', title: 'Chess', day_from: 'full', date: day(from), repeats_until: day(until), about: ['Lena'], change: 'once', repeats: 'weekly', quote: 'Chess', ...more }] });
+  const inHall = [`${day(-28)} ${day(41)} 16:00 Gym`, `${day(42)} ${day(62)} 16:00 Hall 2`, `${day(63)}  16:00 Gym`];
+  await toCheck(page, reading!.ai, said(38, 58, { location: 'Hall 2' }), { text: 'Chess is in hall 2 for three weeks.' });
+  await expect(page.locator('#read-1')).toContainText('Hall 2 instead of Gym.');
+  await page.click('#read-save');
+  await expect(title(page)).toHaveText('1 entry is saved');
+  expect(await lessons()).toEqual(inHall);
+  const first = page.url();
+
+  // The same letter once more has nothing new.
+  await toCheck(page, reading!.ai, said(38, 58, { location: 'Hall 2' }), { text: 'Chess is in hall 2 for three weeks, says the other parent.' });
+  await expect(page.locator('#read')).toContainText('In the hub already');
+  await expect(page.locator('#read-1 [data-read-note="after"]')).toHaveCount(0);
+
+  // Another hour, from the hall over its end: only that time changes, and all that comes after it stays.
+  await toCheck(page, reading!.ai, said(56, 70, { time: '15:00' }), { text: 'Chess is an hour earlier from the last lesson in the hall on.' });
+  await expect(page.locator('#read-1 [data-read-note="after"]').getByRole('button', { name: 'As before' })).toHaveAttribute('aria-pressed', 'true');
+  await page.click('#read-save');
+  await expect(title(page)).toHaveText('1 entry is saved');
+  expect(await lessons()).toEqual([`${day(-28)} ${day(41)} 16:00 Gym`, `${day(42)} ${day(55)} 16:00 Hall 2`, `${day(56)} ${day(62)} 15:00 Hall 2`, `${day(63)} ${day(76)} 15:00 Gym`, `${day(77)}  16:00 Gym`]);
+  await page.getByRole('button', { name: 'Undo it' }).click();
+  await expect(title(page)).toHaveText('Check what was read');
+  expect(await lessons()).toEqual(inHall);
+  await page.goto(first);
+  await page.getByRole('button', { name: 'Undo it' }).click();
+  await expect(title(page)).toHaveText('Check what was read');
+  expect(await lessons()).toEqual([`${day(-28)}  16:00 Gym`]);
+  await ctx.close();
+});
+
 test('what Save refuses leads to its field', async ({ browser }) => {
   const { ctx, page } = await own(browser, reading!);
   await toCheck(page, reading!.ai, { letter: 'Card', entries: [{ n: 1, kind: 'recipe', title: 'Pear cake', lines: ['3 pears'], steps: 'Bake.', files: [1] }] }, { files: await photoOf(browser, 'Pear cake') });

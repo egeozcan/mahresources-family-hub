@@ -706,7 +706,8 @@ do
     return true
   end
   H.transactions(db, lib, { "note", "resource", "group" })
-  _G.mah = { db = db, html_escape = function(s) return s end, json = { encode = FH.json.encode, decode = P.decode } }
+  local no_kv = { get = function() end, list = function() return {} end, set = function() end, delete = function() end }
+  _G.mah = { db = db, kv = no_kv, html_escape = function(s) return s end, json = { encode = FH.json.encode, decode = P.decode } }
   local function photo(id, o)
     o.id, o.contentType, o.groups, o.meta = id, o.contentType or "image/jpeg", o.groups or {}, o.meta or {}
     o.resourceCategoryId, o.name = o.resourceCategoryId or 2, o.name or "IMG_1"
@@ -926,7 +927,6 @@ do
     -- (Every request reads the calendar anew.)
     local function read_anew() env.free_days, env.away_rows = nil, nil end
     read_anew()
-    mah.kv = { get = function() end, set = function() end, delete = function() end }
     lib.group[90] = { id = 90, categoryId = 5, name = "School holidays", meta = { date = "2027-02-01", ends_on = "2027-02-05" }, groups = {} }
     lib.group[91] = { id = 91, categoryId = 5, name = "Judo", ownerId = 4, meta = { date = "2026-12-25", repeats = "weekly", school_days = true }, groups = {} }
     photo(57, {}) photo(58, {})
@@ -940,7 +940,7 @@ do
     eq(lib.group[91].meta.skips, "2027-01-15", tostring(r.message or r.error))
     r = run("undo_all", r.undo)
     eq(tostring(r.message or r.error) .. table.concat(r.drop or {}) .. tostring(lib.group[91].meta.skips), "Undone.58nil", "the lesson is on again")
-    lib.group[90], lib.group[91], lib.calendar, mah.kv = nil, nil, nil, nil
+    lib.group[90], lib.group[91], lib.calendar = nil, nil, nil
     read_anew()
   end
   -- A photo that comes to an entry which is there already (op entry_add), and goes from it again.

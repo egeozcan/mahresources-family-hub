@@ -154,13 +154,15 @@ local function kept_before(reading, env)
 end
 
 -- What is about single rounds of a series is saved before the series itself changes: afterwards they are not among its days.
+-- Of two changes the one that begins first comes first: "from 22 February in hall 2" leaves "in April in hall 3" alone.
 local function in_order(todo)
     local out = {}
     for _, one in ipairs(todo) do
         local at, item = #out + 1, one.does.item
         for i = #out, 1, -1 do
             local does = out[i].does
-            if item and one.does.what ~= "series" and does.what == "series" and does.item.carrier == item.carrier and does.item.id == item.id then at = i end
+            if item and does.what == "series" and does.item.carrier == item.carrier and (does.item.id == item.id or does.item.series and does.item.series == item.series)
+                and (one.does.what ~= "series" or one.does.from < does.from) then at = i end
         end
         table.insert(out, at, one)
     end

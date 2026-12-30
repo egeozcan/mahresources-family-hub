@@ -60,6 +60,12 @@ local function by_force(op, row)
     return out
 end
 
+-- What was deleted and brought back has another id by now.
+local function id_now(kind, id, env)
+    local other = env.back_as[kind .. " " .. U.int(id)]
+    return other and not now_of(kind, id) and other or id
+end
+
 -- Runs an undo op on what is there by now. What is gone counts as undone.
 local TARGET = { restore = function(op) return op.kind end, file_back = function() return "resource" end, recipe_undo = function() return "note" end, recipe_back = function() return "note" end, read_unmake = function() return "group" end,
     files_back = function() return "group" end, remove = function(op) return (A.stored_as(op.carrier)) end, entry_unhold = function(op) return (A.stored_as(op.carrier)) end, shop_take_back = function() return "note" end }
@@ -80,7 +86,7 @@ local function take_back(op, anyway, env)
     end
     if op.op == "recreate" then
         local out = A.OPS.recreate(op, env)
-        if op.was then env.back_as[(A.stored_as(op.carrier)) .. " " .. U.int(op.was)] = out.back_as end
+        if op.was then N.known_as((A.stored_as(op.carrier)), op.was, out.back_as, env.reading) end
         return out
     end
     if op.op == "entry_unsave" then
@@ -88,11 +94,15 @@ local function take_back(op, anyway, env)
         for _, id in ipairs(op.ids or {}) do if now_of((A.stored_as(op.carrier)), id) then left[#left + 1] = id end end
         op.ids = left
     elseif TARGET[op.op] then
-        -- (It was deleted by a later entry of the letter, and is back under another id.)
-        if op.id then op.id = env.back_as[TARGET[op.op](op) .. " " .. U.int(op.id)] or op.id end
+        if op.id then op.id = id_now(TARGET[op.op](op), op.id, env) end
         local id = op.id or op.list
         local row = id and now_of(TARGET[op.op](op), id)
         if not row then return {} end
+        -- The rounds of a series before some day, and the rest of it is gone by now: there is nothing they could go back into.
+        if op.part_of and not now_of(TARGET[op.op](op), id_now(TARGET[op.op](op), op.part_of, env)) then
+            if anyway then return {} end
+            A.fail("changed")
+        end
         op = only_ours(op, row)
         if anyway and (op.op == "restore" or op.op == "file_back") then op = by_force(op, row) end
         if anyway and op.op == "recipe_undo" then op.now = FH.week.recipe_parts(A.must(mah.db.query_notes({ mrql = "id = " .. U.int(op.id), limit = 1, include_blocks = true }))[1]).at.text end
@@ -111,7 +121,7 @@ end
 local function back(args, env)
     local step, drop, stays = args.step, {}, {}
     for _, was in ipairs(args.anyway and {} or step.was or {}) do
-        local row = now_of(was.kind, was.id)
+        local row = now_of(was.kind, id_now(was.kind, was.id, env))
         -- (What a holiday has left out is the hub's own list, and no change of anybody's.)
         if row and row.meta and was.meta then row.meta.skipped = was.meta.skipped end
         if row and not as_it_was(row, was) then A.fail("changed") end
@@ -143,7 +153,7 @@ A.op("read_undo", function(args, env)
     -- What was done last is taken back first, each by itself.
     table.sort(list, function(a, b) return a.step.at > b.step.at end)
     reading.back_as = reading.back_as or {}
-    env.back_as, env.theirs = reading.back_as, S.touched(reading, env)
+    env.reading, env.back_as, env.theirs = reading, reading.back_as, S.touched(reading, env)
     local drop, said, stays, left = {}, "", {}, {}
     env.dropping = drop
     for _, one in ipairs(list) do

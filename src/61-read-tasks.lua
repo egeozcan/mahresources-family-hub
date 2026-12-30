@@ -8,6 +8,7 @@
 --   FH.readings.save(env, reading)       keeps it as it is now, for a week from today
 --   FH.readings.drop(env, reading)       forgets it, with its copies of photos
 --   FH.readings.change(env, reading, changes)  puts what she changed into it; returns the fields that could not be used
+--   FH.readings.known_as(kind, was, id)  what was deleted is back under another id: the Undo of a letter has to find it
 --   FH.readings.list(env)                those of this account, the newest first, each with what a line about it needs
 --   FH.readings.photo(env, reading, n)   the copy of its photo number n in base64, or nil
 --   FH.readings.copies(env, reading)     { [number of a photo] = true } for those there is a copy of
@@ -168,6 +169,20 @@ end
 function N.drop(env, reading)
     for _, photo in ipairs(mah.kv.list(photo_key(env, reading.id)) or {}) do mah.kv.delete(photo) end
     mah.kv.delete(key_of(env, reading.id))
+end
+
+function N.known_as(kind, was, id, reading)
+    for _, key in ipairs(reading and {} or mah.kv.list("reading:") or {}) do
+        local one = mah.kv.get(key)
+        if type(one) == "table" and one.state == "saved" then
+            N.known_as(kind, was, id, one)
+            mah.kv.set(key, one)
+        end
+    end
+    if not reading then return end
+    reading.back_as = reading.back_as or {}
+    for old, now in pairs(reading.back_as) do if now == was and old:find(kind .. " ", 1, true) == 1 then reading.back_as[old] = id end end
+    reading.back_as[kind .. " " .. U.int(was)] = id
 end
 
 -- How many entries of a saved one are saved. What was done beside them has the number 0.

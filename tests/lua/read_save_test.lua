@@ -601,6 +601,51 @@ do -- a photo holds one paper, and the second on it is never written over the fi
   eq(W.find("resource", there).meta.warranty_until, "2029-01-31", "")
 end
 
+do -- what is filed on a photo belongs to somebody
+  reset()
+  group("residence", 70, "Example Street 5", { kind = "house" })
+  group("vehicle", 80, "The blue car", {})
+  local pic = file("IMG_1.jpg", {})
+  local on_it = { files = { { name = "IMG_1.jpg", kind = "image", resource = pic } } }
+  local function record(child) return { kind = "medical_record", record_kind = "vaccination", date = "2026-12-20", about = { child }, day_from = "full" } end
+  eq(save(letter({ record("Theo") }, on_it)).ok, true, "")
+  local row = W.find("resource", pic)
+  eq(row.ownerId, THEO, "")
+  local with_more = record("Lena")
+  with_more.provider = "Practice Example"
+  local id = letter({ with_more }, on_it)
+  local note = view_of(id).entries[1].notices[1]
+  eq(note.text .. tostring(note.answer), q(row.name) .. " is filed on this photo already, and a photo can be filed once.nil", "the record of one child is not that of the other")
+  eq(row.ownerId, THEO, "")
+  with_more = record("Theo")
+  with_more.provider = "Practice Example"
+  id = letter({ with_more }, on_it)
+  eq(view_of(id).entries[1].notices[1].text, "In the hub already: " .. q(row.name) .. ". New: provider.", "the same one with more on it is added to")
+
+  -- A receipt that she has put with the car, and one more thing about it.
+  reset()
+  group("residence", 70, "Example Street 5", { kind = "house" })
+  group("vehicle", 80, "The blue car", {})
+  pic = file("IMG_1.jpg", { tags = { 9 } })
+  on_it.files[1].resource = pic
+  local garage = { kind = "receipt", store = "Example Garage", amount = 12.5, date = "2026-12-28", for_tax = true }
+  eq(save(letter({ garage }, on_it)).ok, true, "")
+  row = W.find("resource", pic)
+  eq(tostring(row.tags[FH.core.taxonomy().tags.tax]), "true", "it is for the tax")
+  row.ownerId, row.description = 80, "Her own note\nNext due: tyres"
+  garage.warranty_until = "2029-01-31"
+  local out = save(letter({ garage }, on_it))
+  eq(out.ok, true, out.error)
+  eq(row.ownerId .. row.meta.warranty_until .. row.description, "802029-01-31Her own note\nNext due: tyres", "it stays with the car")
+  local before = dump()
+  id = letter({ { kind = "receipt", store = "Baker", amount = 3, date = "2026-12-28" } }, on_it)
+  press(id, 1, "file", "Write this over it")
+  eq(save(id).ok, true, "")
+  eq(row.ownerId .. tostring(row.tags[FH.core.taxonomy().tags.tax]) .. tostring(row.tags[9]) .. row.description, "70niltrueHer own note", "of the one before nothing stays but what she wrote")
+  eq(undo(id).message, "Undone.", "")
+  eq(dump(), before, "")
+end
+
 do -- who is in it was added by hand: the photo is the album's by now
   reset()
   local id = letter({ { title = "Zoo", date = "2027-01-16", about = { "Theo" } } }, { files = 1 })
@@ -656,7 +701,7 @@ do
     entry.title, entry.about = "Football", { "Theo" }
     local id = letter({ entry }, { files = 1 })
     eq(text(id, "series"), notice, what)
-    if press_after then press(id, 1, "after", press_after) end
+    if press_after then press(id, 1, press_after == "From then on" and "series" or "after", press_after) end
     eq(view_of(id).entries[1].ticked, true, "")
     local out = save(id)
     eq(out.ok, true, out.error)
@@ -695,13 +740,23 @@ do
   end
   out = football("a place for a while, and shoes for it", { date = "2027-02-22", location = "Hall 2", bring = { "indoor shoes" }, repeats = "weekly", repeats_until = "2027-03-08", change = "once" }, q("Football") .. ", every Mon 17:00: from Mon 22 Feb Hall 2 instead of Gym. New: what to bring.",
     was .. "\n2027-02-22 to 2027-03-14 weekly 17:00 Hall 2 shoes photo" .. after)
-  eq(out.message:gsub(" The photo.*", "") .. "", "From Mon 22 Feb on: Football: at Hall 2. From Mon 15 Mar on it is as before. Added to " .. q("Football") .. ": what to bring.", "")
-  football("another weekday for a while", { date = "2027-02-25", time = "16:00", repeats = "weekly", repeats_until = "2027-03-11", change = "for_good" }, q("Football") .. ", every Mon 17:00: from Thu 25 Feb every Thu 16:00.",
+  eq(out.message:gsub(" The photo.*", "") .. "", "From Mon 22 Feb on: Football: at Hall 2. Added to " .. q("Football") .. ": what to bring. From Mon 15 Mar on it is as before.", "")
+  football("another weekday for a while", { date = "2027-02-25", weekday = "thursday", time = "16:00", repeats = "weekly", repeats_until = "2027-03-11", change = "for_good" }, q("Football") .. ", every Mon 17:00: from Thu 25 Feb every Thu 16:00.",
     was .. "\n2027-02-25 to 2027-03-14 weekly 16:00 Gym photo" .. after)
   football("every other week for a while", { date = "2027-02-22", repeats = "biweekly", repeats_until = "2027-03-10", change = "for_good" }, q("Football") .. ", every Mon 17:00: from Mon 22 Feb every 2 weeks 17:00.",
     was .. "\n2027-02-22 to 2027-03-14 biweekly 17:00 Gym photo" .. after)
   football("she says that it ends", { date = "2027-02-22", time = "16:00", repeats = "weekly", repeats_until = "2027-03-10", change = "for_good" }, q("Football") .. ", every Mon 17:00: from Mon 22 Feb every Mon 16:00.",
     was .. "\n2027-02-22 to 2027-03-10 weekly 16:00 Gym photo", "It ends then")
+
+  -- A day that is no round, and no weekday with it: the round after that. She has to say so where it is another weekday.
+  for _, how in ipairs({ { location = "Hall 2" }, { location = "Hall 2", repeats = "weekly" }, { location = "Hall 2", repeats = "weekly", time = "17:00" } }) do
+    how.date, how.change = "2027-02-17", "for_good"
+    football("from a Wednesday on", how, q("Football") .. ", every Mon 17:00: from Mon 22 Feb Hall 2 instead of Gym.", was .. "\n2027-02-22 weekly 17:00 Hall 2" .. NOT .. " photo")
+  end
+  football("from a Wednesday until a Friday", { date = "2027-02-17", repeats_until = "2027-03-12", location = "Hall 2", change = "once", repeats = "weekly" }, q("Football") .. ", every Mon 17:00: from Mon 22 Feb Hall 2 instead of Gym.", was .. "\n2027-02-22 to 2027-03-14 weekly 17:00 Hall 2 photo" .. after)
+  football("nothing but the day is new, and she says so", { date = "2027-02-25", repeats = "weekly", change = "for_good" }, q("Football") .. ", every Mon 17:00: from Thu 25 Feb every Thu 17:00.",
+    was .. "\n2027-02-25 weekly 17:00 Gym not 2027-03-25, 2027-04-08 photo", "From then on")
+  football("a first day that is called off", { date = "2027-03-22", location = "Hall 2", change = "for_good" }, q("Football") .. ", every Mon 17:00: from Mon 29 Mar Hall 2 instead of Gym.", "2026-10-05 to 2027-03-28 weekly 17:00 Gym\n2027-03-29 weekly 17:00 Hall 2 not 2027-04-05 photo")
 
   -- That all is as ever in that time is no end of it. A week of its own with the same name stays one.
   reset()
@@ -713,6 +768,100 @@ do
   end
   local camp = view_of(letter({ { title = "Football", about = { "Theo" }, date = "2027-02-22", ends_on = "2027-03-05", time = "09:00", location = "Stadium" } })).entries[1]
   eq(tostring(camp.entry.repeats) .. camp.entry.ends_on, "nil2027-03-05", "")
+
+  -- A second letter about a series that is several entries by now: all of them are the one football.
+  local function twice(what, first, second, notice, want, ticked)
+    reset()
+    event(101, "Football", "2026-10-05", { repeats = "weekly", time = "17:00", location = "Gym", owner = THEO, repeats_until = "2027-06-28" })
+    local before = dump()
+    first.title, first.about, second.title, second.about = "Football", { "Theo" }, "Football", { "Theo" }
+    local one = letter({ first })
+    eq(save(one).ok, true, what)
+    local between = dump()
+    local two = letter({ second })
+    local there = view_of(two).entries[1]
+    eq((there.notices[1] or {}).text, notice, what)
+    eq(there.ticked, ticked ~= false, what)
+    if ticked ~= false then
+      local done = save(two)
+      eq(done.ok, true, done.error)
+      eq(parts("Football"), want, what .. ": what stands there")
+      eq(undo(two).message, "Undone.", what)
+    end
+    eq(dump(), between, what .. ": and back")
+    eq(undo(one).message, "Undone.", what)
+    eq(dump(), before, what .. ": and all of it")
+  end
+  local function hall(more)
+    local entry = { date = "2027-02-22", repeats_until = "2027-03-08", repeats = "weekly", location = "Hall 2", change = "once" }
+    for k, v in pairs(more or {}) do entry[k] = v end
+    return entry
+  end
+  local TWO, REST = was .. "\n2027-02-22 to 2027-03-14 weekly 17:00 Hall 2\n", " to 2027-06-28 weekly 17:00 Gym"
+  twice("the same letter again", hall(), hall(), "In the hub already, every Mon: " .. q("Football") .. ", 17:00, Theo.", nil, false)
+  twice("the same letter, with an end between two rounds", hall(), hall({ repeats_until = "2027-03-12" }), "In the hub already, every Mon: " .. q("Football") .. ", 17:00, Theo.", nil, false)
+  twice("it takes longer", hall(), hall({ repeats_until = "2027-03-22" }), q("Football") .. ", every Mon 17:00: from Mon 15 Mar Hall 2 instead of Gym.", TWO .. "2027-03-15 to 2027-03-28 weekly 17:00 Hall 2\n2027-03-29" .. REST)
+  twice("another hour, over the end of the hall", hall(), { date = "2027-03-01", repeats_until = "2027-03-22", repeats = "weekly", time = "16:00", change = "once" }, q("Football") .. ", every Mon 17:00: from Mon 1 Mar every Mon 16:00.",
+    was .. "\n2027-02-22 to 2027-02-28 weekly 17:00 Hall 2\n2027-03-01 to 2027-03-14 weekly 16:00 Hall 2\n2027-03-15 to 2027-03-28 weekly 16:00 Gym\n2027-03-29" .. REST)
+  twice("another hour from then on", hall(), { date = "2027-03-01", repeats = "weekly", time = "16:00", change = "for_good" }, q("Football") .. ", every Mon 17:00: from Mon 1 Mar every Mon 16:00.",
+    was .. "\n2027-02-22 to 2027-02-28 weekly 17:00 Hall 2\n2027-03-01 to 2027-03-14 weekly 16:00 Hall 2\n2027-03-15 to 2027-06-28 weekly 16:00 Gym")
+  twice("the end of all of it", hall(), { repeats_until = "2027-05-24", change = "for_good" }, q("Football") .. " ends on 24 May.", TWO .. "2027-03-15 to 2027-05-24 weekly 17:00 Gym")
+  twice("the end of all of it, while it is in the hall", hall(), { repeats_until = "2027-03-01", change = "for_good" }, q("Football") .. " ends on 1 March.", was .. "\n2027-02-22 to 2027-03-01 weekly 17:00 Hall 2")
+  twice("the end of all of it, with the hall", hall(), { repeats_until = "2027-03-14", change = "for_good" }, q("Football") .. " ends on 14 March.", was .. "\n2027-02-22 to 2027-03-14 weekly 17:00 Hall 2")
+  twice("the end that it has", hall(), { repeats_until = "2027-07-02", change = "for_good" }, "In the hub already: " .. q("Football") .. " ends on 2 July.", nil, false)
+  twice("how it is anyway", hall(), { date = "2027-01-11", repeats = "weekly", weekday = "monday", time = "17:00", location = "Gym", repeats_until = "2027-06-28" }, q("Football") .. ", every Mon 17:00: from Mon 22 Feb Gym instead of Hall 2.", nil, false)
+  twice("on another weekday, over the end of the hall", hall(), { date = "2027-03-04", weekday = "thursday", repeats_until = "2027-03-25", repeats = "weekly", change = "for_good" }, q("Football") .. ", every Mon 17:00: from Thu 4 Mar every Thu 17:00.",
+    was .. "\n2027-02-22 to 2027-02-28 weekly 17:00 Hall 2\n2027-03-04 to 2027-03-14 weekly 17:00 Hall 2\n2027-03-18 to 2027-03-28 weekly 17:00 Gym\n2027-03-29" .. REST)
+
+  -- Theo and Lena water in turns, so that the part that comes after it may be Lena's.
+  reset()
+  local plants = { repeats = "weekly", time = "17:00", with = "in turns with Lena", due = "2027-01-04" }
+  todo(102, "Water the plants", "2027-01-04", plants)
+  local function watering(until_day, hour) return { { kind = "todo", title = "Water the plants", about = { "Theo" }, date = "2027-01-11", time = hour, repeats = "weekly", repeats_until = until_day, change = "for_good" } } end
+  eq(save(letter(watering("2027-01-25", "09:00"))).ok, true, "")
+  local shown = view_of(letter(watering("2027-02-08", "09:00"))).entries[1]
+  eq(shown.notices[1].text .. tostring(shown.does.back), q("Water the plants") .. ", every Mon 17:00: from Mon 1 Feb every Mon 09:00.true", "it goes on after that")
+  eq(view_of(letter(watering("2027-01-25", "09:00"))).entries[1].ticked, false, "")
+
+  -- Two changes in one letter, the later one first.
+  reset()
+  event(101, "Football", "2026-10-05", { repeats = "weekly", time = "17:00", location = "Gym", owner = THEO })
+  local both, was_so = letter({ { title = "Football", about = { "Theo" }, date = "2027-04-05", location = "Hall 3", change = "for_good" }, { title = "Football", about = { "Theo" }, date = "2027-02-22", location = "Hall 2", change = "for_good" } }), dump()
+  eq(save(both).ok, true, "")
+  eq(parts("Football"), was .. "\n2027-02-22 to 2027-04-04 weekly 17:00 Hall 2\n2027-04-05 weekly 17:00 Hall 3", "both of them, each from its day on")
+  eq(undo(both).message, "Undone.", "")
+  eq(dump(), was_so, "")
+
+  -- The rest of it was deleted by hand: there is nothing its first rounds could go back into, so they stay.
+  local function in_the_hall()
+    reset()
+    event(101, "Football", "2026-10-05", { repeats = "weekly", time = "17:00", location = "Gym", owner = THEO })
+    local id = letter({ { title = "Football", about = { "Theo" }, date = "2027-02-22", location = "Hall 2", change = "for_good" } })
+    eq(save(id).ok, true, "")
+    return id, post({ op = "delete", carrier = "event", id = 101, part = true })
+  end
+  local gone = in_the_hall()
+  truthy(undo(gone).message:find(q("Football") .. ", which was changed since", 1, true), "")
+  eq(parts("Football"), was, "October to February are still there")
+  post({ op = "read_undo", id = gone, anyway = true })
+  eq(parts("Football"), was, "also when she says so all the same")
+  -- Deleted by hand and brought back by hand: it is another entry, and the same football.
+  local again, removed = in_the_hall()
+  eq(post(removed.undo).ok, true, "")
+  eq(undo(again).message, "Undone.", "")
+  eq(parts("Football"), "2026-10-05 weekly 17:00 Gym", "")
+
+  -- Who takes turns goes on as if nothing had been between.
+  for _, how in ipairs({ { date = "2027-02-22", repeats_until = "2027-03-22", repeats = "biweekly", change = "once" }, { date = "2027-02-22", repeats_until = "2027-03-08", repeats = "weekly", location = "Hall 2", change = "once" } }) do
+    reset()
+    event(101, "Football", "2026-10-05", { repeats = "weekly", time = "17:00", location = "Gym", owner = THEO, with = "in turns with Lena, Jonas" })
+    local as_ever = {}
+    local function who() for _, row in ipairs(lib.rows) do if row.name == "Football" and not row.meta.repeats_until then return FH.rules.goes_along(row.meta, "2027-04-12") end end end
+    as_ever[1] = who()
+    how.title, how.about = "Football", { "Theo" }
+    eq(save(letter({ how })).ok, true, "")
+    eq(who(), as_ever[1], "whose turn it is after that")
+  end
 
   -- A job of every week, too; and what ends before that has nothing after it.
   reset()

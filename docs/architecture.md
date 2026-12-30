@@ -714,6 +714,11 @@ An answer is text of a stranger, read by a machine that can be wrong. So:
   the library had, `read_save` writes nothing and answers `again`.
 - What changes in a series from a day on is a `series` of `R.view`: `move` with `split` divides the entry there even when only the place is new, and with
   `back` a second time after the last day, where all is as before.
+- A series that was divided is one series for a letter, whoever takes turns in it: `item.parts` has all entries with the same `meta.series`.
+  `P.stretch` says which of them lie in the time that a letter speaks of, `P.changed` for which of these anything is new, and Save asks both
+  again. Each part changes by itself (`alone`), so that what comes after it stays; only a last day takes the later ones away.
+- An Undo that finds a part gone leaves the rounds before it where they are (`part_of`), since there is nothing they could go back into. What was
+  deleted and brought back has another id; every reading that is saved is told (`N.known_as`).
 - Her side of a reading (`side`) is kept apart from the answer: ticks, changed fields and answers to questions. A correction by the AI
   (`R.merge`) changes only what she has not touched.
 - What goes out besides the photo or the text: today, the first names and roles at home, and for recipes the allergies that
