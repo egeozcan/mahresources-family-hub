@@ -40,6 +40,7 @@ notice, so `compat_test.lua` looks for it.
 | 36-actions | C | `FH.actions`: the ops behind the buttons, each with its undo |
 | 36-in-one-save | C | `FH.actions`: several changes of one save with one Undo (`A.join_undo`), and which part of a block of days has a day by now (`A.part_on`) |
 | 37-asks | C | `FH.asks`: what the hub asks about a typed line, and the ops that answer |
+| 38-add-to-it | C | `FH.actions`: what a letter says of an entry that is there. `A.this_time` moves one round with details of its own |
 | 38-from-now-on | C | Wraps `K.move`, `cancelled`, `preview` and `saved` of `FH.asks`: "… from now on", "no more … after", whose chore it is, who goes along, and what would begin in the school holidays |
 | 39-same-days | C | Wraps `K.move`, `cancelled`, `untimed` and `bin_day` of `FH.asks`: an event of several days or a trip that is there already, the same to-do typed a second time (`K.there_already`), "delete …", "at 15:00 not 16:00" |
 | 39-this-time | C | Wraps `K.move`, `cancelled` and `preview` of `FH.asks`: one time that changes ("bins on Friday this week", "Mira does the bins this week", "no swimming 29 Dec and 5 Jan", op `skip_days`), and "is now at 17:00" for all that are to come |
@@ -295,7 +296,7 @@ The answer may carry `offer`: `{label, op}` for one next step, or `{choices = {{
 to a question in the message, or for several next steps. A refusal may carry one, too.
 `A.entry(kind, id, carrier, tax)` reads a row and refuses one of another carrier;
 `A.set_meta(kind, row, changes)` writes one and returns the op that restores it.
-A restore refuses when somebody changed the entry in between.
+A restore refuses when somebody changed the entry in between, its description (`description`, `description_now`) included.
 
 The host answers a query from before the transaction an op runs in. So `A.write`, `A.erase`, `A.set_meta` and `A.create_note`
 or `A.create_group` note what they write (`src/34-so-far.lua`), and `A.entry`, `A.look_up`, `FH.hub.fetch` (with `fits`) and what

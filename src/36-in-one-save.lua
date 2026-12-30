@@ -31,7 +31,7 @@ end
 local function as_before(op, known)
     for _, k in ipairs(known.unset or {}) do op.meta[k] = nil end
     for k, v in pairs(known.set or {}) do op.meta[k] = v end
-    op.name = known.name or op.name
+    op.name, op.description = known.name or op.name, known.description or op.description
     if known.owner_id then op.owner_id = known.owner_id ~= 0 and known.owner_id or nil end
 end
 

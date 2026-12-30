@@ -1543,10 +1543,14 @@ local function put_back(row, args)
     if type(args.name) == "string" and args.name_now ~= row.name then
         A.fail("That was changed again in the meantime, so it was not undone.")
     end
+    if type(args.description) == "string" and args.description_now ~= (row.description or "") then
+        A.fail("That was changed again in the meantime, so it was not undone.")
+    end
     for _, k in ipairs(type(args.unset) == "table" and args.unset or {}) do changes[tostring(k)] = A.NONE end
     for k, v in pairs(type(args.set) == "table" and args.set or {}) do changes[k] = v end
     A.set_meta(args.kind, row, changes)
     if type(args.name) == "string" then A.write(args.kind, row, { name = args.name }) end
+    if type(args.description) == "string" then A.write(args.kind, row, { description = args.description }) end
     if type(args.owner_id) == "number" then
         A.write(args.kind, row, { owner_id = args.owner_id })
     end
@@ -1561,6 +1565,7 @@ function A.unchanged(row, op)
     for _, k in ipairs(type(op.unset) == "table" and op.unset or {}) do if not same(row.meta[k], now[k]) then return false end end
     for k in pairs(type(op.set) == "table" and op.set or {}) do if not same(row.meta[k], now[k]) then return false end end
     return not (type(op.owner_now) == "number" and op.owner_now ~= (row.ownerId or 0)) and not (type(op.name) == "string" and op.name_now ~= row.name)
+        and not (type(op.description) == "string" and op.description_now ~= (row.description or ""))
 end
 
 A.op("restore", function(args, env)
@@ -2285,9 +2290,9 @@ local function move_round(kind, row, args, env)
     elseif event then
         if D.parse(last) and D.parse(row.meta.date) then meta.ends_on = D.add(date, D.diff(row.meta.date, last)) end
     end
-    -- (Another place or name for this one: src/51-your-weeks.lua.)
+    -- (Another place or name for this one, and what else is said of it: src/51-your-weeks.lua.)
     local there = env.once_there
-    if there then meta.location = there.place ~= "" and there.place or nil end
+    if there and there.place and event then meta.location = there.place ~= "" and there.place or nil end
     if not there and date == round and owner == mine and meta.time == row.meta.time and (turns or meta.with == usual_with) and meta.time_to == row.meta.time_to then
         return nil
     end
@@ -2312,9 +2317,12 @@ local function move_round(kind, row, args, env)
         undo = { next_round(kind, row, changes, env) }
     else undo = { skip_round(kind, row, round, nil, date) } end
     -- On its own page nothing else would say that there are more of these.
-    local copy = copy_of(kind, row, meta, owner, env, often and ("Only this time, in place of " .. D.short(round, env.today) .. ". It comes " .. often .. ".") or nil)
+    local front = often and ("Only this time, in place of " .. D.short(round, env.today) .. ". It comes " .. often .. ".") or nil
+    if there and there.said then front = (front and front .. " " or "") .. there.said end
+    if there and there.text then front = (front and front .. "\n\n" or "") .. there.text end
+    local copy = copy_of(kind, row, meta, owner, env, front)
     table.insert(undo, 1, { op = "remove", carrier = event and "event" or "todo", id = copy.id })
-    if there and there.name ~= row.name then A.write(kind, copy, { name = there.name }) end
+    if there and there.name and there.name ~= row.name then A.write(kind, copy, { name = there.name }) end
     -- What is packed for it goes along, and the other Friday is one tap away.
     local offer = event and often and A.move_too(nil, row, round, D.diff(round, date), env, true) or nil
     local other = args.or_on and { label = D.short(A.need_date(args.or_on), env.today) .. " instead", op = { op = "move", rule = event and "event_date" or "todo_due", id = copy.id, date = args.or_on } }
@@ -2491,7 +2499,7 @@ local function move(rule, kind, row, args, env)
     -- Another hour is one of this round as well, and the next one is at its own.
     local again = not event and not every and not later and args.only and (row.meta.repeats or "") ~= "" and D.parse(row.meta.due) and args.date ~= ""
     local at_time, _, till = time_and_company({ time = args.time, time_to = args.time_to }, row.meta)
-    if again and (at_time ~= row.meta.time or till ~= row.meta.time_to) and D.next_round(FH.rules.todo_series(row.meta), row.meta.repeats, D.add(row.meta.due, 1), row.meta.skips, row.meta.repeats_until) then
+    if again and (env.once_there or at_time ~= row.meta.time or till ~= row.meta.time_to) and D.next_round(FH.rules.todo_series(row.meta), row.meta.repeats, D.add(row.meta.due, 1), row.meta.skips, row.meta.repeats_until) then
         args.only = row.meta.due:sub(1, 10)
         local once = move_round(kind, row, args, env)
         if once then return once end
@@ -2701,6 +2709,10 @@ local function one_undo(first, second)
     if second.name then
         first.name = first.name or second.name
         first.name_now = second.name_now
+    end
+    if second.description then
+        first.description = first.description or second.description
+        first.description_now = second.description_now
     end
     first.set, first.unset, first.now = first.set or {}, first.unset or {}, first.now or {}
     for k, v in pairs(later) do

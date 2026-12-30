@@ -15500,10 +15500,14 @@ local function put_back(row, args)
     if type(args.name) == "string" and args.name_now ~= row.name then
         A.fail("That was changed again in the meantime, so it was not undone.")
     end
+    if type(args.description) == "string" and args.description_now ~= (row.description or "") then
+        A.fail("That was changed again in the meantime, so it was not undone.")
+    end
     for _, k in ipairs(type(args.unset) == "table" and args.unset or {}) do changes[tostring(k)] = A.NONE end
     for k, v in pairs(type(args.set) == "table" and args.set or {}) do changes[k] = v end
     A.set_meta(args.kind, row, changes)
     if type(args.name) == "string" then A.write(args.kind, row, { name = args.name }) end
+    if type(args.description) == "string" then A.write(args.kind, row, { description = args.description }) end
     if type(args.owner_id) == "number" then
         A.write(args.kind, row, { owner_id = args.owner_id })
     end
@@ -15518,6 +15522,7 @@ function A.unchanged(row, op)
     for _, k in ipairs(type(op.unset) == "table" and op.unset or {}) do if not same(row.meta[k], now[k]) then return false end end
     for k in pairs(type(op.set) == "table" and op.set or {}) do if not same(row.meta[k], now[k]) then return false end end
     return not (type(op.owner_now) == "number" and op.owner_now ~= (row.ownerId or 0)) and not (type(op.name) == "string" and op.name_now ~= row.name)
+        and not (type(op.description) == "string" and op.description_now ~= (row.description or ""))
 end
 
 A.op("restore", function(args, env)
@@ -16242,9 +16247,9 @@ local function move_round(kind, row, args, env)
     elseif event then
         if D.parse(last) and D.parse(row.meta.date) then meta.ends_on = D.add(date, D.diff(row.meta.date, last)) end
     end
-    -- (Another place or name for this one: src/51-your-weeks.lua.)
+    -- (Another place or name for this one, and what else is said of it: src/51-your-weeks.lua.)
     local there = env.once_there
-    if there then meta.location = there.place ~= "" and there.place or nil end
+    if there and there.place and event then meta.location = there.place ~= "" and there.place or nil end
     if not there and date == round and owner == mine and meta.time == row.meta.time and (turns or meta.with == usual_with) and meta.time_to == row.meta.time_to then
         return nil
     end
@@ -16269,9 +16274,12 @@ local function move_round(kind, row, args, env)
         undo = { next_round(kind, row, changes, env) }
     else undo = { skip_round(kind, row, round, nil, date) } end
     -- On its own page nothing else would say that there are more of these.
-    local copy = copy_of(kind, row, meta, owner, env, often and ("Only this time, in place of " .. D.short(round, env.today) .. ". It comes " .. often .. ".") or nil)
+    local front = often and ("Only this time, in place of " .. D.short(round, env.today) .. ". It comes " .. often .. ".") or nil
+    if there and there.said then front = (front and front .. " " or "") .. there.said end
+    if there and there.text then front = (front and front .. "\n\n" or "") .. there.text end
+    local copy = copy_of(kind, row, meta, owner, env, front)
     table.insert(undo, 1, { op = "remove", carrier = event and "event" or "todo", id = copy.id })
-    if there and there.name ~= row.name then A.write(kind, copy, { name = there.name }) end
+    if there and there.name and there.name ~= row.name then A.write(kind, copy, { name = there.name }) end
     -- What is packed for it goes along, and the other Friday is one tap away.
     local offer = event and often and A.move_too(nil, row, round, D.diff(round, date), env, true) or nil
     local other = args.or_on and { label = D.short(A.need_date(args.or_on), env.today) .. " instead", op = { op = "move", rule = event and "event_date" or "todo_due", id = copy.id, date = args.or_on } }
@@ -16448,7 +16456,7 @@ local function move(rule, kind, row, args, env)
     -- Another hour is one of this round as well, and the next one is at its own.
     local again = not event and not every and not later and args.only and (row.meta.repeats or "") ~= "" and D.parse(row.meta.due) and args.date ~= ""
     local at_time, _, till = time_and_company({ time = args.time, time_to = args.time_to }, row.meta)
-    if again and (at_time ~= row.meta.time or till ~= row.meta.time_to) and D.next_round(FH.rules.todo_series(row.meta), row.meta.repeats, D.add(row.meta.due, 1), row.meta.skips, row.meta.repeats_until) then
+    if again and (env.once_there or at_time ~= row.meta.time or till ~= row.meta.time_to) and D.next_round(FH.rules.todo_series(row.meta), row.meta.repeats, D.add(row.meta.due, 1), row.meta.skips, row.meta.repeats_until) then
         args.only = row.meta.due:sub(1, 10)
         local once = move_round(kind, row, args, env)
         if once then return once end
@@ -16658,6 +16666,10 @@ local function one_undo(first, second)
     if second.name then
         first.name = first.name or second.name
         first.name_now = second.name_now
+    end
+    if second.description then
+        first.description = first.description or second.description
+        first.description_now = second.description_now
     end
     first.set, first.unset, first.now = first.set or {}, first.unset or {}, first.now or {}
     for k, v in pairs(later) do
@@ -17552,7 +17564,7 @@ end
 local function as_before(op, known)
     for _, k in ipairs(known.unset or {}) do op.meta[k] = nil end
     for k, v in pairs(known.set or {}) do op.meta[k] = v end
-    op.name = known.name or op.name
+    op.name, op.description = known.name or op.name, known.description or op.description
     if known.owner_id then op.owner_id = known.owner_id ~= 0 and known.owner_id or nil end
 end
 
@@ -19701,6 +19713,51 @@ function K.gifts_html(item, env)
     if not ideas then return "" end
     local text = #ideas == 1 and "1 gift idea" .. (env.me and (": " .. A.brief(ideas[1])) or "") or #ideas .. " gift ideas"
     return '<span class="fh-gifts">' .. '<a href="' .. FH.util.esc(item.url) .. '">' .. FH.util.esc(text) .. "</a>" .. "</span>"
+end
+end
+
+-- ===== src/38-add-to-it.lua =====
+do
+-- FH.actions, what a letter says about an entry that is there already.
+--
+--   FH.actions.this_time(args, details, env)    the op `move` for one time (`only`), whose copy has `details` as well:
+--                                               { place, said, text }, a sentence behind "Only this time …" and what stands below
+
+local A, D, U = FH.actions, FH.dates, FH.ui
+
+-- Whether `iso` is the last round of a to-do: it is the entry itself, and no other comes after it.
+local function last_round(row, iso)
+    return D.parse(row.meta.due) and row.meta.due:sub(1, 10) == iso and D.next_round(FH.rules.todo_series(row.meta), row.meta.repeats, D.add(iso, 1), row.meta.skips, row.meta.repeats_until) == nil
+end
+
+-- Writes `text` under the description of an entry and returns the undo.
+local function put_under(kind, row, text)
+    local was = type(row.description) == "string" and row.description or ""
+    local now = (was ~= "" and was .. "\n\n" or "") .. text
+    A.write(kind, row, { description = now })
+    row.description = now
+    return { op = "restore", kind = kind, id = row.id, description = was, description_now = now }
+end
+
+function A.this_time(args, details, env)
+    local kind = args.rule == "event_date" and "group" or "note"
+    local row = A.entry(kind, args.id, kind == "group" and "event" or "todo", env.tax)
+    local text = FH.util.trim((details.said or "") .. "\n\n" .. (details.text or ""))
+    if kind == "note" and last_round(row, A.need_date(args.only)) and text ~= "" then
+        local undo = put_under(kind, row, text)
+        local fine, out = pcall(A.OPS.move, args, env)
+        if fine then
+            out.undo = A.undo_with(undo, out.undo.op == "undo_all" and out.undo.ops or { out.undo })
+            return out
+        end
+        if type(out) ~= "table" or not tostring(out.user):find("^Nothing to change yet") then error(out, 0) end
+        return { message = "Added to “" .. A.brief(row.name) .. "”.", undo = undo, url = FH.core.entity_url(kind, U.int(row.id)) }
+    end
+    env.details = details
+    local fine, out = pcall(A.OPS.move, args, env)
+    env.details = nil
+    if not fine then error(out, 0) end
+    return out
 end
 end
 
@@ -40611,13 +40668,18 @@ end
 
 local move = A.OPS.move
 local function moved_there(args, env)
-    local there = elsewhere(args, env)
+    local there, more = elsewhere(args, env), env.details
+    -- What a letter says of this one besides (A.this_time).
+    if more then
+        there = there or {}
+        there.place, there.said, there.text = more.place or there.place, more.said, more.text
+    end
     if not there then return move(args, env) end
     env.once_there = there
     local fine, out = pcall(move, args, env)
     env.once_there = nil
     if not fine then error(out, 0) end
-    local said = (there.name ~= there.was and " It is “" .. A.brief(there.name) .. "” then." or "") .. (there.place ~= "" and " At " .. there.place .. "." or "")
+    local said = (there.name ~= there.was and " It is “" .. A.brief(there.name) .. "” then." or "") .. ((there.place or "") ~= "" and " At " .. there.place .. "." or "") .. (there.text and " The rest stands with it." or "")
     out.message = out.message .. said
     return out
 end

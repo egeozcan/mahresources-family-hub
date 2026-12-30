@@ -101,6 +101,7 @@ local function reset()
     db["patch_" .. kind] = function(id, o)
       local row = lib[kind][id]
       if o.name then row.name = o.name end
+      if o.description then row.description = o.description end
       if o.meta then row.meta = P.decode(o.meta) end
       if o.owner_id then row.ownerId = o.owner_id ~= 0 and o.owner_id or nil end
       return { id = id }
@@ -6777,6 +6778,64 @@ do
   eq(FH.so_far.any(), false, "all of them")
   local rows = { { id = first, meta = {} } }
   eq(A.by_now("group", rows, function() return true end) == rows, true, "outside of one nothing is looked at or copied")
+end
+
+-- One time of what repeats, with what else is said of it ---------------------------------
+do
+  reset()
+  lib.breaks, lib.ask_all = true, true
+  local jonas = add("group", "person", "Jonas Example", { role = "parent", birthday = "1983-08-30" })
+  local theo = add("group", "person", "Theo Example", { role = "child", birthday = "2020-05-02" })
+  local function env() return { tax = tax, today = TODAY, people = FH.ui.people(tax), can_write = true, ctx = {} } end
+  -- What A.this_time does, and that undoing it leaves nothing of it. (Through a table: see `post`.)
+  local function this_time(args, details, check)
+    local e, got = env(), {}
+    args.op, args.span = "move", "once"
+    local fine, err = A.atomic(function() got.out = A.this_time(args, details, e) end, {}, e)
+    if not fine then return type(err) == "table" and err.user or err end
+    eq(e.details or e.once_there, nil, "the next one has none of it")
+    check(got.out, function(i) return lib[args.rule == "event_date" and "group" or "note"][got.out.undo.ops[i or 1].id] end)
+    return A.atomic(function() A.OPS[got.out.undo.op](got.out.undo, e) end, {}, e)
+  end
+
+  local swim = add("group", "event", "Swimming", { date = "2026-12-01", time = "16:00", repeats = "weekly" }, theo)
+  lib.group[swim].description = "Please bring: towel"
+  eq(this_time({ rule = "event_date", id = swim, only = "2027-01-19", date = "2027-01-20" }, { place = "North hall", said = "The pool is closed.", text = "Please bring: 2 EUR" }, function(out, made)
+    eq(out.message, "Swimming: this time on Wed 20 Jan 16:00, instead of Tue 19 Jan. At North hall. The rest stands with it.", "an event: said")
+    eq(made().description, "Only this time, in place of Tue 19 Jan. It comes every week. The pool is closed.\n\nPlease bring: 2 EUR\n\nPlease bring: towel", "and written")
+    eq(made().meta.location .. tostring(lib.group[swim].meta.location) .. lib.group[swim].description, "North hallnilPlease bring: towel", "the others know nothing of it")
+  end), true, "undone")
+  eq(lib.group[swim].meta.skips, nil, "as before")
+  eq(this_time({ rule = "event_date", id = swim, only = "2027-01-19" }, { said = "Only the big ones." }, function(_, made)
+    eq(made().meta.date .. " " .. made().description, "2027-01-19 Only this time, in place of Tue 19 Jan. It comes every week. Only the big ones.\n\nPlease bring: towel", "nothing else has to change for it")
+  end), true, "undone")
+  eq(this_time({ rule = "event_date", id = swim, only = "2027-01-20" }, { text = "x" }), "That one was moved or skipped already. Reload the page.", "a day it is not on")
+
+  -- A to-do: a later round, the one that is due now, and the last there is.
+  local bag = add("note", "todo", "Pack the sports bag", { status = "open", due = "2026-12-28", repeats = "weekly" }, jonas)
+  eq(this_time({ rule = "todo_due", id = bag, only = "2027-01-11" }, { text = "With a racket." }, function(_, made)
+    eq(made().meta.due .. " " .. made().meta.round_of .. " " .. made().description, "2027-01-11 " .. bag .. " Only this time, in place of Mon 11 Jan. It comes every week.\n\nWith a racket.", "a later round is a to-do of its own")
+    eq(lib.note[bag].meta.due .. " " .. lib.note[bag].meta.skips .. tostring(lib.note[bag].description), "2026-12-28 2027-01-11nil", "and the others are as they were")
+  end), true, "undone")
+  eq(this_time({ rule = "todo_due", id = bag, only = "2026-12-28" }, { text = "With a racket." }, function(_, made)
+    eq(made().meta.due .. " " .. lib.note[bag].meta.due .. tostring(lib.note[bag].description), "2026-12-28 2027-01-04nil", "the one that is due now, and the next has nothing of it")
+  end), true, "undone")
+  lib.note[bag].meta.repeats_until = "2026-12-29"
+  eq(this_time({ rule = "todo_due", id = bag, only = "2026-12-28", date = "2026-12-29" }, { text = "With a racket." }, function(out)
+    eq(out.undo.op .. " " .. lib.note[bag].meta.due .. " " .. lib.note[bag].description, "restore 2026-12-29 With a racket.", "no other comes after it, so it is the entry itself, with one undo")
+  end), true, "undone")
+  eq(lib.note[bag].meta.due .. "|" .. lib.note[bag].description, "2026-12-28|", "as before")
+  eq(this_time({ rule = "todo_due", id = bag, only = "2026-12-28" }, { text = "With a racket." }, function(out)
+    eq(out.message .. " " .. lib.note[bag].description, "Added to “Pack the sports bag”. With a racket.", "and without another day")
+  end), true, "undone")
+
+  -- The undo of a description is folded like the others.
+  local ops = { { op = "restore", kind = "group", id = 5, set = {}, unset = { "time" }, now = { time = "09:00" }, description = "a", description_now = "a b" } }
+  A.join_undo(ops, { op = "restore", kind = "group", id = 5, description = "a b", description_now = "a b c" })
+  eq(#ops .. ops[1].description .. "|" .. ops[1].description_now .. "|" .. ops[1].unset[1], "1a|a b c|time", "back to before the first")
+  A.join_undo(ops, { op = "recreate", carrier = "event", was = 5, name = "x", description = "a b c", meta = { time = "09:00" } })
+  eq(#ops .. ops[1].op .. ops[1].description, "1recreatea", "also when it was deleted after that")
+  eq(A.unchanged({ meta = {}, description = "x" }, { description = "a", description_now = "a b" }), false, "a description that was changed since")
 end
 
 -- Metadata survives a round trip through Lua -------------------------------------------------
