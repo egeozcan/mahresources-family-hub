@@ -660,17 +660,19 @@ end
 
 local PASTE = " Copy the ingredients from there and paste them here."
 
--- POST api/recipe-page { link, key }: a recipe from its link, without an AI. Answers the fields of the form and the id of
--- the reading, or `found = false` with a sentence; `ai` then says whether the task "recipe" can be offered for the link.
+-- POST api/recipe-page { link, key, which }: a recipe from its link, without an AI; `which` is its name, of several. Answers
+-- the fields of the form and the id of the reading, or `found = false` with a sentence; `ai` then says whether the task
+-- "recipe" can be offered for the link. With { text } it says only whether the hub finds its way in what was pasted.
 function N.recipe_page(ctx)
     local body, env = request(ctx)
     if not body then return end
+    if body.text ~= nil then return ctx.json({ ok = true, found = W.paste_reads(said(body.text, N.TYPED)) }) end
     local link = R.link(said(body.link, 2000))
     if not link then return refuse(ctx, 400, "That is no web address: those begin with https://.", { field = "link" }) end
     if not mah.http then return refuse(ctx, 409, "The hub may not open web pages here." .. PASTE) end
     local got = FH.recipe_page.fetch({ link })[link]
     if got.error then return ctx.json({ ok = true, found = false, ai = false, link = link, message = got.error .. PASTE }) end
-    local page = FH.recipe_page.read(got.html, link)
+    local page = FH.recipe_page.read(got.html, link, said(body.which, 200) ~= "" and said(body.which, 200) or nil)
     if not page.recipe then
         return ctx.json({ ok = true, found = false, ai = page.text ~= "" and R.status().available, link = link, message = "This page does not say its ingredients in a way the hub can read." .. PASTE })
     end

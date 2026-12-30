@@ -753,7 +753,7 @@ end
 
 -- They go from the entry again, and out of the library when they were uploaded for it and nothing else has them by now.
 A.op("entry_unhold", function(args, env)
-    if args.carrier ~= "todo" and args.carrier ~= "event" and args.carrier ~= "trip" then A.fail("That cannot be undone here.") end
+    if args.carrier ~= "todo" and args.carrier ~= "event" and args.carrier ~= "trip" and args.carrier ~= "recipe" then A.fail("That cannot be undone here.") end
     local kind, carrier = A.stored_as(args.carrier)
     local id = A.entry(kind, args.id, carrier, env.tax).id
     local drop, stay = only_here(env, A.resource_ids(args.fresh), kind == "note" and id or nil, kind == "group" and { [id] = true } or nil), {}

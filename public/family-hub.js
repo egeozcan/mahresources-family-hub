@@ -3375,7 +3375,7 @@
   }
 
   // For the page's other script, public/family-hub-read.js, which comes after this one.
-  window.FamilyHub = { act, say, refresh, upload, keepFiles, keptFiles, setPhotos, clearCapture: () => clearCapture() };
+  window.FamilyHub = { act, say, refresh, upload, isNew: (id) => uploaded.has(id), keepFiles, keptFiles, setPhotos, clearCapture: () => clearCapture() };
 
   sendEarlier();
 })();

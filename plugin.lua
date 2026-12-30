@@ -28185,6 +28185,7 @@ A.op("recipe_add", function(args, env)
     local note = A.create_note(env.tax, "recipe", { name = name, description = text, meta = next(meta) and meta or nil })
     env.written = { id = note.id, name = name, meta = meta }
     local with = FH.memories.keep_with(env, args, "recipe", { note.id })
+    local papers, papers_back = W.keep_papers(env, args, note.id)
     local undo, offer = { op = "recipe_undo", id = note.id, now = text, fresh = with and with.undo and with.undo.fresh or nil }, nil
     local written = nil
     local planned = ""
@@ -28219,8 +28220,9 @@ A.op("recipe_add", function(args, env)
     if #items > 0 and W.NO_DINNER[meta.course] and offer and not shops then offer = { label = "Put its ingredients on the list", op = { op = "recipe_shop", id = note.id } } end
     -- There is nothing to put on the list yet.
     if #items == 0 and shops then offer = nil end
+    undo = W.undo_beside(undo, papers_back, W.read_used(env, args.read))
     return {
-        message = "Recipe saved: " .. name .. (with and with.text or "") .. ". " .. (#items > 0 and counted(items) or "No ingredients yet.") .. ((range or many) and servings and " It is for " .. servings .. "." or "") .. (steps and " The steps are under “How to make it”." or "") .. (with and with.after or "") .. planned .. warned(env, name, items, how),
+        message = "Recipe saved: " .. name .. (with and with.text or "") .. (papers and (with and with.text ~= "" and " and " or ", with ") .. papers or "") .. ". " .. (#items > 0 and counted(items) or "No ingredients yet.") .. ((range or many) and servings and " It is for " .. servings .. "." or "") .. (steps and " The steps are under “How to make it”." or "") .. (with and with.after or "") .. planned .. warned(env, name, items, how),
         url = FH.core.entity_url("note", U.int(note.id)), undo = undo, offer = offer, drop = with and with.drop,
     }
 end)
@@ -28472,13 +28474,13 @@ A.op("recipe_change", function(args, env)
         local minutes = args[key] ~= nil and (need_minutes(args[key], key) or A.NONE) or nil
         if minutes ~= (tonumber(parts[key]) or A.NONE) then facts[key] = minutes end
     end
-    local photos, there = A.resource_ids(args.resource_ids), {}
+    local photos, there, files = A.resource_ids(args.resource_ids), {}, A.resource_ids(args.file_ids)
     local known = name:lower() ~= parts.name:lower() and W.recipes_named(env.tax, { name })[name:lower()]
     if known and known.id ~= note.id then
         error({ user = "There is a recipe called " .. known.name .. " already. Choose another name.", url = FH.core.entity_url("note", U.int(known.id)) }, 0)
     end
     local text = (typed or how) and rewritten(parts, typed, how) or at.text
-    if name == parts.name and text == at.text and next(facts) == nil and #photos == 0 then return { message = "Nothing to change." } end
+    if name == parts.name and text == at.text and next(facts) == nil and #photos + #files == 0 then return { message = "Nothing to change." } end
     local undo = { op = "recipe_back", id = note.id }
     for _, row in ipairs(#photos > 0 and FH.memories.held("note", note.id) or {}) do there[row.id] = true end
     local with = FH.memories.keep_with(env, args, "recipe", { note.id })
@@ -28496,16 +28498,18 @@ A.op("recipe_change", function(args, env)
         A.write("note", note, { name = name })
         undo.name = { was = parts.name, now = name }
     end
+    local papers, papers_back = W.keep_papers(env, args, note.id)
+    local back = W.undo_beside(undo, papers_back, W.read_used(env, args.read))
     local items = W.ingredients({ description = text })
     -- What is planned with it may lack something now, which the page finds once this is saved.
     local on, monday = nil, nil
     if typed or servings then on, monday = W.planned_on(env, note.id) end
     return {
         offer = on and { label = "Check what is missing", op = { op = "dinner_page", week = monday, shop = true } } or nil,
-        message = (undo.name and parts.name .. " is called " .. name .. " now" or name .. " saved") .. (with and with.text or "") .. "."
+        message = (undo.name and parts.name .. " is called " .. name .. " now" or name .. " saved") .. (with and with.text or "") .. (papers and (with and with.text ~= "" and " and " or ", with ") .. papers or "") .. "."
             .. (servings and servings ~= A.NONE and " It is for " .. servings .. "." or "") .. (with and with.after or "") .. (typed and " " .. counted(items) or "") .. ((typed or undo.name or args.how) and warned(env, name, items, args.how and A.text(args.how, 15000) or nil) or "")
             .. (on and " It is planned for " .. on .. "." or ""),
-        url = FH.core.entity_url("note", U.int(note.id)), undo = undo, drop = with and with.drop,
+        url = FH.core.entity_url("note", U.int(note.id)), undo = back, drop = with and with.drop,
         -- She came from its page to change it.
         url_text = tostring(args.form):find("^recipe%-") and "Back to the recipe" or nil,
     }
@@ -31828,22 +31832,28 @@ local function recipe_form(view, other)
     local day = link and D.parse(view.env.query.day) and U.first_value(view.env.query.day) or nil
     local write = (day or FH.util.contains(other, wanted)) and wanted
     if not write then link = nil end
-    if link and words == "" then words = W.name_in_link(link) end
+    local guessed = link and words == ""
+    if guessed then words = W.name_in_link(link) end
     local name, many = link and words or "", nil
     if write and not link then name, many = W.for_people(write) end
     -- "Goulash for 6" is written down for six, and any other for those at home. What a pasted recipe
     -- says about itself goes before a number nobody chose.
     local guess = many or write and not link and W.household(view.env) > 1 and W.household(view.env) or nil
-    return '<details class="fh-reveal" id="week-recipe"' .. (write and " open" or "") .. '><summary id="week-recipe-open" class="fh-btn">Write down a recipe</summary>'
+    local line = W.read_line(view.env)
+    local ways = W.read_ways(view.env, { id = "recipe", link = link })
+    return '<details class="fh-reveal" id="week-recipe"' .. ((write or line ~= "") and " open" or "") .. '><summary id="week-recipe-open" class="fh-btn">Write down a recipe</summary>' .. ways
         .. '<form id="recipe-form" data-fh-form="recipe_add" autocomplete="off"' .. (write and " data-fh-start" or "") .. " data-fh-closes data-fh-draft>" .. hidden("week", view.monday) .. (day and hidden("day", day) or link and hidden("dinner", write) or "") .. (guess and hidden("guess", guess) or "")
-        .. '<div class="fh-draft" id="recipe-draft" hidden><p role="status">You had begun this one. It is not saved yet.</p><button type="button" class="fh-btn" data-fh-discard>Discard it</button></div>'
+        .. '<div class="fh-draft" id="recipe-draft" hidden><p role="status">You had begun this one. It is not saved yet.</p><button type="button" class="fh-btn" data-fh-discard>Discard it</button></div>' .. line
         .. (#dishes > 0 and ('<div class="fh-ideas" role="group" aria-label="Take the name of a dinner"><p class="fh-muted">Dinners without a recipe:</p>'
             .. table.concat(dishes) .. "</div>") or "")
-        .. U.field("recipe-name", "Name of the dish", U.input("recipe-name", "name", "text", name, 'required maxlength="200"' .. (day and ' aria-describedby="recipe-day"' or "")))
+        .. U.field("recipe-name", "Name of the dish", U.input("recipe-name", "name", "text", name, 'required maxlength="200"' .. (guessed and " data-fh-guessed" or "") .. (day and ' aria-describedby="recipe-day"' or "")))
         .. (day and '<p class="fh-muted" id="recipe-day">It becomes the dinner on ' .. esc(D.short(day, view.today)) .. ".</p>" or "")
         .. (link and W.recipe_fields("recipe", { link = link }, "link") or "")
-        .. (link and '<p class="fh-muted">Copy the ingredients from that page and paste them here, all at once.</p>' or "")
+        -- Where the hub may open the page itself, it says so when that did not work.
+        .. (link and not ways:find("data-fh-read-link", 1, true) and '<p class="fh-muted">Copy the ingredients from that page and paste them here, all at once.</p>' or "")
+        .. W.read_seen(ways)
         .. U.field("recipe-ingredients", "Ingredients, one per line (now or later)", text_area("recipe-ingredients", "ingredients", (INGREDIENTS_HINT:gsub(" required", ""))))
+        .. W.read_more("recipe", view.env, true)
         .. W.recipe_fields("recipe", { servings = guess and U.int(guess) }, "many")
         -- What can wait is folded: on a phone the button stands right below.
         .. '<details class="fh-fold" id="recipe-more"><summary id="recipe-more-open">' .. (link and "More: steps, photos, or a cake" or "More: steps, link, photos, or a cake") .. "</summary>"
@@ -31851,7 +31861,7 @@ local function recipe_form(view, other)
         .. (link and "" or W.recipe_fields("recipe", { link = "" }, "link"))
         .. '<div class="fh-field">' .. U.photos_input("recipe-photos", "") .. "</div>"
         .. W.recipe_fields("recipe", {}, "meal") .. "</details>"
-        .. '<button type="submit" class="fh-btn fh-btn--main" id="recipe-save">Save the recipe</button></form></details>'
+        .. '<button type="submit" class="fh-btn fh-btn--main" id="recipe-save">Save the recipe</button></form></details>' .. W.read_next(view.env)
 end
 
 -- With 2 tins on the list for the pasta and a chili that takes one more, the one is for the chili,
@@ -31954,17 +31964,20 @@ end
 
 -- A recipe in the form that writes one, to be put right. What stands in several places of
 -- it is changed on its own page. `open` is for somebody who came to do just that.
-local function change_form(recipe, open)
+local function change_form(recipe, open, env)
     local id = (open and "recipe-" or "ing-") .. U.int(recipe.id)
     local parts, form, own = W.recipe_parts(recipe), id .. "-form", {}
     if not parts.ingredients then own[1] = "ingredients" end
     if not parts.how then own[#own + 1] = "steps" end
-    return '<details class="fh-reveal" id="' .. id .. '"' .. (open and " open" or "") .. '><summary id="' .. id .. '-open" class="fh-btn">' .. (open and "Change " or "") .. esc(recipe.name) .. "</summary>"
+    -- One that has no ingredients yet can be read, on the page that is there to change it.
+    local bare = open and parts.ingredients == ""
+    local ways = bare and W.read_ways(env, { id = id, link = parts.link, note = recipe }) or ""
+    return ways .. '<details class="fh-reveal" id="' .. id .. '"' .. (open and " open" or "") .. '><summary id="' .. id .. '-open" class="fh-btn">' .. (open and "Change " or "") .. esc(recipe.name) .. "</summary>"
         .. '<form id="' .. form .. '" aria-label="Change ' .. esc(recipe.name) .. '" data-fh-form="recipe_change" autocomplete="off" data-fh-args="' .. esc(FH.json.encode({ id = recipe.id, form = form })) .. '" data-fh-partial data-fh-guard data-fh-closes' .. (open and " data-fh-draft>" or ">")
-        .. (open and '<div class="fh-draft" id="' .. id .. '-draft" hidden><p role="status">Your changes are not saved yet.</p><button type="button" class="fh-btn" data-fh-discard>Discard them</button></div>' or "")
+        .. (open and '<div class="fh-draft" id="' .. id .. '-draft" hidden><p role="status">Your changes are not saved yet.</p><button type="button" class="fh-btn" data-fh-discard>Discard them</button></div>' or "") .. (bare and W.read_line(env) or "")
         .. U.field(id .. "-name", "Name of the dish", U.input(id .. "-name", "name", "text", recipe.name, 'required maxlength="200"'))
-        .. (parts.ingredients == "" and W.recipe_photos(recipe.id, recipe.name) or "")
-        .. (parts.ingredients and U.field(id .. "-text", "Ingredients, one per line", text_area(id .. "-text", "ingredients", parts.ingredients ~= "" and INGREDIENTS_HINT or INGREDIENTS_HINT:gsub(" required", ""), parts.ingredients)) or "")
+        .. (parts.ingredients == "" and W.recipe_photos(recipe.id, recipe.name) or "") .. W.read_seen(ways)
+        .. (parts.ingredients and U.field(id .. "-text", "Ingredients, one per line", text_area(id .. "-text", "ingredients", parts.ingredients ~= "" and INGREDIENTS_HINT or INGREDIENTS_HINT:gsub(" required", ""), parts.ingredients)) or "") .. (bare and W.read_more(id, env, parts.link == "" and #FH.memories.held("note", recipe.id) == 0) or "")
         .. W.recipe_fields(id, parts, "rest")
         .. (parts.how and U.field(id .. "-how", "How to make it (optional)", text_area(id .. "-how", "how", 'rows="' .. (open and 8 or 3) .. '" maxlength="15000"', parts.how)) or "")
         .. W.recipe_fields(id, parts, "link")
@@ -31985,7 +31998,7 @@ function W.change_html(env, id)
         .. (week and back or "") .. U.link(W.PATH .. "?recipes=1", "All recipes", "fh-btn")
         .. (note and U.action("Delete this recipe", { op = "delete", carrier = "recipe", id = note.id }, { name = note.name }) or "")
     return '<div data-fh-watch data-fh-version="' .. version .. '">' .. U.section("change", "Change a recipe",
-        (note and change_form(note, true) or '<p class="fh-muted">That recipe is gone.</p>') .. '<div class="fh-actions">' .. ways .. "</div>") .. "</div>"
+        W.read_next(env) .. (note and change_form(note, true, env) or '<p class="fh-muted">That recipe is gone.</p>') .. '<div class="fh-actions">' .. ways .. "</div>") .. "</div>"
 end
 
 local function corrections_html(f)
@@ -45660,7 +45673,7 @@ end
 
 -- They go from the entry again, and out of the library when they were uploaded for it and nothing else has them by now.
 A.op("entry_unhold", function(args, env)
-    if args.carrier ~= "todo" and args.carrier ~= "event" and args.carrier ~= "trip" then A.fail("That cannot be undone here.") end
+    if args.carrier ~= "todo" and args.carrier ~= "event" and args.carrier ~= "trip" and args.carrier ~= "recipe" then A.fail("That cannot be undone here.") end
     local kind, carrier = A.stored_as(args.carrier)
     local id = A.entry(kind, args.id, carrier, env.tax).id
     local drop, stay = only_here(env, A.resource_ids(args.fresh), kind == "note" and id or nil, kind == "group" and { [id] = true } or nil), {}
@@ -49188,17 +49201,19 @@ end
 
 local PASTE = " Copy the ingredients from there and paste them here."
 
--- POST api/recipe-page { link, key }: a recipe from its link, without an AI. Answers the fields of the form and the id of
--- the reading, or `found = false` with a sentence; `ai` then says whether the task "recipe" can be offered for the link.
+-- POST api/recipe-page { link, key, which }: a recipe from its link, without an AI; `which` is its name, of several. Answers
+-- the fields of the form and the id of the reading, or `found = false` with a sentence; `ai` then says whether the task
+-- "recipe" can be offered for the link. With { text } it says only whether the hub finds its way in what was pasted.
 function N.recipe_page(ctx)
     local body, env = request(ctx)
     if not body then return end
+    if body.text ~= nil then return ctx.json({ ok = true, found = W.paste_reads(said(body.text, N.TYPED)) }) end
     local link = R.link(said(body.link, 2000))
     if not link then return refuse(ctx, 400, "That is no web address: those begin with https://.", { field = "link" }) end
     if not mah.http then return refuse(ctx, 409, "The hub may not open web pages here." .. PASTE) end
     local got = FH.recipe_page.fetch({ link })[link]
     if got.error then return ctx.json({ ok = true, found = false, ai = false, link = link, message = got.error .. PASTE }) end
-    local page = FH.recipe_page.read(got.html, link)
+    local page = FH.recipe_page.read(got.html, link, said(body.which, 200) ~= "" and said(body.which, 200) or nil)
     if not page.recipe then
         return ctx.json({ ok = true, found = false, ai = page.text ~= "" and R.status().available, link = link, message = "This page does not say its ingredients in a way the hub can read." .. PASTE })
     end
@@ -49244,6 +49259,226 @@ function R.register()
     mah.api("POST", "api/recipe-page", N.recipe_page)
     mah.api("POST", "api/reading", N.endpoint)
 end
+end
+
+-- ===== src/64-recipe-form.lua =====
+do
+-- What the form of a recipe has for reading one: from a link, which needs no AI, from a photo or a PDF, from a pasted
+-- text and from its name alone. public/family-hub-read.js asks and fills in the form. What was read is a reading of
+-- src/61-read-tasks.lua, and its id stands in the address as `read`; so its line, the marks and what else is on the page
+-- are there again after a reload. The line is drawn here and hands the fields over as data (data-fh-reading): the
+-- script sets values with it, and nothing that was read is ever markup.
+--
+--   FH.week.read_ways(env, o)   the buttons above a form: o = { id, link, note, parts }
+--   FH.week.read_line(env)      the line in the form, about what was read
+--   FH.week.read_seen(ways)     where the photos stand that are read, above the ingredients
+--   FH.week.read_more(id, env)  what stands below the ingredients: a name alone, a text the hub cannot use
+--   FH.week.read_next(env)      after the save, what else was on the page
+--   FH.week.read_used(env, id)  for an op: the reading is saved with it. Returns the undo, or nil
+
+local W, U, A = FH.week, FH.ui, FH.actions
+local esc = FH.util.esc
+
+W.NEXT_SHOWN = 4
+W.LINE_READS = 90          -- bytes of the longest line that is still taken for an ingredient
+
+local function data(name, value) return " " .. name .. '="' .. esc(FH.json.encode(value)) .. '"' end
+local function button(label, more) return '<button type="button" class="fh-btn"' .. more .. ">" .. esc(label) .. "</button>" end
+local function is_pdf(file) return tostring(file.contentType or ""):find("^application/pdf") ~= nil end
+
+-- The reading the address names, when it is a recipe, or nil.
+local function asked(env)
+    if env.recipe_reading == nil then
+        local id = env.can_write and env.query and U.first_value(env.query.read) or nil
+        local reading = id and FH.readings.get(env, id) or nil
+        env.recipe_reading = reading and reading.kind == "recipe" and reading.entries[1] and reading or false
+    end
+    return env.recipe_reading or nil
+end
+
+function W.read_ways(env, o)
+    local can = FH.read.status()
+    if not (can.link or can.available) then return "" end
+    env.reads = true
+    local id, ways, own, pdfs = o.id, {}, {}, 0
+    -- A recipe that is only a photo, and there are some.
+    for _, file in ipairs(o.note and can.images and FH.memories.held("note", o.note.id) or {}) do
+        local pdf = is_pdf(file)
+        if #own < 4 and (pdf and can.pdf or tostring(file.contentType):find("^image/")) then
+            own[#own + 1], pdfs = file.id, pdfs + (pdf and 1 or 0)
+        end
+    end
+    if #own > 0 then
+        local from = pdfs == #own and "its PDF" or #own == 1 and "its photo" or "its photos"
+        ways[1] = button("Read it from " .. from .. " with AI", data("data-fh-read", { resources = own }))
+    end
+    if can.link and o.note and (o.link or "") ~= "" then
+        ways[#ways + 1] = button("Read it from its link", data("data-fh-read", { link = o.link }))
+    elseif can.link then
+        ways[#ways + 1] = '<details class="fh-reveal fh-from__link" id="' .. id .. '-from-link"' .. ((o.link or "") ~= "" and " open" or "") .. '><summary class="fh-btn">From a link</summary>'
+            .. '<form id="' .. id .. '-link-form" data-fh-read-link autocomplete="off" novalidate>'
+            .. U.field(id .. "-from-address", "Address of the page", U.input(id .. "-from-address", "address", "text", o.link, 'inputmode="url" maxlength="2000" autocapitalize="off" spellcheck="false" placeholder="https://" enterkeyhint="go"'))
+            .. '<button type="submit" class="fh-btn fh-btn--main">Read the page</button></form></details>'
+    end
+    if can.images and #own == 0 then
+        ways[#ways + 1] = button(can.pdf and "From a photo or PDF, with AI" or "From a photo, with AI", ' data-fh-read-files id="' .. id .. '-from-files"')
+            .. '<input type="file" hidden multiple tabindex="-1" aria-hidden="true" accept="image/*' .. (can.pdf and ",application/pdf" or "") .. '">'
+    end
+    -- The answer to a tap is said here, beside the buttons, and what can be done next stands under it.
+    return '<div class="fh-from" data-fh-from="' .. (o.note and "recipe-" .. U.int(o.note.id) .. "-form" or "recipe-form") .. '">' .. (#ways > 0 and '<div class="fh-actions">' .. table.concat(ways) .. "</div>" or "")
+        .. '<div class="fh-from__says"><p role="status"></p><div class="fh-actions" hidden></div></div></div>'
+end
+
+-- "your photo", "your 2 photos", "your PDF"
+local function from_files(files)
+    local pdfs, own = 0, false
+    for _, file in ipairs(files) do
+        if file.kind == "pdf" then pdfs = pdfs + 1 end
+        own = own or file.resource ~= nil
+    end
+    local whose = own and "its " or "your "
+    local what = pdfs == #files and "PDF" or pdfs == 0 and "photo" or "file"
+    return whose .. (#files > 1 and #files .. " " .. what .. "s" or what)
+end
+
+-- The others on the page of which there is no recipe yet.
+local function others(env, reading)
+    local out, also = {}, reading.also or {}
+    local known = #also > 0 and W.recipes_named(env.tax, also) or {}
+    for _, name in ipairs(also) do if not known[name:lower()] and #out < W.NEXT_SHOWN then out[#out + 1] = name end end
+    return out
+end
+
+function W.read_line(env)
+    local reading = asked(env)
+    if not reading or reading.state ~= "open" then return "" end
+    env.reads = true
+    local e, files = reading.entries[1], reading.files
+    local fields = FH.readings.recipe_form(e)
+    -- The form calls the main course a dinner.
+    fields.meal, fields.course = fields.course == "main" and "dinner" or fields.course, nil
+    for _, key in ipairs({ "servings", "prep_minutes", "cook_minutes" }) do fields[key] = fields[key] and U.int(fields[key]) or nil end
+    local says
+    if reading.suggested then says = "Suggested by an AI, not tried yet. Look it over, then save."
+    elseif reading.from_page then says = "Filled in from the page. Look it over, then save."
+    else says = "Read by AI from " .. (#files > 0 and from_files(files) or fields.link and "the page" or "the text you pasted") .. ". Compare the amounts, then save." end
+    if not e.lines then says = says .. " There were no ingredients to be read." end
+    if not fields.servings and not reading.suggested then says = says .. " It does not say for how many it is." end
+    local texts = W.texts(e.title, e.lines, e.steps)
+    local allergy = W.allergy_html(env, texts)
+    local also = others(env, reading)
+    local here = #files > 0 and not files[1].resource
+    return '<div class="fh-notice fh-read' .. (reading.from_page and "" or " fh-ai") .. '" id="recipe-read" tabindex="-1" role="group" aria-label="What was read"' .. data("data-fh-reading", {
+            id = reading.id, key = here and reading.key or nil, files = here and #files or nil, fields = fields,
+            says = reading.suggested and "suggested by AI" or not reading.from_page and "read by AI" or nil, suggested = reading.suggested or nil,
+        }) .. "><p>" .. esc(says) .. "</p>"
+        .. (allergy ~= "" and "<p>" .. FH.util.trim(allergy) .. "</p>" or "") .. W.no_guarantee(env)
+        .. (#also > 0 and "<p>Also on it: " .. esc(FH.shopping.names(also)) .. ". You can read " .. (#also == 1 and "that one" or "those") .. " once this one is saved.</p>" or "")
+        .. '<div class="fh-actions" hidden><button type="button" class="fh-btn" data-fh-read-back></button></div>'
+        .. '<input type="hidden" name="read" value="' .. esc(reading.id) .. '" data-fh-keep disabled></div>'
+end
+
+-- The photos that are read stand above the ingredients, large enough to compare the amounts. The script puts them there.
+function W.read_seen(ways)
+    return ways:find("data-fh-read-files", 1, true) and '<div class="fh-seen" data-fh-seen hidden></div>' or ""
+end
+
+function W.read_more(id, env, only_name)
+    if not FH.read.status().available then return "" end
+    env.reads = true
+    return '<div class="fh-actions fh-from__more" data-fh-read-more hidden>'
+        .. (only_name and '<button type="button" class="fh-btn" data-fh-read-name hidden>Suggest a recipe with AI</button>' or "")
+        .. '<p class="fh-muted" id="' .. id .. '-read-text" hidden>This does not look like a list of ingredients.</p><button type="button" class="fh-btn" data-fh-read-text aria-describedby="' .. id .. '-read-text" hidden>Read it with AI</button></div>'
+end
+
+function W.read_next(env)
+    local reading = asked(env)
+    if not reading or reading.state ~= "saved" then return "" end
+    local names, can, link, files = others(env, reading), FH.read.status(), reading.entries[1].website, reading.files
+    if #names == 0 then return "" end
+    local how = nil
+    if reading.from_page then how = can.link and link and { link = link } or nil
+    elseif #files > 0 and can.images then
+        local ids = {}
+        for _, file in ipairs(files) do ids[#ids + 1] = file.resource end
+        how = #ids > 0 and { resources = ids } or reading.key and { key = reading.key } or nil
+    elseif can.available and can.link and link then how = { link = link, ai = true } end
+    local out = {}
+    for i, name in ipairs(how and names or {}) do
+        how.which = name
+        out[i] = button("Read " .. name .. (reading.from_page and "" or " with AI"), data("data-fh-read", how))
+    end
+    if how then env.reads = true end
+    -- Its answer goes into the form for a new one, which may be on another page.
+    return '<div class="fh-notice" id="recipe-next" data-fh-from="recipe-form"><p>Also on it: ' .. esc(FH.shopping.names(names)) .. ".</p>"
+        .. (how and '<div class="fh-actions">' .. table.concat(out) .. "</div>" or "")
+        .. '<div class="fh-from__says"><p role="status"></p><div class="fh-actions" hidden></div></div></div>'
+end
+
+function W.read_used(env, id)
+    local reading = type(id) == "string" and id ~= "" and FH.readings.get(env, id) or nil
+    if not reading or reading.kind ~= "recipe" or reading.state ~= "open" then return nil end
+    reading.state = "saved"
+    FH.readings.save(env, reading)
+    return { op = "recipe_unread", id = reading.id }
+end
+
+-- With the recipe gone again, what was read is there to be put right and saved once more.
+A.op("recipe_unread", function(args, env)
+    local reading = FH.readings.get(env, args.id)
+    if reading and reading.kind == "recipe" and reading.state == "saved" then
+        reading.state = "open"
+        FH.readings.save(env, reading)
+    end
+    return { message = "Undone." }
+end)
+
+-- Whether the hub finds its way in what was pasted: a list, maybe with the steps below it under a heading. A page in one
+-- piece, or a message that tells how it is made, would become ingredients that nobody can buy. Pure.
+function W.paste_reads(typed)
+    local rest, items = W.pasted(tostring(typed or "")), {}
+    local all = rest .. "\n"
+    for line in all:gmatch("(.-)\n") do
+        for _, item in ipairs(W.typed_items(line)) do items[#items + 1] = item end
+    end
+    for _, item in ipairs(items) do
+        -- "Fry the onions. Add the lentils."
+        if #item > W.LINE_READS or item:find("%l%l[%.!]%s+%u") then return false end
+        local _, words = item:gsub("%S+", "")
+        if not item:find("^%d") and (words > 9 or words > 5 and item:find("[%.!]$")) then return false end
+    end
+    return #items > 0
+end
+
+-- The files that come with a recipe and are no pictures: a PDF stands on its page by its name. Returns the words for the
+-- message and the undo, or nothing.
+function W.keep_papers(env, args, id)
+    local ids = A.resource_ids(args.file_ids)
+    local undo = #ids > 0 and FH.memories.put_with(env, "recipe", id, ids, A.resource_ids(args.fresh_files)) or nil
+    if not undo then return nil end
+    return #undo.ids == 1 and "its PDF" or #undo.ids .. " files", undo
+end
+
+-- The undo of a recipe with those of its papers, which go first while it is still there, and of the reading it is from.
+function W.undo_beside(undo, papers, reading)
+    if not papers and not reading then return undo end
+    local ops = {}
+    ops[1] = papers
+    for _, op in ipairs(undo.op == "undo_all" and undo.ops or { undo }) do ops[#ops + 1] = op end
+    ops[#ops + 1] = reading
+    return { op = "undo_all", ops = ops }
+end
+
+FH.css.add([[
+.fh-hub .fh-from{margin:.5rem 0}.fh-from .fh-actions{align-items:flex-start;margin:0}.fh-hub #recipes .fh-from__link,.fh-from .fh-from__link{margin:0}.fh-from__link[open]{flex:1 0 100%}
+.fh-from__says p{margin:0}.fh-from__says p:not(:empty){margin:.35rem 0}
+.fh-ai{border-left:4px solid #7c3aed;padding-left:.6rem}.fh-ai__says{display:inline-block;margin-left:.4rem;font-size:.8125rem;font-weight:600;color:#6d28d9}
+.fh-read p{margin:0 0 .35rem}.fh-read .fh-pill{white-space:normal}.fh-read .fh-actions{margin:.35rem 0 .15rem}.fh-read:focus-visible{outline:2px solid var(--fh-link);outline-offset:2px}
+.fh-seen{display:grid;gap:.5rem;margin:.5rem 0 .75rem}.fh-seen[hidden]{display:none}.fh-seen img{display:block;max-width:100%;max-height:70vh;border-radius:.375rem}
+.fh-seen__paper{display:flex;align-items:center;gap:.5rem;min-height:2.75rem}.fh-seen__paper a{display:inline-flex;align-items:center;min-height:2.75rem;overflow-wrap:anywhere;min-width:0}.fh-hub .fh-seen__paper .fh-btn{flex:none;min-width:2.75rem;font-size:1.25rem}
+.fh-from__more{align-items:center;margin:0 0 .6rem}.fh-reveal .fh-from__more p{margin:0;font-size:.875rem}.fh-from__more[hidden],.fh-from__more>[hidden]{display:none}
+@media (forced-colors:active){.fh-ai{border-left-color:Highlight}}
+]])
 end
 
 -- ===== src/64-recipe-page.lua =====
@@ -49571,12 +49806,15 @@ local function lines_of(node)
     return out
 end
 
-function P.read(html, link)
+-- `which` is the name of the one she wants, of several.
+function P.read(html, link, which)
     local out, names, best, best_lines = { also = {} }, {}, nil, {}
     local found = recipes_in(html)
     for _, node in ipairs(found) do
         local lines = lines_of(node)
-        if #best_lines == 0 and #lines > 0 then best, best_lines = node, lines end
+        local wanted = which and name_of(node):lower() == which:lower()
+        if #lines > 0 and (#best_lines == 0 or wanted) then best, best_lines = node, lines end
+        if wanted and best == node then break end
     end
     if best then
         local fields, many, makes = R.KIND.recipe.field, yield(best.recipeYield or best.yield)
