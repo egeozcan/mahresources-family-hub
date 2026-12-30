@@ -15,6 +15,7 @@ How the pages of the hub behave, in detail. [The README](../README.md) has the s
 - [Allergies](#allergies)
 - [Shopping](#shopping)
 - [Who belongs to whom](#who-belongs-to-whom)
+- [Reading with AI](#reading-with-ai)
 - [Memories](#memories)
 - [Photos](#photos)
 - [The printed year](#the-printed-year)
@@ -131,6 +132,7 @@ Today and tomorrow by person and in order of time: to-dos (late ones included), 
 - While nobody is down to go with a child under ten, its row says so and offers who could; the same for an older child who is to be collected or taken somewhere, and for a parents' evening; for a weekly lesson, for once or from now on. "Nobody needs to" is for the club at school or the one he walks to with a friend: it is not asked again.
 - When one person has two things at the same time, the later one says so. The hub counts an hour for an appointment and seven for a shift, unless it has an end.
 - Your own day comes first. The hub knows you by your user name when that is a first name in the household, and otherwise asks once. "This is me" on a person's page changes the answer.
+- What there is to bring stands below an entry of today and tomorrow, when its description says so: "Please bring: rain jacket, a snack and a drink". A PDF that belongs to an entry is linked beside it, here and on the Week page.
 - A person filter narrows the page to one person and to what concerns everyone. What is overdue about a child is in its parents' list as well.
 
 Below come Shopping, To do, no date yet, Coming up with a month calendar, and the folded sections: Inbox, People, Recently added, Shared publicly, Add with all details, Household, Browse. Today refreshes itself, so a screen on the kitchen wall stays current.
@@ -356,6 +358,22 @@ Each day on the Week page is saved as you type it, from your recipes or in any w
 - "Change this recipe" on the page of a recipe opens the same form, filled in, on a page of its own with the way back and "Delete this recipe" (which has an Undo); so do the names of the recipes under "Check ingredients". What you leave half changed there is still so when you come back, on this device. What else the recipe says stays as it is, and a change that somebody else made meanwhile is never overwritten unseen.
 - A whole recipe can be pasted into "Ingredients". What comes under "Method", "Directions", "Instructions", "Preparation" or "Steps" moves to "How to make it", and so do the times; "Serves 4", "Ingredients for 4 people" and "Zutaten für 4 Personen" become "For how many". The message says what was understood.
 
+**Reading a recipe instead of typing it**
+
+- "From a link" above the form fetches the page and fills in what it says about itself: name, ingredients, steps, for how many, the times. Most recipe sites do, and then no AI is needed. Where a page does not, "Read it with AI" sends its text, through the window described in [Reading with AI](#reading-with-ai).
+- "From a photo or PDF, with AI" reads pages of a cookbook, several at once. They stand above the ingredients while you compare the amounts, and are kept with the recipe.
+- "Suggest a recipe with AI" appears once the form has a name and no ingredients. What it writes is marked "Suggested by an AI, not tried yet" until you take the mark away, and is made without what somebody at home may not eat.
+- A text pasted into "Ingredients" that is not a list of them, such as a message with a recipe in it, gets "Read it with AI".
+- What was read is marked until you change it. What you had typed yourself is never overwritten without a word: "Put back what I had" stands beside it until you save. When there is another recipe on the page, the form names it and offers it after the save.
+- A recipe that is only a photo or a link has "Read it from its photo with AI" or "Read it from its link" on "Change this recipe".
+- The form asks for "Minutes to prepare" and "Minutes to cook" as well.
+
+**Ideas from an AI**
+
+- "Ask an AI for ideas" on the Week page suggests a dish for each open day that you leave ticked, by a wish if you have one ("quick", "something with the leeks"). It knows your recipes, what you had lately, how many eat and which foods to leave out.
+- The ideas come as a list with the time they take and a few words why. The hub adds when you had a dish last and whether there is a recipe for it, and does not tick one that somebody at home may not eat. "Another one with AI" asks again for one day.
+- Nothing is on the plan before "Put 3 on the plan", and Undo takes all of them off again.
+
 **Changes**
 
 - A dinner moves to another day from its panel, also to the week before or after, and changes places with the one there. The dots at the dinner on Today and Shopping open the same panel.
@@ -390,6 +408,12 @@ One list for the household. Type `milk, bread, eggs` to add three items, tick th
 - What somebody else ticks shows up within about 15 seconds.
 - Without reception you can go on ticking and adding. Changes wait on the phone, marked "not sent yet", also when the page is closed, and are sent the next time you open the hub, which says so.
 
+**From recipes**
+
+- "From recipes" beside the field shows your recipes, the planned ones first with their day. Tick some, say for how many each is, and "Show what they need" adds it all up into one list: carrots of three dishes are one line that names all three.
+- What is on the list already is said on its line, and what is usually at home is not ticked. "Put 14 things on the list" adds the rest, with one Undo.
+- A recipe without ingredients can be read from its link, or read or suggested by the AI, without leaving the list. What was read can be written into the recipe at the same time.
+
 What you bought before is one tap away, first what you bought more than once. The list is an ordinary Shopping List note with a Todos block, so it also opens and ticks as a note.
 
 ## Who belongs to whom
@@ -420,9 +444,46 @@ The whole line has to say that and nothing else: `Theo is at Paul's` and `Mira's
 - What you wrote about two people in words of your own, on the page of the tie, stays when a word of the hub goes.
 - Every change offers Undo, which also takes away somebody who was added along with it, unless something was changed about them since.
 
+**Places and practices** below the lists has the doctors, schools, companies and authorities you keep, each with its number to tap.
+
 **What it is good for.** Elsewhere the hub says who somebody is: "Mira's mother" beside Helga's birthday and in the People section. `Coffee with Mum on Saturday` needs no question once your mother is known, and "Who is “Oma”?" offers the grandmothers first. In what a child says, `Theo: Mama, why is the moon following us?`, Mama is not your mother, so nobody is put down for it. The page of a person shows all of their ties, each with a link.
 
 Only editors and administrators can change ties. Everybody else who can open the hub sees them.
+
+## Reading with AI
+
+A letter from school, an appointment card, a receipt, a page of a cookbook: photograph it, and an AI reads what is on it. You check what was read, and the hub saves it where it would have gone if you had typed it. Nothing the AI says is saved before you press Save on a page that shows it.
+
+**What it needs**
+
+- An administrator chooses a provider and a model for "Requests from plugins" in the settings of mahresources, and allows the plugin its permission "Prepare requests to the AI provider". The provider bills your key. A model that runs at home works too.
+- The page has to be opened over https (or on localhost), unless the administrator allows it without.
+- Without all of that no button of it is to be seen, and the rest of the hub works as before. Administrators find the reason at the foot of the hub, under Administration.
+
+**Nothing goes out by itself.** Each time, a window of mahresources shows what is sent and to whom: the pictures, the texts, the instructions of the plugin, the names of the people at home. Only Send in that window sends it. Along with a letter go the day, the first names of the family with their roles and what the hub calls its kinds, so that "the form of Theo" finds Theo. No addresses, birthdays, numbers or health details go along; what to leave out of a suggested recipe goes as the food ("peanuts"), never with a name.
+
+**Ways in**
+
+- Choose photos in the box, and "Read what is on it with AI" appears below them. What stands in the box goes along as a hint ("this is for Theo").
+- "Read a letter, a card or a PDF with AI" below the box leads to a page for up to six photos or PDFs, or for a pasted text of up to 20,000 characters. When you paste something long into the box, it offers that too.
+- The camera beside the field on Shopping reads a handwritten list.
+- A picture or PDF that is in the library already has "Read into the Family hub with AI" among its actions; so do the rows of "To file" and of the Inbox.
+
+**Checking what was read**
+
+- Each entry says what it becomes, its facts in one line and the words it was read from. "Change" unfolds its fields, and the kind can be another one. Untick what you do not want.
+- An entry that says "Question" waits for one answer: which day, whose it is, whether it is the one that the hub has already. Save becomes "Go to the open question" until all of them are answered, and "Leave it out" is always one of the answers.
+- The hub checks the AI where it can: a Friday that is no Friday, a date without a year, a day that has passed, somebody's allergy.
+- What is there already is found again. A trip that you typed yesterday gets what the letter adds: the time, the place, what to bring. A letter that moves or calls off something changes the entry that is there, of a series one time or from then on, as the letter says. Another child's evening is never taken for it.
+- A roster of shifts becomes his shifts; equal ones on days in a row become one entry. A shift without hours takes those of the last one of its kind.
+- "Something wrong or missing? Tell the AI" sends one more message, through the same window. Only what the answer names changes, and what you changed by hand stays where it names nothing else.
+- What you do on this page is kept for a week, on every device you sign in on. Today says "1 letter read, not saved yet". The photos themselves stay on the device they were chosen on until you save; elsewhere the hub has a smaller copy of them.
+
+**What can come out of it**: events, to-dos, things to buy, a recipe, a contact, a receipt, an ID document, a contract, a medical record, a manual, a note about somebody.
+
+- A paper is filed: it gets its category, a name that says what it is ("Passport Theo"), its fields and its owner. A new passport takes the place of the old one, whose expiry date goes. For a contract the last day to cancel is worked out from its end and the notice.
+- A practice, a company or a school becomes an Institution. They are listed under "Places and practices" on the People page, each with its number to tap. A business card becomes a person only when you say so.
+- After Save the page lists what was saved, with a link to each, and what was left out, with "Add it". One Undo takes back all of it, also days later; what somebody changed since stays, and is named.
 
 ## Memories
 
