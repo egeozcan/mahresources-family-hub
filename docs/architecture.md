@@ -527,7 +527,7 @@ the default resource category, so that the album leaves them out. `M.put_with` g
 already, with `entry_unhold` as its undo. `entry_unsave` is the undo
 of both. `M.photo_link` shows them in a row and reads them once for a page, with at most two
 queries and one read for each photo of an open to-do. The inbox and the album's count of
-unfiled pictures leave out what belongs to a note or an event (`M.loose`), and a photo of the
+unfiled pictures leave out what belongs to a note, an event or an institution (`M.loose`), and a photo of the
 album is in the inbox neither (`H.unowned`): about nobody alone, it is about all of them.
 
 `U.photos_input` is a file field with the list of what is chosen. The script keeps the files,

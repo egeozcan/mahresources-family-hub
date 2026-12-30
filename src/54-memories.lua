@@ -1833,10 +1833,14 @@ function M.found_html(env, view, entries, more)
         .. U.link(M.url({ person = view.person, year = view.year }), "Show all", "fh-btn") .. "</p>"
 end
 
--- Not what belongs to an entry: the photo of an appointment card is where it should be.
+-- Not what belongs to an entry: the photo of an appointment card is where it should be, and so is the card of a plumber.
 function M.loose(tax)
-    local event = FH.core.carrier_id(tax, "event")
-    return " AND notes IS EMPTY" .. (event and (" AND (owner IS NULL OR owner.category != " .. int(event) .. ")") or "")
+    local others = {}
+    for _, key in ipairs({ "event", "institution" }) do
+        local id = FH.core.carrier_id(tax, key)
+        if id then others[#others + 1] = "owner.category != " .. int(id) end
+    end
+    return " AND notes IS EMPTY" .. (#others > 0 and (" AND (owner IS NULL OR (" .. table.concat(others, " AND ") .. "))") or "")
 end
 
 local function year_of(v)

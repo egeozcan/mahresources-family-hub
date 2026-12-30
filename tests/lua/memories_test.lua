@@ -961,6 +961,11 @@ do
     r = run("undo_all", r.undo)
     eq(#(r.drop or {}) .. tostring(lib.note[93].description) .. tostring(mah.db.get_resource(61).notes), "0nil", "one that somebody has used since stays in the library")
     -- One letter about two things: what the first has got in this save stays with it.
+    lib.group[92].categoryId, env.tax.groups.trip = 6, 6
+    photo(65, {}) photo(66, { ownerId = 3 })
+    M.put_with(env, "trip", 92, { 65, 66 }, { 65 })
+    eq(tostring(lib.resource[65].meta.album) .. " " .. tostring(lib.resource[66].meta.album), "no nil", "the letter about a trip is not offered for the album")
+    lib.group[92].categoryId, env.tax.groups.trip = 5, nil
     photo(64, {})
     FH.actions.atomic(function()
       M.put_with(env, "event", 92, { 64 }, { 64 })
@@ -1447,6 +1452,13 @@ do
   truthy(streams[1].query:find('meta.date < "2024-12-06"', 1, true), "that day included")
   truthy(streams[4].query:find('created < "2024-12-06"', 1, true), "and no undated ones that are newer")
   truthy(streams[3].query:find("(owner = 4 OR groups = 4)", 1, true), "hers whether she owns it or is among its groups")
+end
+
+-- What belongs to an entry ----------------------------------------------------------------------------
+do
+  local tax = { groups = { event = 5, institution = 7 }, notes = { todo = 10 } }
+  eq(M.loose({ groups = {} }), " AND notes IS EMPTY", "loose pictures before the setup")
+  eq(M.loose(tax), " AND notes IS EMPTY AND (owner IS NULL OR (owner.category != 5 AND owner.category != 7))", "neither an appointment card nor a business card is one")
 end
 
 H.finish()

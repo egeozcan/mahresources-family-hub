@@ -726,6 +726,14 @@ function M.put_with(env, carrier, id, ids, fresh)
         end
     end
     if #new == 0 then return nil end
+    -- The letter about a trip is nothing for the album, which offers what a trip has (M.loose).
+    for _, p in ipairs(carrier == "trip" and photos or {}) do
+        if p.fresh then
+            local meta = FH.util.copy(p.row.meta)
+            meta.album = "no"
+            A.write("resource", p.row, { meta = meta })
+        end
+    end
     hold(env, kind, { id }, photos)
     return { op = "entry_unhold", carrier = carrier, id = id, ids = new, fresh = fresh_ids(photos) }
 end
