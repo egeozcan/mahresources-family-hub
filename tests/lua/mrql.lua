@@ -36,10 +36,13 @@ local function field_of(row, name)
   local key = name:match("^meta%.(.+)$")
   if key then return (row.meta or {})[key] end
   if name == "category" then return row.categoryId or row.resourceCategoryId end
+  -- (What a row is linked to, in a library that can be written to: tests/lua/writable.lua.)
+  if row.linked and row.linked[name] then return row.linked[name] end
   return row[FIELDS[name] or name]
 end
 
 local function compare(has, op, want)
+  if type(has) == "table" and op == "=" then return has[want] == true end
   if op == "~" then return has ~= nil and tostring(has):lower():find(tostring(want):lower(), 1, true) ~= nil end
   if op == "=" then return type(has) == "string" and type(want) == "string" and has:lower() == want:lower() or has == want end
   -- Nothing is neither equal nor unequal, as in SQL.
