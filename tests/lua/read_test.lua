@@ -990,7 +990,8 @@ do -- what is typed under Change is checked like an answer
   eq(names_of(R.value(about, { THEO, 77, "Lena" }, people)), THEO .. "," .. LENA, "people by id or name, and nobody else")
   eq(R.value(about, "all", people), "all", "")
   eq(R.value(amount, "12.50", people), 12.5, "")
-  eq(R.value(amount, "-1", people), nil, "")
+  for typed, number in pairs({ ["39,90"] = 39.9, ["39,9 €"] = 39.9, ["1.234,50"] = 1234.5, ["1,234.50"] = 1234.5, ["1.200"] = 1200, ["12"] = 12, ["1.000.000"] = 1000000 }) do eq(R.value(amount, typed, people), number, typed) end
+  for _, typed in ipairs({ "-1", "1.23.45", "1,2345", "12 or 13", "", "," }) do eq(R.value(amount, typed, people), nil, typed) end
   eq(R.value(store, "[x]", people), "(x)", "")
 end
 

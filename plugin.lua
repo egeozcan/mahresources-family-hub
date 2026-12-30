@@ -46934,8 +46934,19 @@ local function iso(v)
     return year and year >= D.MIN_YEAR and year <= D.MAX_YEAR and v or nil
 end
 
+-- "39,90", "1.234,50 €" and "1,234.50": the last mark with one or two digits behind it begins the cents, and every other
+-- one stands between thousands. The keyboard of a German phone has only the comma.
+local function typed_number(v)
+    v = v:gsub("€", ""):gsub("EUR", ""):gsub("%s", "")
+    local whole, cents = v:match("^([%d.,]-)[.,](%d%d?)$")
+    whole = whole or v
+    if not whole:find("^%d+$") and whole:gsub("^%d%d?%d?", "x"):gsub("[.,]%d%d%d", "") ~= "x" then return nil end
+    whole = whole:gsub("[.,]", "")
+    return tonumber(cents and whole .. "." .. cents or whole)
+end
+
 local function number(v, f)
-    v = tonumber(type(v) == "string" and v:match("^%s*(%d+%.?%d*)%s*$") or type(v) == "number" and v or nil)
+    if type(v) == "string" then v = typed_number(v) elseif type(v) ~= "number" then v = nil end
     if not v or v ~= v or v < (f.min or 0) or v > math.min(f.type == "integer" and f.max or 1e7, 1e7) then return nil end
     if f.type == "integer" then return v == math.floor(v) and v > 0 and v < 100000 and v or nil end
     return math.floor(v * 100 + 0.5) / 100
