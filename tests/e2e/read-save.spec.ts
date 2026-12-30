@@ -166,7 +166,11 @@ test('what somebody has changed since stays, until she wants that back too', asy
     { kind: 'event', title: 'Flute concert', date: day(18), about: ['Theo'] },
     { kind: 'todo', title: 'Oil the flute', date: day(15), about: ['Theo'] },
   ]);
-  expect(await save(client, id)).toMatchObject({ ok: true });
+  // Pressed on two devices at the same time.
+  const both = await Promise.all([post(client, { op: 'read_save', id }), post(client, { op: 'read_save', id })]);
+  expect(both.map((one) => one.ok).sort()).toEqual([false, true]);
+  expect(both.find((one) => !one.ok).error).toBe('This one is saved already. Reload the page.');
+  expect(named(await library(), 'Flute concert')).toHaveLength(1);
   const [key] = named(await library(), 'Theo: Oil the flute')[0];
   expect((await post(hub.editor, { op: 'done', rule: 'todo_due', id: Number(key.slice(5)), due: day(15) })).ok).toBe(true);
   const undone = await post(client, { op: 'read_undo', id });
