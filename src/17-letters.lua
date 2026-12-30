@@ -108,7 +108,9 @@ function C.bring_in(text)
     local function add(thing)
         if not FH.util.contains(out, thing) then out[#out + 1] = thing end
     end
-    for line in (tostring(text or ""):gsub("\r\n?", "\n") .. "\n"):gmatch("([^\n]*)\n") do
+    -- (The host's Lua fails when this stands inside of the `for`.)
+    local all = tostring(text or ""):gsub("\r\n?", "\n") .. "\n"
+    for line in all:gmatch("([^\n]*)\n") do
         line = trim(line)
         local bare = line:gsub("^[%-%*]%s+", ""):gsub("^\226\128\162%s*", "")
         local head, rest = C.to_bring(bare, true)

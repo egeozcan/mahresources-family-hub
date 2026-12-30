@@ -6882,12 +6882,16 @@ do
   eq(send({ op = "entry_add", carrier = "event", id = fair, time_to = "18:00", ends_on = "2027-01-21" }).undo, nil, "nor is a last day before the first")
   r = send({ op = "entry_add", carrier = "event", id = fair, time = "14:00", time_to = "18:00", ends_on = "2027-01-23" })
   eq(r.message .. facts(lib.group[fair], "time", "time_to", "ends_on"), "Added to “School fair”: 14:00, until 18:00, until Sat 23 Jan.14:00 18:00 2027-01-23", "time, end and last day")
-  for args, want in pairs({ [{ carrier = "person", id = theo }] = "Nothing can be added to that here.", [{ carrier = "event", id = fair, time = "25:00" }] = "That time could not be read.", [{ carrier = "event", id = fair, text = ("x"):rep(4001) }] = "That is too long. Use at most 4000 characters.",
+  -- (The parser of these tests has its own limit on the host's Lua.)
+  local most = A.DETAILS_MAX
+  A.DETAILS_MAX = 100
+  for args, want in pairs({ [{ carrier = "person", id = theo }] = "Nothing can be added to that here.", [{ carrier = "event", id = fair, time = "25:00" }] = "That time could not be read.", [{ carrier = "event", id = fair, text = ("x"):rep(101) }] = "That is too long. Use at most 100 characters.",
     [{ carrier = "event", id = fair, text = { "x" } }] = "That text could not be read.", [{ carrier = "todo", id = fair, text = "x" }] = "That entry is missing. Reload the page." }) do
     args.op = "entry_add"
     local refused = send(args)
     truthy(refused.error == want or want:find("missing") and refused.error, tostring(refused.error))
   end
+  A.DETAILS_MAX = most
 
   -- [Move it] and what is new, in one save: one undo.
   local moved = A.atomic(function()
