@@ -81,7 +81,11 @@
       const photos = byId('fh-capture-photos');
       const button = byId('fh-capture-read');
       let pasted = '';
+      let first = null;
       const showWay = () => {
+        // It was about what was chosen before.
+        first?.remove();
+        first = null;
         box.toggleAttribute('data-pasted', Boolean(pasted));
         const some = photos.files.length;
         button.textContent = some && 'images' in box.dataset ? `Read what is on ${some === 1 ? 'it' : 'them'} with AI` : 'Read this text with AI';
@@ -102,7 +106,6 @@
       byId('fh-capture').addEventListener('reset', () => { pasted = ''; setTimeout(showWay); });
       // Photos of a line that was begun before come back later than this script.
       new MutationObserver(showWay).observe(byId('fh-capture-photos-chosen'), { childList: true });
-      let first = null;
       async function readBox(part = false) {
         const files = 'images' in box.dataset ? [...photos.files] : [];
         const many = tooMany(files);
@@ -275,15 +278,24 @@
                 : kind === 'pdf' ? 'It is on the device it was chosen on.' : copy ? 'It could not be fetched.' : 'It is on the device it was taken with.';
           }
           for (const button of page().querySelectorAll(`.fh-read-thumb[data-read-large="${n}"]`)) if (file) putPicture(button, file, n);
-          sayKept(n, file);
         }
+        sayKept();
       }
-      // Before Save, what will not be kept: a PDF has no copy.
-      function sayKept(n, file) {
-        const keeps = page().querySelector(`[data-read-keeps="${n}"]`);
-        if (!keeps) return;
-        let says = keeps.querySelector('[data-read-lacks]');
-        if (file && own(n)) {
+      // Before Save, once for all of them: what can only be kept as its copy here, and what not at all.
+      function sayKept() {
+        const place = byId('read-keep');
+        if (!place) return;
+        const smaller = [];
+        const lacks = [];
+        for (const { n, name, resource, kind } of known()) {
+          const keeps = place.querySelector(`[data-read-keeps="${n}"]`);
+          if (!keeps || resource || own(n) || keeps.querySelector('select')?.value === 'none') continue;
+          if (fileFor(n)) smaller.push(n);
+          else lacks.push(`${kind === 'pdf' ? name : 'A photo'} is not on this device. ${'paper' in keeps.dataset ? 'Choose it again before you save.' : 'The rest is saved without it.'}`);
+        }
+        if (smaller.length) lacks.unshift(smaller.length === 1 ? 'The smaller copy of the photo is saved. To keep the photo itself, choose it again or save where it was taken.' : 'The smaller copies of the photos are saved. To keep the photos themselves, choose them again or save where they were taken.');
+        let says = place.querySelector('[data-read-lacks]');
+        if (!lacks.length) {
           says?.remove();
           return;
         }
@@ -291,10 +303,9 @@
           says = document.createElement('p');
           says.className = 'fh-read-note';
           says.dataset.readLacks = '';
-          keeps.append(says);
+          place.append(says);
         }
-        says.textContent = file ? 'The smaller copy is saved. For the photo itself, choose it again.'
-          : 'paper' in keeps.dataset ? 'It is not on this device. Choose it again before you save.' : 'It is not on this device. Without it, the rest is saved all the same.';
+        says.textContent = lacks.join(' ');
       }
 
       // 1600 pixels are enough to compare with on another device, and small enough to be kept with the reading.

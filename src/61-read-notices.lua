@@ -656,6 +656,12 @@ function R.notices(entry, known, env, all)
         local gone, does = {}, look.out.does
         if does.item then gone[does.item.carrier .. ":" .. U.int(does.item.id)] = true end
         for _, one in ipairs(does.instead or {}) do gone[one.carrier .. ":" .. U.int(one.id)] = true end
+        -- (What she is asked about is not at the same time as itself.)
+        for _, note in ipairs(look.out.notices) do
+            for _, c in ipairs(note.question and note.choices or {}) do
+                if c.does and c.does.item then gone[c.does.item.carrier .. ":" .. U.int(c.does.item.id)] = true end
+            end
+        end
         local busy = look.out.ticked and not v.cancelled and clash(v, known, env, gone) or nil
         if busy then look.say("clash", busy, true) end
     else

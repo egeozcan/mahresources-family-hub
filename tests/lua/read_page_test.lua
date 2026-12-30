@@ -227,9 +227,41 @@ do -- the kinds, each with its fields
   lacks(html, "could not render")
   for i in ipairs(entries) do has(html, 'id="read-' .. i .. '-title"') end
   has(words(html), "12.50 " .. FH.CURRENCY)
+  has(words(html), "2 things for the shopping list", "a list has no name of its own")
   has(html, 'id="read-6-open" data-part', "the amounts of a recipe stand open")
   has(html, 'id="read-7-open" data-part', "and a list")
   for _, kind in ipairs(R.KINDS) do has(html, '<option value="' .. kind.key .. '"', "it can be made another kind") end
+end
+
+do -- two fields that are one thing to read
+  fresh()
+  local html = page(reading({ { kind = "contract", title = "Example Mobile", provider = "Example Mobile", ends_on = "2028-03-01", notice = 1, notice_unit = "months" } }).id)
+  has(html, "<dt>Notice period</dt><dd>1 month</dd>")
+  lacks(html, "<dt>Days, weeks or months</dt>")
+end
+
+do -- what is there already, asked about and sure
+  fresh()
+  row("event", 50, "Parents' evening 1b", { date = "2027-01-15", time = "19:00" }, { owner = THEO })
+  local r = reading({ { kind = "event", title = "Parents' evening", date = "2027-01-15", day_from = "full", time = "19:00", about = { THEO } } })
+  local html = page(r.id)
+  has(words(html), "Question Is this your “Parents' evening 1b”")
+  lacks(html, "At the same time", "what is asked about is not named as something else")
+  local note = R.view(N.get(env(), r.id), env()).entries[1].notices[1]
+  call({ op = "change", id = r.id, changes = { { n = 1, answers = { [note.key] = note.choices[1].value } } } })
+  html = page(r.id)
+  has(words(html), "Event nothing to add read by AI", "she sees why it has no tick")
+  r = N.get(env(), r.id)
+  r.state, r.saved = "saved", {}
+  N.save(env(), r)
+  has(words(page(r.id)), "Event, in the hub already Parents' evening Fri 15 Jan, 19:00 · Theo Add it anyway", "and after Save it is not something she has left out")
+end
+
+do -- opened again, but for what others have changed since
+  fresh()
+  local r = reading({ trip() }, { stays = { { n = 1 } } })
+  has(words(page(r.id)), "What was changed after it was saved has stayed in the hub. Take it back too")
+  has(page(r.id), "&quot;anyway&quot;:true")
 end
 
 do -- telling the AI: what is new, and what she had

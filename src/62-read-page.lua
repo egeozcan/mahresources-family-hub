@@ -215,8 +215,9 @@ local function facts_html(v, env)
     local out = {}
     for _, f in ipairs(R.KIND[v.kind].fields) do
         local value = v[f.name]
-        if value ~= nil and not APART[f.name] and not (f.name == "document_kind" or f.name == "record_kind") then
+        if value ~= nil and not APART[f.name] and not (f.name == "document_kind" or f.name == "record_kind" or f.name == "notice_unit" and v.notice) then
             local text = f.name == "about" and v.all and "everyone" or value_text(f, value, env)
+            if f.name == "notice" and v.notice_unit then text = count(value, (v.notice_unit:gsub("s$", ""))) end
             if text and text ~= "" then out[#out + 1] = "<div><dt>" .. esc(f.label) .. "</dt><dd>" .. esc(text) .. "</dd></div>" end
         end
     end
@@ -465,6 +466,8 @@ local function entry_html(e, one, reading, env)
     local v = one.entry
     local n = int(v.n)
     local id, kind = "read-" .. n, R.KIND[v.kind].label
+    -- (A list has no name of its own.)
+    local title = v.kind == "shopping" and count(#(v.lines or {}), "thing") .. " for the shopping list" or v.title
     if v.kind == "event" and v.shift then kind = "Shift" end
     local notes, calm = {}, {}
     for _, note in ipairs(one.notices) do
@@ -477,17 +480,17 @@ local function entry_html(e, one, reading, env)
     else tick = '<label class="fh-read-tick"><input type="checkbox" id="' .. id .. '-on" data-read-on' .. (one.ticked and " checked" or "") .. ' aria-labelledby="' .. id .. "-kind " .. id .. '-title"></label>' end
     local off = not one.ticked and not one.open
     local head = tick .. '<div class="fh-read-entry__top"><span class="fh-read-kind" id="' .. id .. '-kind">' .. esc(kind) .. "</span>"
-        .. (one.open and '<span class="fh-pill fh-pill--warn">Question</span>' or off and one.does.what ~= "nothing" and not one.yours and not v.out and '<span class="fh-muted">left out</span>' or "")
+        .. (one.open and '<span class="fh-pill fh-pill--warn">Question</span>' or off and not one.yours and not v.out and '<span class="fh-muted">' .. (one.does.what == "nothing" and "nothing to add" or "left out") .. "</span>" or "")
         .. MARK .. "</div>"
-        .. '<div class="fh-read-entry__body"><h3 class="fh-read-title" id="' .. id .. '-title" tabindex="-1">' .. esc(v.title) .. "</h3>"
+        .. '<div class="fh-read-entry__body"><h3 class="fh-read-title" id="' .. id .. '-title" tabindex="-1">' .. esc(title) .. "</h3>"
         .. facts_html(v, env) .. changed_html(e, v, env) .. words_html(e, v) .. table.concat(notes) .. table.concat(calm)
-        .. (v.kind == "todo" and not v.cancelled and whose_html(v, env) or "") .. "</div>" .. thumbs_html(reading, v)
+        .. (v.kind == "todo" and not v.cancelled and not (v.out and v.on ~= true) and whose_html(v, env) or "") .. "</div>" .. thumbs_html(reading, v)
     local open = {}
     for _, f in ipairs(R.KIND[v.kind].fields) do if (OPEN[v.kind] or {})[f.name] then open[#open + 1] = field_html(e, v, f, env) end end
     return '<li class="fh-read-entry fh-ai' .. (one.open and " fh-read-entry--asks" or off and " fh-read-entry--off" or "") .. '" id="' .. id .. '" data-key="' .. id .. '" data-read-entry="' .. n .. '">'
         .. '<form id="' .. id .. '-form" autocomplete="off" aria-labelledby="' .. id .. '-title">' .. part(id .. "-head", head, "fh-read-entry__head")
         .. (#open > 0 and part(id .. "-open", table.concat(open), "fh-read-entry__open") or "")
-        .. '<details class="fh-in fh-read-change" id="' .. id .. '-change"><summary>Change<span class="fh-sr-only">: ' .. esc(v.title) .. "</span></summary>" .. part(id .. "-fields", change_html(e, one, env)) .. "</details></form></li>"
+        .. '<details class="fh-in fh-read-change" id="' .. id .. '-change"><summary>Change<span class="fh-sr-only">: ' .. esc(title) .. "</span></summary>" .. part(id .. "-fields", change_html(e, one, env)) .. "</details></form></li>"
 end
 
 -- With which entry each photo is kept. What is a receipt is the photo itself, and there is nothing to choose.
@@ -508,7 +511,7 @@ local function keep_html(reading, view)
             local options = {}
             for i, n in ipairs(file.choices) do options[i] = U.option(int(n), "with " .. quoted(FH.memories.cut(titles[n], 60)), n == file.to) end
             options[#options + 1] = U.option("none", file.resource and "with none of them" or "do not keep it", file.to == nil)
-            out[#out + 1] = '<div class="fh-read-keep" data-read-keeps="' .. file.n .. '"' .. owner .. '><label for="' .. id .. '">Keep ' .. esc(name or (file.kind == "pdf" and "the PDF" or "the photo")) .. "</label>"
+            out[#out + 1] = '<div class="fh-read-keep" data-read-keeps="' .. file.n .. '"' .. owner .. '><label for="' .. id .. '">Keep ' .. esc(name and name:gsub("^Photo", "photo") or (file.kind == "pdf" and "the PDF" or "the photo")) .. "</label>"
                 .. '<select class="fh-input" id="' .. id .. '" data-read-keep="' .. file.n .. '">' .. table.concat(options) .. "</select></div>"
         end
     end
@@ -577,7 +580,7 @@ end
 local function nothing_html(reading, env)
     local again = able(env).available and '<form id="read-again-form" autocomplete="off">' .. U.field("read-hint", "Is there something on it? Say what to look for", U.input("read-hint", "note", "text", reading.hint or "", 'maxlength="300"'))
         .. '<div class="fh-actions"><button type="submit" class="fh-btn">Read it again with AI</button></div></form>' or ""
-    return wrap(reading, env, "Nothing here for the hub", '<p class="fh-muted">' .. esc(label_of(reading) .. (files_text(reading) ~= "" and ", " .. files_text(reading) or "")) .. ". The AI has found no date, no job and nothing else to keep.</p>"
+    return wrap(reading, env, "Nothing here for the hub", '<p class="fh-muted fh-read__sub">' .. esc(label_of(reading) .. (files_text(reading) ~= "" and ", " .. files_text(reading) or "")) .. ". The AI has found no date, no job and nothing else to keep.</p>"
         .. '<div class="fh-read__cols">' .. files_html(reading) .. '<div class="fh-read__main">' .. again .. '<div class="fh-actions">' .. memory_html(reading):gsub('"fh%-link"', '"fh-btn"') .. another_html(env) .. "</div></div></div>")
 end
 
@@ -623,10 +626,10 @@ local function saved_html(reading, env)
     for _, one in ipairs(view.entries) do
         local v = one.entry
         if not by[v.n] and not one.yours then
-            local id, notes = "read-" .. int(v.n), {}
+            local id, notes, add = "read-" .. int(v.n), {}, one.does.what == "nothing" and "Add it anyway" or "Add it"
             for _, note in ipairs(one.notices) do if note.key ~= "also" and (note.question or not note.choices) then notes[#notes + 1] = R.note_html(v.n, note) end end
-            left[#left + 1] = '<li class="fh-read-left" id="' .. id .. '" data-key="' .. id .. '" data-read-entry="' .. int(v.n) .. '"><form id="' .. id .. '-form" autocomplete="off"><div class="fh-read-left__row"><div><span class="fh-read-kind">' .. esc(R.KIND[v.kind].label) .. '</span><p class="fh-read-title" id="' .. id .. '-title">' .. esc(v.title) .. "</p>" .. (DATED[v.kind] and facts_html(v, env) or "") .. "</div>"
-                .. (not one.open and '<button type="button" class="fh-btn" data-read-add="' .. int(v.n) .. '" id="' .. id .. '-add" aria-label="' .. esc("Add it: " .. v.title) .. '">Add it</button>' or "") .. "</div>" .. table.concat(notes) .. "</form></li>"
+            left[#left + 1] = '<li class="fh-read-left" id="' .. id .. '" data-key="' .. id .. '" data-read-entry="' .. int(v.n) .. '"><form id="' .. id .. '-form" autocomplete="off"><div class="fh-read-left__row"><div><span class="fh-read-kind">' .. esc(R.KIND[v.kind].label) .. (one.does.what == "nothing" and ", in the hub already" or "") .. '</span><p class="fh-read-title" id="' .. id .. '-title">' .. esc(v.title) .. "</p>" .. (DATED[v.kind] and facts_html(v, env) or "") .. "</div>"
+                .. (not one.open and '<button type="button" class="fh-btn" data-read-add="' .. int(v.n) .. '" id="' .. id .. '-add" aria-label="' .. esc(add .. ": " .. v.title) .. '">' .. add .. "</button>" or "") .. "</div>" .. table.concat(notes) .. "</form></li>"
         elseif one.yours then
             for _, note in ipairs(one.notices) do if note.key == "trip" then rows[#rows + 1] = '<li class="fh-read-done" data-key="yours-' .. int(v.n) .. '"><span class="fh-read-done__tick" aria-hidden="true">→</span><div><p class="fh-read-title">Yours to change</p>' .. R.note_html(v.n, note) .. "</div></li>" end end
         end
@@ -711,7 +714,7 @@ R.PAGE_CSS = [[
 .fh-read-entry__body{grid-column:1/-1;min-width:0}.fh-read-title{font-size:1.0625rem;font-weight:700;margin:0;overflow-wrap:anywhere}
 .fh-hub .fh-read-entry__body>p,.fh-read-line{margin:.2rem 0 0;overflow-wrap:anywhere}.fh-read-details{white-space:pre-line}
 .fh-read-quote{margin:.35rem 0 0;padding:0;border:0;font-style:italic;color:var(--fh-muted);font-size:.9375rem;overflow-wrap:anywhere}
-.fh-read-dl{display:grid;grid-template-columns:minmax(0,1fr);gap:.15rem;margin:.25rem 0 0}.fh-read-dl div{display:grid;grid-template-columns:minmax(6rem,9rem) minmax(0,1fr);gap:.5rem}.fh-read-dl dt{color:var(--fh-muted);font-size:.875rem;line-height:1.5}.fh-read-dl dd{margin:0;overflow-wrap:anywhere}
+.fh-read-dl{display:grid;grid-template-columns:minmax(0,1fr);gap:.15rem;margin:.25rem 0 0}.fh-read-dl div{display:grid;grid-template-columns:minmax(6rem,9rem) minmax(0,1fr);gap:.5rem;align-items:baseline}.fh-read-dl dt{color:var(--fh-muted);font-size:.875rem;line-height:1.5}.fh-read-dl dd{margin:0;overflow-wrap:anywhere}
 .fh-hub .fh-read-note{border-left:4px solid var(--fh-plans);background:var(--fh-warn-bg);color:var(--fh-warn-ink);padding:.4rem .6rem;margin:.5rem 0 0;font-size:.9375rem;overflow-wrap:anywhere}.fh-hub .fh-read-note p{margin:0}.fh-hub .fh-read-note .fh-actions{margin:.4rem 0 .1rem}
 .fh-hub .fh-read-note--asks{border:2px solid var(--fh-plans);border-left-width:6px}.fh-hub .fh-read-note--calm{border:0;background:none;color:var(--fh-muted);padding:0;font-size:.875rem}
 .fh-read-asks{display:inline-block;margin-right:.25rem}
@@ -723,7 +726,7 @@ R.PAGE_CSS = [[
 .fh-hub .fh-read-change>summary{color:var(--fh-link);justify-content:flex-start;width:fit-content;padding-right:1rem}
 .fh-read-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem .6rem;padding:.6rem 0}.fh-read-wide{grid-column:1/-1}.fh-read-fields .fh-kinds{margin:0}.fh-read-fields .fh-field{min-width:0}
 .fh-read-label{display:block;font-size:.8125rem;color:var(--fh-muted);margin:0 0 .15rem}.fh-read-days{display:grid;grid-template-columns:repeat(auto-fill,minmax(9rem,1fr));gap:.4rem}
-.fh-hub .fh-read-wrong{margin:.25rem 0 0;color:var(--fh-bad-ink);font-size:.875rem}.fh-read-wrong[hidden]{display:none}.fh-hub .fh-input[aria-invalid=true]{border:2px solid #b91c1c}#read-memory{padding-left:0}
+.fh-hub .fh-read-wrong{margin:.25rem 0 0;color:var(--fh-bad-ink);font-size:.875rem}.fh-read-wrong[hidden]{display:none}.fh-hub .fh-input[aria-invalid=true]{border:2px solid #b91c1c}.fh-link#read-memory{padding-left:0}
 .fh-read-keep{margin:0 0 .75rem}.fh-read-keep label{display:block;font-size:.875rem;margin:0 0 .15rem}.fh-read-keep .fh-input{max-width:26rem}
 .fh-read-bar{position:sticky;bottom:0;z-index:5;background:var(--fh-surface);border-top:1px solid var(--fh-line);margin:0 -.75rem;padding:.5rem .75rem max(.5rem,env(safe-area-inset-bottom))}
 .fh-hub .fh-read-bar p{margin:0 0 .35rem;font-size:.9375rem}.fh-read-bar .fh-actions{margin:0;flex-wrap:nowrap}.fh-hub .fh-read-bar .fh-btn--main{flex:1 1 auto;max-width:26rem;min-height:3rem;font-size:1rem}
@@ -735,8 +738,9 @@ R.PAGE_CSS = [[
 .fh-hub .fh-read-done a{display:inline-flex;align-items:center;min-height:2rem}.fh-read__end{padding:.5rem 0}
 .fh-read-large{border:0;padding:0;margin:0;width:100vw;height:100dvh;max-width:none;max-height:none;background:#1c1917;color:#fff}.fh-read-large::backdrop{background:#1c1917}
 .fh-read-large[open]{display:grid;grid-template-rows:auto minmax(0,1fr)}.fh-read-large__bar{display:flex;gap:.5rem;align-items:center;justify-content:space-between;padding:.5rem}.fh-read-large__bar p{margin:0;overflow-wrap:anywhere}.fh-read-large__in{overflow:auto;touch-action:pan-x pan-y pinch-zoom}.fh-read-large img{display:block;max-width:100%;max-height:100%;margin:auto}.fh-read-large .fh-read-large__near img{max-width:none;max-height:none;width:250%}
+@media (max-width:22rem){.fh-read-fields{grid-template-columns:minmax(0,1fr)}}
 @media (min-width:64rem){.fh-read__cols:has(.fh-read-file){grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:1.5rem;align-items:start}
-.fh-read__files{position:sticky;top:.5rem;display:block;max-height:calc(100vh - 1rem);overflow:auto}.fh-read-file{margin:0 0 .75rem}.fh-read-file img{height:auto;object-fit:contain}.fh-read-fields{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.fh-read__files{position:sticky;top:.5rem;display:block;max-height:calc(100vh - 1rem);overflow:auto}.fh-read-file{margin:0 0 .75rem}.fh-read-file img{height:auto;object-fit:contain}}
 @media (forced-colors:active){.fh-read-note .fh-btn[aria-pressed=true]{outline:2px solid CanvasText}}
 ]]
 

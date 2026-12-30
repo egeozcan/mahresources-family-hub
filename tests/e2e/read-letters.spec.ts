@@ -230,11 +230,11 @@ test('the photos: large, a copy for the other device, and one of its own for the
   const other = await own(browser, reading!, client);
   await other.page.goto(url);
   await expect(other.page.locator('#read-large-1 img')).toBeVisible();
-  await expect(other.page.locator('[data-read-keeps="1"]')).toContainText('The smaller copy is saved.');
+  await expect(other.page.locator('[data-read-lacks]')).toContainText('The smaller copies of the photos are saved.');
   await fits(other.page);
   await other.page.setInputFiles('#read-again-1', large);
   await expect(other.page.locator('#read-file-1')).not.toContainText('A smaller copy');
-  await expect(other.page.locator('[data-read-keeps="1"]')).not.toContainText('The smaller copy is saved.');
+  await expect(other.page.locator('[data-read-lacks]')).toContainText('The smaller copy of the photo is saved.');
   await other.ctx.close();
   await ctx.close();
 });
@@ -274,7 +274,7 @@ test('a PDF, which the other device does not have', async ({ browser }) => {
   await other.page.goto(url);
   await expect(other.page.locator('#read-file-1')).toContainText('It is on the device it was chosen on.');
   await expect(other.page.getByText('Choose the PDF again')).toBeVisible();
-  await expect(other.page.locator('[data-read-lacks]')).toContainText('It is not on this device.');
+  await expect(other.page.locator('[data-read-lacks]')).toHaveText('letter.pdf is not on this device. Choose it again before you save.');
   await axe(other.page);
   await other.ctx.close();
   await ctx.close();
