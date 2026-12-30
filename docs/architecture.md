@@ -35,9 +35,12 @@ notice, so `compat_test.lua` looks for it.
 | 19-whereto | C | Wraps `FH.capture.parse` for short lines about somebody: where a child is ("Theo to Ben's"), who comes, wishes for Christmas, facts (allergy, phone number), two sentences joined by "and"; `C.in_cell` reads a cell of the week as the box reads the name in front |
 | 19-who-when | C | Wraps `FH.capture.parse`, `apart` and `goes_in_turns`: "every school day" (`read.school_days`), "every Saturday in January", "Lena Mon Wed Fri, Theo Tue Thu", "Jonas then Mira", "snow day" |
 | 19-whose | C | The last look at a line, outermost around `FH.capture.parse`: moments with a comma, whom the second half of a line is about, who goes on a visit, what is of the person who types ("yoga"), names that lost a word in the middle |
+| 34-so-far | C | `FH.so_far`: what an op has written so far, which the host's queries do not find before its transaction ends |
 | 35-ui | C | `FH.ui`: the page frame, sections, buttons, panels, form fields, the capture box |
 | 36-actions | C | `FH.actions`: the ops behind the buttons, each with its undo |
+| 36-in-one-save | C | `FH.actions`: several changes of one save with one Undo (`A.join_undo`), and which part of a block of days has a day by now (`A.part_on`) |
 | 37-asks | C | `FH.asks`: what the hub asks about a typed line, and the ops that answer |
+| 38-add-to-it | C | `FH.actions`: what a letter says of an entry that is there. The op `entry_add` fills its empty fields and puts the rest under its description, `A.this_time` moves one round with details of its own |
 | 38-from-now-on | C | Wraps `K.move`, `cancelled`, `preview` and `saved` of `FH.asks`: "… from now on", "no more … after", whose chore it is, who goes along, and what would begin in the school holidays |
 | 39-same-days | C | Wraps `K.move`, `cancelled`, `untimed` and `bin_day` of `FH.asks`: an event of several days or a trip that is there already, the same to-do typed a second time (`K.there_already`), "delete …", "at 15:00 not 16:00" |
 | 39-this-time | C | Wraps `K.move`, `cancelled` and `preview` of `FH.asks`: one time that changes ("bins on Friday this week", "Mira does the bins this week", "no swimming 29 Dec and 5 Jan", op `skip_days`), and "is now at 17:00" for all that are to come |
@@ -227,7 +230,7 @@ other forms and buttons of the panel, too. `W.said_once` says what stands above 
 without school. `Y.leave_out` does it when it is added (`Y.free_days` are the holidays and single days of the next 400 days), and
 `Y.no_school` when such a day is added or moved; both write the rounds into `skipped` of the holidays, so `Y.settle` brings them
 back. `Y.no_school_on` knows the words, `Y.frees` whose days they are, and `Y.for_school` what is ticked in the list.
-A row is written once in an action, so `Y.no_school` works on from `env.settled` and `Y.with_undos` joins the undos of one row.
+Holidays and lessons of one letter know of each other in either order, as `Y.free_days` and `Y.repeating` read what was written so far.
 
 `away` (`src/51-away.lua`) skips the rounds of several entries for the days of a trip, or of an event
 of several days (`carrier = "event"`; `Y.sort_of` tells from its name whether it is "school", "away", "ill" or the break of "one" thing, and
@@ -256,9 +259,8 @@ already (`H.leave_away`); Shopping and the ops need one query for it. `put_back`
 
 An entry that stands in for one round has `round_of` (the series), `round` (the day it
 replaces) and `usual` ("Wed 17:00", for the row). `from_now_on` makes it the rule: the
-series goes on from that round like the stand-in, which is deleted. A write cannot be read
-back within one action, so an op that touches a row twice keeps it in memory and merges
-its undos (`one_undo`).
+series goes on from that round like the stand-in, which is deleted. When a series changes for good, `follow` takes
+the stand-ins along that are not before the first changed round (`only`).
 
 One changed round of an event, or a later round of a to-do, becomes an entry of
 its own and the series skips that date. A new rhythm (op `move`) starts the count at
@@ -294,7 +296,14 @@ The answer may carry `offer`: `{label, op}` for one next step, or `{choices = {{
 to a question in the message, or for several next steps. A refusal may carry one, too.
 `A.entry(kind, id, carrier, tax)` reads a row and refuses one of another carrier;
 `A.set_meta(kind, row, changes)` writes one and returns the op that restores it.
-A restore refuses when somebody changed the entry in between.
+A restore refuses when somebody changed the entry in between, its description (`description`, `description_now`) included.
+
+The host answers a query from before the transaction an op runs in. So `A.write`, `A.erase`, `A.set_meta` and `A.create_note`
+or `A.create_group` note what they write (`src/34-so-far.lua`), and `A.entry`, `A.look_up`, `FH.hub.fetch` (with `fits`) and what
+is built on them hand out the rows as they are by now: changed, made, or left out when deleted. An op never calls
+`mah.db.patch_*` or `delete_*` for an entry itself. The notes last as long as the transaction, and one that is taken back inside
+of another takes its own along. Rows that are kept in `env` are those of the query, and go through `A.by_now` at each use.
+An entry that is changed twice in one save has one undo, back to how it was before the first: `A.join_undo(ops, undo)`.
 
 Every op runs in one transaction. A change sent with a `once` ticket is applied
 once: the last `A.ANSWERS_KEPT` answers are kept in kv, so the page can send a
@@ -491,7 +500,7 @@ in what is saved.
 
 A line with more than one entry carries the others in `read.more`, as lines of their own.
 `capture` saves them in one transaction, the dinners first and together: those of one week stand
-in one note, and a second write would not see the first.
+in one note.
 
 Under a day (`day`) that day counts, unless the line names another: a rhythm with a weekday
 begins on the first such day from there on. With `cell`, the row of a person, the entry is that
@@ -514,10 +523,11 @@ at most and up to 150 MB; without them the draft says that its photos have to be
 a memory, with its days read backwards, unless `C.is_plan` finds a plan or a paper in it, and
 an event or a to-do made of it offers `to_memory` as well. `M.keep_with`
 puts the photos with a to-do or gift idea (linked to the note) or an event (owned by it), in
-the default resource category, so that the album leaves them out. `entry_unsave` is the undo
-of both. `M.photo_link` shows them in a row and reads them once for a page, with at most two
+the default resource category, so that the album leaves them out. `M.put_with` gives files of any kind to an entry that is there
+already, with `entry_unhold` as its undo. `entry_unsave` is the undo
+of both. `M.photo_link` shows them in a row, a PDF as a link of its own, and reads them once for a page, with at most two
 queries and one read for each photo of an open to-do. The inbox and the album's count of
-unfiled pictures leave out what belongs to a note or an event (`M.loose`), and a photo of the
+unfiled pictures leave out what belongs to a note, an event or an institution (`M.loose`), and a photo of the
 album is in the inbox neither (`H.unowned`): about nobody alone, it is about all of them.
 
 `U.photos_input` is a file field with the list of what is chosen. The script keeps the files,
@@ -599,6 +609,9 @@ holds those that ask for neither a recipe nor a thing to buy (op `dish_nothing`)
 its link, for how many it is, the lines of the ingredients, and those under the heading of the steps. Only these lines are replaced, an
 ingredient she did not touch keeps its Markdown, and what does not stand in one piece has no field. The
 browser sends what she changed with what stood there (`was_`), and a newer text refuses it, as with the memories.
+`recipe_add` and `recipe_change` take the same fields: `name`, `link`, `servings`, `prep_minutes`, `cook_minutes`, `meal`, `ingredients` and
+`how`. `meal` is the course of the carrier, or "dinner" (the main one, which a new recipe goes without) or "other" (no dinner, and nobody said
+which); the numbers are read as they are typed ("4-6 people", "1 h 20"). All of them stand in one undo, `facts` of `recipe_back`.
 `recipes` on the plan names which recipes the words of its dinners mean, a line each ("12 Fried
 rice"). A read of the plans asks for those ids along with the names, and `W.follow_names` puts the
 new name into the words when one was renamed; the next change to the plan stores it. A hook cannot
@@ -611,7 +624,7 @@ puts the same one behind the line on Today and Shopping, with a small view of th
 (`week_view`) from what `weeks_shown` has read for the page already.
 Up to three missing ingredients are named (`W.NAMED`); of more the number leads to `#week-shop`.
 What is counted is bought whole (`Q.whole`); recipes and the days gone by keep their halves.
-Of several lines for one thing, one is labelled with the dinner (`Q.alike`). What stands there goes to the earliest dinners (`W.lacking`),
+The op `week_add` puts there what the days `from` to `to` of a week lack, or only its single `days`. Of several lines for one thing, one is labelled with the dinner (`Q.alike`). What stands there goes to the earliest dinners (`W.lacking`),
 also when it does not reach the others.
 Tinned, frozen and dried things have a key of their own (`set_key` in `src/49-recipes.lua`), tinned ones
 only where the bare word can be a fresh thing (`FH.shelves.fresh`): "2 tins of chickpeas" are chickpeas.

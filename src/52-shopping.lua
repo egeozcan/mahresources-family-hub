@@ -386,7 +386,7 @@ local function summarize(list)
         end
     end
     local text = #labels > 0 and (S.SUMMARY .. table.concat(labels, ", ") .. ".") or ""
-    if text ~= list.description then A.must(mah.db.patch_note(list.id, { description = text })) end
+    if text ~= list.description then A.write("note", list, { description = text }) end
 end
 
 -- Writes the blocks fn changed. `items_too` also writes which items there are.

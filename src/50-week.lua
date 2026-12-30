@@ -45,9 +45,9 @@ local TODO = "todo_due"
 -- Dinners: reading and writing the plan
 -- ---------------------------------------------------------------------------
 
-local function fetch(key, query)
+local function fetch(key, query, fits)
     if not query then return { items = {} } end
-    return H.fetch({ { key = key, query = query, kind = "items" } })[key]
+    return H.fetch({ { key = key, query = query, kind = "items", fits = fits } })[key]
 end
 
 -- A plan holds the words of a dinner, and beside them which recipes they name: "12 Fried
@@ -92,9 +92,8 @@ end
 -- they follow when it gets another name. `written` is the week that has it already.
 function W.tie(env, id, name, written)
     local now = D.week_start(env.today)
-    local query = W.plans_query(env.tax, now, D.add(now, 371))
     local known = { recipes = { [name:lower()] = { id = id, name = name } } }
-    for _, row in ipairs(query and fetch("plans", query).items or {}) do
+    for _, row in ipairs(W.read_plans(env.tax, now, D.add(now, 371)).items) do
         local line = not W.named_by(row)[id] and type(row.meta) == "table" and row.meta.week_of ~= written and type(row.meta.dinners) == "table" and W.recipes_line(row.meta.dinners, known)
         if line then
             local there = type(row.meta.recipes) == "string" and row.meta.recipes ~= "" and row.meta.recipes .. "\n" or ""
@@ -107,8 +106,7 @@ end
 -- as nothing tells them of it any more.
 function W.untie(env, id, name)
     local now = D.week_start(env.today)
-    local query = W.plans_query(env.tax, D.add(now, -W.LOOK_BACK), D.add(now, 371))
-    for _, row in ipairs(query and fetch("plans", query).items or {}) do
+    for _, row in ipairs(W.read_plans(env.tax, D.add(now, -W.LOOK_BACK), D.add(now, 371)).items) do
         local old = W.named_by(row)[id]
         if old and old ~= name then
             W.follow_names({ row }, { { id = id, name = name } })
@@ -124,6 +122,14 @@ function W.plans_query(tax, from, to)
     if not head then return nil end
     return head .. ' AND meta.week_of != "" AND meta.week_of >= ' .. D.lit(from) .. " AND meta.week_of < " .. D.lit(to)
         .. " ORDER BY meta.week_of ASC"
+end
+
+-- What that finds, as FH.hub.fetch gives it: { items, err }.
+function W.read_plans(tax, from, to)
+    return fetch("plans", W.plans_query(tax, from, to), function(row)
+        local week = A.is_a(row, "week_plan", tax) and tostring(row.meta.week_of or "") or ""
+        return week ~= "" and week >= from and week < to
+    end)
 end
 
 local function by_id(rows)
@@ -183,7 +189,9 @@ function W.recipes_named(tax, dishes, rows)
         end
     end
     if not head or #any == 0 then return {} end
-    return W.by_name(fetch("recipes", head .. " AND (" .. table.concat(any, " OR ") .. ") ORDER BY id ASC").items)
+    return W.by_name(fetch("recipes", head .. " AND (" .. table.concat(any, " OR ") .. ") ORDER BY id ASC", function(row)
+        return A.is_a(row, "recipe", tax) and (seen[row.id] or seen[tostring(row.name):lower()]) and true or false
+    end).items)
 end
 
 function W.by_name(rows)
@@ -283,9 +291,8 @@ end
 -- The plans of one week, the one that counts first, or a refusal. With `stop` those of all weeks
 -- before that day.
 local function plans_of(env, monday, stop)
-    local query = W.plans_query(env.tax, monday, stop or D.add(monday, 7))
-    if not query then A.fail("Setup has to run again before this works. Ask an administrator.") end
-    local plans = H.fetch({ { key = "plans", query = query, kind = "items" } }).plans
+    if not FH.rules.entity_clause("week_plan", env.tax) then A.fail("Setup has to run again before this works. Ask an administrator.") end
+    local plans = W.read_plans(env.tax, monday, stop or D.add(monday, 7))
     if plans.err then A.fail("The dinners could not be read. Reload the page and try again.") end
     return by_id(W.follow_names(plans.items, W.recipes_named(env.tax, {}, plans.items)))
 end
@@ -362,7 +369,7 @@ function W.plan_week(env, args, rows)
             if type(row.meta) ~= "table" then row.meta = {} end
             local changes = { dinners = next(dinners) and dinners or A.NONE, recipes = W.recipes_line(dinners, { recipes = recipes }) or A.NONE }
             if i == 1 then changes.dinners_by = next(by) and by or A.NONE end
-            -- In the same write: a second one would not see this one.
+            -- In the same write.
             local back = i == 1 and type(args.record) == "table" and args.record or {}
             local before, after = type(back.was) == "table" and back.was or {}, type(back.now) == "table" and back.now or {}
             for _, key in ipairs(W.RECORD) do
@@ -801,9 +808,8 @@ local function read_weeks(env, opts)
     local ok, lists = pcall(function() return opts.shown and FH.shopping.all(env) or FH.shopping.lists(env.tax) end)
     all.lists = ok and FH.shopping.active(lists) or {}
     local everyday = FH.shopping.standing(all.lists)
-    local query = W.plans_query(env.tax, opts.shown and D.add(now, -W.LOOK_BACK) or D.add(now, -7), D.add(now, opts.shown and W.FAR or W.PLANS_AHEAD))
     all.before = {}
-    local plans_read = fetch("plans", query)
+    local plans_read = W.read_plans(env.tax, opts.shown and D.add(now, -W.LOOK_BACK) or D.add(now, -7), D.add(now, opts.shown and W.FAR or W.PLANS_AHEAD))
     all.unread = plans_read.err ~= nil
     for _, row in ipairs(by_id(plans_read.items)) do
         local week = week_of(row)
@@ -998,9 +1004,8 @@ end
 -- On the page of a recipe that is planned "for 8" today or in the next days: what it takes then.
 W.COOKS_AHEAD = 21
 function W.planned_for(tax, note, today)
-    local query = W.plans_query(tax, D.week_start(today), D.add(today, W.COOKS_AHEAD))
-    local plans = query and H.fetch({ { key = "plans", query = query, kind = "items" } }).plans
-    local dinners = plans and not plans.err and W.dinners(W.follow_names(plans.items, W.recipes_named(tax, {}, plans.items))) or {}
+    local plans = W.read_plans(tax, D.week_start(today), D.add(today, W.COOKS_AHEAD))
+    local dinners = not plans.err and W.dinners(W.follow_names(plans.items, W.recipes_named(tax, {}, plans.items))) or {}
     for ahead = 0, W.COOKS_AHEAD - 1 do
         local iso = D.add(today, ahead)
         local read = dinners[iso] and W.read_dish(dinners[iso], { recipes = { [tostring(note.name):lower()] = note } })
@@ -1089,19 +1094,21 @@ function W.at_home(f, line)
 end
 
 -- What the dinners of the days from..to still need, as { key, label, q, have }: neither on
--- a list nor bought nor usually at home, and without what the days before `from` lack.
-function W.short(f, from, to)
+-- a list nor bought nor usually at home, and without what the days before `from` lack. With `days`, a set of them, only
+-- these are asked about, and it is without what the others up to the last of them lack.
+function W.short(f, from, to, days)
     local Q, out, before, range, earlier = FH.amounts, {}, {}, {}, {}
+    local function asked(day) return day.iso >= from and (not days or days[day.iso] == true) end
     for _, day in ipairs(f.days) do
         if not day.gone and day.iso <= to then
-            before[#before + 1] = day.iso < from and day or nil
+            before[#before + 1] = not asked(day) and day or nil
             range[#range + 1] = day
         end
     end
     for _, line in ipairs(W.combine(before)) do earlier[line.key] = select(2, supply(f, line)) end
     local needed = {}
     for _, day in ipairs(range) do
-        for _, item in ipairs(day.iso >= from and day.items or {}) do needed[Q.read(item).key] = true end
+        for _, item in ipairs(asked(day) and day.items or {}) do needed[Q.read(item).key] = true end
     end
     for _, line in ipairs(W.combine(range)) do
         local have, missing = supply(f, line)
@@ -1588,10 +1595,10 @@ function W.assumed(f, keys)
 end
 
 -- What the dinners from..to of a week still lack, or of that only the keys of the set `only`, noted as
--- put on the list.
-function W.take_missing(f, from, to, only)
+-- put on the list. `days` as in W.short.
+function W.take_missing(f, from, to, only, days)
     local Q, labels = FH.amounts, {}
-    for _, need in ipairs(W.short(f, from, to)) do
+    for _, need in ipairs(W.short(f, from, to, days)) do
         local key = need.key
         if not only or only[key] then
             labels[#labels + 1] = need.label
@@ -1604,20 +1611,20 @@ end
 
 -- Puts it there. Nil when it is nothing. Looked through, `keys` are what stayed ticked of `shown`:
 -- the others are at home this time, and what was not shown to her stays missing.
-local function add_missing(env, rows, f, from, to, shown, keys)
+local function add_missing(env, rows, f, from, to, shown, keys, days)
     local ticked, at_home, seen = nil, {}, {}
     if type(shown) == "table" then
         ticked = {}
         for _, key in ipairs(type(keys) == "table" and keys or {}) do ticked[tostring(key)] = true end
         for _, key in ipairs(shown) do seen[tostring(key)] = true end
-        for _, need in ipairs(W.short(f, from, to)) do
+        for _, need in ipairs(W.short(f, from, to, days)) do
             if seen[need.key] and not ticked[need.key] then
                 f.left[need.key] = FH.amounts.sum(f.left[need.key], need.q)
                 at_home[#at_home + 1] = FH.amounts.read(need.label).plain
             end
         end
     end
-    local labels = W.take_missing(f, from, to, ticked)
+    local labels = W.take_missing(f, from, to, ticked, days)
     if #labels + #at_home == 0 then return nil end
     local out = #labels > 0 and FH.shopping.add(env, labels, { sum = true }) or { message = "Nothing was added." }
     if #at_home > 0 then
@@ -1628,12 +1635,22 @@ local function add_missing(env, rows, f, from, to, shown, keys)
     return out
 end
 
+-- args.from and args.to, or args.days, single ones of a week.
 A.op("week_add", function(args, env)
-    local from, to = A.need_date(args.from), A.need_date(args.to)
+    local from, to, days = args.from, args.to, nil
+    if type(args.days) == "table" then
+        from, to, days = nil, nil, {}
+        for i, iso in ipairs(args.days) do
+            iso = i <= 7 and A.need_date(iso) or A.fail("Those are too many days.")
+            from, to, days[iso] = not (from and from <= iso) and iso or from, not (to and to >= iso) and iso or to, true
+        end
+    end
+    from, to = A.need_date(from), A.need_date(to)
     local monday = D.week_start(from)
+    if days and D.week_start(to) ~= monday then A.fail("Those days are not in one week.") end
     local rows = plans_of(env, monday)
     if not rows[1] then A.fail("Those dinners are not planned any more. Reload the page.") end
-    return add_missing(env, rows, W.food(env, rows, monday), from, to, args.shown, args.keys) or A.fail("Nothing is missing any more. Somebody was faster.")
+    return add_missing(env, rows, W.food(env, rows, monday), from, to, args.shown, args.keys, days) or A.fail("Nothing is missing any more. Somebody was faster.")
 end)
 
 -- The days of this week and the next on which a recipe is what is for dinner: "Thu 24 Dec and Tue 29 Dec",
@@ -2931,14 +2948,28 @@ local function text_area(id, name, extra, value)
     return '<textarea class="fh-input" id="' .. id .. '" name="' .. name .. '" ' .. extra .. ">" .. esc(value or "") .. "</textarea>"
 end
 
--- The fields besides the name and the texts, which a new recipe and a changed one share.
-function W.recipe_fields(id, link, servings, meal, part)
+-- The courses of a recipe in words; "dinner" is the main one, or none that was chosen.
+W.WHAT_IT_IS = { { "dinner", "A dinner" }, { "starter", "A starter" }, { "side", "A side dish" }, { "dessert", "A dessert" }, { "baking", "A cake or other baking" },
+    { "breakfast", "A breakfast" }, { "drink", "A drink" }, { "snack", "A snack" } }
+
+-- The fields besides the name and the texts, which a new recipe and a changed one share. `parts` are those of
+-- W.recipe_parts, or what is known of a new one.
+function W.recipe_fields(id, parts, part)
+    local link, servings, meal = parts.link, parts.servings, parts.meal or "dinner"
     local link_field = link and U.field(id .. "-link", "Link (optional)", U.input(id .. "-link", "link", "text", link, 'inputmode="url" maxlength="2000" autocapitalize="off" spellcheck="false" placeholder="https://"')) or ""
     if part == "link" then return link_field end
     local many = U.field(id .. "-servings", "For how many (optional)", U.input(id .. "-servings", "servings", "text", servings, 'inputmode="numeric" maxlength="20"'))
     if part == "many" then return many end
-    return (part and "" or link_field) .. (part == "meal" and "" or many)
-        .. U.field(id .. "-meal", "What it is", U.select(id .. "-meal", "meal", U.option("dinner", "A dinner", meal ~= "other") .. U.option("other", "No dinner: a cake, breakfast, a drink", meal == "other")))
+    local function minutes(name, label)
+        return U.field(id .. "-" .. name, label, U.input(id .. "-" .. name, name .. "_minutes", "text", parts[name .. "_minutes"], 'inputmode="numeric" maxlength="20"'))
+    end
+    local kinds = {}
+    for i, kind in ipairs(W.WHAT_IT_IS) do kinds[i] = U.option(kind[1], kind[2], meal == kind[1]) end
+    -- Its name says so, and nobody has yet.
+    if meal == "other" then table.insert(kinds, 1, U.option("other", "No dinner", true)) end
+    return (part == "meal" and "" or many)
+        .. minutes("prep", "Minutes to prepare it (optional)") .. minutes("cook", "Minutes to cook it (optional)")
+        .. U.field(id .. "-meal", "What it is", U.select(id .. "-meal", "meal", table.concat(kinds)))
 end
 
 -- A new recipe with just what the shopping list needs. The dinners of the week that are
@@ -2970,16 +3001,16 @@ local function recipe_form(view, other)
             .. table.concat(dishes) .. "</div>") or "")
         .. U.field("recipe-name", "Name of the dish", U.input("recipe-name", "name", "text", name, 'required maxlength="200"' .. (day and ' aria-describedby="recipe-day"' or "")))
         .. (day and '<p class="fh-muted" id="recipe-day">It becomes the dinner on ' .. esc(D.short(day, view.today)) .. ".</p>" or "")
-        .. (link and W.recipe_fields("recipe", link, nil, nil, "link") or "")
+        .. (link and W.recipe_fields("recipe", { link = link }, "link") or "")
         .. (link and '<p class="fh-muted">Copy the ingredients from that page and paste them here, all at once.</p>' or "")
         .. U.field("recipe-ingredients", "Ingredients, one per line (now or later)", text_area("recipe-ingredients", "ingredients", (INGREDIENTS_HINT:gsub(" required", ""))))
-        .. W.recipe_fields("recipe", nil, guess and U.int(guess) or nil, nil, "many")
+        .. W.recipe_fields("recipe", { servings = guess and U.int(guess) }, "many")
         -- What can wait is folded: on a phone the button stands right below.
         .. '<details class="fh-fold" id="recipe-more"><summary id="recipe-more-open">' .. (link and "More: steps, photos, or a cake" or "More: steps, link, photos, or a cake") .. "</summary>"
         .. U.field("recipe-how", "How to make it (optional)", text_area("recipe-how", "how", 'rows="3" maxlength="15000"'))
-        .. (link and "" or W.recipe_fields("recipe", "", nil, nil, "link"))
+        .. (link and "" or W.recipe_fields("recipe", { link = "" }, "link"))
         .. '<div class="fh-field">' .. U.photos_input("recipe-photos", "") .. "</div>"
-        .. W.recipe_fields("recipe", nil, nil, nil, "meal") .. "</details>"
+        .. W.recipe_fields("recipe", {}, "meal") .. "</details>"
         .. '<button type="submit" class="fh-btn fh-btn--main" id="recipe-save">Save the recipe</button></form></details>'
 end
 
@@ -3094,9 +3125,9 @@ local function change_form(recipe, open)
         .. U.field(id .. "-name", "Name of the dish", U.input(id .. "-name", "name", "text", recipe.name, 'required maxlength="200"'))
         .. (parts.ingredients == "" and W.recipe_photos(recipe.id, recipe.name) or "")
         .. (parts.ingredients and U.field(id .. "-text", "Ingredients, one per line", text_area(id .. "-text", "ingredients", parts.ingredients ~= "" and INGREDIENTS_HINT or INGREDIENTS_HINT:gsub(" required", ""), parts.ingredients)) or "")
-        .. W.recipe_fields(id, nil, parts.servings, parts.meal, "rest")
+        .. W.recipe_fields(id, parts, "rest")
         .. (parts.how and U.field(id .. "-how", "How to make it (optional)", text_area(id .. "-how", "how", 'rows="' .. (open and 8 or 3) .. '" maxlength="15000"', parts.how)) or "")
-        .. W.recipe_fields(id, parts.link, nil, nil, "link")
+        .. W.recipe_fields(id, parts, "link")
         .. '<div class="fh-field">' .. U.photos_input(id .. "-photos", "") .. "</div>"
         .. (#own > 0 and ('<p class="fh-muted">Its ' .. table.concat(own, " and ") .. " stand in several places: " .. U.link(FH.core.entity_url("note", U.int(recipe.id)), "change them on the page of the recipe") .. ".</p>") or "")
         .. '<button type="submit" class="fh-btn fh-btn--main">Save the recipe</button></form></details>'
@@ -3474,7 +3505,7 @@ FH.css.add([[
 .fh-need:has(.fh-actions){flex-wrap:wrap;row-gap:.35rem}.fh-need:has(.fh-actions) p{flex:1 1 100%}.fh-need .fh-actions{margin:0}
 .fh-need .fh-btn{flex:none}
 .fh-need__look[open]{flex:1 0 100%}.fh-need .fh-need__look{margin:0}.fh-need__look form p{flex:none;margin:.5rem 0}.fh-need__look[open]+*{display:none}
-.fh-hub input[name=servings]{max-width:7rem}
+.fh-hub input[name=servings],.fh-hub input[name$=_minutes]{max-width:7rem}
 .fh-correct{display:flex;flex-wrap:wrap;gap:0 .35rem;margin:.75rem 0 0}
 .fh-unsized{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .5rem;margin:.5rem 0}
 .fh-unsized p{flex:1 0 100%;margin:0}

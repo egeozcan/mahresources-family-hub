@@ -1201,7 +1201,7 @@ function M.its_memory(p, paper)
     return '<p class="fh-pics__caption fh-pics__with">With ' .. (paper and esc(words) or U.link(M.place("note", m.id, m.day), words)) .. "</p>"
 end
 
--- The photos that belong to open to-dos and to events, by the id of these: read once for a
+-- The photos and PDFs that belong to open to-dos and to events, by the id of these: read once for a
 -- page, with the first row that asks.
 local function held_photos(env)
     local out = { todo = {}, event = {} }
@@ -1210,17 +1210,17 @@ local function held_photos(env)
         table.insert(out[kind][id], 1, row)
     end
     local todo, event = FH.core.carrier_id(env.tax, "todo"), FH.core.carrier_id(env.tax, "event")
-    local images = 'type = resource AND contentType ~ "image/*" AND '
-    for _, row in ipairs(event and run(images .. "owner.category = " .. int(event) .. " ORDER BY id DESC", 300).items or {}) do put("event", row.ownerId, row) end
+    local files = 'type = resource AND (contentType ~ "image/*" OR contentType = "application/pdf") AND '
+    for _, row in ipairs(event and run(files .. "owner.category = " .. int(event) .. " ORDER BY id DESC", 300).items or {}) do put("event", row.ownerId, row) end
     local notes = todo and ids_of(run("type = note AND noteType = " .. int(todo) .. " AND " .. FH.rules.TODO_OPEN .. " AND resources IS NOT EMPTY", 100).items or {}) or {}
-    for _, row in ipairs(#notes > 0 and run(images .. any_id("notes", notes) .. " ORDER BY id DESC", 100).items or {}) do
+    for _, row in ipairs(#notes > 0 and run(files .. any_id("notes", notes) .. " ORDER BY id DESC", 100).items or {}) do
         local full = mah.db.get_resource(row.id)
         for _, note in ipairs(full and full.notes or {}) do put("todo", note.id, row) end
     end
     return out
 end
 
--- "photo" behind the title of a row that has one: the card or the letter opens in the viewer.
+-- "photo" behind the title of a row that has one: the card or the letter opens in the viewer. A PDF is opened by the browser.
 function M.photo_link(env, item)
     if not env or item.carrier ~= "todo" and item.carrier ~= "event" then return "" end
     if not env.held then
@@ -1228,13 +1228,18 @@ function M.photo_link(env, item)
         if not ok then mah.log("error", "family-hub photos of the plan failed", { error = tostring(found) }) end
         env.held = ok and found or { todo = {}, event = {} }
     end
-    local photos, out = env.held[item.carrier][item.id] or {}, {}
+    local photos, papers, out = {}, {}, {}
+    for _, p in ipairs(env.held[item.carrier][item.id] or {}) do table.insert(p.contentType == "application/pdf" and papers or photos, p) end
+    for i, p in ipairs(papers) do
+        local nth = i > 1 and " " .. i or ""
+        papers[i] = ' <a class="fh-seen" href="/v1/resource/view?id=' .. int(p.id) .. "&amp;v=" .. esc(p.hash or "") .. '" aria-label="' .. esc("PDF" .. nth .. ": " .. item.title) .. '">PDF' .. nth .. "</a>"
+    end
     for i, p in ipairs(photos) do
         out[i] = '<a class="fh-seen" href="/v1/resource/view?id=' .. int(p.id) .. "&amp;v=" .. esc(p.hash or "") .. '" data-lightbox-item data-resource-id="' .. int(p.id)
             .. '" data-content-type="' .. esc(p.contentType) .. '" data-resource-hash="' .. esc(p.hash or "") .. '" data-resource-name="' .. esc(item.title) .. '"'
             .. (i == 1 and (' aria-label="' .. esc((#photos == 1 and "Photo: " or photos_text(#photos) .. ": ") .. item.title) .. '">' .. (#photos == 1 and "photo" or photos_text(#photos))) or " hidden>") .. "</a>"
     end
-    return #out > 0 and (' <span data-lightbox-scope>' .. table.concat(out) .. "</span>") or ""
+    return (#out > 0 and (' <span data-lightbox-scope>' .. table.concat(out) .. "</span>") or "") .. table.concat(papers)
 end
 
 -- opts.lead: the first one stands large above the others, as on paper.
@@ -1833,10 +1838,14 @@ function M.found_html(env, view, entries, more)
         .. U.link(M.url({ person = view.person, year = view.year }), "Show all", "fh-btn") .. "</p>"
 end
 
--- Not what belongs to an entry: the photo of an appointment card is where it should be.
+-- Not what belongs to an entry: the photo of an appointment card is where it should be, and so is the card of a plumber.
 function M.loose(tax)
-    local event = FH.core.carrier_id(tax, "event")
-    return " AND notes IS EMPTY" .. (event and (" AND (owner IS NULL OR owner.category != " .. int(event) .. ")") or "")
+    local others = {}
+    for _, key in ipairs({ "event", "institution" }) do
+        local id = FH.core.carrier_id(tax, key)
+        if id then others[#others + 1] = "owner.category != " .. int(id) end
+    end
+    return " AND notes IS EMPTY" .. (#others > 0 and (" AND (owner IS NULL OR (" .. table.concat(others, " AND ") .. "))") or "")
 end
 
 local function year_of(v)

@@ -138,8 +138,6 @@ end
 -- "Take turns from now on", behind the row of Tuesday's judo, which is on Thursday too
 -- ---------------------------------------------------------------------------
 
-local function join(ops, undo) for _, op in ipairs(undo.op == "undo_all" and undo.ops or { undo }) do ops[#ops + 1] = op end end
-
 -- Each weekday to whoever has it when they go on from one day to the next (A.turn_days).
 A.op("each_turn", function(args, env)
     local ops, name, from = {}, nil, nil
@@ -148,7 +146,7 @@ A.op("each_turn", function(args, env)
         if not from or tostring(one.only) < from then from = A.need_date(one.only) end
         local fine, out = pcall(A.OPS.move, one, env)
         if fine then
-            join(ops, out.undo)
+            A.join_undo(ops, out.undo)
             name = name or out.message:match("^(.-): ")
         elseif type(out) ~= "table" or not tostring(out.user):find("^Nothing to change yet") then error(out, 0) end
     end
@@ -246,13 +244,18 @@ end
 
 local move = A.OPS.move
 local function moved_there(args, env)
-    local there = elsewhere(args, env)
+    local there, more = elsewhere(args, env), env.details
+    -- What a letter says of this one besides (A.this_time).
+    if more then
+        there = there or {}
+        there.place, there.said, there.text = more.place or there.place, more.said, more.text
+    end
     if not there then return move(args, env) end
     env.once_there = there
     local fine, out = pcall(move, args, env)
     env.once_there = nil
     if not fine then error(out, 0) end
-    local said = (there.name ~= there.was and " It is “" .. A.brief(there.name) .. "” then." or "") .. (there.place ~= "" and " At " .. there.place .. "." or "")
+    local said = (there.name ~= there.was and " It is “" .. A.brief(there.name) .. "” then." or "") .. ((there.place or "") ~= "" and " At " .. there.place .. "." or "") .. (there.text and " The rest stands with it." or "")
     out.message = out.message .. said
     return out
 end

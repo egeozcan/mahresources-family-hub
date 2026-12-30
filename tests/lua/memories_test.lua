@@ -591,7 +591,6 @@ end
 -- Saving and changing, on a small library ---------------------------------------------------------
 do
   local P = dofile("tests/lua/jsonparse.lua")
-  local A = FH.actions
   local tax = { groups = { person = 1 }, notes = { memory = 9 }, resources = { photo = 2, keepsake = 3 }, default_resource_category = 1 }
   local people = {
     { id = 3, name = "Lena Example", short = "Lena", birthday = "2015-05-02" }, { id = 4, name = "Theo Example", short = "Theo", birthday = "2020-08-21" },
@@ -635,6 +634,11 @@ do
       table.sort(items, function(a, b) return a.id < b.id end)
       return { items = items }
     end
+    -- The calendar, where a test asks for it.
+    if lib.calendar and kind == "group" and q:find("category = 5", 1, true) and not q:find("id = ", 1, true) then
+      for _, one in pairs(lib.group) do if one.categoryId == 5 then items[#items + 1] = one end end
+      return { items = items }
+    end
     local hash = q:match('^type = resource AND hash = "(%x+)"$')
     if hash then
       for _, one in pairs(lib.resource) do if one.hash == hash then items[#items + 1] = one end end
@@ -662,7 +666,7 @@ do
       return { id = id }
     end
   end
-  db.patch_note, db.patch_resource = patch("note"), patch("resource")
+  db.patch_note, db.patch_resource, db.patch_group = patch("note"), patch("resource"), patch("group")
   function db.create_note(o)
     ids.next = ids.next + 1
     local groups = {}
@@ -684,7 +688,7 @@ do
       for _, r in ipairs(one.resources) do if r == id then notes[#notes + 1] = { id = n, name = one.name } end end
     end
     for g in pairs(row.groups) do groups[#groups + 1] = { id = g } end
-    return { id = id, notes = #notes > 0 and notes or nil, groups = #groups > 0 and groups or nil }
+    return { id = id, tags = row.tags, notes = #notes > 0 and notes or nil, groups = #groups > 0 and groups or nil }
   end
   function db.delete_note(id) lib.note[id] = nil return true end
   function db.get_note(id) return { id = id, blocks = lib.note[id].blocks or {}, tags = {} } end
@@ -701,6 +705,7 @@ do
     lib.note[id].resources = keep
     return true
   end
+  H.transactions(db, lib, { "note", "resource", "group" })
   _G.mah = { db = db, html_escape = function(s) return s end, json = { encode = FH.json.encode, decode = P.decode } }
   local function photo(id, o)
     o.id, o.contentType, o.groups, o.meta = id, o.contentType or "image/jpeg", o.groups or {}, o.meta or {}
@@ -709,7 +714,7 @@ do
     return o
   end
   local function run(op, args)
-    local ok, result = pcall(A.OPS[op], args, env)
+    local ok, result = H.op(op, args, env)
     if ok then return result end
     return { error = type(result) == "table" and result.user or tostring(result) }
   end
@@ -802,7 +807,7 @@ do
   r = run("memory", { text = "x", resource_ids = { 15, 19, 21 }, fresh = { 19, 21 }, left_out = { "bad.png" } })
   eq(r.message, "Memory about all of you saved, with its photo. bad.png, notes.txt, broken.jpg are not pictures and were left out.", "the good one is saved")
   eq(table.concat(r.drop, " ") .. "", "19", "only what this save brought is deleted")
-  local ok, refused = pcall(A.OPS.memory, { text = "", resource_ids = { 19 }, fresh = { 19 } }, env)
+  local ok, refused = H.op("memory", { text = "", resource_ids = { 19 }, fresh = { 19 } }, env)
   eq(ok, false, "nothing is left of it")
   eq(refused.user .. " " .. refused.drop[1], "broken.jpg is not a picture and was left out. Write a few words, or choose a photo. 19", "says why, and deletes it")
 
@@ -915,6 +920,66 @@ do
   eq(r.message, "Event “Dentist” added, Fri 25 Dec 15:30, with its photo.", "an event owns it")
   eq(lib.group[event].name .. lib.resource[52].resourceCategoryId, "Dentist1", "")
   eq(#run("entry_unsave", r.undo).drop .. tostring(lib.group[event]), "1nil", "and takes it along")
+  -- What else the line changed is undone together with the photo, and the photo is deleted then as well.
+  do
+    lib.calendar = true
+    -- (Every request reads the calendar anew.)
+    local function read_anew() env.free_days, env.away_rows = nil, nil end
+    read_anew()
+    mah.kv = { get = function() end, set = function() end, delete = function() end }
+    lib.group[90] = { id = 90, categoryId = 5, name = "School holidays", meta = { date = "2027-02-01", ends_on = "2027-02-05" }, groups = {} }
+    lib.group[91] = { id = 91, categoryId = 5, name = "Judo", ownerId = 4, meta = { date = "2026-12-25", repeats = "weekly", school_days = true }, groups = {} }
+    photo(57, {}) photo(58, {})
+    r = run("capture", { text = "Theo: Choir 15:00", kind = "event", repeats = FH.actions.SCHOOL_DAYS, touched = "kind repeats", resource_ids = { 57 }, fresh = { 57 } })
+    local choir = lib.resource[57].ownerId
+    eq(tostring(r.message or r.error):match("with its photo") .. " " .. tostring(lib.group[90].meta.skipped), "with its photo group:" .. choir .. " 2027-02-01 2027-02-02 2027-02-03 2027-02-04 2027-02-05", "the holidays remember it")
+    r = run("undo_all", r.undo)
+    eq(tostring(r.message or r.error) .. table.concat(r.drop or {}) .. tostring(lib.group[choir]) .. tostring(lib.group[90].meta.skipped), "Undone.57nilnil", "and forget it, and the new photo goes")
+    read_anew()
+    r = run("capture", { text = "No school on Friday 15 January", resource_ids = { 58 }, fresh = { 58 } })
+    eq(lib.group[91].meta.skips, "2027-01-15", tostring(r.message or r.error))
+    r = run("undo_all", r.undo)
+    eq(tostring(r.message or r.error) .. table.concat(r.drop or {}) .. tostring(lib.group[91].meta.skips), "Undone.58nil", "the lesson is on again")
+    lib.group[90], lib.group[91], lib.calendar, mah.kv = nil, nil, nil, nil
+    read_anew()
+  end
+  -- A photo that comes to an entry which is there already (op entry_add), and goes from it again.
+  do
+    lib.group[92] = { id = 92, categoryId = 5, name = "Zoo", meta = { date = "2026-12-25" }, groups = {} }
+    lib.note[93] = { id = 93, noteTypeId = 10, name = "Pay the trip", meta = { status = "open" }, groups = {}, resources = {} }
+    photo(59, {}) photo(60, { ownerId = 3 }) photo(61, {}) photo(62, { contentType = "application/pdf", name = "letter.pdf" }) photo(63, { ownerId = 92 })
+    r = run("entry_add", { carrier = "event", id = 92, resource_ids = { 59, 60, 62, 63 }, fresh = { 59, 62 } })
+    eq(r.message, "Added to “Zoo”: 2 photos. letter.pdf is not a picture and was left out.", "said, without the one it had")
+    eq(lib.resource[59].ownerId .. " " .. lib.resource[60].ownerId .. " " .. tostring(lib.resource[60].groups[92]), "92 3 true", "the new one is its own, and that of somebody else stays with them")
+    local none = run("entry_add", { carrier = "event", id = 92, resource_ids = { 63 } })
+    eq(none.message .. tostring(none.undo), "“Zoo” has all of that already.nil", "it has that one")
+    r = run("entry_unhold", r.undo)
+    eq(table.concat(r.drop, ",") .. " " .. lib.resource[60].ownerId .. " " .. tostring(lib.resource[60].groups[92]) .. " " .. lib.resource[63].ownerId .. " " .. lib.group[92].name, "59 3 nil 92 Zoo", "the new one is deleted, the others are as before, and the entry stays")
+    r = run("entry_add", { carrier = "todo", id = 93, text = "8 EUR.", resource_ids = { 61 }, fresh = { 61 } })
+    eq(r.message .. #r.undo.ops .. r.undo.ops[2].op, "Added to “Pay the trip”: the details, its photo.2restore", "a to-do, the description behind it")
+    lib.resource[61].tags = { { id = 1 } }
+    r = run("undo_all", r.undo)
+    eq(#(r.drop or {}) .. tostring(lib.note[93].description) .. tostring(mah.db.get_resource(61).notes), "0nil", "one that somebody has used since stays in the library")
+    -- One letter about two things: what the first has got in this save stays with it.
+    lib.group[92].categoryId, env.tax.groups.trip = 6, 6
+    photo(65, {}) photo(66, { ownerId = 3 })
+    M.put_with(env, "trip", 92, { 65, 66 }, { 65 })
+    eq(tostring(lib.resource[65].meta.album) .. " " .. tostring(lib.resource[66].meta.album), "no nil", "the letter about a trip is not offered for the album")
+    lib.group[92].categoryId, env.tax.groups.trip = 5, nil
+    photo(64, {})
+    FH.actions.atomic(function()
+      M.put_with(env, "event", 92, { 64 }, { 64 })
+      lib.group[94] = { id = 94, categoryId = 5, name = "Elternabend", meta = { date = "2026-12-28" }, groups = {} }
+      M.put_with(env, "event", 94, { 64 }, { 64 })
+    end, {}, env)
+    eq(lib.resource[64].ownerId .. tostring(lib.resource[64].groups[94]), "92true", "and the second has it, too")
+    -- Papers are no pictures: they are given to the entry as they are.
+    local undo = M.put_with(env, "event", 92, { 62 }, { 62 })
+    eq(lib.resource[62].ownerId .. tostring(M.put_with(env, "event", 92, { 62 }, {})), "92nil", "once")
+    eq(run("entry_unhold", undo).drop[1], 62, "and taken again")
+    eq(run("entry_unhold", { carrier = "person", id = 3, ids = { 60 } }).error, "That cannot be undone here.", "of nothing else")
+    lib.group[92], lib.group[94], lib.note[93] = nil, nil, nil
+  end
   -- The photo of a page of a cookbook is a recipe, and no memory.
   photo(54, {}) tax.notes.recipe, tax.notes.week_plan = 11, 12
   mah.db.query_notes = function(q) return { lib.note[tonumber((q.mrql:match("id = (%d+)")))] } end
@@ -1029,7 +1094,7 @@ do
     -- Two tabs: the later save does not go over the earlier one unseen, and nothing typed is lost.
     local opened = M.full_text(kite.name, kite.description)
     kite.name = "The red kite"
-    local passed, no = pcall(A.OPS.memory_edit, { id = kite.id, text = "The kite, broken", was_text = opened }, env)
+    local passed, no = H.op("memory_edit", { id = kite.id, text = "The kite, broken", was_text = opened }, env)
     eq(passed, false, "refused")
     truthy(no.user:find("It now reads: “The red kite”", 1, true), "it shows the newer words: " .. no.user)
     eq(no.offer.choices[1].label .. no.offer.choices[1].op.newer.text .. ", " .. no.offer.choices[2].label, "Load the newer oneThe red kite, Save mine anyway", "and both ways on")
@@ -1324,7 +1389,7 @@ end
 
 -- What goes on paper: one key for each choice, kept for everybody ---------------------------------
 do
-  local A, store = FH.actions, {}
+  local store = {}
   _G.mah.kv = {
     set = function(k, v) store[k] = v end, delete = function(k) store[k] = nil end,
     list = function(prefix)
@@ -1334,7 +1399,7 @@ do
     end,
   }
   local function run(op, args)
-    local ok, result = pcall(A.OPS[op], args, {})
+    local ok, result = H.op(op, args, {})
     return ok and result or { error = type(result) == "table" and result.user or tostring(result) }
   end
   local function chosen(year, person)
@@ -1387,6 +1452,35 @@ do
   truthy(streams[1].query:find('meta.date < "2024-12-06"', 1, true), "that day included")
   truthy(streams[4].query:find('created < "2024-12-06"', 1, true), "and no undated ones that are newer")
   truthy(streams[3].query:find("(owner = 4 OR groups = 4)", 1, true), "hers whether she owns it or is among its groups")
+end
+
+-- What belongs to an entry ----------------------------------------------------------------------------
+do
+  local tax = { groups = { event = 5, institution = 7 }, notes = { todo = 10 } }
+  eq(M.loose({ groups = {} }), " AND notes IS EMPTY", "loose pictures before the setup")
+  eq(M.loose(tax), " AND notes IS EMPTY AND (owner IS NULL OR (owner.category != 5 AND owner.category != 7))", "neither an appointment card nor a business card is one")
+
+  -- A photo opens in the viewer, a PDF in the browser.
+  local asked = {}
+  local files = { { id = 21, ownerId = 3, name = "card.jpg", contentType = "image/jpeg", hash = "aa" }, { id = 22, ownerId = 3, name = "letter.pdf", contentType = "application/pdf", hash = "bb" },
+    { id = 23, ownerId = 4, name = "one.pdf", contentType = "application/pdf", hash = "cc" }, { id = 24, ownerId = 4, name = "two.pdf", contentType = "application/pdf", hash = "dd" } }
+  _G.mah = { log = function(_, _, about) error(about.error) end, db = {
+    mrql_query = function(q)
+      asked[#asked + 1] = q
+      if q:find("^type = note") then return { items = { { id = 8 } } } end
+      return { items = q:find("owner.category = 5", 1, true) and files or { files[2] } }
+    end,
+    get_resource = function() return { notes = { { id = 8 } } } end } }
+  local env = { tax = tax }
+  local both = M.photo_link(env, { carrier = "event", id = 3, title = "Zoo <trip>" })
+  truthy(both:find('data-resource-id="21"', 1, true) and both:find('>photo</a></span> <a class="fh-seen" href="/v1/resource/view?id=22&amp;v=bb" aria-label="PDF: Zoo &lt;trip&gt;">PDF</a>', 1, true), both)
+  eq(select(2, both:gsub("data%-lightbox%-item", "")), 1, "the PDF is not for the viewer")
+  local two = M.photo_link(env, { carrier = "event", id = 4, title = "Fair" })
+  truthy(two:find('aria-label="PDF: Fair">PDF</a>', 1, true) and two:find('aria-label="PDF 2: Fair">PDF 2</a>', 1, true) and not two:find("lightbox", 1, true), two)
+  truthy(M.photo_link(env, { carrier = "todo", id = 8, title = "Return the form" }):find(">PDF</a>", 1, true), "that of a to-do as well")
+  eq(M.photo_link(env, { carrier = "event", id = 99, title = "x" }), "", "nothing for one that has none")
+  eq(#asked, 3, "read once for the page")
+  truthy(asked[1]:find('(contentType ~ "image/*" OR contentType = "application/pdf") AND owner.category = 5', 1, true), asked[1])
 end
 
 H.finish()

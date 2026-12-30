@@ -67,8 +67,7 @@ local function dealt_again(rule, kind, args, env)
     if D.parse(args.date) and args.date ~= from then return nil end
     -- Everything of it there is.
     local whose, group = FH.rules.whose(meta, row.ownerId, env.people), {}
-    local found = mah.db.mrql_query(FH.rules.entity_clause(rule.carrier, env.tax) .. ' AND meta.repeats = "weekly" ORDER BY name ASC', { limit = 100, scope = "global" })
-    for _, other in ipairs(found and found.items or {}) do
+    for _, other in ipairs(A.weekly(rule.carrier, env)) do
         local at = type(other.meta) == "table" and other.meta or {}
         if other.id ~= row.id and other.name == row.name and not at.round_of and at.status ~= "done" and D.parse(at[field]) and FH.rules.whose(at, other.ownerId, env.people) == whose then
             local begins = chore and FH.rules.todo_series(at) or at.date:sub(1, 10)
@@ -108,8 +107,6 @@ local function dealt_again(rule, kind, args, env)
     end
     return out
 end
-
-local function join(ops, undo) for _, op in ipairs(undo.op == "undo_all" and undo.ops or { undo }) do ops[#ops + 1] = op end end
 
 -- Mira from now on, of what Jonas and Mira take turns with: she is in there already, so the turns are over. To keep them
 -- and let her begin is offered.
@@ -152,11 +149,11 @@ A.OPS.move = function(args, env)
     local ops = {}
     for _, one in ipairs(deal.others) do
         local fine, more = pcall(move, { op = "move", rule = rule.id, id = one.row.id, only = one.iso, span = "every", with = one.deal.with or "", shares = deal.shares or "", person_id = kind == "note" and tostring(one.deal.person_id) or nil }, env)
-        if fine then join(ops, more.undo)
+        if fine then A.join_undo(ops, more.undo)
         elseif type(more) ~= "table" or not tostring(more.user):find("^Nothing to change yet") then error(more, 0) end
     end
     if #ops > 0 then
-        join(ops, out.undo)
+        A.join_undo(ops, out.undo)
         out.undo = { op = "undo_all", ops = ops }
     end
     -- (Whoever has the others now is said in one line.)

@@ -1789,7 +1789,7 @@
     const form = document.getElementById(newer.form);
     if (!form) return;
     const own = { form: newer.form };
-    const names = ['text', 'date', 'name', 'link', 'servings', 'ingredients', 'how'].filter((name) => newer[name] !== undefined);
+    const names = ['text', 'date', 'name', 'link', 'servings', 'prep_minutes', 'cook_minutes', 'ingredients', 'how'].filter((name) => newer[name] !== undefined);
     for (const name of names) {
       const field = form.elements[name];
       own[name] = field.value;

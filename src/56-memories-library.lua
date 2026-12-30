@@ -88,7 +88,7 @@ A.op("photo_days", function(args, env)
         local meta = meta_of(row)
         local open = dayless(meta) and not meta.day_unknown
         local day = open and put_day(env, meta, found[row.id])
-        if open then A.must(mah.db.patch_resource(row.id, { meta = A.encode_meta(meta) })) end
+        if open then A.write("resource", row, { meta = meta }) end
         if day then
             days[int(row.id)], changed = day, true
             -- One of today that was added today stands where it stood.
@@ -113,7 +113,7 @@ A.op("photo_days_back", function(args, env)
         local meta = meta_of(row)
         if meta.taken_on == days[row.id] then
             take_back(meta, days[row.id])
-            A.must(mah.db.patch_resource(row.id, { meta = A.encode_meta(meta) }))
+            A.write("resource", row, { meta = meta })
         end
     end
     return { message = "Undone." }
@@ -165,7 +165,7 @@ A.op("album_add", function(args, env)
         for i, row in ipairs(rows) do
             local meta = meta_of(row)
             meta.album, undo[i] = "no", { id = row.id }
-            A.must(mah.db.patch_resource(row.id, { meta = A.encode_meta(meta) }))
+            A.write("resource", row, { meta = meta })
         end
         return {
             message = (n == 1 and "1 picture stays" or int(n) .. " pictures stay") .. " out of the album. " .. (n == 1 and "It is" or "They are") .. " in the library as before.",
@@ -176,7 +176,7 @@ A.op("album_add", function(args, env)
     for i, row in ipairs(rows) do
         local meta = meta_of(row)
         local day = put_day(env, meta, found[row.id])
-        A.must(mah.db.patch_resource(row.id, { resource_category_id = FH.core.carrier_id(env.tax, "photo"), meta = A.encode_meta(meta) }))
+        A.write("resource", row, { resource_category_id = FH.core.carrier_id(env.tax, "photo"), meta = meta })
         undo[i] = { id = row.id, day = day }
         photos[i] = { row = row, day = real_day(env, meta.taken_on) }
         if photos[i].day then own = own + 1 end
@@ -199,10 +199,10 @@ A.op("album_back", function(args, env)
         local row = A.entry("resource", was.id, nil, env.tax)
         if args.leave and row.resourceCategoryId == default then
             row.meta.album = nil
-            A.must(mah.db.patch_resource(row.id, { meta = A.encode_meta(row.meta) }))
+            A.write("resource", row, { meta = row.meta })
         elseif not args.leave and row.resourceCategoryId == photo then
             take_back(row.meta, was.day)
-            A.must(mah.db.patch_resource(row.id, { resource_category_id = default, meta = A.encode_meta(row.meta) }))
+            A.write("resource", row, { resource_category_id = default, meta = row.meta })
         end
     end
     return { message = "Undone." }

@@ -2,13 +2,8 @@
 -- without a mahresources binary: taxonomy CRUD, tags, relation types, saved
 -- queries, kv, transactions with rollback, and a stable fake sha256.
 local P = dofile("tests/lua/jsonparse.lua")
-
-local function deep_copy(v)
-  if type(v) ~= "table" then return v end
-  local out = {}
-  for k, x in pairs(v) do out[k] = deep_copy(x) end
-  return out
-end
+local H = dofile("tests/lua/harness.lua")
+local deep_copy = H.deep_copy
 
 local M = {}
 local BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -91,22 +86,14 @@ function M.new(opts)
     return out
   end
 
-  function mah.db.transaction(fn)
-    local snapshot = { stores = deep_copy(state.stores), kv = deep_copy(state.kv) }
-    local ok, err = pcall(fn)
-    if not ok then
-      state.stores, state.kv = snapshot.stores, snapshot.kv
-      return nil, tostring(err)
-    end
-    return true
-  end
-
   -- opts.mrql(query, options) overrides the answer, to model a host whose items
   -- do or do not carry the additive category keys.
   function mah.db.mrql_query(query, options)
     if opts.mrql then return opts.mrql(query, options) end
     return { entity_type = "group", mode = "items", items = {} }
   end
+  -- In a transaction its answer is from before that, as the host's is.
+  H.transactions(mah.db, state, { "stores", "kv" })
 
   local function carrier_api(singular, plural, store)
     mah.db["list_" .. plural] = function(filter) return list(store, filter or {}) end

@@ -43,8 +43,10 @@ local function reset()
     local like = q:match('AND name ~ "([^"]*)"$')
     for _, row in pairs(like and lib.note or {}) do if row.noteTypeId == tax.notes.todo and row.meta.status ~= "done" and row.name:lower():find(like:lower(), 1, true) then items[#items + 1] = row end end
     -- The last shifts of a kind, with their hours.
-    local shift = q:match('AND name ~ "([^"]*)" AND meta%.time != ""')
-    for _, row in pairs(shift and lib.group or {}) do if row.categoryId == tax.groups.event and row.meta.time and row.name:lower():find(shift, 1, true) then items[#items + 1] = row end end
+    local shift, shift_too = q:match('AND %(name ~ "([^"]*)" OR name ~ "([^"]*)"%) AND meta%.time != ""')
+    for _, row in pairs(shift and lib.group or {}) do
+      if row.categoryId == tax.groups.event and row.meta.time and (row.name:lower():find(shift, 1, true) or row.name:lower():find(shift_too, 1, true)) then items[#items + 1] = row end
+    end
     -- The other weekday of something: by its name.
     local name = q:match('AND name = "([^"]*)"$')
     for _, row in pairs(name and (q:find("noteType", 1, true) and lib.note or lib.group) or {}) do if row.name:lower() == name:lower() then items[#items + 1] = row end end
@@ -99,6 +101,7 @@ local function reset()
     db["patch_" .. kind] = function(id, o)
       local row = lib[kind][id]
       if o.name then row.name = o.name end
+      if o.description then row.description = o.description end
       if o.meta then row.meta = P.decode(o.meta) end
       if o.owner_id then row.ownerId = o.owner_id ~= 0 and o.owner_id or nil end
       return { id = id }
@@ -113,21 +116,7 @@ local function reset()
       return { id = id, name = row.name, description = row.description, tags = tags, resources = row.resources or {} }
     end
   end
-  -- Like the host: a refusal inside takes back what was written.
-  function db.transaction(fn)
-    local before = P.decode(FH.json.encode({ note = {}, group = {} }))
-    for _, kind in ipairs({ "note", "group" }) do
-      for id, row in pairs(lib[kind]) do
-        local copy = {}
-        for k, v in pairs(row) do copy[k] = v end
-        before[kind][id] = copy
-      end
-    end
-    local ok, err = pcall(fn)
-    if ok then return true end
-    lib.note, lib.group = before.note, before.group
-    return nil, tostring(err)
-  end
+  H.transactions(db, lib, { "note", "group", "resource", "calendar" })
   function db.add_tags(kind, id, tags) for _, t in ipairs(tags) do lib[kind][id].tags[t] = true end return true end
   function db.remove_tags(kind, id, tags) for _, t in ipairs(tags) do lib[kind][id].tags[t] = nil end return true end
   _G.mah = {
@@ -2867,6 +2856,13 @@ do
   local trip = lib.group[r.undo.id]
   eq(trip.name .. " " .. trip.meta.time, "school trip to the zoo 08:15", "saved as one")
   eq(trip.description, "the school trip to the zoo is on Friday 8 January at 8:15.\n\nPlease bring:\n- 12 EUR\n- a packed lunch\n- rain clothes", "with the list in its description")
+  -- The list is left out of the description only when the words of the letter have all of it.
+  local words = "the school trip to the zoo is on Friday 8 January at 8:15 and all of you need a snack"
+  for list, want in pairs({ ["a snack"] = words, ["a snack\n- rain clothes"] = words .. "\n\nPlease bring:\n- a snack\n- rain clothes" }) do
+    r = send({ op = "capture", text = "Dear parents,\n" .. words .. "\nPlease bring:\n- " .. list .. "\nKind regards,\nMrs Brandt" })
+    eq(lib.group[r.undo.id].description, want, "to bring: " .. list)
+    send(r.undo)
+  end
   seen = parse("Liebe Eltern,\nAusflug am 8. Januar um 8:15\nBitte mitbringen:\nHausschuhe\nBrotdose\nElternabend am 14.1. 19:00\nViele Grüße\nFrau Brandt")
   eq(#seen.rows .. " " .. seen.rows[1].says .. " | " .. seen.rows[2].says, "2 Ausflug · Fri 8 Jan 08:15 · nobody yet · to bring: Hausschuhe, Brotdose | Elternabend · Thu 14 Jan 19:00 · nobody yet", "in German, and what follows is read on")
   eq(table.concat(seen.rows[1].lines, ","), "2,3,4,5", "the list goes with its entry")
@@ -3559,6 +3555,44 @@ do
   eq(r.offer.label, "At 06:00\226\128\14714:00, as last time", "and the hours are asked then")
   r = post({ op = "in_place", gone = { op = "undo_all", ops = {} } }, ME)
   truthy(r.error, "nothing else is done by it")
+
+  -- The names of a German roster.
+  local kind_of, people = FH.asks.shift_kind, { { id = jonas, name = "Jonas Example", short = "Jonas" } }
+  for title, want in pairs({ ["Frühdienst"] = "earl", ["Frühschicht Jonas"] = "earl", ["Spätdienst"] = "late", ["Spät-Schicht"] = "late", ["Jonas spät"] = "late", ["SPÄTDIENST"] = "late", ["Nachtdienst"] = "night", ["Nachtschichten"] = "night", ["Nachtwache"] = "night", ["Jonas Nacht"] = "night",
+    ["Early shift"] = "earl", ["Jonas nights"] = "night", ["Frühstück"] = "", ["Jonas Frühstück"] = "", ["Nachtisch"] = "", ["Dienst"] = "", ["Früh"] = "", ["Spät ins Bett"] = "", ["Late"] = "" }) do
+    eq(kind_of(title, people) or "", want, "the shift in “" .. title .. "”")
+  end
+  eq(tostring(kind_of("Früh", people, true)) .. " " .. tostring(kind_of("Late", people, true)) .. " " .. tostring(kind_of("Frühstück", people, true)) .. " " .. tostring(kind_of("Late form", people, true)), "earl late nil nil", "one word will do for what is a shift in any case")
+  local env = { tax = tax, today = TODAY, people = people, me = ME }
+  local spaet = add("group", "event", "Spätdienst", { date = "2026-12-19", time = "14:15", time_to = "22:15", kind = "shift" }, jonas)
+  for id, row in pairs(lib.group) do if row.name == "Late shift" then lib.group[id] = nil end end
+  local at = FH.asks.last_hours("Late shift", jonas, env)
+  eq(at and at.time .. " " .. at.time_to, "14:15 22:15", "his last one is found by its German name")
+  at = FH.asks.last_hours("Spätschicht", jonas, env)
+  eq(at and at.time, "14:15", "and by another of them")
+  eq(FH.asks.last_hours("Spätschicht", lena, env), nil, "not that of somebody else")
+  eq(FH.asks.last_hours("Spätschicht", jonas, env, spaet), nil, "nor its own")
+  lib.group[spaet].name = "Spät"
+  at = FH.asks.last_hours("Spät", jonas, env, nil, true)
+  eq(at and at.time, "14:15", "as the roster calls it")
+  eq(FH.asks.shift_hours({ kind = "event", title = "Spätdienst", date = "2026-12-24", ends_on = "2026-12-26", person_id = jonas }, env, 0), nil, "a block of them is not asked about")
+  eq(FH.asks.shift_hours({ kind = "event", title = "Spätdienst", date = "2026-12-24", person_id = jonas }, env, 0).offer.label, "At 14:15\226\128\14722:15, as last time", "and one day is, as in the box")
+  lib.group[spaet].meta.date = "2026-12-29"
+  lib.calendar = lib.group
+  local there = FH.asks.shift_there({ kind = "event", title = "Früh", event_kind = "shift", date = "2026-12-29", person_id = jonas }, env)
+  eq(there and there.label .. " " .. there.op.op, "Spät 14:15 delete", "an early one is in the place of the late one")
+  there = FH.asks.shift_there({ kind = "event", title = "off", date = "2026-12-29", person_id = jonas }, env)
+  eq(there and there.label, "Spät 14:15", "and “Jonas off” finds it")
+  lib.group[spaet] = nil
+
+  -- What it is called and when says that it is there already, and "für" and "mit" say nothing.
+  local talk = add("group", "event", "Gespräch mit der Schule für Lena", { date = "2026-12-29", time = "16:00" })
+  for title, want in pairs({ ["Kuchen für das Fest mit Oma"] = false, ["Termin bei der Bank"] = false, ["Schule: Gespräch"] = talk }) do
+    lib.calendar = lib.group
+    local item = FH.asks.double({ kind = "event", title = title, date = "2026-12-29", time = "16:00" }, env)
+    eq(item and item.id or false, want, title)
+  end
+  lib.group[talk] = nil
 
   -- The row of a person: a shift, as behind the name.
   for text, want in pairs({ early = "event early shift", Late = "event Late shift", night = "event night shift", free = "event off", work = "event work shift", ["early every weekday"] = "event early shift",
@@ -6570,6 +6604,344 @@ do
     local said = FH.capture.parse(words, { today = TODAY, people = env().people })
     eq(said.title .. " " .. tostring(said.repeats) .. " " .. tostring(said.date), want, words)
   end
+end
+
+-- What one line wrote, the next one knows --------------------------------------
+-- (The library answers a query from before the transaction, as the host does.)
+do
+  reset()
+  lib.breaks, lib.ask_all = true, true
+  local jonas = add("group", "person", "Jonas Example", { role = "parent", birthday = "1983-08-30" })
+  add("group", "person", "Mira Example", { role = "parent", birthday = "1985-03-14" })
+  local lena = add("group", "person", "Lena Example", { role = "child", birthday = "2015-05-02" })
+  local theo = add("group", "person", "Theo Example", { role = "child", birthday = "2020-05-02" })
+  local ME = { userId = 1, username = "mira", role = "editor" }
+  local function send(op)
+    lib.calendar = {}
+    for id, row in pairs(lib.group) do lib.calendar[id] = row end
+    return post(op, ME)
+  end
+  -- All there is, to compare before and after. (An entry that was deleted comes back under another id.)
+  local function state()
+    local out = {}
+    for _, kind in ipairs({ "note", "group" }) do
+      for _, row in pairs(lib[kind]) do out[#out + 1] = row.name .. "|" .. tostring(row.description) .. "|" .. tostring(row.ownerId) .. "|" .. A.encode_meta(row.meta) end
+    end
+    table.sort(out)
+    return table.concat(out, "\n")
+  end
+  -- Pastes the lines, looks, and takes them back with the one Undo there is.
+  local function pasted(lines, what, check)
+    local before = state()
+    local r = send({ op = "capture", text = table.concat(lines, "\n") })
+    truthy(r.ok, what .. ": " .. tostring(r.message or r.error))
+    check(r)
+    local seen = {}
+    for _, op in ipairs(r.undo.ops) do
+      local key = op.op == "restore" and op.kind .. op.id
+      truthy(not (key and seen[key]), what .. ": one undo for each entry")
+      if key then seen[key] = true end
+    end
+    local back = send(r.undo)
+    eq(tostring(back.message or back.error) .. "\n" .. state(), "Undone.\n" .. before, what .. ": undone")
+  end
+  -- The entries of a name, by day: "2027-01-04>2027-01-08 06:00".
+  local function named(name)
+    local out = {}
+    for _, row in pairs(lib.group) do
+      if row.name == name then out[#out + 1] = row.meta.date .. (row.meta.ends_on and ">" .. row.meta.ends_on or "") .. (row.meta.time and " " .. row.meta.time or "") end
+    end
+    table.sort(out)
+    return table.concat(out, ", ")
+  end
+  local function env() return { tax = tax, today = TODAY, people = FH.ui.people(tax), can_write = true, ctx = {} } end
+  local function one(name) for _, row in pairs(lib.group) do if row.name == name then return row end end end
+
+  local judo = add("group", "event", "Judo", { date = "2026-12-11", time = "15:00", repeats = "weekly", school_days = true }, theo)
+  pasted({ "No school on Friday 8 January", "No school on Friday 15 January", "No school on Friday 22 January" }, "three days without school", function(r)
+    eq(r.message, "3 lines: 3 events. All saved.", "said")
+    eq(lib.group[judo].meta.skips .. " | " .. lib.group[judo].meta.called_off, "2027-01-08, 2027-01-15, 2027-01-22 | 2027-01-08, 2027-01-15, 2027-01-22", "all three are off")
+    local days = {}
+    for _, row in pairs(lib.group) do if row.name == "No school" then days[#days + 1] = row.meta.skipped end end
+    table.sort(days)
+    eq(table.concat(days, "; "), "group:5 2027-01-08; group:5 2027-01-15; group:5 2027-01-22", "each knows its own")
+  end)
+
+  -- A new series and new holidays know of each other, whichever stands first.
+  local choir, holidays = "Theo: Choir every Tuesday, not in the holidays", "School holidays 1 to 12 February"
+  for what, lines in pairs({ ["the choir first"] = { choir, holidays }, ["the holidays first"] = { holidays, choir } }) do
+    pasted(lines, what, function(r)
+      eq(r.message, "2 lines: 2 events. All saved.", "and it is not asked for holidays that are there")
+      local song, off = one("Choir"), one("School holidays")
+      eq(song.meta.date .. " " .. tostring(song.meta.skips) .. " " .. tostring(song.meta.called_off), "2026-12-22 2027-02-02, 2027-02-09 2027-02-02, 2027-02-09", what .. ": not in them")
+      eq(lib.group[judo].meta.skips, "2027-02-05, 2027-02-12", what .. ": and nor is what was there")
+      truthy(off.meta.skipped:find("group:" .. song.id .. " 2027-02-02 2027-02-09", 1, true) and off.meta.skipped:find("group:" .. judo .. " 2027-02-05 2027-02-12", 1, true), what .. ": they know both, " .. off.meta.skipped)
+    end)
+  end
+  local autumn = add("group", "event", "School holidays", { date = "2027-01-04", ends_on = "2027-01-08" })
+  pasted({ holidays, choir }, "with others on the calendar", function()
+    eq(one("Choir").meta.skips, "2027-01-05, 2027-02-02, 2027-02-09", "off in both")
+    eq(lib.group[autumn].meta.skipped, "group:" .. one("Choir").id .. " 2027-01-05", "those it had already")
+  end)
+  lib.group[autumn], lib.group[judo] = nil, nil
+
+  local swim = add("group", "event", "Swimming", { date = "2026-12-22", time = "16:00", repeats = "weekly" }, lena)
+  pasted({ "no swimming on 5 January", "no swimming on 12 January" }, "two times off", function()
+    eq(lib.group[swim].meta.skips .. " | " .. lib.group[swim].meta.called_off, "2027-01-05, 2027-01-12 | 2027-01-05, 2027-01-12", "both")
+  end)
+  -- What was changed for one time before the series changes is about the series as it was.
+  pasted({ "swimming on Tuesday 19 January at 15:00", "from 4 February swimming at 17:00" }, "another hour once, and another for good", function()
+    eq(named("Swimming"), "2026-12-22 16:00, 2027-01-19 15:00, 2027-02-09 17:00", "each at its own")
+    eq(lib.group[swim].meta.time .. " " .. tostring(lib.group[swim].meta.skips), "17:00 nil", "the later part has no gap")
+  end)
+  pasted({ "move swimming on 19 January to 20 January", "swimming is on Thursdays at 17:00 from 4 February" }, "another day once, and another for good", function()
+    eq(named("Swimming"), "2026-12-22 16:00, 2027-01-20 16:00, 2027-02-04 17:00", "the Wednesday stays")
+  end)
+  pasted({ "swimming on 19 January is in the north hall", "swimming is on Thursdays at 17:00 from 4 February" }, "another place once, and another day for good", function()
+    eq(named("Swimming"), "2026-12-22 16:00, 2027-01-19 16:00, 2027-02-04 17:00", "the Tuesday in the hall stays a Tuesday")
+  end)
+  -- The same one after the other, as it was typed until now.
+  local once = send({ op = "move", rule = "event_date", id = swim, only = "2027-01-19", time = "17:30", span = "once" })
+  local good = send({ op = "move", rule = "event_date", id = swim, only = "2027-02-09", date = "2027-02-11", time = "17:00", span = "every" })
+  eq(named("Swimming"), "2026-12-22 16:00, 2027-01-19 17:30, 2027-02-11 17:00", good.message)
+  send(good.undo)
+  good = send({ op = "move", rule = "event_date", id = swim, only = "2027-01-12", date = "2027-01-14", time = "17:00", span = "every" })
+  eq(named("Swimming"), "2026-12-22 16:00, 2027-01-14 17:00, 2027-01-19 17:30", "one after it, at an hour of its own, stays as well: " .. good.message)
+  send(good.undo)
+  send(once.undo)
+  lib.group[swim] = nil
+
+  -- Days taken out of one block of shifts, one line for each: the second is in a part that the first one made.
+  local early = add("group", "event", "Jonas early shift", { date = "2027-01-04", ends_on = "2027-01-08", time = "06:00", time_to = "14:00", kind = "shift" }, jonas)
+  local function off(...)
+    local out = {}
+    for i, day in ipairs({ ... }) do out[i] = "no early shift on " .. day .. " January" end
+    return out
+  end
+  pasted(off(5, 6), "two neighbouring days", function(r)
+    eq(r.message, "2 lines: 2 changes. All saved.", "said")
+    eq(named("Jonas early shift"), "2027-01-04 06:00, 2027-01-07>2027-01-08 06:00", "what is left")
+  end)
+  pasted(off(8, 7, 5), "from the end", function() eq(named("Jonas early shift"), "2027-01-04 06:00, 2027-01-06 06:00", "what is left") end)
+  pasted(off(4, 5, 6, 7, 8), "a whole week", function() eq(named("Jonas early shift"), "", "nothing is left") end)
+  for id, row in pairs(lib.group) do if row.name == "Jonas early shift" then early = id end end
+  local shift = FH.rules.get("event_date")
+  local good_one, moved = H.op("skip", { rule = shift.id, id = early, date = "2027-01-06" }, env())
+  truthy(good_one, "one by itself: " .. tostring(moved.message))
+  eq(named("Jonas early shift"), "2027-01-04>2027-01-05 06:00, 2027-01-07>2027-01-08 06:00", "two and two")
+  post(moved.undo)
+  -- And of a week of them that comes again: it leaves the series with the first line.
+  lib.group[early] = nil
+  early = add("group", "event", "Jonas early shift", { date = "2027-01-11", ends_on = "2027-01-15", time = "06:00", time_to = "14:00", kind = "shift", repeats = "three_weekly" }, jonas)
+  pasted(off(12, 13), "two days of a week that comes again", function()
+    eq(named("Jonas early shift"), "2027-01-11 06:00, 2027-01-11>2027-01-15 06:00, 2027-01-14>2027-01-15 06:00", "the series, and what is left of that week")
+    eq(lib.group[early].meta.skips, "2027-01-11", "which it leaves out")
+  end)
+  pasted(off(11, 12, 13, 14, 15), "all of such a week", function()
+    eq(named("Jonas early shift") .. " " .. lib.group[early].meta.skips, "2027-01-11>2027-01-15 06:00 2027-01-11", "only the series is left")
+  end)
+  lib.group[early] = nil
+
+  -- By itself: what is written, made and deleted, for whoever looks it up in the same save.
+  local first, second = add("group", "event", "Rowing", { date = "2027-01-04" }), add("group", "event", "Rowing", { date = "2027-01-05" })
+  local function rowing(e, from)
+    local out = {}
+    for _, row in ipairs(A.look_up("event", ' AND name = "Rowing"', 20, e, function(row) return row.name == "Rowing" and row.meta.date >= (from or "") end)) do out[#out + 1] = row.meta.date .. (row.meta.time or "") end
+    table.sort(out)
+    return table.concat(out, " ")
+  end
+  local fine, said = A.atomic(function(_, e)
+    eq(rowing(e), "2027-01-04 2027-01-05", "nothing is written yet")
+    eq(FH.so_far.any(), false, "nor noted")
+    local row = A.entry("group", first, "event", e.tax)
+    A.set_meta("group", row, { time = "09:00" })
+    row.meta.time = "10:00"
+    eq(A.entry("group", first, "event", e.tax).meta.time, "09:00", "as it was written, and not what became of the table")
+    eq(#mah.db.mrql_query('type = group AND name = "Rowing"', {}).items > 0 and lib.group[first].meta.time, "09:00", "it is written")
+    A.erase("group", second)
+    local new = A.create_group(e.tax, "event", { name = "Rowing", meta = { date = "2027-02-01" } })
+    eq(rowing(e), "2027-01-0409:00 2027-02-01", "the first changed, the second gone, and a new one")
+    eq(rowing(e, "2027-02-01"), "2027-02-01", "what does not fit any more is left out")
+    eq(pcall(A.entry, "group", second, "event", e.tax), false, "it is gone by its id, too")
+    -- Of one part that is refused nothing is left, and the rest is known as before.
+    local ok = A.atomic(function()
+      A.set_meta("group", A.entry("group", first, "event", e.tax), { time = "12:00" })
+      A.erase("group", new.id)
+      A.create_group(e.tax, "event", { name = "Rowing", meta = { date = "2027-03-01" } })
+      eq(rowing(e), "2027-01-0412:00 2027-03-01", "inside")
+      A.fail("No.")
+    end, {}, e)
+    eq(tostring(ok) .. " " .. rowing(e), "false 2027-01-0409:00 2027-02-01", "put back")
+    return "through"
+  end, {}, env())
+  eq(tostring(fine) .. " " .. tostring(said) .. " " .. rowing(env()), "true through 2027-01-0409:00 2027-02-01", "and the notes end with the save")
+  eq(FH.so_far.any(), false, "all of them")
+  local rows = { { id = first, meta = {} } }
+  eq(A.by_now("group", rows, function() return true end) == rows, true, "outside of one nothing is looked at or copied")
+end
+
+-- One time of what repeats, with what else is said of it ---------------------------------
+do
+  reset()
+  lib.breaks, lib.ask_all = true, true
+  local jonas = add("group", "person", "Jonas Example", { role = "parent", birthday = "1983-08-30" })
+  local theo = add("group", "person", "Theo Example", { role = "child", birthday = "2020-05-02" })
+  local function env() return { tax = tax, today = TODAY, people = FH.ui.people(tax), can_write = true, ctx = {} } end
+  -- What A.this_time does, and that undoing it leaves nothing of it. (Through a table: see `post`.)
+  local function this_time(args, details, check)
+    local e, got = env(), {}
+    args.op, args.span = "move", "once"
+    local fine, err = A.atomic(function() got.out = A.this_time(args, details, e) end, {}, e)
+    if not fine then return type(err) == "table" and err.user or err end
+    eq(e.details or e.once_there, nil, "the next one has none of it")
+    check(got.out, function(i) return lib[args.rule == "event_date" and "group" or "note"][got.out.undo.ops[i or 1].id] end)
+    return A.atomic(function() A.OPS[got.out.undo.op](got.out.undo, e) end, {}, e)
+  end
+
+  local swim = add("group", "event", "Swimming", { date = "2026-12-01", time = "16:00", repeats = "weekly" }, theo)
+  lib.group[swim].description = "Please bring: towel"
+  eq(this_time({ rule = "event_date", id = swim, only = "2027-01-19", date = "2027-01-20" }, { place = "North hall", said = "The pool is closed.", text = "Please bring: 2 EUR" }, function(out, made)
+    eq(out.message, "Swimming: this time on Wed 20 Jan 16:00, instead of Tue 19 Jan. At North hall. The rest stands with it.", "an event: said")
+    eq(made().description, "Only this time, in place of Tue 19 Jan. It comes every week. The pool is closed.\n\nPlease bring: 2 EUR\n\nPlease bring: towel", "and written")
+    eq(made().meta.location .. tostring(lib.group[swim].meta.location) .. lib.group[swim].description, "North hallnilPlease bring: towel", "the others know nothing of it")
+  end), true, "undone")
+  eq(lib.group[swim].meta.skips, nil, "as before")
+  eq(this_time({ rule = "event_date", id = swim, only = "2027-01-19" }, { said = "Only the big ones." }, function(_, made)
+    eq(made().meta.date .. " " .. made().description, "2027-01-19 Only this time, in place of Tue 19 Jan. It comes every week. Only the big ones.\n\nPlease bring: towel", "nothing else has to change for it")
+  end), true, "undone")
+  eq(this_time({ rule = "event_date", id = swim, only = "2027-01-20" }, { text = "x" }), "That one was moved or skipped already. Reload the page.", "a day it is not on")
+
+  -- A to-do: a later round, the one that is due now, and the last there is.
+  local bag = add("note", "todo", "Pack the sports bag", { status = "open", due = "2026-12-28", repeats = "weekly" }, jonas)
+  eq(this_time({ rule = "todo_due", id = bag, only = "2027-01-11" }, { text = "With a racket." }, function(_, made)
+    eq(made().meta.due .. " " .. made().meta.round_of .. " " .. made().description, "2027-01-11 " .. bag .. " Only this time, in place of Mon 11 Jan. It comes every week.\n\nWith a racket.", "a later round is a to-do of its own")
+    eq(lib.note[bag].meta.due .. " " .. lib.note[bag].meta.skips .. tostring(lib.note[bag].description), "2026-12-28 2027-01-11nil", "and the others are as they were")
+  end), true, "undone")
+  eq(this_time({ rule = "todo_due", id = bag, only = "2026-12-28" }, { text = "With a racket." }, function(_, made)
+    eq(made().meta.due .. " " .. lib.note[bag].meta.due .. tostring(lib.note[bag].description), "2026-12-28 2027-01-04nil", "the one that is due now, and the next has nothing of it")
+  end), true, "undone")
+  lib.note[bag].meta.repeats_until = "2026-12-29"
+  eq(this_time({ rule = "todo_due", id = bag, only = "2026-12-28", date = "2026-12-29" }, { text = "With a racket." }, function(out)
+    eq(out.undo.op .. " " .. lib.note[bag].meta.due .. " " .. lib.note[bag].description, "restore 2026-12-29 With a racket.", "no other comes after it, so it is the entry itself, with one undo")
+  end), true, "undone")
+  eq(lib.note[bag].meta.due .. "|" .. lib.note[bag].description, "2026-12-28|", "as before")
+  eq(this_time({ rule = "todo_due", id = bag, only = "2026-12-28" }, { text = "With a racket." }, function(out)
+    eq(out.message .. " " .. lib.note[bag].description, "Added to “Pack the sports bag”. With a racket.", "and without another day")
+  end), true, "undone")
+
+  -- The undo of a description is folded like the others.
+  local ops = { { op = "restore", kind = "group", id = 5, set = {}, unset = { "time" }, now = { time = "09:00" }, description = "a", description_now = "a b" } }
+  A.join_undo(ops, { op = "restore", kind = "group", id = 5, description = "a b", description_now = "a b c" })
+  eq(#ops .. ops[1].description .. "|" .. ops[1].description_now .. "|" .. ops[1].unset[1], "1a|a b c|time", "back to before the first")
+  A.join_undo(ops, { op = "recreate", carrier = "event", was = 5, name = "x", description = "a b c", meta = { time = "09:00" } })
+  eq(#ops .. ops[1].op .. ops[1].description, "1recreatea", "also when it was deleted after that")
+  eq(A.unchanged({ meta = {}, description = "x" }, { description = "a", description_now = "a b" }), false, "a description that was changed since")
+end
+
+-- What a letter says of an entry that is there --------------------------------------
+do
+  reset()
+  lib.breaks, lib.ask_all = true, true
+  local jonas = add("group", "person", "Jonas Example", { role = "parent", birthday = "1983-08-30" })
+  add("group", "person", "Mira Example", { role = "parent", birthday = "1985-03-14" })
+  local theo = add("group", "person", "Theo Example", { role = "child", birthday = "2020-05-02" })
+  local ME = { userId = 1, username = "mira", role = "editor" }
+  local function send(op)
+    lib.calendar = {}
+    for id, row in pairs(lib.group) do lib.calendar[id] = row end
+    return post(op, ME)
+  end
+  local function facts(row, ...)
+    local out = {}
+    for _, k in ipairs({ ... }) do out[#out + 1] = tostring(row.meta[k]) end
+    return table.concat(out, " ")
+  end
+
+  -- An event: what is empty is filled, what is there stays, and the rest goes under the description.
+  local zoo = add("group", "event", "Trip to the zoo", { date = "2027-01-15", time = "08:15" }, theo)
+  lib.group[zoo].description = "With class 1b."
+  local more = { op = "entry_add", carrier = "event", id = zoo, time = "08:15", time_to = "13:00", location = "School gate", text = "The bus leaves at 8:30.", bring = { "Please bring:", "a snack", "rain clothes" } }
+  local r = send(more)
+  eq(r.message, "Added to “Trip to the zoo”: until 13:00, School gate, what to bring, the details.", "said")
+  eq(facts(lib.group[zoo], "time", "time_to", "location"), "08:15 13:00 School gate", "filled")
+  eq(lib.group[zoo].description, "With class 1b.\n\nThe bus leaves at 8:30.\n\nPlease bring:\n- a snack\n- rain clothes", "under what is there")
+  eq(r.undo.op, "restore", "one undo for all of it")
+  local again = send(more)
+  eq(again.message .. tostring(again.undo), "“Trip to the zoo” has all of that already.nil", "the same letter read twice")
+  local second = send({ op = "entry_add", carrier = "event", id = zoo, time = "09:00", time_to = "15:00", location = "Car park", bring = { "Bitte mitbringen:", "a snack", "2 EUR" } })
+  eq(second.message .. " " .. facts(lib.group[zoo], "time", "time_to", "location"), "Added to “Trip to the zoo”: what to bring. 08:15 13:00 School gate", "what is there is not written over")
+  eq(FH.hub.bring_text(lib.group[zoo].description), "Please bring: a snack, rain clothes, 2 EUR", "Today names what both letters ask for")
+  eq(send(r.undo).error, "That was changed again in the meantime, so it was not undone.", "the description was changed since")
+  eq(send(second.undo).message .. send(r.undo).message .. lib.group[zoo].description .. facts(lib.group[zoo], "time", "time_to", "location"), "Undone.Undone.With class 1b.08:15 nil nil", "one after the other, and it is as before")
+  lib.group[zoo].description = nil
+  r = send({ op = "entry_add", carrier = "event", id = zoo, text = "Bring a <b>hat</b>.\r\nAnd a scarf." })
+  eq(lib.group[zoo].description, "Bring a <b>hat</b>.\nAnd a scarf.", "stored as it is, line by line")
+  eq(send(r.undo).message .. lib.group[zoo].description, "Undone.", "and empty again")
+  -- An end without a time, or that of another time, is none.
+  local fair = add("group", "event", "School fair", { date = "2027-01-22" })
+  eq(send({ op = "entry_add", carrier = "event", id = fair, time_to = "18:00", ends_on = "2027-01-21" }).undo, nil, "nor is a last day before the first")
+  r = send({ op = "entry_add", carrier = "event", id = fair, time = "14:00", time_to = "18:00", ends_on = "2027-01-23" })
+  eq(r.message .. facts(lib.group[fair], "time", "time_to", "ends_on"), "Added to “School fair”: 14:00, until 18:00, until Sat 23 Jan.14:00 18:00 2027-01-23", "time, end and last day")
+  -- (The parser of these tests has its own limit on the host's Lua.)
+  local most = A.DETAILS_MAX
+  A.DETAILS_MAX = 100
+  for args, want in pairs({ [{ carrier = "person", id = theo }] = "Nothing can be added to that here.", [{ carrier = "event", id = fair, time = "25:00" }] = "That time could not be read.", [{ carrier = "event", id = fair, text = ("x"):rep(101) }] = "That is too long. Use at most 100 characters.",
+    [{ carrier = "event", id = fair, text = { "x" } }] = "That text could not be read.", [{ carrier = "todo", id = fair, text = "x" }] = "That entry is missing. Reload the page." }) do
+    args.op = "entry_add"
+    local refused = send(args)
+    truthy(refused.error == want or want:find("missing") and refused.error, tostring(refused.error))
+  end
+  A.DETAILS_MAX = most
+
+  -- [Move it] and what is new, in one save: one undo.
+  local moved = A.atomic(function()
+    local env = { tax = tax, today = TODAY, people = FH.ui.people(tax), me = ME, can_write = true, ctx = {} }
+    local out = A.OPS.move({ op = "move", rule = "event_date", id = zoo, date = "2027-01-22", time = "08:30" }, env)
+    local undo = A.undo_with(out.undo, { A.OPS.entry_add({ carrier = "event", id = zoo, bring = { "Please bring:", "swimming things" } }, env).undo })
+    eq(undo.op .. " " .. facts(lib.group[zoo], "date", "time") .. " " .. lib.group[zoo].description, "restore 2027-01-22 08:30 Please bring: swimming things", "moved, and nothing lost")
+    lib.kept = undo
+  end, {}, {})
+  eq(moved, true, "both")
+  eq(send(lib.kept).message .. facts(lib.group[zoo], "date", "time") .. lib.group[zoo].description, "Undone.2027-01-15 08:15", "and back")
+
+  -- One time of what repeats: an entry of its own, and the others know nothing of it.
+  local swim = add("group", "event", "Swimming", { date = "2026-12-01", time = "16:00", repeats = "weekly" }, theo)
+  lib.group[swim].description = "Please bring: towel"
+  r = send({ op = "entry_add", carrier = "event", id = swim, only = "2027-01-19", time_to = "17:00", location = "North hall", bring = { "Please bring:", "2 EUR" } })
+  eq(r.message, "Added to “Swimming”, only on Tue 19 Jan: until 17:00, North hall, what to bring.", "said for that one")
+  local copy = lib.group[r.undo.ops[1].id]
+  eq(facts(copy, "date", "time", "time_to", "location", "round_of", "repeats"), "2027-01-19 16:00 17:00 North hall " .. swim .. " nil", "an entry of its own")
+  eq(copy.description, "Only this time, in place of Tue 19 Jan. It comes every week.\n\nPlease bring: 2 EUR\n\nPlease bring: towel", "with the letter's words in front of its own")
+  eq(FH.hub.bring_text(copy.description), "Please bring: 2 EUR, towel", "both on Today")
+  eq(facts(lib.group[swim], "location", "time_to", "skips") .. " " .. lib.group[swim].description, "nil nil 2027-01-19 Please bring: towel", "the series is as it was")
+  eq(send(r.undo).message .. tostring(lib.group[copy.id]) .. facts(lib.group[swim], "skips"), "Undone.nilnil", "undone")
+  eq(send({ op = "entry_add", carrier = "event", id = swim, only = "2027-01-20", location = "North hall" }).error, "That one was moved or skipped already. Reload the page.", "a day it is not on")
+
+  -- A to-do: a later round, the one that is due now, and the last there is.
+  local bag = add("note", "todo", "Pack the sports bag", { status = "open", due = "2026-12-28", repeats = "weekly" }, jonas)
+  r = send({ op = "entry_add", carrier = "todo", id = bag, only = "2027-01-11", time = "07:30", bring = { "Please bring:", "a racket" } })
+  eq(r.message, "Added to “Pack the sports bag”, only on Mon 11 Jan: 07:30, what to bring.", "a later one")
+  copy = lib.note[r.undo.ops[1].id]
+  eq(facts(copy, "due", "time", "round_of") .. " " .. copy.description, "2027-01-11 07:30 " .. bag .. " Only this time, in place of Mon 11 Jan. It comes every week.\n\nPlease bring: a racket", "a to-do of its own")
+  eq(facts(lib.note[bag], "due", "time", "skips"), "2026-12-28 nil 2027-01-11", "the others are as they were")
+  eq(send(r.undo).message .. tostring(lib.note[copy.id]) .. facts(lib.note[bag], "due", "skips"), "Undone.nil2026-12-28 nil", "undone")
+  r = send({ op = "entry_add", carrier = "todo", id = bag, only = "2026-12-28", bring = { "Please bring:", "a racket" } })
+  copy = lib.note[r.undo.ops[1].id]
+  eq(facts(copy, "due", "round_of") .. " " .. facts(lib.note[bag], "due") .. tostring(lib.note[bag].description), "2026-12-28 " .. bag .. " 2027-01-04nil", "the one that is due now, and the next one has nothing of it")
+  eq(send(r.undo).message .. facts(lib.note[bag], "due", "skips"), "Undone.2026-12-28 nil", "undone")
+  lib.note[bag].meta.repeats_until = "2026-12-29"
+  r = send({ op = "entry_add", carrier = "todo", id = bag, only = "2026-12-28", text = "The hall is cold." })
+  eq(r.undo.op .. " " .. lib.note[bag].description, "restore The hall is cold.", "no other comes after it, so it is the entry itself")
+  local form = add("note", "todo", "Return the form", { status = "open" })
+  r = send({ op = "entry_add", carrier = "todo", id = form, date = "2027-01-13", time = "08:00", location = "nowhere to put it" })
+  eq(r.message .. facts(lib.note[form], "due", "time", "location"), "Added to “Return the form”: Wed 13 Jan, 08:00.2027-01-13 08:00 nil", "a day for one that had none")
+
+  -- A trip fills what is empty.
+  local sea = add("group", "trip", "Baltic Sea", { status = "idea", starts_on = "2027-02-01" })
+  r = send({ op = "entry_add", carrier = "trip", id = sea, date = "2027-02-08", ends_on = "2027-02-05", location = "Example Island", with = "Mira, Theo", text = "The ferry goes at 10:00." })
+  eq(r.message, "Added to “Baltic Sea”: until Fri 5 Feb, Example Island, with Mira, Theo, the details.", "said")
+  eq(facts(lib.group[sea], "starts_on", "ends_on", "destination", "with", "status") .. " " .. lib.group[sea].description, "2027-02-01 2027-02-05 Example Island Mira, Theo idea The ferry goes at 10:00.", "and written")
+  eq(send(r.undo).message .. facts(lib.group[sea], "ends_on", "destination", "with"), "Undone.nil nil nil", "undone")
 end
 
 -- Metadata survives a round trip through Lua -------------------------------------------------

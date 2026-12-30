@@ -289,12 +289,12 @@ A.op("for_each", function(args, env)
     local undo = {}
     for i, op in ipairs(type(args.ops) == "table" and args.ops or {}) do
         if i > 20 or op.op ~= "skip_days" and op.op ~= "done" and op.op ~= "move" and op.op ~= "give_days" then A.fail("That cannot be done from here.") end
-        -- All days of one entry in one write: what is written here is not read back.
+        -- All days of one entry in one write.
         if op.op == "skip_days" then
             local row, from, to = A.entry("note", op.id, "todo", env.tax), A.need_date(op.from), A.need_date(op.to)
             local rounds = FH.away.rounds("note", row.meta, from, to, env.today)
-            if #rounds > 0 then table.insert(undo, 1, FH.away.skip({ kind = "note", row = row, rounds = rounds, now = rounds[1] == row.meta.due:sub(1, 10) }, from, to, env)) end
-        else table.insert(undo, 1, A.OPS[op.op](op, env).undo) end
+            if #rounds > 0 then A.join_undo(undo, FH.away.skip({ kind = "note", row = row, rounds = rounds, now = rounds[1] == row.meta.due:sub(1, 10) }, from, to, env)) end
+        else A.join_undo(undo, A.OPS[op.op](op, env).undo) end
     end
     if #undo == 0 then A.fail("Nothing to change yet.") end
     return { message = A.text(args.says, 300) .. ".", undo = { op = "undo_all", ops = undo } }
@@ -567,7 +567,7 @@ local function hour_for_good(said, env)
     local chore = one.rule == "todo_due"
     local field, carrier = chore and "due" or "date", chore and "todo" or "event"
     local found = mah.db.mrql_query(FH.rules.entity_clause(carrier, env.tax) .. ' AND meta.repeats != "" AND name = "' .. one.title .. '"' .. (chore and " AND " .. FH.rules.TODO_OPEN or ""), { limit = 100, scope = "global" })
-    local ops, first, parts, several, hour = {}, nil, {}, false, read.time
+    local ops, first, parts, several, hour, of_series = {}, nil, {}, false, read.time, {}
     if read.either then hour = K.near(read.time, { time = one.rows[1].row.meta.time }) or read.time end
     for _, row in ipairs(found and found.items or {}) do
         local meta = row.meta
@@ -577,7 +577,10 @@ local function hour_for_good(said, env)
             if meta.series and parts[meta.series] then several = true end
             if meta.series then parts[meta.series] = true end
             if (meta.time or "") ~= hour then
-                ops[#ops + 1] = { op = "move", rule = one.rule, id = row.id, only = round, time = hour, span = "every" }
+                -- The first of its parts takes along those that come after it.
+                local op, known = { op = "move", rule = one.rule, id = row.id, only = round, time = hour, span = "every" }, meta.series and of_series[meta.series]
+                if not known then ops[#ops + 1] = op elseif round < ops[known].only then ops[known] = op end
+                if meta.series then of_series[meta.series] = known or #ops end
                 if not first or round < first then first = round end
             end
         end
@@ -586,7 +589,7 @@ local function hour_for_good(said, env)
     if one.rows[1].row.meta.series and from > env.today then several = true end
     if #ops == 0 or #ops > 7 or not several then return nil end
     local says = A.brief(one.title) .. " at " .. hour .. ", from " .. D.short(first, env.today) .. " on"
-    return { kind = "move", title = one.title, says = says, op = #ops == 1 and ops[1] or { op = "for_each", ops = ops, says = says }, asks = "Something else?", choices = { new_one(one) } }
+    return { kind = "move", title = one.title, says = says, op = { op = "for_each", ops = ops, says = says }, asks = "Something else?", choices = { new_one(one) } }
 end
 
 -- "School holidays until 16 April", which are on the calendar until the 9th: their last day.
@@ -1000,8 +1003,7 @@ end
 local function kit_too(out, args, env)
     if type(out) ~= "table" or out.offer or args.term ~= "1" or args.rule ~= "event_date" then return out end
     local row = A.entry("group", args.id, "event", env.tax)
-    local found = mah.db.mrql_query(FH.rules.entity_clause("todo", env.tax) .. ' AND meta.repeats != "" AND ' .. FH.rules.TODO_OPEN .. " ORDER BY name ASC", { limit = 100, scope = "global" })
-    for _, one in ipairs(found and found.items or {}) do
+    for _, one in ipairs(A.chores(env)) do
         if type(one.meta) == "table" and not FH.away.daily(one.meta.repeats) and not FH.away.on_school_days(one.meta) and FH.away.goes_with(one.name, row.name) then
             out.offer = { label = "“" .. A.brief(one.name) .. "” too", op = { op = "move", rule = "todo_due", id = one.id, span = "every", term = "1" } }
             return out

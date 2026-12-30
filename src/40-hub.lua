@@ -234,6 +234,10 @@ function H.fetch(list)
         else
             entry.items = result.items or {}
             entry.truncated = #entry.items >= (q.complete and H.PAGES_MAX or 1) * H.LIMIT
+            -- An op that has written something finds it like that (A.by_now). `fits` lets in what it has made or changed, and
+            -- `raw` is for rows that are kept, since a part of what is written may be taken back.
+            local of = not q.raw and q.query:match("^type = (%a+)")
+            if of then entry.items = FH.actions.by_now(of, entry.items, q.fits) end
         end
         data[q.key] = entry
     end
@@ -354,7 +358,7 @@ function H.make_item(rule, row, date, days, owners)
         rule = rule.id, carrier = rule.carrier, chip = spec and spec.name or rule.carrier,
         label = rule.label, date = date, days = days,
         title = H.owned_title(row.name or "", owner), url = url_of(row),
-        owner_id = row.ownerId, key = rule.carrier .. ":" .. int(row.id), id = row.id,
+        owner_id = row.ownerId, key = rule.carrier .. ":" .. int(row.id), id = row.id, text = row.description,
     }
     if rule.carrier == "todo" then
         item.repeats, item.due, item.title = meta_of(row).repeats, date, row.name or ""
@@ -395,7 +399,7 @@ local function recurring_item(rule, row, date, days, years, year_unknown, owners
         item.label = "Birthday"
     else
         local meta = meta_of(row)
-        item.title, item.time, item.repeats = row.name or "", H.event_time(meta), FH.rules.event_repeats(meta)
+        item.title, item.text, item.time, item.repeats = row.name or "", row.description, H.event_time(meta), FH.rules.event_repeats(meta)
         item.time_to, item.shift = item.time and H.event_time({ time = meta.time_to }) or nil, meta.kind == "shift"
         item.location = type(meta.location) == "string" and meta.location ~= "" and meta.location or nil
         item.round = iso_day(meta.date)
@@ -2115,6 +2119,18 @@ end
 -- What is let go a day after it was missed, on that day: it may still be ticked, and is nothing to be red about.
 function H.barely_late(item) return item.late == 1 and item.let_go == true end
 
+-- "Please bring: rain jacket, a snack and a drink", from the description of what is on: she looks for it on her way out,
+-- and not on the page of the entry. nil when it says nothing of the kind.
+H.BRING_MAX = 160
+function H.bring_text(text)
+    if type(text) ~= "string" or text == "" then return nil end
+    local bring = FH.capture.bring_in(text)
+    if not bring then return nil end
+    local out = bring[1] .. " " .. table.concat(bring, ", ", 2)
+    if #out <= H.BRING_MAX then return out end
+    return (out:sub(1, H.BRING_MAX - 3):gsub("[\194-\244][\128-\191]*$", ""):gsub("[%s,]+%S*$", "")) .. "…"
+end
+
 function H.item_html(item, env, scope)
     scope = scope or "up"
     local by_day = scope ~= "up" and scope ~= "due"
@@ -2182,7 +2198,11 @@ function H.item_html(item, env, scope)
     local below = {}
     for i, clash in ipairs(item.clashes or {}) do below[i] = '<span class="fh-clash"><span class="fh-due fh-due--soon">' .. esc(clash) .. "</span></span>" end
     if item.may_be_away then below[#below + 1] = '<span class="fh-clash fh-muted">' .. esc(item.may_be_away) .. "</span>" end
-    if item.location and (scope == "today" or scope == "tomorrow") then table.insert(below, 1, '<span class="fh-clash fh-muted">' .. esc(item.location) .. "</span>") end
+    if scope == "today" or scope == "tomorrow" then
+        local bring = H.bring_text(item.text)
+        if bring then table.insert(below, 1, '<span class="fh-clash fh-muted">' .. esc(bring) .. "</span>") end
+        if item.location then table.insert(below, 1, '<span class="fh-clash fh-muted">' .. esc(item.location) .. "</span>") end
+    end
     if item.note then meta[#meta + 1] = "<span>" .. esc(item.note) .. "</span>" end
     if item.rule == "person_birthday" and scope ~= "week" then
         -- "Sandra Example, Paul's mother".

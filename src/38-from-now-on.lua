@@ -278,14 +278,13 @@ A.op("on_days", function(args, env)
     local offer = nil
     for _, one in ipairs(kind == "group" and have or {}) do if one.date ~= one.due then offer = A.and_offer(offer, A.move_too(nil, { name = one.row.name, meta = one.row.meta }, one.due, D.diff(one.due, one.date), env)) end end
     for _, one in ipairs(kind == "group" and spare or {}) do offer = A.and_offer(offer, A.stop_too({ name = one.row.name, meta = one.row.meta }, env.today, env)) end
-    local function keep(undo) for _, op in ipairs(undo.op == "undo_all" and undo.ops or { undo }) do ops[#ops + 1] = op end end
     local shifted, dealt = #spare > 0, ""
     for _, one in ipairs(have) do if one.date ~= one.due then shifted = true end end
     for _, one in ipairs(have) do
         local time = args.time and args.time ~= one.row.meta.time and args.time or nil
         if time or one.more or one.date ~= one.due then
             local moved = A.OPS.move({ op = "move", rule = rule.id, id = one.row.id, only = one.due, date = one.date ~= one.due and one.date or nil, time = time, time_to = time and args.time_to or nil, span = "every", also = one.more, also_was = one.more and shifted and {} or nil }, env)
-            keep(moved.undo)
+            A.join_undo(ops, moved.undo)
             -- (In turns they are dealt out again over all of its days: src/51-turns-on-days.lua.)
             if one.more then dealt = tostring(moved.message):match(" In turns.*$") or "" end
         end
