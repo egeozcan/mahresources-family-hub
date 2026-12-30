@@ -120,7 +120,7 @@ local function reset()
   function db.add_tags(kind, id, tags) for _, t in ipairs(tags) do lib[kind][id].tags[t] = true end return true end
   function db.remove_tags(kind, id, tags) for _, t in ipairs(tags) do lib[kind][id].tags[t] = nil end return true end
   _G.mah = {
-    db = db, kv = { get = function(key) if key == A.ANSWERS then return lib.answers end if key:find("^me:") or key:find("^calls:") or key:find("^away:") or key:find("^changed:") or key:find("^removed:") then return lib[key] end return tax end, delete = function(key) lib[key] = nil end,
+    db = db, kv = { list = function() return {} end, get = function(key) if key == A.ANSWERS then return lib.answers end if key:find("^me:") or key:find("^calls:") or key:find("^away:") or key:find("^changed:") or key:find("^removed:") then return lib[key] end return tax end, delete = function(key) lib[key] = nil end,
       set = function(key, value) if key == A.ANSWERS then lib.answers = value else lib[key] = value end end }, log = function() end,
     util = { today = function() return TODAY end, now = function() return 1766000000.5 end },
     json = { encode = FH.json.encode, decode = P.decode, array = function(t) return FH.json.array(t) end },

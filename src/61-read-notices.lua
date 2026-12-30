@@ -703,7 +703,7 @@ local function top(reading, views, known, env)
         local v = one.entry
         if (v.kind == "event" or v.kind == "todo") and not v.out and v.on ~= false then
             dated = dated + 1
-            named_one = named_one or type(v.about) == "table" or v.all or v.hers.about or type(v.with) == "table" or false
+            named_one = named_one or not v.by_letter and (type(v.about) == "table" or v.all) or v.hers.about or type(v.with) == "table" or false
         end
         if v.kind == "event" and v.shift and v.date and not v.change and not v.cancelled and not v.out then
             shifts[#shifts + 1] = v

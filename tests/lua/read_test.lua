@@ -189,7 +189,8 @@ do
   eq(view.open and view.open.key, "about", "and it holds Save")
   reading.side.about = { THEO }
   view = R.view(reading, env)
-  eq(#view.top, 0, "answered")
+  eq(view.open, nil, "answered")
+  eq(says({ notices = view.top }, "about"), "Who is this letter about?", "and still there, so that she can say otherwise")
   eq(names_of(view.entries[1].entry.about), tostring(THEO), "it goes for all of them")
   eq(view.entries[2].entry.title, "Theo: Zettel abgeben", "and the to-do says whose it is")
   side_of(reading, 2).fields.about = { LENA }
