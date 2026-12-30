@@ -40,7 +40,7 @@ notice, so `compat_test.lua` looks for it.
 | 36-actions | C | `FH.actions`: the ops behind the buttons, each with its undo |
 | 36-in-one-save | C | `FH.actions`: several changes of one save with one Undo (`A.join_undo`), and which part of a block of days has a day by now (`A.part_on`) |
 | 37-asks | C | `FH.asks`: what the hub asks about a typed line, and the ops that answer |
-| 38-add-to-it | C | `FH.actions`: what a letter says of an entry that is there. `A.this_time` moves one round with details of its own |
+| 38-add-to-it | C | `FH.actions`: what a letter says of an entry that is there. The op `entry_add` fills its empty fields and puts the rest under its description, `A.this_time` moves one round with details of its own |
 | 38-from-now-on | C | Wraps `K.move`, `cancelled`, `preview` and `saved` of `FH.asks`: "… from now on", "no more … after", whose chore it is, who goes along, and what would begin in the school holidays |
 | 39-same-days | C | Wraps `K.move`, `cancelled`, `untimed` and `bin_day` of `FH.asks`: an event of several days or a trip that is there already, the same to-do typed a second time (`K.there_already`), "delete …", "at 15:00 not 16:00" |
 | 39-this-time | C | Wraps `K.move`, `cancelled` and `preview` of `FH.asks`: one time that changes ("bins on Friday this week", "Mira does the bins this week", "no swimming 29 Dec and 5 Jan", op `skip_days`), and "is now at 17:00" for all that are to come |
@@ -523,7 +523,8 @@ at most and up to 150 MB; without them the draft says that its photos have to be
 a memory, with its days read backwards, unless `C.is_plan` finds a plan or a paper in it, and
 an event or a to-do made of it offers `to_memory` as well. `M.keep_with`
 puts the photos with a to-do or gift idea (linked to the note) or an event (owned by it), in
-the default resource category, so that the album leaves them out. `entry_unsave` is the undo
+the default resource category, so that the album leaves them out. `M.put_with` gives files of any kind to an entry that is there
+already, with `entry_unhold` as its undo. `entry_unsave` is the undo
 of both. `M.photo_link` shows them in a row and reads them once for a page, with at most two
 queries and one read for each photo of an open to-do. The inbox and the album's count of
 unfiled pictures leave out what belongs to a note or an event (`M.loose`), and a photo of the

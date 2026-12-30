@@ -101,25 +101,31 @@ function C.to_bring(line, letter)
 end
 
 -- What there is to bring, out of the description of an entry: { heading, thing, ... } like `read.bring`, or nil. The things
--- stand behind the heading, or below it with a sign in front or a few words each, up to the next empty line.
+-- stand behind the heading, or below it with a sign in front or a few words each, up to the next empty line. A second
+-- letter may have added a list of its own (op entry_add).
 function C.bring_in(text)
-    local out, signs = nil, false
+    local out, into, signs, n = {}, false, false, 0
+    local function add(thing)
+        if not FH.util.contains(out, thing) then out[#out + 1] = thing end
+    end
     for line in (tostring(text or ""):gsub("\r\n?", "\n") .. "\n"):gmatch("([^\n]*)\n") do
         line = trim(line)
         local bare = line:gsub("^[%-%*]%s+", ""):gsub("^\226\128\162%s*", "")
-        if out then
-            local sign = bare ~= line
-            if line == "" and #out > 1 or line ~= "" and not sign and (signs or #line >= 40 or C.says_when(line)) then break end
-            signs = signs or sign
-            if line ~= "" then out[#out + 1] = bare end
-        else
-            local head, rest = C.to_bring(bare, true)
-            if head then out = rest ~= "" and { head, rest } or { head } end
-            -- All of it is on that line.
-            if head and rest ~= "" then break end
+        local head, rest = C.to_bring(bare, true)
+        local sign = bare ~= line
+        if head then
+            into, signs, n = rest == "", false, 0
+            if #out == 0 then out[1] = head end
+            if rest ~= "" then add(rest) end
+        elseif line == "" then
+            if n > 0 then into = false end
+        elseif into and not sign and (signs or #line >= 40 or C.says_when(line)) then into = false
+        elseif into then
+            signs, n = signs or sign, n + 1
+            add(bare)
         end
     end
-    return out and out[2] and out or nil
+    return #out > 1 and out or nil
 end
 
 -- "... is on Friday" says no more than "... on Friday".

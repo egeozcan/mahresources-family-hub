@@ -7539,25 +7539,31 @@ function C.to_bring(line, letter)
 end
 
 -- What there is to bring, out of the description of an entry: { heading, thing, ... } like `read.bring`, or nil. The things
--- stand behind the heading, or below it with a sign in front or a few words each, up to the next empty line.
+-- stand behind the heading, or below it with a sign in front or a few words each, up to the next empty line. A second
+-- letter may have added a list of its own (op entry_add).
 function C.bring_in(text)
-    local out, signs = nil, false
+    local out, into, signs, n = {}, false, false, 0
+    local function add(thing)
+        if not FH.util.contains(out, thing) then out[#out + 1] = thing end
+    end
     for line in (tostring(text or ""):gsub("\r\n?", "\n") .. "\n"):gmatch("([^\n]*)\n") do
         line = trim(line)
         local bare = line:gsub("^[%-%*]%s+", ""):gsub("^\226\128\162%s*", "")
-        if out then
-            local sign = bare ~= line
-            if line == "" and #out > 1 or line ~= "" and not sign and (signs or #line >= 40 or C.says_when(line)) then break end
-            signs = signs or sign
-            if line ~= "" then out[#out + 1] = bare end
-        else
-            local head, rest = C.to_bring(bare, true)
-            if head then out = rest ~= "" and { head, rest } or { head } end
-            -- All of it is on that line.
-            if head and rest ~= "" then break end
+        local head, rest = C.to_bring(bare, true)
+        local sign = bare ~= line
+        if head then
+            into, signs, n = rest == "", false, 0
+            if #out == 0 then out[1] = head end
+            if rest ~= "" then add(rest) end
+        elseif line == "" then
+            if n > 0 then into = false end
+        elseif into and not sign and (signs or #line >= 40 or C.says_when(line)) then into = false
+        elseif into then
+            signs, n = signs or sign, n + 1
+            add(bare)
         end
     end
-    return out and out[2] and out or nil
+    return #out > 1 and out or nil
 end
 
 -- "... is on Friday" says no more than "... on Friday".
@@ -14224,6 +14230,8 @@ local function clock(v)
     return v
 end
 
+A.clock = clock
+
 -- "Theo dentist 9" under Thursday's "Add" is what "Theo dentist Thursday 9" is in the box: the
 -- day is chosen already, and the hour is one all the same. nil without such a number.
 local function on_the_day(text, read, opts)
@@ -14544,6 +14552,8 @@ local function in_full(read, text)
     end
     return #out > 0 and table.concat(out, "\n\n") or nil
 end
+
+A.in_full = in_full
 
 local CREATE = {}
 
@@ -19718,12 +19728,34 @@ end
 
 -- ===== src/38-add-to-it.lua =====
 do
--- FH.actions, what a letter says about an entry that is there already.
+-- FH.actions, what a letter says about an entry that is there already: "please also bring swimming things" stands under
+-- its description, and its empty time, end and place are filled. What has something else in it is changed by the op `move`.
 --
+--   op entry_add { carrier, id, only, date, time, time_to, ends_on, location, with, text, bring, and the photos of a line }
+--                                               `only`: the round of what repeats that it is about; `bring` as in `read.bring`
 --   FH.actions.this_time(args, details, env)    the op `move` for one time (`only`), whose copy has `details` as well:
 --                                               { place, said, text }, a sentence behind "Only this time …" and what stands below
 
 local A, D, U = FH.actions, FH.dates, FH.ui
+
+A.DETAILS_MAX = 4000
+local function lines_arg(v)
+    if v ~= nil and type(v) ~= "string" then A.fail("That text could not be read.") end
+    local text = FH.util.trim((tostring(v or ""):gsub("\r\n?", "\n")))
+    if FH.util.ulen(text) > A.DETAILS_MAX then A.fail("That is too long. Use at most " .. A.DETAILS_MAX .. " characters.") end
+    return text
+end
+
+-- What of the details is not in the description yet, as `text` and the list of what to bring.
+local function news(args, there)
+    local text, bring = lines_arg(args.text), {}
+    if text == "" or there:find(text, 1, true) then text = nil end
+    for i, one in ipairs(type(args.bring) == "table" and args.bring or {}) do
+        one = A.text(one)
+        if i == 1 or one ~= "" and not there:find(one, 1, true) then bring[#bring + 1] = one end
+    end
+    return text, #bring > 1 and bring or nil
+end
 
 -- Whether `iso` is the last round of a to-do: it is the entry itself, and no other comes after it.
 local function last_round(row, iso)
@@ -19759,6 +19791,74 @@ function A.this_time(args, details, env)
     if not fine then error(out, 0) end
     return out
 end
+
+-- What is empty in an entry and said now: { changes, said }. A field that has something in it stays.
+local function fills(carrier, meta, args)
+    local changes, said = {}, {}
+    local function fill(field, v)
+        if v == nil or v == "" or (meta[field] or "") ~= "" then return false end
+        changes[field] = v
+        return true
+    end
+    if carrier == "trip" then
+        local from, to = A.date(args.date), A.date(args.ends_on)
+        if fill("starts_on", from) then said[1] = "from " .. D.short(from) end
+        from = changes.starts_on or meta.starts_on
+        if to and (not D.parse(from) or to >= from) and fill("ends_on", to) then said[#said + 1] = "until " .. D.short(to) end
+        local place, with = A.text(args.location), A.text(args.with)
+        if fill("destination", place) then said[#said + 1] = place end
+        if fill("with", with) then said[#said + 1] = "with " .. with end
+        return changes, said
+    end
+    local time, till = A.clock(args.time), A.clock(args.time_to)
+    if carrier == "todo" and fill("due", A.date(args.date)) then said[1] = D.short(changes.due) end
+    if (carrier == "event" or changes.due or D.parse(meta.due)) and fill("time", time) then said[#said + 1] = time end
+    if carrier ~= "event" then return changes, said end
+    -- The end belongs to the time that was said with it.
+    local from = changes.time or meta.time
+    if from and (time == nil or time == from) and fill("time_to", till) then said[#said + 1] = FH.hub.until_text(from, till) end
+    local last, place = A.date(args.ends_on), A.text(args.location)
+    if last and D.parse(meta.date) and last > meta.date and not FH.rules.event_repeats(meta) and fill("ends_on", last) then said[#said + 1] = "until " .. D.short(last) end
+    if fill("location", place) then said[#said + 1] = place end
+    return changes, said
+end
+
+A.op("entry_add", function(args, env)
+    local carrier = args.carrier
+    if carrier ~= "event" and carrier ~= "todo" and carrier ~= "trip" then A.fail("Nothing can be added to that here.") end
+    local kind = A.stored_as(carrier)
+    local row = A.entry(kind, args.id, carrier, env.tax)
+    local there = type(row.description) == "string" and row.description or ""
+    local text, bring = news(args, there)
+    local changes, said = fills(carrier, row.meta, args)
+    local more = A.in_full({ note = text, bring = bring })
+    if bring then said[#said + 1] = "what to bring" end
+    if text then said[#said + 1] = "the details" end
+    local round = A.date(args.only)
+    if round and (carrier == "todo" and ((row.meta.repeats or "") == "" or last_round(row, round)) or carrier == "event" and not FH.rules.event_repeats(row.meta) or carrier == "trip") then round = nil end
+    local photos, nothing = FH.memories.photo_count(args) > 0, "“" .. A.brief(row.name) .. "” has all of that already."
+    if #said == 0 and not photos then return { message = nothing } end
+    local id, out = row.id
+    if round then
+        -- What is said of one time is not true of the others.
+        out = A.this_time({ op = "move", rule = kind == "group" and "event_date" or "todo_due", id = row.id, only = round, span = "once", time = changes.time, time_to = changes.time_to },
+            { place = changes.location, text = more }, env)
+        id = out.undo.ops[1].id
+    else
+        local undo = next(changes) and A.set_meta(kind, row, changes) or nil
+        local under = more and put_under(kind, row, more) or nil
+        out = { undo = undo and under and A.one_undo(undo, under) or undo or under }
+    end
+    local kept = photos and FH.memories.keep_beside(env, args, carrier, id, round ~= nil) or nil
+    if kept and kept.undo then
+        said[#said + 1] = kept.said
+        if round then out.undo.ops[1] = kept.undo else out.undo = out.undo and { op = "undo_all", ops = { kept.undo, out.undo } } or kept.undo end
+    end
+    return {
+        message = #said == 0 and nothing .. (kept and kept.after or "") or "Added to “" .. A.brief(row.name) .. "”" .. (round and ", only on " .. D.short(round, env.today) or "") .. ": " .. table.concat(said, ", ") .. "." .. (kept and kept.after or ""),
+        undo = out.undo, offer = out.offer, drop = kept and kept.drop or nil, url = FH.core.entity_url(kind, U.int(id)),
+    }
+end)
 end
 
 -- ===== src/38-from-now-on.lua =====
@@ -45385,7 +45485,7 @@ local function hold(env, kind, ids, photos)
         local changes, more = {}, {}
         if p.fresh and plain and p.row.resourceCategoryId == FH.core.carrier_id(env.tax, "photo") then changes.resource_category_id = plain end
         if kind == "group" then
-            local free = p.fresh or not p.row.ownerId or p.row.ownerId == A.nobody()
+            local free = not p.row.ownerId or p.row.ownerId == A.nobody()
             if free then changes.owner_id = ids[1] end
             for i = free and 2 or 1, #ids do more[#more + 1] = ids[i] end
         end
@@ -45444,6 +45544,53 @@ end
 function M.hold_again(env, kind, id, ids)
     hold(env, kind, { id }, rows_of(env, A.resource_ids(ids)))
 end
+
+-- Files that come to an entry which is there already, pictures or papers: what it did not hold yet. `fresh` are those that
+-- were uploaded for it. Returns the undo, or nil when it had them all.
+function M.put_with(env, carrier, id, ids, fresh)
+    local kind, had, new, photos = A.stored_as(carrier), {}, {}, {}
+    for _, file in ipairs(M.held(kind, id)) do had[file.id] = true end
+    for _, one in ipairs(rows_of(env, ids)) do
+        if not had[one.row.id] then
+            one.fresh = FH.util.contains(fresh, one.row.id)
+            new[#new + 1], photos[#photos + 1] = one.row.id, one
+        end
+    end
+    if #new == 0 then return nil end
+    hold(env, kind, { id }, photos)
+    return { op = "entry_unhold", carrier = carrier, id = id, ids = new, fresh = fresh_ids(photos) }
+end
+
+-- The photos of a line that says more of an entry (op entry_add): { said, after, drop, undo }. `made` when the entry was
+-- only just written, and goes again with its undo.
+function M.keep_beside(env, args, carrier, id, made)
+    if made then
+        local with = M.keep_with(env, args, carrier, { id })
+        if with then with.said = with.text:gsub("^, with ", "") end
+        return with
+    end
+    local photos, left_out, drop = photos_arg(args, env)
+    local undo = M.put_with(env, carrier, id, row_ids(photos), fresh_ids(photos))
+    return { said = undo and (with_text(#undo.ids):gsub("^, with ", "")) or nil, after = left_out_text(left_out), drop = drop, undo = undo }
+end
+
+-- They go from the entry again, and out of the library when they were uploaded for it and nothing else has them by now.
+A.op("entry_unhold", function(args, env)
+    if args.carrier ~= "todo" and args.carrier ~= "event" and args.carrier ~= "trip" then A.fail("That cannot be undone here.") end
+    local kind, carrier = A.stored_as(args.carrier)
+    local id = A.entry(kind, args.id, carrier, env.tax).id
+    local drop, stay = only_here(env, A.resource_ids(args.fresh), kind == "note" and id or nil, kind == "group" and { [id] = true } or nil), {}
+    for _, file in ipairs(A.resource_ids(args.ids)) do
+        local fine, row = pcall(A.entry, "resource", file, nil, env.tax)
+        if fine and not listed(drop, file) then
+            stay[#stay + 1] = file
+            if kind == "group" and row.ownerId == id then A.write("resource", row, { owner_id = A.nobody() or 0 })
+            elseif kind == "group" then A.must(mah.db.remove_groups("resource", file, { id })) end
+        end
+    end
+    if kind == "note" and #stay > 0 then A.must(mah.db.remove_resources_from_note(id, stay)) end
+    return { message = "Undone.", drop = drop }
+end)
 
 -- The undo of a line that came with a photo: the entries go, and with them the photos that
 -- were uploaded for them, unless they are used elsewhere by now.

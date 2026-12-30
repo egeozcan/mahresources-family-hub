@@ -267,6 +267,8 @@ local function clock(v)
     return v
 end
 
+A.clock = clock
+
 -- "Theo dentist 9" under Thursday's "Add" is what "Theo dentist Thursday 9" is in the box: the
 -- day is chosen already, and the hour is one all the same. nil without such a number.
 local function on_the_day(text, read, opts)
@@ -587,6 +589,8 @@ local function in_full(read, text)
     end
     return #out > 0 and table.concat(out, "\n\n") or nil
 end
+
+A.in_full = in_full
 
 local CREATE = {}
 

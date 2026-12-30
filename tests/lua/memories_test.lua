@@ -688,7 +688,7 @@ do
       for _, r in ipairs(one.resources) do if r == id then notes[#notes + 1] = { id = n, name = one.name } end end
     end
     for g in pairs(row.groups) do groups[#groups + 1] = { id = g } end
-    return { id = id, notes = #notes > 0 and notes or nil, groups = #groups > 0 and groups or nil }
+    return { id = id, tags = row.tags, notes = #notes > 0 and notes or nil, groups = #groups > 0 and groups or nil }
   end
   function db.delete_note(id) lib.note[id] = nil return true end
   function db.get_note(id) return { id = id, blocks = lib.note[id].blocks or {}, tags = {} } end
@@ -942,6 +942,38 @@ do
     eq(tostring(r.message or r.error) .. table.concat(r.drop or {}) .. tostring(lib.group[91].meta.skips), "Undone.58nil", "the lesson is on again")
     lib.group[90], lib.group[91], lib.calendar, mah.kv = nil, nil, nil, nil
     read_anew()
+  end
+  -- A photo that comes to an entry which is there already (op entry_add), and goes from it again.
+  do
+    lib.group[92] = { id = 92, categoryId = 5, name = "Zoo", meta = { date = "2026-12-25" }, groups = {} }
+    lib.note[93] = { id = 93, noteTypeId = 10, name = "Pay the trip", meta = { status = "open" }, groups = {}, resources = {} }
+    photo(59, {}) photo(60, { ownerId = 3 }) photo(61, {}) photo(62, { contentType = "application/pdf", name = "letter.pdf" }) photo(63, { ownerId = 92 })
+    r = run("entry_add", { carrier = "event", id = 92, resource_ids = { 59, 60, 62, 63 }, fresh = { 59, 62 } })
+    eq(r.message, "Added to “Zoo”: 2 photos. letter.pdf is not a picture and was left out.", "said, without the one it had")
+    eq(lib.resource[59].ownerId .. " " .. lib.resource[60].ownerId .. " " .. tostring(lib.resource[60].groups[92]), "92 3 true", "the new one is its own, and that of somebody else stays with them")
+    local none = run("entry_add", { carrier = "event", id = 92, resource_ids = { 63 } })
+    eq(none.message .. tostring(none.undo), "“Zoo” has all of that already.nil", "it has that one")
+    r = run("entry_unhold", r.undo)
+    eq(table.concat(r.drop, ",") .. " " .. lib.resource[60].ownerId .. " " .. tostring(lib.resource[60].groups[92]) .. " " .. lib.resource[63].ownerId .. " " .. lib.group[92].name, "59 3 nil 92 Zoo", "the new one is deleted, the others are as before, and the entry stays")
+    r = run("entry_add", { carrier = "todo", id = 93, text = "8 EUR.", resource_ids = { 61 }, fresh = { 61 } })
+    eq(r.message .. #r.undo.ops .. r.undo.ops[2].op, "Added to “Pay the trip”: the details, its photo.2restore", "a to-do, the description behind it")
+    lib.resource[61].tags = { { id = 1 } }
+    r = run("undo_all", r.undo)
+    eq(#(r.drop or {}) .. tostring(lib.note[93].description) .. tostring(mah.db.get_resource(61).notes), "0nil", "one that somebody has used since stays in the library")
+    -- One letter about two things: what the first has got in this save stays with it.
+    photo(64, {})
+    FH.actions.atomic(function()
+      M.put_with(env, "event", 92, { 64 }, { 64 })
+      lib.group[94] = { id = 94, categoryId = 5, name = "Elternabend", meta = { date = "2026-12-28" }, groups = {} }
+      M.put_with(env, "event", 94, { 64 }, { 64 })
+    end, {}, env)
+    eq(lib.resource[64].ownerId .. tostring(lib.resource[64].groups[94]), "92true", "and the second has it, too")
+    -- Papers are no pictures: they are given to the entry as they are.
+    local undo = M.put_with(env, "event", 92, { 62 }, { 62 })
+    eq(lib.resource[62].ownerId .. tostring(M.put_with(env, "event", 92, { 62 }, {})), "92nil", "once")
+    eq(run("entry_unhold", undo).drop[1], 62, "and taken again")
+    eq(run("entry_unhold", { carrier = "person", id = 3, ids = { 60 } }).error, "That cannot be undone here.", "of nothing else")
+    lib.group[92], lib.group[94], lib.note[93] = nil, nil, nil
   end
   -- The photo of a page of a cookbook is a recipe, and no memory.
   photo(54, {}) tax.notes.recipe, tax.notes.week_plan = 11, 12

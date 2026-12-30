@@ -654,7 +654,7 @@ local function hold(env, kind, ids, photos)
         local changes, more = {}, {}
         if p.fresh and plain and p.row.resourceCategoryId == FH.core.carrier_id(env.tax, "photo") then changes.resource_category_id = plain end
         if kind == "group" then
-            local free = p.fresh or not p.row.ownerId or p.row.ownerId == A.nobody()
+            local free = not p.row.ownerId or p.row.ownerId == A.nobody()
             if free then changes.owner_id = ids[1] end
             for i = free and 2 or 1, #ids do more[#more + 1] = ids[i] end
         end
@@ -713,6 +713,53 @@ end
 function M.hold_again(env, kind, id, ids)
     hold(env, kind, { id }, rows_of(env, A.resource_ids(ids)))
 end
+
+-- Files that come to an entry which is there already, pictures or papers: what it did not hold yet. `fresh` are those that
+-- were uploaded for it. Returns the undo, or nil when it had them all.
+function M.put_with(env, carrier, id, ids, fresh)
+    local kind, had, new, photos = A.stored_as(carrier), {}, {}, {}
+    for _, file in ipairs(M.held(kind, id)) do had[file.id] = true end
+    for _, one in ipairs(rows_of(env, ids)) do
+        if not had[one.row.id] then
+            one.fresh = FH.util.contains(fresh, one.row.id)
+            new[#new + 1], photos[#photos + 1] = one.row.id, one
+        end
+    end
+    if #new == 0 then return nil end
+    hold(env, kind, { id }, photos)
+    return { op = "entry_unhold", carrier = carrier, id = id, ids = new, fresh = fresh_ids(photos) }
+end
+
+-- The photos of a line that says more of an entry (op entry_add): { said, after, drop, undo }. `made` when the entry was
+-- only just written, and goes again with its undo.
+function M.keep_beside(env, args, carrier, id, made)
+    if made then
+        local with = M.keep_with(env, args, carrier, { id })
+        if with then with.said = with.text:gsub("^, with ", "") end
+        return with
+    end
+    local photos, left_out, drop = photos_arg(args, env)
+    local undo = M.put_with(env, carrier, id, row_ids(photos), fresh_ids(photos))
+    return { said = undo and (with_text(#undo.ids):gsub("^, with ", "")) or nil, after = left_out_text(left_out), drop = drop, undo = undo }
+end
+
+-- They go from the entry again, and out of the library when they were uploaded for it and nothing else has them by now.
+A.op("entry_unhold", function(args, env)
+    if args.carrier ~= "todo" and args.carrier ~= "event" and args.carrier ~= "trip" then A.fail("That cannot be undone here.") end
+    local kind, carrier = A.stored_as(args.carrier)
+    local id = A.entry(kind, args.id, carrier, env.tax).id
+    local drop, stay = only_here(env, A.resource_ids(args.fresh), kind == "note" and id or nil, kind == "group" and { [id] = true } or nil), {}
+    for _, file in ipairs(A.resource_ids(args.ids)) do
+        local fine, row = pcall(A.entry, "resource", file, nil, env.tax)
+        if fine and not listed(drop, file) then
+            stay[#stay + 1] = file
+            if kind == "group" and row.ownerId == id then A.write("resource", row, { owner_id = A.nobody() or 0 })
+            elseif kind == "group" then A.must(mah.db.remove_groups("resource", file, { id })) end
+        end
+    end
+    if kind == "note" and #stay > 0 then A.must(mah.db.remove_resources_from_note(id, stay)) end
+    return { message = "Undone.", drop = drop }
+end)
 
 -- The undo of a line that came with a photo: the entries go, and with them the photos that
 -- were uploaded for them, unless they are used elsewhere by now.
