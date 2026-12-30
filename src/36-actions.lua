@@ -637,7 +637,8 @@ function CREATE.event(read, _, env)
     local name, text = A.name_of(read.title)
     local skips = A.left_out(read, read.repeats)
     read.made = { date = read.date, time = read.time, time_to = read.time_to, ends_on = read.ends_on, with = read.with, turns_by = read.turns_by and tostring(read.with):find(FH.rules.TURNS, 1, true) == 1 and FH.rules.by_week({ turns_by = "week", repeats = read.repeats }) and "week" or nil, location = read.location, repeats_until = read.until_day, repeats = one_of(read.repeats, FH.REPEAT_OPTIONS), skips = skips, called_off = skips, school_days = read.school_days or nil,
-        kind = read.title:lower():find("shift", 1, true) and "shift" or nil }
+        -- (A letter says what it is; of what is typed only a shift is known.)
+        kind = read.event_kind and one_of(read.event_kind, FH.carrier.event.fields[1].options) or read.title:lower():find("shift", 1, true) and "shift" or nil }
     return "group", A.create_group(env.tax, "event", { name = name, description = in_full(read, text), owner_id = read.person_id, meta = read.made }), "Event added"
 end
 

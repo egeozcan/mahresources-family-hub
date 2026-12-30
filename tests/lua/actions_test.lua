@@ -43,8 +43,10 @@ local function reset()
     local like = q:match('AND name ~ "([^"]*)"$')
     for _, row in pairs(like and lib.note or {}) do if row.noteTypeId == tax.notes.todo and row.meta.status ~= "done" and row.name:lower():find(like:lower(), 1, true) then items[#items + 1] = row end end
     -- The last shifts of a kind, with their hours.
-    local shift = q:match('AND name ~ "([^"]*)" AND meta%.time != ""')
-    for _, row in pairs(shift and lib.group or {}) do if row.categoryId == tax.groups.event and row.meta.time and row.name:lower():find(shift, 1, true) then items[#items + 1] = row end end
+    local shift, shift_too = q:match('AND %(name ~ "([^"]*)" OR name ~ "([^"]*)"%) AND meta%.time != ""')
+    for _, row in pairs(shift and lib.group or {}) do
+      if row.categoryId == tax.groups.event and row.meta.time and (row.name:lower():find(shift, 1, true) or row.name:lower():find(shift_too, 1, true)) then items[#items + 1] = row end
+    end
     -- The other weekday of something: by its name.
     local name = q:match('AND name = "([^"]*)"$')
     for _, row in pairs(name and (q:find("noteType", 1, true) and lib.note or lib.group) or {}) do if row.name:lower() == name:lower() then items[#items + 1] = row end end
@@ -3552,6 +3554,35 @@ do
   eq(r.offer.label, "At 06:00\226\128\14714:00, as last time", "and the hours are asked then")
   r = post({ op = "in_place", gone = { op = "undo_all", ops = {} } }, ME)
   truthy(r.error, "nothing else is done by it")
+
+  -- The names of a German roster.
+  local kind_of, people = FH.asks.shift_kind, { { id = jonas, name = "Jonas Example", short = "Jonas" } }
+  for title, want in pairs({ ["Frühdienst"] = "earl", ["Frühschicht Jonas"] = "earl", ["Spätdienst"] = "late", ["Spät-Schicht"] = "late", ["Jonas spät"] = "late", ["SPÄTDIENST"] = "late", ["Nachtdienst"] = "night", ["Nachtschichten"] = "night", ["Nachtwache"] = "night", ["Jonas Nacht"] = "night",
+    ["Early shift"] = "earl", ["Jonas nights"] = "night", ["Frühstück"] = "", ["Jonas Frühstück"] = "", ["Nachtisch"] = "", ["Dienst"] = "", ["Früh"] = "", ["Spät ins Bett"] = "", ["Late"] = "" }) do
+    eq(kind_of(title, people) or "", want, "the shift in “" .. title .. "”")
+  end
+  eq(tostring(kind_of("Früh", people, true)) .. " " .. tostring(kind_of("Late", people, true)) .. " " .. tostring(kind_of("Frühstück", people, true)) .. " " .. tostring(kind_of("Late form", people, true)), "earl late nil nil", "one word will do for what is a shift in any case")
+  local env = { tax = tax, today = TODAY, people = people, me = ME }
+  local spaet = add("group", "event", "Spätdienst", { date = "2026-12-19", time = "14:15", time_to = "22:15", kind = "shift" }, jonas)
+  for id, row in pairs(lib.group) do if row.name == "Late shift" then lib.group[id] = nil end end
+  local at = FH.asks.last_hours("Late shift", jonas, env)
+  eq(at and at.time .. " " .. at.time_to, "14:15 22:15", "his last one is found by its German name")
+  at = FH.asks.last_hours("Spätschicht", jonas, env)
+  eq(at and at.time, "14:15", "and by another of them")
+  eq(FH.asks.last_hours("Spätschicht", lena, env), nil, "not that of somebody else")
+  eq(FH.asks.last_hours("Spätschicht", jonas, env, spaet), nil, "nor its own")
+  lib.group[spaet].name = "Spät"
+  at = FH.asks.last_hours("Spät", jonas, env, nil, true)
+  eq(at and at.time, "14:15", "as the roster calls it")
+  eq(FH.asks.shift_hours({ kind = "event", title = "Spätdienst", date = "2026-12-24", ends_on = "2026-12-26", person_id = jonas }, env, 0), nil, "a block of them is not asked about")
+  eq(FH.asks.shift_hours({ kind = "event", title = "Spätdienst", date = "2026-12-24", person_id = jonas }, env, 0).offer.label, "At 14:15\226\128\14722:15, as last time", "and one day is, as in the box")
+  lib.group[spaet].meta.date = "2026-12-29"
+  lib.calendar = lib.group
+  local there = FH.asks.shift_there({ kind = "event", title = "Früh", event_kind = "shift", date = "2026-12-29", person_id = jonas }, env)
+  eq(there and there.label .. " " .. there.op.op, "Spät 14:15 delete", "an early one is in the place of the late one")
+  there = FH.asks.shift_there({ kind = "event", title = "off", date = "2026-12-29", person_id = jonas }, env)
+  eq(there and there.label, "Spät 14:15", "and “Jonas off” finds it")
+  lib.group[spaet] = nil
 
   -- The row of a person: a shift, as behind the name.
   for text, want in pairs({ early = "event early shift", Late = "event Late shift", night = "event night shift", free = "event off", work = "event work shift", ["early every weekday"] = "event early shift",

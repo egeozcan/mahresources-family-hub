@@ -37,14 +37,14 @@ local function of_several(read, env, id)
     end
     if not read.ends_on then return nil end
     local whose, shift = FH.hub.person_in(env, read.person_id), nil
-    if whose then shift = K.shift_kind(read.title, env.people) end
+    if whose then shift = K.shift_kind(read.title, env.people, read.event_kind == "shift") end
     local words = K.words_for(read.title, env.people)
     if #words == 0 and not shift then return nil end
     local named = whose and { whose } or {}
     local all, theirs = K.find(shift and { "" } or words, named, env, read.date, D.add(read.date, 1), nil, true)
     for _, one in ipairs(theirs and all or {}) do
         local item = one.item
-        local same = shift and item.owner_id == whose.id and K.shift_kind(item.title, env.people) == shift
+        local same = shift and item.owner_id == whose.id and K.shift_kind(item.title, env.people, item.shift) == shift
             or table.concat(K.words_for(item.title, env.people), " ") == table.concat(words, " ")
         if same and item.rule == "event_date" and item.id ~= id and item.id ~= env.gone and item.last and item.last >= read.ends_on then
             return { id = item.id, title = item.title, from = item.first or item.date, to = item.last }
