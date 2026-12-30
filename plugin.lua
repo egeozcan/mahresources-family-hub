@@ -50698,7 +50698,7 @@ local function make(v, _, files, env)
     out.undo = { op = "read_unmake", carrier = carrier, id = row.id, fresh = not filed and #fresh > 0 and fresh or nil, files = #ids > 0 and ids or nil }
     if filed then out.undo = { op = "undo_all", ops = { filed, out.undo } } end
     if #files > 0 then out.message = out.message .. (#files == 1 and (files[1].image and " Its photo is kept with it." or " The PDF is kept with it.") or " The files are kept with it.") end
-    if carrier == "person" then out.message = out.message .. " The number stands on the People page." end
+    if carrier == "person" and set.phone then out.message = out.message .. " The number is on their page." end
     return out
 end
 NEW.contact, NEW.contract = make, make

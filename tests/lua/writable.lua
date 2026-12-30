@@ -22,8 +22,9 @@ end
 M.find = find
 
 -- The host names an entry by its id, over all kinds, only in these tests: so a mistake of one for the other shows.
-lib.next = 1000
-local function new_id() lib.next = lib.next + 1 return lib.next end
+lib.ids = { last = 1000 }
+-- (An id that was rolled back is given again, as SQLite does.)
+local function new_id() lib.ids.last = lib.ids.last + 1 return lib.ids.last end
 local OWN = { group = "categoryId", note = "noteTypeId", resource = "resourceCategoryId" }
 local GIVEN = { group = "category_id", note = "note_type_id", resource = "resource_category_id" }
 local function set_of(list) local out = {} for _, id in ipairs(list or {}) do out[id] = true end return out end
@@ -132,8 +133,8 @@ function db.mrql_query(q, options)
   if not (options and options.limit and options.limit <= 1000) then lib.large[#lib.large + 1] = tostring(options and options.limit) .. ": " .. q end
   return { items = H.deep_copy(mrql.run(q, lib.rows)) }
 end
-local both = setmetatable({}, { __index = function(_, name) return name == "rows" and lib.rows or host.kv end, __newindex = function(_, name, v) if name == "rows" then lib.rows = v else host.kv = v end end })
-H.transactions(db, both, { "rows", "kv" })
+local both = setmetatable({}, { __index = function(_, name) return name == "kv" and host.kv or lib[name] end, __newindex = function(_, name, v) if name == "kv" then host.kv = v else lib[name] = v end end })
+H.transactions(db, both, { "rows", "kv", "ids" })
 local transaction = db.transaction
 function db.transaction(fn)
   local was = lib.open
@@ -149,7 +150,7 @@ function M.reset(today)
   reset(today)
   for _, row in ipairs(lib.rows) do row.tags, row.linked = {}, { notes = {}, groups = {} } end
   for key in pairs(host.kv) do if key ~= FH.KV_TAXONOMY then host.kv[key] = nil end end
-  lib.wrote, lib.only, lib.next = 0, nil, 1000
+  lib.wrote, lib.only, lib.ids = 0, nil, { last = 1000 }
 end
 
 -- What the browser posts, and the answer to it. The status comes second.

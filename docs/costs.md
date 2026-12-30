@@ -123,9 +123,9 @@ query for their own row.
 The ties between all people are read once for a page, one `list_group_relations` for each 100, with
 at most 50 of them. Twelve people in two families of three generations have 34 rows, 60 people in ten
 such families 178, because the host keeps each tie from both sides. What follows from them is worked
-out in Lua: 0.002 seconds with 12 people, 0.03 with 60 and 0.1 with 120. The People page reads
-nothing else. Today, the People section and Upcoming read the ties for the words beside a birthday,
-and for the question of the day.
+out in Lua: 0.002 seconds with 12 people, 0.03 with 60 and 0.1 with 120. Besides them the
+People page reads the places and practices, one query for each 100 of them. Today, the People section
+and Upcoming read the ties for the words beside a birthday, and for the question of the day.
 
 The capture box reads them only for a line that has the form of such a sentence, or a word such as
 "Mum" that nobody is known by yet.
