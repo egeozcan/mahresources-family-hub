@@ -251,12 +251,50 @@ function DO.change(_, does, files, env)
 end
 DO.move = DO.change
 
+-- From one day on, and with `back` only until another: then the series is three entries, one after the other, and the last
+-- of them is as the first.
 function DO.series(v, does, files, env)
-    local item, set = does.item, does.set or {}
-    local out = A.OPS.move({ rule = item.rule, id = item.id, only = does.first, date = does.from, span = "every", repeats = does.repeats ~= item.repeats and does.repeats or nil, repeats_until = does.on,
-        time = set.time, time_to = set.time_to, location = item.carrier == "event" and set.location or nil }, env)
-    out = not_on(join(out, add(item, nil, { details = v.details, bring = v.bring }, env)), item, v.not_on, env)
-    return with_files(out, item.carrier, item.id, files, env)
+    local item, set, event = does.item, does.set or {}, does.item.carrier == "event"
+    local kind = A.stored_as(item.carrier)
+    if does.on and does.on < does.from then error({ user = "It would end before it begins. Check the days.", field = "repeats_until" }, 0) end
+    local old, back, last = A.entry(kind, item.id, item.carrier, env.tax).meta, nil, nil
+    if does.back then
+        local after = D.add(does.on, 1)
+        back, last = D.next_round(item.date, item.repeats, after, old.skips, old.repeats_until), D.next_round(does.from, does.repeats, after, nil, old.repeats_until)
+        if not last then back = nil end
+    end
+    -- The days on which it does not take place, but for those that `drop` says. (Rounds are counted without them.)
+    local function not_on_days(days, drop)
+        local row, left = A.entry(kind, item.id, item.carrier, env.tax), {}
+        for iso in tostring(days or ""):gmatch("%d%d%d%d%-%d%d%-%d%d") do if not drop(iso) then left[#left + 1] = iso end end
+        left = #left > 0 and table.concat(left, ", ") or nil
+        return (row.meta.skips or "") ~= (left or "") and { undo = A.set_meta(kind, row, { skips = left or A.NONE }) } or nil
+    end
+    local function move(args)
+        args.rule, args.id, args.span, args.split, args.alone = item.rule, item.id, "every", true, back ~= nil
+        if not event then args.location = nil end
+        return A.OPS.move(args, env)
+    end
+    local other = does.repeats ~= item.repeats
+    local out, at = move({ only = does.first, date = does.from, repeats = other and does.repeats or nil, repeats_until = not back and does.on or nil, time = set.time, time_to = set.time_to, location = set.location }), item
+    if back then
+        out = join(out, not_on_days(A.entry(kind, item.id, item.carrier, env.tax).meta.skips, function(iso) return iso > does.on end))
+        local then_on = move({ only = last, date = back, repeats = other and item.repeats or nil, time = old.time or "", time_to = old.time_to or "", location = old.location or "" })
+        -- What it is meanwhile is an entry of its own by now.
+        local made = ops_of(then_on.undo)[1]
+        if made and made.op == "remove" then
+            at = copy(item)
+            at.id = made.id
+        end
+        out = join(out, { undo = then_on.undo, message = "From " .. D.short(back, env.today) .. " on it is as before." })
+        out = join(out, not_on_days(old.skips, function(iso) return iso < back end))
+        out.offer, out.url = nil, url_of(kind, at.id)
+    end
+    local since = "from " .. D.short(does.from, env.today)
+    if out.message == "" then out.message = nil end
+    out = not_on(join(out, add(at, nil, does.fields or {}, env)), at, v.not_on, env)
+    if not tostring(out.message):find(since, 1, true) then out.message = since:gsub("^f", "F") .. " on: " .. (out.message or "") end
+    return with_files(out, item.carrier, at.id, files, env)
 end
 function DO.ends(_, does, files, env)
     local item = does.item

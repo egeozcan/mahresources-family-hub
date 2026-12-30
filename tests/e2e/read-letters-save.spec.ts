@@ -180,6 +180,73 @@ test('a paper without its file is not filed: it is chosen again, or saved where 
   await ctx.close();
 });
 
+test('the same photo a second time: what is filed on it is not written over without a word', async ({ browser }) => {
+  const { ctx, page } = await own(browser, reading!);
+  const receipt = (store: string, amount: number) => ({ letter: 'Receipts', entries: [{ n: 1, kind: 'receipt', store, amount, date: day(-3), day_from: 'full', quote: `${store} ${amount}` }] });
+  const papers = async () => (await pictures('Receipt')).map((one) => `${one.ID} ${one.Name}`).sort().join('\n');
+  const photo = await photoOf(browser, 'Two receipts on one table', { name: 'table.jpg' });
+  await toCheck(page, reading!.ai, receipt('Old Mill Bakery', 4.5), { files: photo });
+  await page.click('#read-save');
+  await expect(title(page)).toHaveText('1 entry is saved');
+  const before = await papers();
+  expect(before).toContain('Receipt Old Mill Bakery');
+
+  await toCheck(page, reading!.ai, receipt('Hillside Garage', 890), { files: photo });
+  await page.click('#read-save');
+  await expect(page.getByRole('status').filter({ hasText: 'Nothing is saved yet' })).toContainText('Nothing is saved yet: that photo is in the library already, filed as “Receipt Old Mill Bakery');
+  const question = page.locator('#read-1 [data-read-note]').filter({ hasText: 'is filed on this photo already, and a photo can be filed once.' });
+  await expect(question).toBeInViewport();
+  expect(await papers()).toBe(before);
+  await question.getByRole('button', { name: 'Write this over it' }).click();
+  await expect(question.getByRole('button', { name: 'Write this over it' })).toHaveAttribute('aria-pressed', 'true');
+  await page.click('#read-save');
+  await expect(title(page)).toHaveText('1 entry is saved');
+  expect(await papers()).toContain('Receipt Hillside Garage');
+  expect(await papers()).not.toContain('Old Mill');
+  await page.getByRole('button', { name: 'Undo it' }).click();
+  await expect(title(page)).toHaveText('Check what was read');
+  expect(await papers()).toBe(before);
+
+  // The same receipt again is there already, and there is nothing to ask.
+  await toCheck(page, reading!.ai, receipt('Old Mill Bakery', 4.5), { files: photo });
+  await page.click('#read-save');
+  await expect(page.locator('#fh-toast')).toContainText('that photo is in the library already');
+  await expect(page.locator('#read-1')).toContainText('In the hub already: “Receipt Old Mill Bakery');
+  expect(await papers()).toBe(before);
+  await ctx.close();
+});
+
+test('a series that changes from a day on, and for a while', async ({ browser }) => {
+  const { ctx, page } = await own(browser, reading!);
+  const admin = reading!.hub.admin;
+  const lessons = async (name: string) => (await groups(name)).map(({ Meta: m }) => [m.date, m.repeats_until ?? '', m.time, m.location].join(' ')).sort();
+  const series = (name: string) => createGroup(admin, { name, categoryId: reading!.tax.groups.event, ownerId: family.lena, meta: { kind: 'activity', date: day(-28), time: '16:00', repeats: 'weekly', location: 'Gym' } });
+  const said = (name: string, more: object) => ({ letter: 'From the club', entries: [{ n: 1, kind: 'event', title: name, day_from: 'full', weekday: weekdayOf(day(42)), date: day(42), about: ['Lena'], change: 'for_good', repeats: 'weekly', time: '16:00', quote: 'From then on in hall 2.', ...more }] });
+
+  await series('Judo');
+  await toCheck(page, reading!.ai, said('Judo', { location: 'Hall 2' }), { text: 'Judo is in hall 2 from then on.' });
+  await expect(page.locator('#read-1')).toContainText('Hall 2 instead of Gym.');
+  await page.click('#read-save');
+  await expect(title(page)).toHaveText('1 entry is saved');
+  expect(await lessons('Judo')).toEqual([`${day(-28)} ${day(41)} 16:00 Gym`, `${day(42)}  16:00 Hall 2`]);
+  await page.getByRole('button', { name: 'Undo it' }).click();
+  await expect(title(page)).toHaveText('Check what was read');
+  expect(await lessons('Judo')).toEqual([`${day(-28)}  16:00 Gym`]);
+
+  await series('Fencing');
+  await toCheck(page, reading!.ai, said('Fencing', { time: '15:00', repeats_until: day(56) }), { text: 'Fencing is an hour earlier for three weeks.' });
+  const and_then = page.locator('#read-1 [data-read-note="after"]');
+  await expect(and_then).toContainText('And then?');
+  await expect(and_then.getByRole('button', { name: 'As before' })).toHaveAttribute('aria-pressed', 'true');
+  await page.click('#read-save');
+  await expect(title(page)).toHaveText('1 entry is saved');
+  expect(await lessons('Fencing')).toEqual([`${day(-28)} ${day(41)} 16:00 Gym`, `${day(42)} ${day(62)} 15:00 Gym`, `${day(63)}  16:00 Gym`]);
+  await page.getByRole('button', { name: 'Undo it' }).click();
+  await expect(title(page)).toHaveText('Check what was read');
+  expect(await lessons('Fencing')).toEqual([`${day(-28)}  16:00 Gym`]);
+  await ctx.close();
+});
+
 test('what Save refuses leads to its field', async ({ browser }) => {
   const { ctx, page } = await own(browser, reading!);
   await toCheck(page, reading!.ai, { letter: 'Card', entries: [{ n: 1, kind: 'recipe', title: 'Pear cake', lines: ['3 pears'], steps: 'Bake.', files: [1] }] }, { files: await photoOf(browser, 'Pear cake') });

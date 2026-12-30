@@ -708,7 +708,12 @@ An answer is text of a stranger, read by a machine that can be wrong. So:
   (`N.left_behind`): only those that are younger than the reading, and that nothing and nobody uses.
 - A reading remembers how the hub left each file that was uploaded for it (`put`). The Undo deletes one only while it is still like that and
   nothing else holds it, and never for an account that is limited to one group, which cannot see who else has it. A photo may go from
-  entry to entry of a letter; with the last of them it goes from the library.
+  entry to entry of a letter; with the last of them it goes from the library. One that somebody has written on, or said who is on it, stays.
+- One file holds one paper. `R.filed` says which files of a reading are a paper in the library; `R.files_to` gives such a file to another entry only
+  with `does.over`, which stands for "Write this over it". When the page did not know, since the photo was uploaded as a file that
+  the library had, `read_save` writes nothing and answers `again`.
+- What changes in a series from a day on is a `series` of `R.view`: `move` with `split` divides the entry there even when only the place is new, and with
+  `back` a second time after the last day, where all is as before.
 - Her side of a reading (`side`) is kept apart from the answer: ticks, changed fields and answers to questions. A correction by the AI
   (`R.merge`) changes only what she has not touched.
 - What goes out besides the photo or the text: today, the first names and roles at home, and for recipes the allergies that

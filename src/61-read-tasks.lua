@@ -275,14 +275,16 @@ end
 N.FILES = 20
 function N.own_photo(reading, n, name)
     if reading.state == "discarded" then return nil, "This one is put away. Bring it back first." end
-    if #reading.files >= N.FILES then return nil, "There are too many photos already." end
     for _, e in ipairs(reading.entries) do
         if e.n == U.positive_int(n) then
-            reading.files[#reading.files + 1] = { name = R.tame(name, 200), kind = "image" }
-            e.files = { #reading.files }
+            -- (Chosen once more, it takes the place of the one before.)
+            local at = e.files and #e.files == 1 and (reading.files[e.files[1]] or {}).own and e.files[1] or #reading.files + 1
+            if at > N.FILES then return nil, "There are too many photos already." end
+            reading.files[at] = { name = R.tame(name, 200), kind = "image", own = true }
+            e.files = { at }
             local mine = reading.side.entries[tostring(e.n)]
             if mine and mine.answers then mine.answers.file = nil end
-            return #reading.files
+            return at
         end
     end
     return nil, "There is no such entry."

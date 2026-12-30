@@ -2428,7 +2428,8 @@ local function split_series(kind, row, args, env)
     -- Who goes along by then, and the others after that.
     local on, holder = event and select(2, FH.rules.goes_along(meta, round)) or nil, row.ownerId
     if not event then holder, on = whose_round(row, round, env) end
-    if target == round and time == meta.time and with == (args.with ~= nil and on or meta.with) and stop == meta.time_to
+    -- (args.split: of a letter, where the place alone may be another one from that round on.)
+    if not args.split and target == round and time == meta.time and with == (args.with ~= nil and on or meta.with) and stop == meta.time_to
         and (args.person_id == nil or (person and person.id) == holder) and (args.repeats == nil or args.repeats == freq)
         and (args.turns_by == nil or (args.turns_by == "week") == FH.rules.by_week(meta)) then
         return nil
@@ -2807,6 +2808,8 @@ local function moved(rule, kind, row, args, env)
     local whole = (rule.carrier == "event" or rule.carrier == "todo") and about(rule, kind, row, args, env) or nil
     local out = move(rule, kind, row, args, env)
     if not out and not whole then
+        -- (Nothing but what stands with it is new from then on, and that is written by whoever asks for this.)
+        if args.split then return { message = "", undo = { op = "undo_all", ops = split and { split.copy or split.undo, split.copy and split.undo or nil } or {} } } end
         A.fail("Nothing to change yet: choose another date" .. ((rule.carrier == "event" or rule.carrier == "todo") and ", time or person." or "."))
     end
     if out and whole then
@@ -3234,7 +3237,7 @@ A.op("move", function(args, env)
     args.also, args.also_was = nil, nil
     -- "From now on" goes for the parts that come after this one, too (onwards).
     local shift = now.span == "every" and D.parse(now.date) and D.diff(now.only or from, now.date) or 0
-    local parts = row.meta.series and not now.day and (now.span == "every" or now.name ~= nil or now.repeats ~= nil or now.repeats_until ~= nil) and A.later_parts(rule.carrier, kind, row, from, env) or {}
+    local parts = row.meta.series and not now.day and not now.alone and (now.span == "every" or now.name ~= nil or now.repeats ~= nil or now.repeats_until ~= nil) and A.later_parts(rule.carrier, kind, row, from, env) or {}
     args.shifts = shift ~= 0 and #parts > 0 and shift or nil
     local swap = A.swap(rule, row, args, env)
     local fine, out = true

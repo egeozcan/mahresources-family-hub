@@ -185,4 +185,17 @@ do
   eq(P.read(json:format("[" .. ("1,"):rep(P.JSON / 2 - 20) .. "1]") .. recipe).recipe, nil, "all of it together has a limit")
 end
 
+do -- a page that somebody has made to hold the hub up: a time with a thousand digits, each tried from each place
+  local match, longest = string.match, 0
+  rawset(string, "match", function(text, pattern, ...)
+    if pattern:sub(1, 12) == "(%d+%.?%d*)%" then longest = math.max(longest, #text) end
+    return match(text, pattern, ...)
+  end)
+  local made = '<script type="application/ld+json">{"@type":"Recipe","name":"Rice","recipeIngredient":["1 cup rice"],"cookTime":"PT20M","prepTime":"%s"}</script>'
+  local recipe = P.read(made:format("PT" .. ("1"):rep(1300)), "https://example.org/x").recipe
+  rawset(string, "match", match)
+  truthy(longest <= 100, "no pattern is tried on all of it: " .. longest)
+  eq(recipe.title .. tostring(recipe.cook_minutes) .. tostring(recipe.prep_minutes), "Rice20nil", "the rest of the recipe is read")
+end
+
 H.finish()

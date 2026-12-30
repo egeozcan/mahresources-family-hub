@@ -16431,7 +16431,8 @@ local function split_series(kind, row, args, env)
     -- Who goes along by then, and the others after that.
     local on, holder = event and select(2, FH.rules.goes_along(meta, round)) or nil, row.ownerId
     if not event then holder, on = whose_round(row, round, env) end
-    if target == round and time == meta.time and with == (args.with ~= nil and on or meta.with) and stop == meta.time_to
+    -- (args.split: of a letter, where the place alone may be another one from that round on.)
+    if not args.split and target == round and time == meta.time and with == (args.with ~= nil and on or meta.with) and stop == meta.time_to
         and (args.person_id == nil or (person and person.id) == holder) and (args.repeats == nil or args.repeats == freq)
         and (args.turns_by == nil or (args.turns_by == "week") == FH.rules.by_week(meta)) then
         return nil
@@ -16810,6 +16811,8 @@ local function moved(rule, kind, row, args, env)
     local whole = (rule.carrier == "event" or rule.carrier == "todo") and about(rule, kind, row, args, env) or nil
     local out = move(rule, kind, row, args, env)
     if not out and not whole then
+        -- (Nothing but what stands with it is new from then on, and that is written by whoever asks for this.)
+        if args.split then return { message = "", undo = { op = "undo_all", ops = split and { split.copy or split.undo, split.copy and split.undo or nil } or {} } } end
         A.fail("Nothing to change yet: choose another date" .. ((rule.carrier == "event" or rule.carrier == "todo") and ", time or person." or "."))
     end
     if out and whole then
@@ -17237,7 +17240,7 @@ A.op("move", function(args, env)
     args.also, args.also_was = nil, nil
     -- "From now on" goes for the parts that come after this one, too (onwards).
     local shift = now.span == "every" and D.parse(now.date) and D.diff(now.only or from, now.date) or 0
-    local parts = row.meta.series and not now.day and (now.span == "every" or now.name ~= nil or now.repeats ~= nil or now.repeats_until ~= nil) and A.later_parts(rule.carrier, kind, row, from, env) or {}
+    local parts = row.meta.series and not now.day and not now.alone and (now.span == "every" or now.name ~= nil or now.repeats ~= nil or now.repeats_until ~= nil) and A.later_parts(rule.carrier, kind, row, from, env) or {}
     args.shifts = shift ~= 0 and #parts > 0 and shift or nil
     local swap = A.swap(rule, row, args, env)
     local fine, out = true
@@ -46927,7 +46930,7 @@ Which kind
 - todo: what somebody has to do, hand in, sign or pay. What to bring along to an event belongs into the `bring` of that event and is no entry of its own.
 - shopping: things to buy, all of them in one entry.
 - contact: a business card or a letterhead. Keep person, company and trade apart. The sender of a letter that is about something else is no entry.
-- recipe, receipt, id_document, contract, medical_record, manual: one entry for each such paper. Several receipts on one photo are several entries.
+- recipe, receipt, id_document, contract, medical_record, manual: one entry for each such paper. Several receipts on one photo are several entries. When there are several photos or files, say in `files` which of them each paper is on.
 - note: something worth keeping about a person that is none of the others.
 
 Changes
@@ -47150,10 +47153,11 @@ function R.year_of(day, weekday, from)
     return fits or best
 end
 
--- The day of a weekday alone: `day` is what the AI worked out, and right when it is that weekday and not weeks off.
+-- The day of a weekday alone: `day` is what the AI worked out, and right when it is that weekday and not weeks off. (One
+-- that is that weekday and weeks off was printed after all: nobody works out 22 February from "Monday".)
 local function by_weekday(day, weekday, letter, today)
     local from = letter and D.add(letter, 1) or today
-    if day and (not weekday or D.weekday_name(day) == weekday) and D.diff(from, day) >= (letter and -1 or 0) and D.diff(from, day) <= 35 then return day end
+    if day and (not weekday or D.weekday_name(day) == weekday) and D.diff(from, day) >= (letter and -1 or 0) and D.diff(from, day) <= (weekday and 200 or 35) then return day end
     for i = 0, weekday and 6 or -1 do
         if D.weekday_name(D.add(from, i)) == weekday then return D.add(from, i) end
     end
@@ -47182,6 +47186,13 @@ local function first_from(day, from, most)
     local year = D.parse(from)
     local at, later = in_year(day, year), in_year(day, year + 1)
     return at and at >= from and at or later and D.diff(from, later) <= most and later or nil
+end
+
+-- "Mondays, from 22 February to 8 March": the last day is that of the rounds, and no event of every week lasts two weeks.
+local function settle_rounds(e)
+    if not e.repeats or e.shift or not e.date or not e.ends_on or e.repeats_until or not R.KIND[e.kind].field.repeats_until then return end
+    local second = D.next_round(e.date, e.repeats, D.add(e.date, 1))
+    if second and second <= e.ends_on then e.repeats_until, e.ends_on = e.ends_on, nil end
 end
 
 -- Puts the days of an entry right that have just come from the AI. The others follow the first one into its year.
@@ -47218,6 +47229,7 @@ local function settle_days(e, letter, today)
         for i, day in ipairs(by ~= 0 and e.not_on or {}) do if off(day) then e.not_on[i] = first_from(day, e.date, 366) or day end end
         if e.old_date and math.abs(D.diff(e.old_date, e.date)) > R.NEAR then e.old_date = R.year_of(e.old_date, nil, D.add(e.date, -R.NEAR + R.OLD)) end
         if e.ends_on == e.date and R.KIND[e.kind].field.old_date then e.ends_on = nil end
+        settle_rounds(e)
     elseif e.old_date and e.day_from ~= "full" then
         e.old_date = R.year_of(e.old_date, nil, letter or today) or e.old_date
     end
@@ -47258,6 +47270,16 @@ local function clean(raw, k, people, files)
     if firm and not named[firm] then
         e[firm] = firm_of(raw)
         named[firm] = e[firm] and true
+    end
+    -- The first and the last day of a contract, on something else.
+    local field = R.KIND[k.key].field
+    if field.old_date and not named.date then
+        e.date = R.value(field.date, raw.starts_on)
+        named.date = e.date and true
+    end
+    if field.repeats_until and not field.ends_on and not named.repeats_until and e.repeats then
+        e.repeats_until = R.value(field.repeats_until, raw.ends_on)
+        named.repeats_until = e.repeats_until and true
     end
     e.quote = R.tame(raw.quote, 300)
     e.day_from = DAY_FROM[raw.day_from] and raw.day_from or nil
@@ -47391,6 +47413,17 @@ local function tidy(entries)
     return out
 end
 
+-- A small model does not say on which photo a receipt is. Two of them and two photos: one on each, in their order.
+local function in_order(entries, files)
+    local papers = {}
+    for _, e in ipairs(entries) do
+        if e.files[1] then return end
+        if R.PAPERS[e.kind] then papers[#papers + 1] = e end
+    end
+    if files < 2 or #papers ~= files then return end
+    for n, e in ipairs(papers) do e.files = { n } end
+end
+
 -- An answer of the AI as entries the hub can work with. `opts.files` is how many files went out, and `opts.correction` that
 -- it holds only differences; its entries have `named` then, and a number only where they had one.
 function R.check(reply, env, opts)
@@ -47401,7 +47434,7 @@ function R.check(reply, env, opts)
     local list = type(reply.entries) == "table" and reply.entries or {}
     for i = 1, math.min(#list, R.MAX_ALL) do
         local raw = type(list[i]) == "table" and list[i] or {}
-        local k = R.KIND[raw.kind]
+        local k = R.KIND[raw.kind or (raw.event_kind or raw.shift) and "event"]
         local e, named = nil, nil
         if k then e, named = clean(raw, k, env.people, opts.files) end
         if e and k.key == "event" then
@@ -47428,7 +47461,10 @@ function R.check(reply, env, opts)
         out.more_after = R.tame((last.title or "") .. (last.title and last.date and ", " or "") .. (last.date and D.day_month(last.date) or ""), 80)
     end
     if out.more_after == "" then out.more_after = nil end
-    if not opts.correction then out.entries = tidy(out.entries) end
+    if not opts.correction then
+        out.entries = tidy(out.entries)
+        in_order(out.entries, opts.files or 0)
+    end
     return out
 end
 
@@ -47616,6 +47652,8 @@ do
 -- Which entry each file of a reading is kept with: the one rule for the check page, which draws it, and for Save.
 --
 --   FH.read.files_to(reading, view)   { { n, kind, name, resource, to, paper, choices = { numbers of entries } }, ... }
+--   FH.read.filed(reading, env)       the files that are a paper in the library already: { [number] = { name, carrier, row, by } }
+--   FH.read.paper_of(id, env)         the same of one file of the library, nil when it is none
 --
 -- `view` is what FH.read.view answers. `to` is the number of the entry, nil for a file that is not kept. With `paper` the
 -- file is that entry, a receipt or a passport, and there is nothing to choose. What she chose is kept in side.answers as
@@ -47630,8 +47668,37 @@ local WRITES = { new = true, add = true, change = true, move = true, series = tr
 local function stands_on(v, n) return not (v.files and v.files[1]) or contains(v.files, n) end
 R.stands_on = stands_on
 
+-- A receipt or a passport is the file itself: what is filed on the same photo once more would be written over it.
+local PAPERS = { "receipt", "id_document", "medical_record", "manual", "contract_document" }
+function R.paper_of(id, env)
+    local fine, row = pcall(FH.actions.entry, "resource", id, nil, env.tax)
+    for _, carrier in ipairs(fine and PAPERS or {}) do
+        if FH.actions.is_a(row, carrier, env.tax) then
+            -- (One that has its category and nothing else is waiting to be read. A paper of a contract is that one's.)
+            local said = false
+            if carrier == "contract_document" then said = row.ownerId and pcall(FH.actions.entry, "group", row.ownerId, "contract", env.tax) or false
+            else
+                for _, f in ipairs(FH.carrier[carrier].fields) do said = said or tostring((row.meta or {})[f.key] or "") ~= "" end
+                said = said or row.name ~= ((mah.db.get_resource(row.id) or {}).original_filename or row.name)
+            end
+            return said and { name = row.name, carrier = carrier, row = row } or nil
+        end
+    end
+    return nil
+end
+
+function R.filed(reading, env)
+    local out, kept = {}, FH.read.saving.kept_before(reading, env)
+    for n, file in ipairs(reading.files or {}) do
+        local id = file.resource or kept[n] and kept[n].id
+        out[n] = id and R.paper_of(id, env) or nil
+        if out[n] then out[n].by = kept[n] and kept[n].by or nil end
+    end
+    return out
+end
+
 function R.files_to(reading, view)
-    local out, answers = {}, (reading.side or {}).answers or {}
+    local out, answers, filed = {}, (reading.side or {}).answers or {}, view.filed or {}
     for n, file in ipairs(reading.files or {}) do
         -- (A text that came as a file has nothing on it that the entry does not say.)
         if file.kind ~= "text" then
@@ -47640,7 +47707,11 @@ function R.files_to(reading, view)
                 local v = e.entry
                 if e.ticked and WRITES[e.does.what] and v.kind ~= "shopping" then
                     if R.PAPERS[v.kind] then
-                        if not one.paper and stands_on(v, n) then one.paper, one.to = true, v.n end
+                        -- (A contract can do without its paper, and a receipt cannot.)
+                        local free = not filed[n] or filed[n].by == v.n or e.does.over ~= nil
+                        if free and stands_on(v, n) and (not one.paper or one.contract and v.kind ~= "contract") then
+                            one.paper, one.to, one.contract = true, v.n, v.kind == "contract" or nil
+                        end
                     else
                         one.choices[#one.choices + 1] = v.n
                         -- The pictures of a person are the album's: a card is kept with one only when she says so.
@@ -48052,9 +48123,11 @@ function R.match_paper(e, known, env)
             elseif e.save_as ~= "person" and (e.contact_kind and e.contact_kind ~= "other" and e.contact_kind == m.kind
                 or R.place_kind(e.title .. " " .. (e.trade or "")) and R.place_kind(e.title .. " " .. (e.trade or "")) == R.place_kind(row.name)) then points = 10 end
         elseif e.kind == "contract" then
+            -- Two numbers are two contracts, also with one company.
             local other_kind = e.contract_kind and m.kind and e.contract_kind ~= m.kind
+            local other_number = e.customer_number and code(m.customer_number) ~= "" and code(e.customer_number) ~= code(m.customer_number)
             if same_code(e.customer_number, m.customer_number) then points = 100
-            elseif not other_kind and (low(row.name) == low(e.title) or e.provider and low(m.provider) == low(e.provider)) then points = 90
+            elseif not other_kind and (low(row.name) == low(e.title) or e.provider and low(m.provider) == low(e.provider)) then points = other_number and 30 or 90
             elseif not other_kind and R.shares(e.title, row.name .. " " .. tostring(m.provider or ""), env.people) then points = 30
             elseif e.contract_kind and e.contract_kind ~= "other" and e.contract_kind == m.kind then points = 10 end
         elseif e.kind == "id_document" then
@@ -48110,13 +48183,14 @@ local low, meta, day_of, code, same_name, same_place = P.low, P.meta, P.day_of, 
 --   { what = "change", item, set, fields, only }       another time, end, place or last day, by `move`; adds as well
 --   { what = "move", item, from, to, set, fields, only }  to another day
 --   { what = "off", item, date, to, only }             called off: one round, or the whole entry
---   { what = "series", item, first, from, set, repeats }  from that round on; { what = "ends", item, on } its last day
+--   { what = "series", item, first, from, set, fields, repeats, on, back }  from that round on, until the day `on`, and
+--                                                      with `back` as before after it; { what = "ends", item, on } its last day
 --   { what = "yours", item }                           a Trip that moves: hers to change, linked and never ticked
 --   { what = "fill", carrier, id, name, fields, differs }  a contact, contract, ID or recipe that is there
 -- `instead` in one that is new lists the shifts it takes the place of, `parts` the stretches of days that are missing.
 
 local function ref(item)
-    return { id = item.id, rule = item.rule, carrier = item.carrier, name = item.name, date = item.date, time = item.time, time_to = item.time_to, owner_id = item.owner_id, repeats = item.repeats, first = item.first, last = item.last, url = item.url or item.row and FH.core.entity_url(item.row.entity_type or (item.carrier == "todo" and "note" or "group"), U.int(item.id)) }
+    return { id = item.id, rule = item.rule, carrier = item.carrier, name = item.name, date = item.date, time = item.time, time_to = item.time_to, owner_id = item.owner_id, repeats = item.repeats, first = item.first, last = item.last, until_day = item.until_day, url = item.url or item.row and FH.core.entity_url(item.row.entity_type or (item.carrier == "todo" and "note" or "group"), U.int(item.id)) }
 end
 
 local function quoted(name) return "\226\128\156" .. A.brief(name) .. "\226\128\157" end
@@ -48163,7 +48237,7 @@ local function compare(v, item, today)
         field("time", item.time, v.time, "at " .. tostring(v.time) .. " instead of " .. tostring(item.time))
         -- An event that begins later ends later.
         if out.set.time and not v.time_to and H.event_time({ time = m.time_to }) then other[#other] = other[#other] .. ", until " .. H.shifted(m.time_to, item.time, v.time) end
-        field("time_to", H.event_time({ time = m.time_to }), v.time_to and not v.time and "until " .. v.time_to or nil, "until " .. tostring(v.time_to) .. " instead of " .. tostring(m.time_to))
+        field("time_to", H.event_time({ time = m.time_to }), v.time_to and not (out.fields.time or out.set.time) and "until " .. v.time_to or nil, "until " .. tostring(v.time_to) .. " instead of " .. tostring(m.time_to))
         if v.kind == "event" then
             field("location", m.location, v.location, tostring(v.location) .. " instead of " .. tostring(m.location))
             if not item.repeats then
@@ -48355,7 +48429,7 @@ local function look_at_same(look, item, env, sure, all)
         does = { what = "move", item = does.item, from = item.date, to = v.date, set = new.set, fields = new.fields, news = new.news }
         text, label = quoted(item.name) .. " is there already, " .. (item.date and "for " .. D.short(item.date, today) or "without a day") .. "." .. news, (item.date and "Move it to " or "Put it on ") .. D.short(v.date, today)
     elseif sure and does.what == "nothing" then
-        look.say("there", "In the hub already" .. (item.repeats and ", " .. every(item) or "") .. ": " .. named(item, env, true) .. ".")
+        look.say("there", "In the hub already" .. (item.repeats and ", " .. every(item) or "") .. ": " .. named(item, env, not (v.repeats and item.repeats)) .. ".")
         return look.nothing()
     elseif not sure and item.carrier == "event" and not H.person_in(env, item.owner_id) and P.elsewhere(v, item) then
         text = named(item, env) .. ", nobody's name on it. Is this it, " .. (v.time and v.time ~= item.time and "at " .. v.time or tostring(v.location)) .. "?"
@@ -48547,11 +48621,51 @@ local function look_for_series(look, known, env, all)
         return true
     end
     if not v.date or #found == 0 then return false end
+    local set = { time = v.time, time_to = v.time_to, location = not v.maybe_there and v.location or nil }
+    -- What is different from that day on: { rhythm, other, news, fields }, the first three in words.
+    local function differs(item)
+        local rest = FH.util.copy(v)
+        rest.time, rest.repeats, rest.repeats_until, rest.not_on = nil, nil, nil, nil
+        local new, now = compare(rest, item, today), rhythm(v.repeats or item.repeats, v.date, v.time or item.time)
+        return { rhythm = now ~= rhythm(item.repeats, item.date, item.time) and now or nil, other = new.other, news = new.news, fields = { details = new.fields.details, bring = new.fields.bring } }
+    end
+    local function change(item) return { what = "series", item = ref(item), first = round_near(item, v.date), from = v.date, set = set, fields = differs(item).fields, repeats = v.repeats or item.repeats, on = v.repeats_until } end
+    -- "From 10 to 24 February in the other hall": the last day is that of the change, and seldom that of all of it.
+    local function and_then()
+        local does = look.out.does
+        if does.what ~= "series" or not does.on or does.item.until_day == does.on then return end
+        local text = "That is until " .. D.short(does.on, today) .. "."
+        if does.item.until_day and does.item.until_day < does.on then return look.say("after", text) end
+        local back, over = FH.util.copy(does), FH.util.copy(does)
+        back.back = true
+        look.ask("after", text .. " And then?", { { value = "back", label = "As before", chosen = true, does = back }, { value = "ends", label = "It ends then", does = over } })
+    end
+    local function from_then(item)
+        local new, first = differs(item), round_near(item, v.date)
+        local said = {}
+        for _, part in ipairs({ new.rhythm or false, new.other or false }) do if part then said[#said + 1] = part end end
+        local text = quoted(item.name) .. ", " .. rhythm(item.repeats, item.date, item.time)
+        text = text .. (#said > 0 and ": from " .. D.short(v.date, today) .. " " .. table.concat(said, ", ") .. "." .. (new.news and " New: " .. new.news .. "." or "") or ". New from " .. D.short(v.date, today) .. " on: " .. tostring(new.news) .. ".")
+        look.ask("series", text, {
+            { value = value_of("then", item), label = "From then on", chosen = item.same_name or nil, does = change(item) },
+            { value = "once", label = "Only this time", does = { what = first == v.date and "change" or "move", item = ref(item), from = first, to = first ~= v.date and v.date or nil, set = set, fields = new.fields, only = first }, set = {} },
+            { value = "new", label = "As well" },
+        })
+        and_then()
+        return true
+    end
     local function same_round(item, e)
         return D.next_repeat(item.date, item.repeats, e.date) == e.date and (not e.repeats or e.repeats == item.repeats) and (not e.time or not item.time or e.time == item.time)
     end
     for _, item in ipairs(found) do
         if item.same_name and same_round(item, v) then
+            -- What was before that day stays as it was, and is not in the new hall since October.
+            local new = differs(item)
+            local later = v.date > item.date or v.repeats_until and v.repeats_until ~= item.until_day
+            if later and (new.other or v.change and (new.rhythm or new.news)) then return from_then(item) end
+            -- (That for a while all is as ever is no end of it.)
+            if v.change == "once" or v.for_a_while then v.repeats_until = nil end
+            if v.change == "for_good" then v.repeats = v.repeats or item.repeats end
             look_at_same(look, item, env, true)
             return true
         end
@@ -48564,27 +48678,19 @@ local function look_for_series(look, known, env, all)
     end
     local one, choices = #found == 1 and found[1] or nil, {}
     for _, item in ipairs(found) do if not one and v.old_date and D.next_repeat(item.date, item.repeats, v.old_date) == v.old_date then one = item end end
-    local set = { time = v.time, time_to = v.time_to, location = not v.maybe_there and v.location or nil }
-    local function change(item) return { what = "series", item = ref(item), first = round_near(item, v.date), from = v.date, set = set, repeats = v.repeats or item.repeats, on = v.repeats_until } end
     if v.change == "for_good" or v.change and v.repeats then
-        if one then
-            local first = round_near(one, v.date)
-            look.ask("series", quoted(one.name) .. ", " .. rhythm(one.repeats, one.date, one.time) .. ": from " .. D.short(v.date, today) .. " " .. rhythm(v.repeats or one.repeats, v.date, v.time or one.time) .. ".", {
-                { value = value_of("then", one), label = "From then on", chosen = one.same_name or nil, does = change(one) },
-                { value = "once", label = "Only this time", does = { what = "move", item = ref(one), from = first, to = v.date, set = set, fields = {}, only = first }, set = {} },
-                { value = "new", label = "As well" },
-            })
-            return true
-        end
+        if one then return from_then(one) end
         for i, item in ipairs(found) do choices[i] = { value = value_of("then", item, found) .. "|" .. item.date, label = quoted(item.name) .. ", " .. rhythm(item.repeats, item.date, item.time), does = change(item) } end
         choices[#choices + 1] = { value = "new", label = "As well" }
         look.ask("series", "From " .. D.short(v.date, today) .. " " .. rhythm(v.repeats or found[1].repeats, v.date, v.time) .. ". Which one changes?", choices)
+        and_then()
         return true
     end
     if not v.repeats then return false end
     for i, item in ipairs(found) do choices[i + 1] = { value = value_of("then", item, found) .. (#found > 1 and "|" .. item.date or ""), label = #found == 1 and "Instead" or "Instead of " .. rhythm(item.repeats, item.date, item.time), does = change(item) } end
     choices[1] = { value = "new", label = "As well" }
     look.ask("series", quoted(found[1].name) .. " is " .. rhythm(found[1].repeats, found[1].date, found[1].time) .. ". Is this", choices)
+    and_then()
     return true
 end
 
@@ -48622,6 +48728,24 @@ local function look_at_shift(look, known, env)
     return nil
 end
 
+-- "From 10 to 24 February in the other hall", said of what comes every week, is nothing that lasts two weeks: it is about
+-- its rounds in that time.
+local function in_that_time(v, known, env)
+    local found = P.series_of(v, known, env)
+    for _, item in ipairs(found) do
+        local skips = item.row and meta(item.row).skips
+        -- One that says neither that it is a change nor on which weekday may be a week of its own, with the same name.
+        local is_it = item.same_name and (v.change or not v.time or v.weekday and v.weekday == D.weekday_name(item.date)) or v.change and #found == 1
+        local first = is_it and not (item.last and item.first and item.last > item.first) and D.next_round(item.date, item.repeats, v.date, skips, item.until_day)
+        if first and first <= v.ends_on then
+            local more = D.next_round(item.date, item.repeats, D.add(first, 1), skips, item.until_day)
+            if more and more <= v.ends_on then v.repeats, v.repeats_until, v.for_a_while = item.repeats, v.ends_on, true end
+            v.date, v.ends_on = first, nil
+            return
+        end
+    end
+end
+
 -- An event or a to-do, from its day to what stands on it.
 local function look_at_dated(look, known, env, all)
     local v, today = look.v, env.today
@@ -48644,6 +48768,7 @@ local function look_at_dated(look, known, env, all)
         return
     end
     local shift = v.kind == "event" and v.shift
+    if not shift and not v.repeats and (not v.old_date or v.old_date == v.date) and v.date and v.ends_on and v.ends_on > v.date then in_that_time(v, known, env) end
     if not shift and (v.repeats or v.change == "for_good") and look_for_series(look, known, env, all) then return end
     if v.kind == "event" and not v.date then return look.ask("day", "No day on it. When is it?", {}) end
     if shift then return look_at_shift(look, known, env) end
@@ -48682,7 +48807,7 @@ end
 
 -- What an entry would put into what is there: { fields = { [key of the carrier] = value }, differs = { { of, label, hers, printed } }, news }.
 local function compare_paper(v, row, carrier)
-    local out, news, m, takes = { fields = {}, differs = {} }, {}, meta(row), {}
+    local out, news, m, takes = { fields = {}, differs = {}, same = 0 }, {}, meta(row), {}
     for _, f in ipairs(FH.carrier[carrier].fields) do takes[f.key] = true end
     for _, f in ipairs(R.KIND[v.kind].fields) do
         local value, has = v[f.name], f.of and m[f.of]
@@ -48692,7 +48817,7 @@ local function compare_paper(v, row, carrier)
                 news[#news + 1] = f.label:gsub("^%u%l", string.lower)
             elseif has ~= value and not (type(value) == "string" and (low(value) == low(has) or f.name == "phone" and P.same_number(value, has) or f.name:find("number$") and code(value) == code(has))) then
                 out.differs[#out.differs + 1] = { name = f.name, of = f.of, label = f.label, hers = has, printed = value, text = f.label .. ": " .. said_as(f, value) .. ", and the hub has " .. said_as(f, has) .. "." }
-            end
+            else out.same = out.same + 1 end
         end
     end
     if v.details and not knows((row.description or "") .. " " .. row.name, v.details) then
@@ -48758,15 +48883,37 @@ local function look_at_there(look, known, env)
     end
 end
 
--- One file holds one paper: the second on the same photo can be filed when it has one of its own.
-local function look_at_file(look, all)
-    local v = look.v
-    for _, e in ipairs(all or {}) do
-        if e.n < v.n and R.PAPERS[e.kind] and not e.out and e.on ~= false and e.files and v.files and v.files[1] and contains(e.files, v.files[1]) then
-            look.ask("file", "It is on the same photo as " .. quoted(e.title) .. ", and a photo can be filed once.", { { value = "photo", label = "Take one photo of each", does = { what = "new", own_photo = true } } })
-            return
+-- One file holds one paper: the second on the same photo can be filed when it has one of its own. That goes for one of
+-- this letter as for one that is in the library since last week, whose photo was chosen again: it is never written over
+-- without a word. (A contract is an entry of its own, and can do without the photo.) `seen` has the `views` of the entries
+-- before this one, the `files`, and which of them are `filed`.
+local function look_at_file(look, seen)
+    local v, first, there = look.v, nil, nil
+    if v.kind == "contract" then return end
+    local what = "photo"
+    for n, file in ipairs(seen.files) do
+        if file.kind ~= "text" and R.stands_on(v, n) then
+            local filed, by = seen.filed[n], nil
+            if file.kind == "pdf" then what = "PDF" end
+            for _, one in ipairs(seen.views) do
+                local e = one.entry
+                if not by and (one.ticked or one.open) and not one.does.own_photo and R.PAPERS[e.kind] and e.kind ~= "contract" and R.stands_on(e, n) then by = e end
+            end
+            if filed and filed.by ~= v.n then there = there or filed elseif by then first = first or by else return end
         end
     end
+    local own = { value = "photo", label = there and "Take a photo of its own" or "Take one photo of each", does = { what = "new", own_photo = true } }
+    local same = (#v.files > 0 or #seen.files < 2) and "It is on the same " .. what .. " as " .. quoted(first and first.title or "") or "The AI did not say which " .. what .. " it is on"
+    if not there then return first and look.ask("file", same .. ", and a " .. what .. " can be filed once.", { own }) end
+    local new = there.carrier == R.KIND[v.kind].carrier and compare_paper(v, there.row, there.carrier) or nil
+    local fits = new and #new.differs == 0 and (new.same > 0 or low(there.name) == low(v.title)) or false
+    if fits and not new.news and v.on ~= true then
+        look.say("file", "In the hub already: " .. quoted(there.name) .. ".")
+        return look.nothing()
+    end
+    local adds = fits and new.news ~= nil
+    look.ask("file", (adds and "In the hub already: " .. quoted(there.name) .. ". New: " .. new.news or quoted(there.name) .. " is filed on this " .. what .. " already, and a " .. what .. " can be filed once") .. ".", {
+        { value = "over:" .. low(there.name), label = adds and "Add to it" or "Write this over it", chosen = adds or nil, does = { what = "new", over = adds and "" or there.carrier } }, own })
 end
 
 -- ---------------------------------------------------------------------------
@@ -48786,8 +48933,8 @@ end
 -- What the hub notices about one entry (as FH.read.now gives it), what is asked, and what Save has to do about it:
 --   { entry, notices, open, ticked, no_tick, past, does, also }
 -- `entry` has what her answers and the hub have set, such as the hours of the last shift; `open` is the key of the first
--- question without an answer. `all` are the entries of the reading.
-function R.notices(entry, known, env, all)
+-- question without an answer. `all` are the entries of the reading, and `seen` is what look_at_file has to know.
+function R.notices(entry, known, env, all, seen)
     local v = FH.util.copy(entry)
     v.answers, v.hers = v.answers or {}, v.hers or {}
     local look = looking(v)
@@ -48821,7 +48968,7 @@ function R.notices(entry, known, env, all)
             local taken = look.ask("whose", "Whose is it?", whose_choices(env.people, "about", true))
             if taken and not v.hers.title then v.title = P.paper_title(v, env) end
         end
-        if R.PAPERS[v.kind] and not look.stopped() then look_at_file(look, all) end
+        if R.PAPERS[v.kind] and not look.stopped() then look_at_file(look, seen or { views = {}, files = {}, filed = {} }) end
         if v.kind == "contract" and v.worked and (v.worked.cancel_by or v.worked.ends_on) and v.ends_on then
             local unit = v.notice and v.notice_unit and (v.notice .. " " .. (v.notice == 1 and v.notice_unit:gsub("s$", "") .. "'s" or v.notice_unit .. "'") .. " notice") or nil
             local function day(iso) return D.day_month(iso) .. " " .. iso:sub(1, 4) end
@@ -48830,7 +48977,7 @@ function R.notices(entry, known, env, all)
             else text = text .. "It ends on " .. day(v.ends_on) .. (unit and ", " .. unit or "") .. (v.cancel_by and ": cancel by " .. day(v.cancel_by) or "") .. "." end
             look.say("term", text)
         end
-        if not look.stopped() and look.out.does.what == "new" and not look.out.does.own_photo then look_at_there(look, known, env) end
+        if not look.stopped() and look.out.does.what == "new" and not look.out.does.own_photo and not look.out.does.over then look_at_there(look, known, env) end
         if v.kind == "medical_record" and v.next_due and v.next_due >= env.today then
             local title = "Book: " .. (v.next_due_for or v.record_kind and v.record_kind ~= "other" and low(P.label_of("medical_record", "record_kind", v.record_kind)) or "the next appointment")
             local taken = look.ask("book", "Next due on " .. D.day_month(v.next_due) .. " " .. v.next_due:sub(1, 4) .. ".", { { value = "add", label = "Add the to-do " .. quoted(title), chosen = true }, { value = "none", label = "No to-do" } })
@@ -48911,10 +49058,10 @@ end
 function R.view(reading, env)
     local all, out = {}, { entries = {}, ticked = 0 }
     for i, e in ipairs(reading.entries or {}) do all[i] = R.now(e, reading.side, env) end
-    out.known = R.known(env, all)
+    out.known, out.filed = R.known(env, all), R.filed(reading, env)
     local there = #all > 0
     for i, v in ipairs(all) do
-        local one = R.notices(v, out.known, env, all)
+        local one = R.notices(v, out.known, env, all, { views = out.entries, files = reading.files or {}, filed = out.filed })
         out.entries[i] = one
         if one.ticked then out.ticked = out.ticked + 1 end
         if one.does.what ~= "nothing" or v.on == true then there = false end
@@ -49236,14 +49383,16 @@ end
 N.FILES = 20
 function N.own_photo(reading, n, name)
     if reading.state == "discarded" then return nil, "This one is put away. Bring it back first." end
-    if #reading.files >= N.FILES then return nil, "There are too many photos already." end
     for _, e in ipairs(reading.entries) do
         if e.n == U.positive_int(n) then
-            reading.files[#reading.files + 1] = { name = R.tame(name, 200), kind = "image" }
-            e.files = { #reading.files }
+            -- (Chosen once more, it takes the place of the one before.)
+            local at = e.files and #e.files == 1 and (reading.files[e.files[1]] or {}).own and e.files[1] or #reading.files + 1
+            if at > N.FILES then return nil, "There are too many photos already." end
+            reading.files[at] = { name = R.tame(name, 200), kind = "image", own = true }
+            e.files = { at }
             local mine = reading.side.entries[tostring(e.n)]
             if mine and mine.answers then mine.answers.file = nil end
-            return #reading.files
+            return at
         end
     end
     return nil, "There is no such entry."
@@ -50857,12 +51006,50 @@ function DO.change(_, does, files, env)
 end
 DO.move = DO.change
 
+-- From one day on, and with `back` only until another: then the series is three entries, one after the other, and the last
+-- of them is as the first.
 function DO.series(v, does, files, env)
-    local item, set = does.item, does.set or {}
-    local out = A.OPS.move({ rule = item.rule, id = item.id, only = does.first, date = does.from, span = "every", repeats = does.repeats ~= item.repeats and does.repeats or nil, repeats_until = does.on,
-        time = set.time, time_to = set.time_to, location = item.carrier == "event" and set.location or nil }, env)
-    out = not_on(join(out, add(item, nil, { details = v.details, bring = v.bring }, env)), item, v.not_on, env)
-    return with_files(out, item.carrier, item.id, files, env)
+    local item, set, event = does.item, does.set or {}, does.item.carrier == "event"
+    local kind = A.stored_as(item.carrier)
+    if does.on and does.on < does.from then error({ user = "It would end before it begins. Check the days.", field = "repeats_until" }, 0) end
+    local old, back, last = A.entry(kind, item.id, item.carrier, env.tax).meta, nil, nil
+    if does.back then
+        local after = D.add(does.on, 1)
+        back, last = D.next_round(item.date, item.repeats, after, old.skips, old.repeats_until), D.next_round(does.from, does.repeats, after, nil, old.repeats_until)
+        if not last then back = nil end
+    end
+    -- The days on which it does not take place, but for those that `drop` says. (Rounds are counted without them.)
+    local function not_on_days(days, drop)
+        local row, left = A.entry(kind, item.id, item.carrier, env.tax), {}
+        for iso in tostring(days or ""):gmatch("%d%d%d%d%-%d%d%-%d%d") do if not drop(iso) then left[#left + 1] = iso end end
+        left = #left > 0 and table.concat(left, ", ") or nil
+        return (row.meta.skips or "") ~= (left or "") and { undo = A.set_meta(kind, row, { skips = left or A.NONE }) } or nil
+    end
+    local function move(args)
+        args.rule, args.id, args.span, args.split, args.alone = item.rule, item.id, "every", true, back ~= nil
+        if not event then args.location = nil end
+        return A.OPS.move(args, env)
+    end
+    local other = does.repeats ~= item.repeats
+    local out, at = move({ only = does.first, date = does.from, repeats = other and does.repeats or nil, repeats_until = not back and does.on or nil, time = set.time, time_to = set.time_to, location = set.location }), item
+    if back then
+        out = join(out, not_on_days(A.entry(kind, item.id, item.carrier, env.tax).meta.skips, function(iso) return iso > does.on end))
+        local then_on = move({ only = last, date = back, repeats = other and item.repeats or nil, time = old.time or "", time_to = old.time_to or "", location = old.location or "" })
+        -- What it is meanwhile is an entry of its own by now.
+        local made = ops_of(then_on.undo)[1]
+        if made and made.op == "remove" then
+            at = copy(item)
+            at.id = made.id
+        end
+        out = join(out, { undo = then_on.undo, message = "From " .. D.short(back, env.today) .. " on it is as before." })
+        out = join(out, not_on_days(old.skips, function(iso) return iso < back end))
+        out.offer, out.url = nil, url_of(kind, at.id)
+    end
+    local since = "from " .. D.short(does.from, env.today)
+    if out.message == "" then out.message = nil end
+    out = not_on(join(out, add(at, nil, does.fields or {}, env)), at, v.not_on, env)
+    if not tostring(out.message):find(since, 1, true) then out.message = since:gsub("^f", "F") .. " on: " .. (out.message or "") end
+    return with_files(out, item.carrier, at.id, files, env)
 end
 function DO.ends(_, does, files, env)
     local item = does.item
@@ -51033,13 +51220,13 @@ local function no_file()
 end
 
 -- Files the first of them with the fields and the others as its further pages. `name` nil leaves the names alone.
-local function file_all(files, to, env, first_page)
+local function file_all(files, to, env, first_page, over)
     local ops = {}
     for i, file in ipairs(files) do
         local page = i - 1 + (first_page or 1)
         local row, one = A.entry("resource", file.id, nil, env.tax), copy(to)
         -- A name that she gave a file of the library stays.
-        local hers = not file.fresh and row.name ~= (A.must(mah.db.get_resource(file.id)).original_filename or row.name)
+        local hers = not over and not file.fresh and row.name ~= (A.must(mah.db.get_resource(file.id)).original_filename or row.name)
         one.name = not hers and (page > 1 and M.cut(to.name, A.TITLE_MAX - 12) .. ", page " .. U.int(page) or to.name) or nil
         if page > 1 then one.set, one.tax, one.description = {}, nil, nil end
         table.insert(ops, 1, file_as(file, one, env))
@@ -51056,7 +51243,10 @@ local function paper(v, does, files, env)
     if v.kind == "receipt" then owner, says = belongs(v, env)
     elseif v.kind == "manual" then owner = home(env)
     else owner = type(v.about) == "table" and H.person_in(env, v.about[1]) or nil end
-    local out = { undo = file_all(files, { carrier = carrier, name = M.cut(v.title, A.TITLE_MAX), set = set, owner_id = owner and owner.id or A.nobody(), tax = v.for_tax, description = words.next_due_for and "Next due: " .. words.next_due_for or nil }, env),
+    -- Of what stood there and is written over nothing stays, as the warranty of another receipt.
+    local over = (does.over or "") ~= "" and FH.carrier[does.over] or nil
+    for _, f in ipairs(over and over.fields or {}) do if set[f.key] == nil then set[f.key] = A.NONE end end
+    local out = { undo = file_all(files, { carrier = carrier, name = M.cut(v.title, A.TITLE_MAX), set = set, owner_id = owner and owner.id or A.nobody(), tax = v.for_tax, description = words.next_due_for and "Next due: " .. words.next_due_for or nil }, env, nil, over ~= nil),
         url = url_of("resource", files[1].id), notes = says and { says } or nil }
     local name = A.entry("resource", files[1].id, nil, env.tax).name
     out.message = FILED[v.kind] .. " filed: " .. quoted(name) .. (owner and ", under " .. (owner.short or owner.name) or "") .. (#files > 1 and ", " .. U.int(#files) .. " pages" or "") .. "."
@@ -51276,9 +51466,14 @@ local function now_of(kind, id)
     local found = A.must(mah.db.mrql_query("type = " .. kind .. " AND id = " .. U.int(id), { limit = 1, scope = "global" }))
     return A.by_now(kind, found.items or {}, function(row) return row.id == id end)[1]
 end
+local function groups_of(id)
+    local out = {}
+    for i, g in ipairs((mah.db.get_resource(id) or {}).groups or {}) do out[i] = g.id end
+    return out
+end
 local function snapshot(kind, id)
     local row = now_of(kind, id)
-    return row and { kind = kind, id = id, name = row.name, description = row.description or "", meta = row.meta or {}, owner_id = row.ownerId or 0, category = row.resourceCategoryId } or nil
+    return row and { groups = row and kind == "resource" and groups_of(id) or nil, kind = kind, id = id, name = row.name, description = row.description or "", meta = row.meta or {}, owner_id = row.ownerId or 0, category = row.resourceCategoryId } or nil
 end
 
 -- What an undo op takes away, { { kind, id } }, or puts back, as the third.
@@ -51316,12 +51511,16 @@ local function as_it_was(row, was)
 end
 
 -- The files that were uploaded for a reading and are the family's by now: somebody has changed one, or has kept it when its
--- entry was deleted. { [id] = true }
-local function touched(reading)
+-- entry was deleted, or has said who is in it. { [id] = true }
+local function touched(reading, env)
     local out = {}
     for id, was in pairs(reading.put or {}) do
-        local row = now_of("resource", tonumber(id))
-        if row and not as_it_was(row, was) then out[tonumber(id)] = true end
+        local n = tonumber(id)
+        local row = now_of("resource", n)
+        if row and not as_it_was(row, was) then out[n] = true end
+        for _, group in ipairs(row and groups_of(n) or {}) do
+            if H.person_in(env, group) and not contains(was.groups or {}, group) then out[n] = true end
+        end
     end
     return out
 end
@@ -51387,7 +51586,7 @@ local function kept_before(reading, env)
         for _, one in ipairs(from and from.saved or {}) do
             for n, id in pairs(one.files or {}) do
                 local mine, theirs = reading.files[tonumber(n)], from.files[tonumber(n)]
-                if mine and theirs and mine.name == theirs.name and now_of("resource", id) then out[tonumber(n)] = { id = id, here = from == reading } end
+                if mine and theirs and mine.name == theirs.name and now_of("resource", id) then out[tonumber(n)] = { id = id, here = from == reading, by = from == reading and one.n or nil } end
             end
         end
     end
@@ -51516,7 +51715,7 @@ end
 local function also(reading, line, i, env)
     local offer = line.offers and line.offers[i]
     if not offer or offer.taken then A.fail("That was done already. Reload the page.") end
-    local before = touched(reading)
+    local before = touched(reading, env)
     local out = A.OPS[offer.op.op](copy(offer.op), env)
     local step = step_of(out, reading)
     put_again(reading, before)
@@ -51540,7 +51739,7 @@ local function write_all(args, env)
     local drop, count, last = {}, 0, nil
     reading.saved, reading.state, reading.stays = only and reading.saved or {}, "saved", nil
     if not only then reading.back_as, reading.put = nil, nil end
-    local before = touched(reading)
+    local before = touched(reading, env)
     for _, one in ipairs(seen.todo) do
         local saved = save_entry(one, reading, seen, args.op, env)
         reading.saved[#reading.saved + 1], count, last = saved.line, count + 1, saved.line
@@ -51585,6 +51784,18 @@ local function save(args, env)
         local _, why = A.atomic(write_all, { reading = reading, seen = seen, only = only, op = args, rehearse = true }, env)
         if type(why) ~= "table" or not why.rehearsed then error(why, 0) end
         return { open = {}, keep = keep, category = category, unwritten = true }
+    end
+
+    -- A photo that the library has already, as a paper: that is known only now that it has come. She is asked first.
+    local met, photos = nil, type(args.photos) == "table" and args.photos or {}
+    for _, f in ipairs(seen.files) do
+        local id = f.paper and not f.resource and U.positive_int(photos[tostring(f.n)])
+        local paper = id and R.paper_of(id, env)
+        if paper then reading.files[f.n].resource, met = id, paper end
+    end
+    if met then
+        N.save(env, reading)
+        return { open = look(reading, only, env).open, again = "Nothing is saved yet: that photo is in the library already, filed as " .. quoted(met.name) .. ". Look at it once more, and save then." }
     end
 
     local fine, out = A.atomic(write_all, { reading = reading, seen = seen, only = only, op = args }, env)
@@ -51636,7 +51847,7 @@ function S.pass_on(reading, line, drop, env)
 end
 
 S.now_of, S.reading_of, S.line_of, S.buttons, S.fresh_of = now_of, reading_of, line_of, buttons, fresh_of
-S.as_it_was, S.touched, S.put_again = as_it_was, touched, put_again
+S.kept_before, S.as_it_was, S.touched, S.put_again = kept_before, as_it_was, touched, put_again
 end
 
 -- ===== src/63-read-undo.lua =====
@@ -51786,7 +51997,7 @@ A.op("read_undo", function(args, env)
     -- What was done last is taken back first, each by itself.
     table.sort(list, function(a, b) return a.step.at > b.step.at end)
     reading.back_as = reading.back_as or {}
-    env.back_as, env.theirs = reading.back_as, S.touched(reading)
+    env.back_as, env.theirs = reading.back_as, S.touched(reading, env)
     local drop, said, stays, left = {}, "", {}, {}
     env.dropping = drop
     for _, one in ipairs(list) do
@@ -52324,7 +52535,8 @@ end
 -- "PT1H30M", "P0DT0H90M", "PT5400S", and "1 hour 20 minutes", as minutes.
 local function minutes(v)
     if type(v) == "number" then return v > 0 and math.floor(v + 0.5) or nil end
-    v = text_of(v):upper():gsub(",", ".")
+    -- (No time is longer, and a page may have a thousand digits there: the patterns below try each of them.)
+    v = text_of(v):sub(1, 100):upper():gsub(",", ".")
     local date, time = v:match("^P([^T]*)T?(.*)$")
     local total = 0
     local function part(text, pattern, each)

@@ -386,6 +386,8 @@ do
   eq(status .. json.file, "2002", "and is the next file")
   eq(to(r), "1!>1() 2!>2()", "it is filed as that one")
   lacks(page(r.id), 'data-read-open', "nothing is asked any more")
+  status, json = call({ op = "own_photo", id = r.id, n = 2, name = "IMG_3.jpg" })
+  eq(status .. json.file .. #N.get(env(), r.id).files, "20022", "another one takes the place of that, and leaves no empty one behind")
   eq(call({ op = "own_photo", id = r.id, n = 9, name = "x" }), 400, "there is no such entry")
 end
 

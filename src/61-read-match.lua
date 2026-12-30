@@ -388,9 +388,11 @@ function R.match_paper(e, known, env)
             elseif e.save_as ~= "person" and (e.contact_kind and e.contact_kind ~= "other" and e.contact_kind == m.kind
                 or R.place_kind(e.title .. " " .. (e.trade or "")) and R.place_kind(e.title .. " " .. (e.trade or "")) == R.place_kind(row.name)) then points = 10 end
         elseif e.kind == "contract" then
+            -- Two numbers are two contracts, also with one company.
             local other_kind = e.contract_kind and m.kind and e.contract_kind ~= m.kind
+            local other_number = e.customer_number and code(m.customer_number) ~= "" and code(e.customer_number) ~= code(m.customer_number)
             if same_code(e.customer_number, m.customer_number) then points = 100
-            elseif not other_kind and (low(row.name) == low(e.title) or e.provider and low(m.provider) == low(e.provider)) then points = 90
+            elseif not other_kind and (low(row.name) == low(e.title) or e.provider and low(m.provider) == low(e.provider)) then points = other_number and 30 or 90
             elseif not other_kind and R.shares(e.title, row.name .. " " .. tostring(m.provider or ""), env.people) then points = 30
             elseif e.contract_kind and e.contract_kind ~= "other" and e.contract_kind == m.kind then points = 10 end
         elseif e.kind == "id_document" then

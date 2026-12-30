@@ -207,7 +207,7 @@ Which kind
 - todo: what somebody has to do, hand in, sign or pay. What to bring along to an event belongs into the `bring` of that event and is no entry of its own.
 - shopping: things to buy, all of them in one entry.
 - contact: a business card or a letterhead. Keep person, company and trade apart. The sender of a letter that is about something else is no entry.
-- recipe, receipt, id_document, contract, medical_record, manual: one entry for each such paper. Several receipts on one photo are several entries.
+- recipe, receipt, id_document, contract, medical_record, manual: one entry for each such paper. Several receipts on one photo are several entries. When there are several photos or files, say in `files` which of them each paper is on.
 - note: something worth keeping about a person that is none of the others.
 
 Changes
@@ -430,10 +430,11 @@ function R.year_of(day, weekday, from)
     return fits or best
 end
 
--- The day of a weekday alone: `day` is what the AI worked out, and right when it is that weekday and not weeks off.
+-- The day of a weekday alone: `day` is what the AI worked out, and right when it is that weekday and not weeks off. (One
+-- that is that weekday and weeks off was printed after all: nobody works out 22 February from "Monday".)
 local function by_weekday(day, weekday, letter, today)
     local from = letter and D.add(letter, 1) or today
-    if day and (not weekday or D.weekday_name(day) == weekday) and D.diff(from, day) >= (letter and -1 or 0) and D.diff(from, day) <= 35 then return day end
+    if day and (not weekday or D.weekday_name(day) == weekday) and D.diff(from, day) >= (letter and -1 or 0) and D.diff(from, day) <= (weekday and 200 or 35) then return day end
     for i = 0, weekday and 6 or -1 do
         if D.weekday_name(D.add(from, i)) == weekday then return D.add(from, i) end
     end
@@ -462,6 +463,13 @@ local function first_from(day, from, most)
     local year = D.parse(from)
     local at, later = in_year(day, year), in_year(day, year + 1)
     return at and at >= from and at or later and D.diff(from, later) <= most and later or nil
+end
+
+-- "Mondays, from 22 February to 8 March": the last day is that of the rounds, and no event of every week lasts two weeks.
+local function settle_rounds(e)
+    if not e.repeats or e.shift or not e.date or not e.ends_on or e.repeats_until or not R.KIND[e.kind].field.repeats_until then return end
+    local second = D.next_round(e.date, e.repeats, D.add(e.date, 1))
+    if second and second <= e.ends_on then e.repeats_until, e.ends_on = e.ends_on, nil end
 end
 
 -- Puts the days of an entry right that have just come from the AI. The others follow the first one into its year.
@@ -498,6 +506,7 @@ local function settle_days(e, letter, today)
         for i, day in ipairs(by ~= 0 and e.not_on or {}) do if off(day) then e.not_on[i] = first_from(day, e.date, 366) or day end end
         if e.old_date and math.abs(D.diff(e.old_date, e.date)) > R.NEAR then e.old_date = R.year_of(e.old_date, nil, D.add(e.date, -R.NEAR + R.OLD)) end
         if e.ends_on == e.date and R.KIND[e.kind].field.old_date then e.ends_on = nil end
+        settle_rounds(e)
     elseif e.old_date and e.day_from ~= "full" then
         e.old_date = R.year_of(e.old_date, nil, letter or today) or e.old_date
     end
@@ -538,6 +547,16 @@ local function clean(raw, k, people, files)
     if firm and not named[firm] then
         e[firm] = firm_of(raw)
         named[firm] = e[firm] and true
+    end
+    -- The first and the last day of a contract, on something else.
+    local field = R.KIND[k.key].field
+    if field.old_date and not named.date then
+        e.date = R.value(field.date, raw.starts_on)
+        named.date = e.date and true
+    end
+    if field.repeats_until and not field.ends_on and not named.repeats_until and e.repeats then
+        e.repeats_until = R.value(field.repeats_until, raw.ends_on)
+        named.repeats_until = e.repeats_until and true
     end
     e.quote = R.tame(raw.quote, 300)
     e.day_from = DAY_FROM[raw.day_from] and raw.day_from or nil
@@ -671,6 +690,17 @@ local function tidy(entries)
     return out
 end
 
+-- A small model does not say on which photo a receipt is. Two of them and two photos: one on each, in their order.
+local function in_order(entries, files)
+    local papers = {}
+    for _, e in ipairs(entries) do
+        if e.files[1] then return end
+        if R.PAPERS[e.kind] then papers[#papers + 1] = e end
+    end
+    if files < 2 or #papers ~= files then return end
+    for n, e in ipairs(papers) do e.files = { n } end
+end
+
 -- An answer of the AI as entries the hub can work with. `opts.files` is how many files went out, and `opts.correction` that
 -- it holds only differences; its entries have `named` then, and a number only where they had one.
 function R.check(reply, env, opts)
@@ -681,7 +711,7 @@ function R.check(reply, env, opts)
     local list = type(reply.entries) == "table" and reply.entries or {}
     for i = 1, math.min(#list, R.MAX_ALL) do
         local raw = type(list[i]) == "table" and list[i] or {}
-        local k = R.KIND[raw.kind]
+        local k = R.KIND[raw.kind or (raw.event_kind or raw.shift) and "event"]
         local e, named = nil, nil
         if k then e, named = clean(raw, k, env.people, opts.files) end
         if e and k.key == "event" then
@@ -708,7 +738,10 @@ function R.check(reply, env, opts)
         out.more_after = R.tame((last.title or "") .. (last.title and last.date and ", " or "") .. (last.date and D.day_month(last.date) or ""), 80)
     end
     if out.more_after == "" then out.more_after = nil end
-    if not opts.correction then out.entries = tidy(out.entries) end
+    if not opts.correction then
+        out.entries = tidy(out.entries)
+        in_order(out.entries, opts.files or 0)
+    end
     return out
 end
 

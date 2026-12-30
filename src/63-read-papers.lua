@@ -125,13 +125,13 @@ local function no_file()
 end
 
 -- Files the first of them with the fields and the others as its further pages. `name` nil leaves the names alone.
-local function file_all(files, to, env, first_page)
+local function file_all(files, to, env, first_page, over)
     local ops = {}
     for i, file in ipairs(files) do
         local page = i - 1 + (first_page or 1)
         local row, one = A.entry("resource", file.id, nil, env.tax), copy(to)
         -- A name that she gave a file of the library stays.
-        local hers = not file.fresh and row.name ~= (A.must(mah.db.get_resource(file.id)).original_filename or row.name)
+        local hers = not over and not file.fresh and row.name ~= (A.must(mah.db.get_resource(file.id)).original_filename or row.name)
         one.name = not hers and (page > 1 and M.cut(to.name, A.TITLE_MAX - 12) .. ", page " .. U.int(page) or to.name) or nil
         if page > 1 then one.set, one.tax, one.description = {}, nil, nil end
         table.insert(ops, 1, file_as(file, one, env))
@@ -148,7 +148,10 @@ local function paper(v, does, files, env)
     if v.kind == "receipt" then owner, says = belongs(v, env)
     elseif v.kind == "manual" then owner = home(env)
     else owner = type(v.about) == "table" and H.person_in(env, v.about[1]) or nil end
-    local out = { undo = file_all(files, { carrier = carrier, name = M.cut(v.title, A.TITLE_MAX), set = set, owner_id = owner and owner.id or A.nobody(), tax = v.for_tax, description = words.next_due_for and "Next due: " .. words.next_due_for or nil }, env),
+    -- Of what stood there and is written over nothing stays, as the warranty of another receipt.
+    local over = (does.over or "") ~= "" and FH.carrier[does.over] or nil
+    for _, f in ipairs(over and over.fields or {}) do if set[f.key] == nil then set[f.key] = A.NONE end end
+    local out = { undo = file_all(files, { carrier = carrier, name = M.cut(v.title, A.TITLE_MAX), set = set, owner_id = owner and owner.id or A.nobody(), tax = v.for_tax, description = words.next_due_for and "Next due: " .. words.next_due_for or nil }, env, nil, over ~= nil),
         url = url_of("resource", files[1].id), notes = says and { says } or nil }
     local name = A.entry("resource", files[1].id, nil, env.tax).name
     out.message = FILED[v.kind] .. " filed: " .. quoted(name) .. (owner and ", under " .. (owner.short or owner.name) or "") .. (#files > 1 and ", " .. U.int(#files) .. " pages" or "") .. "."

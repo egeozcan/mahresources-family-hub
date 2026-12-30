@@ -26,9 +26,14 @@ local function now_of(kind, id)
     local found = A.must(mah.db.mrql_query("type = " .. kind .. " AND id = " .. U.int(id), { limit = 1, scope = "global" }))
     return A.by_now(kind, found.items or {}, function(row) return row.id == id end)[1]
 end
+local function groups_of(id)
+    local out = {}
+    for i, g in ipairs((mah.db.get_resource(id) or {}).groups or {}) do out[i] = g.id end
+    return out
+end
 local function snapshot(kind, id)
     local row = now_of(kind, id)
-    return row and { kind = kind, id = id, name = row.name, description = row.description or "", meta = row.meta or {}, owner_id = row.ownerId or 0, category = row.resourceCategoryId } or nil
+    return row and { groups = row and kind == "resource" and groups_of(id) or nil, kind = kind, id = id, name = row.name, description = row.description or "", meta = row.meta or {}, owner_id = row.ownerId or 0, category = row.resourceCategoryId } or nil
 end
 
 -- What an undo op takes away, { { kind, id } }, or puts back, as the third.
@@ -66,12 +71,16 @@ local function as_it_was(row, was)
 end
 
 -- The files that were uploaded for a reading and are the family's by now: somebody has changed one, or has kept it when its
--- entry was deleted. { [id] = true }
-local function touched(reading)
+-- entry was deleted, or has said who is in it. { [id] = true }
+local function touched(reading, env)
     local out = {}
     for id, was in pairs(reading.put or {}) do
-        local row = now_of("resource", tonumber(id))
-        if row and not as_it_was(row, was) then out[tonumber(id)] = true end
+        local n = tonumber(id)
+        local row = now_of("resource", n)
+        if row and not as_it_was(row, was) then out[n] = true end
+        for _, group in ipairs(row and groups_of(n) or {}) do
+            if H.person_in(env, group) and not contains(was.groups or {}, group) then out[n] = true end
+        end
     end
     return out
 end
@@ -137,7 +146,7 @@ local function kept_before(reading, env)
         for _, one in ipairs(from and from.saved or {}) do
             for n, id in pairs(one.files or {}) do
                 local mine, theirs = reading.files[tonumber(n)], from.files[tonumber(n)]
-                if mine and theirs and mine.name == theirs.name and now_of("resource", id) then out[tonumber(n)] = { id = id, here = from == reading } end
+                if mine and theirs and mine.name == theirs.name and now_of("resource", id) then out[tonumber(n)] = { id = id, here = from == reading, by = from == reading and one.n or nil } end
             end
         end
     end
@@ -266,7 +275,7 @@ end
 local function also(reading, line, i, env)
     local offer = line.offers and line.offers[i]
     if not offer or offer.taken then A.fail("That was done already. Reload the page.") end
-    local before = touched(reading)
+    local before = touched(reading, env)
     local out = A.OPS[offer.op.op](copy(offer.op), env)
     local step = step_of(out, reading)
     put_again(reading, before)
@@ -290,7 +299,7 @@ local function write_all(args, env)
     local drop, count, last = {}, 0, nil
     reading.saved, reading.state, reading.stays = only and reading.saved or {}, "saved", nil
     if not only then reading.back_as, reading.put = nil, nil end
-    local before = touched(reading)
+    local before = touched(reading, env)
     for _, one in ipairs(seen.todo) do
         local saved = save_entry(one, reading, seen, args.op, env)
         reading.saved[#reading.saved + 1], count, last = saved.line, count + 1, saved.line
@@ -335,6 +344,18 @@ local function save(args, env)
         local _, why = A.atomic(write_all, { reading = reading, seen = seen, only = only, op = args, rehearse = true }, env)
         if type(why) ~= "table" or not why.rehearsed then error(why, 0) end
         return { open = {}, keep = keep, category = category, unwritten = true }
+    end
+
+    -- A photo that the library has already, as a paper: that is known only now that it has come. She is asked first.
+    local met, photos = nil, type(args.photos) == "table" and args.photos or {}
+    for _, f in ipairs(seen.files) do
+        local id = f.paper and not f.resource and U.positive_int(photos[tostring(f.n)])
+        local paper = id and R.paper_of(id, env)
+        if paper then reading.files[f.n].resource, met = id, paper end
+    end
+    if met then
+        N.save(env, reading)
+        return { open = look(reading, only, env).open, again = "Nothing is saved yet: that photo is in the library already, filed as " .. quoted(met.name) .. ". Look at it once more, and save then." }
     end
 
     local fine, out = A.atomic(write_all, { reading = reading, seen = seen, only = only, op = args }, env)
@@ -386,4 +407,4 @@ function S.pass_on(reading, line, drop, env)
 end
 
 S.now_of, S.reading_of, S.line_of, S.buttons, S.fresh_of = now_of, reading_of, line_of, buttons, fresh_of
-S.as_it_was, S.touched, S.put_again = as_it_was, touched, put_again
+S.kept_before, S.as_it_was, S.touched, S.put_again = kept_before, as_it_was, touched, put_again

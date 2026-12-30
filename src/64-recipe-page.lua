@@ -228,7 +228,8 @@ end
 -- "PT1H30M", "P0DT0H90M", "PT5400S", and "1 hour 20 minutes", as minutes.
 local function minutes(v)
     if type(v) == "number" then return v > 0 and math.floor(v + 0.5) or nil end
-    v = text_of(v):upper():gsub(",", ".")
+    -- (No time is longer, and a page may have a thousand digits there: the patterns below try each of them.)
+    v = text_of(v):sub(1, 100):upper():gsub(",", ".")
     local date, time = v:match("^P([^T]*)T?(.*)$")
     local total = 0
     local function part(text, pattern, each)

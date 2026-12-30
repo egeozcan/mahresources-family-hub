@@ -15,7 +15,9 @@ local function letter(entries, more)
   for k, v in pairs(more or {}) do reply[k] = v end
   local env = environment()
   local answer = R.check(reply, env, { files = reply.files or 1 })
-  local reading = { entries = answer.entries, side = { entries = {} }, letter = answer.letter, letter_date = answer.letter_date, more = answer.more, more_after = answer.more_after, bins = answer.bins }
+  local files = {}
+  for i = 1, reply.files or 1 do files[i] = { name = "IMG_" .. i .. ".jpg", kind = "image" } end
+  local reading = { entries = answer.entries, files = files, side = { entries = {} }, letter = answer.letter, letter_date = answer.letter_date, more = answer.more, more_after = answer.more_after, bins = answer.bins }
   return R.view(reading, env), reading, env
 end
 local function side_of(reading, n)
@@ -1305,5 +1307,35 @@ end
 -- Over all of the above.
 truthy(#lib.asked > 0, "the queries were seen")
 eq(lib.large[1], nil, "a query asks for a hundred rows at most")
+
+-- ---------------------------------------------------------------------------
+-- As small models answer
+-- ---------------------------------------------------------------------------
+
+do
+  local function check(entries, files) return R.check({ entries = entries }, environment(), { files = files }).entries end
+  local function receipt(store, files) return { kind = "receipt", store = store, amount = 2, date = "2026-12-28", files = files } end
+  local function on(entries) local out = {} for i, e in ipairs(entries) do out[i] = table.concat(e.files, "+") .. "" end return table.concat(out, " ") end
+  eq(on(check({ receipt("Bakery"), receipt("Garage") }, 2)), "1 2", "two receipts and two photos without a word which is on which: in their order")
+  eq(on(check({ receipt("Bakery"), { kind = "todo", title = "Pay the garage" }, receipt("Garage") }, 2)), "1  2", "")
+  eq(on(check({ receipt("Bakery", { 2 }), receipt("Garage") }, 2)), "2 ", "with one word it is its own business")
+  eq(on(check({ receipt("Bakery"), receipt("Garage"), receipt("Chemist") }, 2)), "  ", "three on two are no pairs")
+  local view = letter({ receipt("Bakery"), receipt("Garage"), receipt("Chemist") }, { files = 2 })
+  eq(note(view.entries[2], "file").text, "The AI did not say which photo it is on, and a photo can be filed once.", "")
+
+  local e = check({ { event_kind = "activity", title = "Football", date = "2027-02-22", time_to = "18:30" } })[1]
+  eq(e and e.kind .. e.date, "event2027-02-22", "what has a kind of event is one")
+  eq(#check({ { title = "Football", date = "2027-02-22" } }), 0, "nothing else is guessed")
+  e = check({ { kind = "event", title = "Football", date = "2027-02-22", ends_on = "2027-03-08", repeats = "weekly" } })[1]
+  eq(tostring(e.ends_on) .. e.repeats_until, "nil2027-03-08", "nothing that comes every week lasts two of them")
+  e = check({ { kind = "event", title = "Camp", date = "2027-02-22", ends_on = "2027-02-26", repeats = "yearly" } })[1]
+  eq(e.ends_on .. tostring(e.repeats_until), "2027-02-26nil", "")
+  e = check({ { kind = "todo", title = "Feed the cat", date = "2027-02-22", ends_on = "2027-03-08", repeats = "daily" } })[1]
+  eq(e.repeats_until, "2027-03-08", "a to-do has no last day but that of its rounds")
+  e = check({ { kind = "event", title = "Football", date = "2027-02-22", weekday = "monday", day_from = "words" } })[1]
+  eq(e.date, "2027-02-22", "a Monday weeks off was printed")
+  e = check({ { kind = "event", title = "Football", date = "2027-02-23", weekday = "monday", day_from = "words" } })[1]
+  eq(e.date, "2027-01-04", "and one that is none was worked out wrong")
+end
 
 H.finish()

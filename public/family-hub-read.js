@@ -892,9 +892,10 @@
           stranded = fresh;
           const answer = await post('do', { ...op, photos, fresh, ...(smaller.length && { smaller }), once: tickets.get(what) });
           tickets.delete(what);
-          stranded = answer.open?.length ? fresh : [];
-          if (answer.open?.length) {
-            await openQuestions(answer.open);
+          stranded = answer.open?.length || answer.again ? fresh : [];
+          // `again`: the library had that photo, filed as something, and the page did not know.
+          if (answer.open?.length || answer.again) {
+            await openQuestions(answer.open ?? [], answer.again);
             return;
           }
           fresh.forEach((one) => uploaded.delete(one));
@@ -917,11 +918,16 @@
         }
       }
       // Something has become open that the page had not asked: Jonas typed the trip a minute ago.
-      async function openQuestions(open) {
+      async function openQuestions(open, again) {
         byId('fh-toast').hidden = true;
         await redraw();
+        // With nothing to ask after all there is nowhere to go, and it is said where she sees it.
+        if (again && !document.querySelector('#read [data-read-open]')) {
+          hub.say(again);
+          return;
+        }
         goToQuestion();
-        tell(`Nothing is saved yet. ${open.length === 1 ? '1 question is' : `${open.length} questions are`} open.`);
+        tell(again ?? `Nothing is saved yet. ${open.length === 1 ? '1 question is' : `${open.length} questions are`} open.`);
       }
 
       root.addEventListener('click', (event) => {
