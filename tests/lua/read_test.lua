@@ -963,7 +963,7 @@ do
   eq(R.view(reading, env).entries[1].open, "there", "under another name she is asked again")
 end
 
--- What the entry before has written is in no query yet: whoever saves hands it out by FH.actions.by_now.
+-- What the entry before has written is in no query yet: FH.actions.by_now hands it out.
 do
   reset()
   event(50, "Swimming", "2027-01-19", { time = "16:00", owner = THEO })
@@ -973,7 +973,7 @@ do
     offered[#offered + 1] = kind
     local out = {}
     for _, found in ipairs(items) do if found.id ~= 50 then out[#out + 1] = found end end
-    if kind == "note" and fits(made) then out[#out + 1] = made end
+    if kind == "note" and fits and fits(made) then out[#out + 1] = made end
     return out
   end
   eq(one({ title = "Swimming", date = "2027-01-19", time = "16:00" }).does.what, "new", "what was deleted just now is not there")

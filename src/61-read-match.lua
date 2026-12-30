@@ -135,12 +135,13 @@ function R.known(env, entries)
         if e.kind == "event" and e.shift and not e.time then want.hours = true end
         if e.kind == "recipe" and e.title then names[#names + 1], names[low(e.title)] = "name = " .. W.quoted(e.title), true end
     end
-    -- `kind` and `fits(row)` are for what the running transaction has written, which a query does not see: whoever saves one
-    -- entry of a letter after the other has to match the second with what the first has made (A.by_now, where there is one).
-    local by_key = {}
+    -- `fits` is for what the running transaction has written, which a query does not see: whoever saves one entry of a
+    -- letter after the other has to match the second with what the first has made (H.fetch).
     local function add(key, query, complete, carrier, fits)
-        if query then list[#list + 1] = { key = key, query = query, complete = complete } end
-        by_key[key] = { FH.carrier[carrier].kind, function(row) return (row.noteTypeId or row.categoryId or row.resourceCategoryId) == FH.core.carrier_id(tax, carrier) and (not fits or fits(meta(row), row)) end }
+        if not query then return end
+        list[#list + 1] = { key = key, query = query, complete = complete, fits = function(row)
+            return (row.noteTypeId or row.categoryId or row.resourceCategoryId) == FH.core.carrier_id(tax, carrier) and (not fits or fits(meta(row), row))
+        end }
     end
     local function of(carrier) return FH.rules.entity_clause(carrier, tax) end
     local windows = want.event and stretches(entries, today) or {}
@@ -168,14 +169,7 @@ function R.known(env, entries)
 
     local data = H.fetch(list)
     for _, q in ipairs(list) do if data[q.key].err or q.complete and data[q.key].truncated then known.partial = true end end
-    local function rows(key)
-        local got = data[key] and data[key].items or {}
-        if data[key] and A.by_now then got = A.by_now(by_key[key][1], got, by_key[key][2]) end
-        if data[key] then data[key].items = got end
-        return got
-    end
-    rows("events")
-    rows("trips")
+    local function rows(key) return data[key] and data[key].items or {} end
     local by_id = {}
     for _, key in ipairs({ "events", "trips" }) do for _, row in ipairs(data[key] and data[key].items or {}) do by_id[key .. U.int(row.id)] = row end end
     for _, w in ipairs(windows) do
