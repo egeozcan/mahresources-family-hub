@@ -234,18 +234,42 @@ end
 -- shortcodes, HTML and mentions. Brackets that begin one of these become others, also those written as "&#91;", which the
 -- renderer would turn back; what cannot be seen goes. With `lines` it keeps its lines.
 local UNSEEN = { "\226\128[\139-\143\168-\174]", "\226\129[\160-\175]", "\239\187\191", "\194[\128-\159]" }
-function R.tame(text, max, lines)
-    if type(text) ~= "string" then return "" end
+local function disarm(text)
+    if not text:find("[^\n -%%'-;=?-Z\\^-~]") then return text end
     text = text:gsub("\r\n?", "\n"):gsub("\194\160", " "):gsub("\t", " ")
     for _, p in ipairs(UNSEEN) do text = text:gsub(p, "") end
-    text = text:gsub("[%z\1-\9\11-\31\127]", ""):gsub("&(#?%w+);+", "&%1")
-        :gsub("%[", "("):gsub("%]", ")"):gsub("<", "\226\128\185"):gsub(">", "\226\128\186")
+    return (text:gsub("[%z\1-\9\11-\31\127]", ""):gsub("&(#?%w+);+", "&%1")
+        :gsub("%[", "("):gsub("%]", ")"):gsub("<", "\226\128\185"):gsub(">", "\226\128\186"))
+end
+
+-- A long text cut at the end of a word. By pieces: the host's Lua cannot put thousands of characters together at once.
+local function cut(text, max)
+    if #text <= max then return text end
+    local n, at = 0, 1
+    while at <= #text do
+        local last = math.min(at + 999, #text)
+        while last < #text and last < at + 1010 and (text:byte(last + 1) or 0) >= 128 and text:byte(last + 1) < 192 do last = last + 1 end
+        local piece = text:sub(at, last)
+        local _, behind = piece:gsub("[\128-\191]", "%0")
+        n = n + #piece - behind
+        if n > max or n == max and last < #text then return text:sub(1, at - 1) .. FH.memories.cut(piece .. " \226\128\166", max - n + #piece - behind) end
+        at = last + 1
+    end
+    return text
+end
+
+function R.tame(text, max, lines)
+    if type(text) ~= "string" then return "" end
+    max = max or A.TITLE_MAX
+    -- What is far too long is cut before anything looks at it: a replacement in the host's Lua copies all of the text.
+    if #text > max * 4 + 1000 then text = text:sub(1, max * 4 + 1000):gsub("[\192-\255][\128-\191]*$", "") end
+    text = disarm(text)
     if lines then
         text = text:gsub(" +\n", "\n"):gsub("\n\n\n+", "\n\n")
     else
         text = text:gsub("%s+", " ")
     end
-    return FH.memories.cut(trim(text), max or A.TITLE_MAX)
+    return cut(trim(text), max)
 end
 
 -- The web address in a text, or nil: only http and https, and nothing that begins otherwise ("javascript:").
@@ -269,13 +293,14 @@ local function person_of(name, people)
     return nil
 end
 
--- A list of a stranger, never longer than `max`: the rest of 10,000 is not even looked at.
-local function some_of(v, max, fn)
+-- A list of a stranger, never longer than `max`: the rest of 10,000 is not even looked at. What stands in it twice counts
+-- once, but for `twice`: butter for the dough and butter for the tin are two lines.
+local function some_of(v, max, fn, twice)
     local out, seen = {}, {}
     for i = 1, type(v) == "table" and math.min(#v, max) or 0 do
         local one = fn(v[i])
         if one ~= nil and one ~= "" and not seen[one] then
-            seen[one] = true
+            seen[one] = not twice
             out[#out + 1] = one
         end
     end
@@ -311,7 +336,7 @@ function R.value(f, v, people)
         table.sort(out)
         return #out > 0 and out or nil
     elseif f.type == "lines" then
-        local out = some_of(v, R.LINES, function(line) return R.tame(line, A.TITLE_MAX) end)
+        local out = some_of(v, R.LINES, function(line) return R.tame(line, A.TITLE_MAX) end, true)
         return #out > 0 and out or nil
     elseif f.type == "people" then
         if v == "all" then return v end
@@ -706,5 +731,5 @@ function R.now(entry, side, env)
     return v
 end
 
--- For the next two files, which are the other half of this one.
-R.parts = { label_of = label_of, paper_title = paper_title }
+-- For the files that belong to this one.
+R.parts = { label_of = label_of, paper_title = paper_title, disarm = disarm, cut = cut }
