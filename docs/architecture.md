@@ -78,6 +78,9 @@ notice, so `compat_test.lua` looks for it.
 | 54-memories | C | `FH.memories`: the Memories page, On this day |
 | 55-memories-save | C | saving, changing and deleting memories and photos |
 | 56-memories-library | C | photos that came into the library another way: their days, and into the album |
+| 64-recipe-form | C | `FH.week`: the form of a recipe filled in from its page, a photo, a PDF, a name or a pasted text: the ways in, what was read, "What is on the photo?" on the page of a recipe |
+| 65-from-recipes | C | `FH.from_recipes`: "From recipes" on Shopping, the op `recipes_need` (which ones, for how many) and `recipes_shop` (one list of what they need, onto the shopping list) |
+| 66-ideas | C | `FH.week`: "Ask an AI for ideas" on the Week page, and the op `ideas_plan` |
 | 90-init | A | `init()`, the API endpoints |
 
 ## Contracts for lanes B and C
@@ -668,6 +671,20 @@ of German compounds. The page of a recipe has the marks from the shortcode
 `recipe-allergies`, inside a `[conditional mrql]` that a share page does not run. The same call shows the
 photos of a recipe that has no text (`W.recipe_photos`), before the host says that there is no content.
 
+What an AI, or the page behind a link, has given for a recipe, a list or a week is a *reading*
+(`src/61-read-tasks.lua`) and stands in the address by its id, so that a redraw, a reload and Back find it:
+
+- The form of a recipe (`week?write=…&read=…`, `week?change=…&read=…`). The server sends the reading as data beside the form, and
+  `public/family-hub-read.js` puts values into the fields: never over what she wrote herself, and
+  what it put there stays marked (`fh-ai`) until she changes that field. The Save is the same as ever.
+- "From recipes" (`shopping?from=recipes&picked=…`, then `shopping?needs=…`). `needs` holds the choice: `2026-12-24` for the dinner
+  of that day, `12x4` for the recipe 12 for four, with dots between them. `got` are the ids of readings with ingredients for those
+  without any, `flip` the recipes whose "Write it into the recipe" is not as it is by itself. A planned dinner is counted with
+  the numbers of the Week page and noted in its plan, so that "Check ingredients" does not ask for it again.
+- Ideas for dinners (`week?ideas=…`), beside the plan and never in its fields, which save themselves. Her ticks are kept
+  with the reading. A dish that is marked for an allergy at home starts without a tick. `ideas_plan` hands the
+  words to `W.plan_week` with an empty `expect`: they are the name of a dish, whatever they say.
+
 ### CSS vocabulary
 
 Classes are defined in `src/14-css.lua`: fh-card, fh-family-*, fh-crumb,
@@ -708,7 +725,7 @@ refused with "this mahresources is too old; update it first".
   Lua 5.1 compatibility) against an in-memory fake host. CI runs them a second time with
   `LUA` set to `scripts/host-lua`, which is gopher-lua, the engine of the host. Plain Lua does not
   show what goes wrong only there: `x = f() and y` keeps the old value of the local `x` when `f()`
-  gives nothing (end it with `or nil`; `compat_test.lua` looks for these); what a function assigns
+  gives nothing (end it with `or nil`; `compat_test.lua` looks for these); `gsub` takes no number as its replacement (`tostring` it); what a function assigns
   to a local around it is lost once an error was caught (use a table); `a, b = b, a` gives both the old `b` (use `FH.util.swap`; `compat_test.lua` looks for these, too); `t[#t + 1] = nil` leaves a
   hole that `table.sort` cannot pass; `table.concat(t, sep, i, j)` with `i` behind the end gives the last
   element and not `""`; and in a very large function

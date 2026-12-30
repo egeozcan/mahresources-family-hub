@@ -590,8 +590,8 @@ FH.css.add([[
 .fh-pick__many{display:flex;align-items:center;gap:.4rem;margin:0 0 .35rem 2rem}.fh-hub .fh-pick__many .fh-input{width:4.25rem;margin:0}.fh-pick>li:not(:has(:checked)) .fh-pick__many{display:none}
 .fh-stay{position:sticky;bottom:0;z-index:2;background:var(--fh-surface);padding:.5rem 0;margin:.5rem 0 0;border-top:1px solid var(--fh-line)}.fh-stay .fh-btn{width:100%}@media (min-width:40rem){.fh-stay .fh-btn{width:auto}}form:has(>.fh-stay) :is(input,a,button,summary){scroll-margin-bottom:5rem}
 #from-recipes .fh-check>span,#recipe-needs-form .fh-check>span{flex:1;min-width:0}#recipe-needs>.fh-actions{margin:0 0 .75rem}
-.fh-hub .fh-need__for{margin:0 0 .5rem;padding:0;list-style:none}.fh-need__for li{display:inline}.fh-need__for li:not(:last-child)::after{content:" · "}
-.fh-hub .fh-need__none{border-top:1px solid var(--fh-line);padding-top:.5rem;margin-bottom:.75rem}.fh-hub .fh-need__none p{margin:.25rem 0;font-size:1rem}.fh-need__bare{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.25rem .75rem;padding:.25rem 0}.fh-need__bare .fh-actions{margin:0}
+.fh-hub .fh-need__for{margin:0 0 .5rem;padding:0;list-style:none}.fh-need__for li{display:inline}.fh-need__for .fh-muted{white-space:nowrap}.fh-need__for li:not(:last-child)::after{content:" · "}
+.fh-hub .fh-need__none{border-top:1px solid var(--fh-line);padding-top:.5rem;margin-bottom:.75rem}.fh-hub .fh-need__none p{margin:.25rem 0;font-size:1rem}.fh-need__bare{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.25rem .75rem;padding:.25rem 0}.fh-need__bare .fh-actions{margin:0}.fh-need__none>.fh-actions{margin:.6rem 0 0}
 .fh-hub .fh-need__write{border:0;border-top:1px solid var(--fh-line);margin:.75rem 0 0;padding:.5rem 0 0;min-width:0}.fh-need__write legend{float:left;width:100%;padding:0;font-weight:600}.fh-need__write legend+*{clear:both}
-#recipe-needs-form .fh-check .fh-ai__says{margin-left:.15rem}#recipe-needs-form li.fh-ai{padding-left:.4rem;margin-bottom:2px}
+#recipe-needs-form .fh-check .fh-ai__says{margin-left:.15rem;white-space:normal}#recipe-needs-form li:has(>.fh-check){padding:.2rem 0}#recipe-needs-form li.fh-ai{padding-left:.4rem;margin-bottom:2px}
 ]])

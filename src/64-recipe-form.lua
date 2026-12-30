@@ -207,10 +207,10 @@ end
 FH.css.add([[
 .fh-hub .fh-from{margin:.5rem 0}.fh-from .fh-actions{align-items:flex-start;margin:0}.fh-hub #recipes .fh-from__link,.fh-from .fh-from__link{margin:0}.fh-from__link[open]{flex:1 0 100%}
 .fh-from__says p{margin:0}.fh-from__says p:not(:empty){margin:.35rem 0}
-.fh-ai{border-left:4px solid #7c3aed;padding-left:.6rem}.fh-ai__says{display:inline-block;margin-left:.4rem;font-size:.8125rem;font-weight:600;color:#6d28d9}
+.fh-hub .fh-ai{border-left:3px solid #7c3aed;padding-left:.6rem}.fh-hub .fh-ai__says{color:#6d28d9;font-size:.75rem;font-weight:600;white-space:nowrap}
+.fh-ai .fh-ai__says{margin-left:.4rem}
 .fh-read p{margin:0 0 .35rem}.fh-read .fh-pill{white-space:normal}.fh-read .fh-actions{margin:.35rem 0 .15rem}.fh-read:focus-visible{outline:2px solid var(--fh-link);outline-offset:2px}
 .fh-seen{display:grid;gap:.5rem;margin:.5rem 0 .75rem}.fh-seen[hidden]{display:none}.fh-seen img{display:block;max-width:100%;max-height:70vh;border-radius:.375rem}
 .fh-seen__paper{display:flex;align-items:center;gap:.5rem;min-height:2.75rem}.fh-seen__paper a{display:inline-flex;align-items:center;min-height:2.75rem;overflow-wrap:anywhere;min-width:0}.fh-hub .fh-seen__paper .fh-btn{flex:none;min-width:2.75rem;font-size:1.25rem}
 .fh-from__more{align-items:center;margin:0 0 .6rem}.fh-reveal .fh-from__more p{margin:0;font-size:.875rem}.fh-from__more[hidden],.fh-from__more>[hidden]{display:none}
-@media (forced-colors:active){.fh-ai{border-left-color:Highlight}}
 ]])

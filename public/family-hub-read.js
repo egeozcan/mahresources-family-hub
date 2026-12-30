@@ -264,7 +264,7 @@
     for (const file of papers) {
       hub.say(`Uploading ${file.name}…`, { stay: true });
       const id = await hub.upload(file, { category: null });
-      for (const name of ['file_ids[]', ...(hub.isNew(id) ? ['fresh_files[]'] : [])]) {
+      for (const name of ['file_ids[]', ...(hub.uploaded.has(id) ? ['fresh_files[]'] : [])]) {
         const field = element('input', { type: 'hidden', name, value: String(id) });
         field.dataset.fhKeep = '';
         now.append(field);
@@ -275,12 +275,6 @@
   // The answer is in the form it was asked for, or in the one for a new recipe, which may be on another page.
   async function show(id, formId) {
     asked = id;
-    // The message about the one before would lie over this one.
-    document.getElementById('fh-toast').hidden = true;
-    if (formId === NEEDS) {
-      await showFound(id);
-      return;
-    }
     if (!document.getElementById(formId)) {
       location.assign(`${location.pathname}?recipes=1&read=${id}#week-recipe`);
       return;
@@ -314,9 +308,10 @@
   }
   const way = (label, onclick) => element('button', { type: 'button', className: 'fh-btn', textContent: label, onclick });
 
-  // One thing at a time. `work` returns the answer of a task or of the endpoint, or null when she closed the window.
+  // One thing at a time. `work` returns the answer of a task or of the endpoint, or null when she closed the window. What was
+  // found is for the form of a recipe, or for `then`; `none` says that there was nothing.
   let reading = false;
-  async function read(at, work, { doing = '', again = null } = {}) {
+  async function read(at, work, { doing = '', again = null, then = null, none = unread } = {}) {
     if (reading) return;
     reading = true;
     const formId = places()[at].dataset.fhFrom;
@@ -324,10 +319,12 @@
     try {
       const answer = await work();
       if (!answer) tell(at, again ? 'Not read yet.' : '', again ? [way('Read it with AI', again)] : []);
-      else if (!answer.found) unread(at, answer);
+      else if (!answer.found) await none(at, answer);
       else {
         tell(at, '');
-        await show(answer.id, formId);
+        // The message about the one before would lie over this one.
+        document.getElementById('fh-toast').hidden = true;
+        await (then ? then(answer.id) : show(answer.id, formId));
       }
     } catch (error) {
       tell(at, error.message);
@@ -336,18 +333,15 @@
     }
   }
   // A page the hub cannot read: she copies the ingredients herself, as ever. The link stays with the recipe.
-  function unread(at, { id, message, link, ai }) {
+  const openPage = (link) => element('a', { className: 'fh-btn', href: link, target: '_blank', rel: 'noopener noreferrer', textContent: 'Open the page' });
+  function unread(at, { message, link, ai }) {
     const form = formAt(at);
-    // Of several recipes: the page names those of which nothing could be read.
-    if (form?.id === NEEDS) {
-      if (id) showFound(id);
-      ai = false;
-    } else if (link && form && !form.elements.link.value) put(form, { link });
-    tell(at, message ?? 'Nothing could be read this time.', [
+    if (link && form && !form.elements.link.value) put(form, { link });
+    tell(at, message, [
       ...ai ? [way('Read it with AI', () => read(at, () => ask('recipe', { params: { link } })))] : [],
-      ...link ? [element('a', { className: 'fh-btn', href: link, target: '_blank', rel: 'noopener noreferrer', textContent: 'Open the page' })] : [],
+      ...link ? [openPage(link)] : [],
     ]);
-    if (link && !ai) form?.elements.ingredients?.focus();
+    if (link && form && !ai) form.elements.ingredients.focus();
   }
 
   const newKey = () => [...crypto.getRandomValues(new Uint8Array(12))].map((n) => n.toString(16).padStart(2, '0')).join('');
@@ -492,17 +486,19 @@
   // What several recipes need (src/65-from-recipes.lua). Her ticks for the recipes stand in the address, and so do the
   // readings with ingredients for some of them. What she has unticked waits on this device while she is away on the page of
   // a recipe.
-  const NEEDS = 'recipe-needs-form';
-  const needs = () => document.getElementById(NEEDS);
+  const needs = () => document.getElementById('recipe-needs-form');
   const unticked = () => `family-hub-needs:${needs().elements.needs.value}`;
   let there = false;
   async function showFound(id) {
     const got = new URL(location.href).searchParams.get('got');
     inAddress('got', [got, id].filter(Boolean).join('.'));
     await hub.refresh();
-    const line = document.getElementById('recipe-needs-found');
-    line?.focus({ preventScroll: true });
-    line?.scrollIntoView({ block: 'center' });
+    goTo('recipe-needs-found');
+  }
+  function goTo(id) {
+    const el = document.getElementById(id);
+    el?.focus({ preventScroll: true });
+    el?.scrollIntoView({ block: 'center' });
   }
   function showNeeds() {
     const form = needs();
@@ -516,10 +512,8 @@
     }
     // They are on the list: on to that.
     if (there && !form) {
-      const list = document.getElementById('to-buy-h');
-      list?.setAttribute('tabindex', '-1');
-      list?.focus({ preventScroll: true });
-      list?.scrollIntoView({ block: 'center' });
+      document.getElementById('to-buy-h')?.setAttribute('tabindex', '-1');
+      goTo('to-buy-h');
     }
     there = Boolean(form);
     root.querySelectorAll('[data-fh-count]').forEach(({ form: one }) => count(one));
@@ -536,7 +530,7 @@
     const { form } = target;
     if (!form) return;
     count(form);
-    if (form.id !== NEEDS) return;
+    if (form !== needs()) return;
     if (target.name === 'keys[]') {
       const other = [...form.querySelectorAll('[name="keys[]"]')].filter((box) => box.checked !== box.defaultChecked);
       sessionStorage.setItem(unticked(), JSON.stringify(Object.fromEntries(other.map((box) => [box.id, box.checked]))));
@@ -553,11 +547,52 @@
     const button = target.closest('[data-fh-need-read], [data-fh-need-link]');
     if (!button) return;
     const at = places().indexOf(button.closest('[data-fh-from]'));
-    if (button.dataset.fhNeedLink) read(at, () => post('recipe-page', JSON.parse(button.dataset.fhNeedLink)), { doing: 'Reading the page…' });
+    // The page names those of which nothing could be read.
+    const none = async (place, { id, message, link }) => {
+      if (id) await showFound(id);
+      tell(place, message ?? 'Nothing could be read this time.', link ? [openPage(link)] : []);
+    };
+    if (button.dataset.fhNeedLink) read(at, () => post('recipe-page', JSON.parse(button.dataset.fhNeedLink)), { doing: 'Reading the page…', then: showFound, none });
     else {
       const { recipes, eat, resources } = JSON.parse(button.dataset.fhNeedRead);
-      read(at, () => ask('ingredients', { params: { recipes, eat }, ...resources.length && { resources } }));
+      read(at, () => ask('ingredients', { params: { recipes, eat }, ...resources.length && { resources } }), { then: showFound, none });
     }
+  });
+
+  // Ideas for the empty days (src/66-ideas.lua). What she ticks is kept with them, so that it is there after a reload.
+  function askIdeas(el, params) {
+    const { reading: id, days } = params;
+    read(places().indexOf(el.closest('[data-fh-from]')), () => ask('dinners', { params }), {
+      then: async (idea) => {
+        inAddress('ideas', idea);
+        const panel = document.getElementById('plan-ask');
+        if (panel) panel.open = false;
+        await hub.refresh();
+        // Another one for a day: there; and to all of them otherwise.
+        goTo(id ? `idea-${days[0]}` : 'plan-ideas-found');
+      },
+      none: (at) => tell(at, 'No idea came back. Ask once more.'),
+    });
+  }
+  root.addEventListener('submit', (event) => {
+    const form = event.target;
+    if (form.dataset.fhAskIdeas === undefined) return;
+    event.preventDefault();
+    const days = new FormData(form).getAll('days[]');
+    if (days.length) askIdeas(form, { days, wish: form.elements.wish.value.trim() });
+    else tell(places().indexOf(form.closest('[data-fh-from]')), 'Tick a day first.');
+  });
+  root.addEventListener('click', ({ target }) => {
+    const button = target.closest('[data-fh-ideas-ask]');
+    if (button) askIdeas(button, JSON.parse(button.dataset.fhIdeasAsk));
+  });
+  root.addEventListener('change', ({ target }) => {
+    if (target.form?.id !== 'plan-ideas-form') return;
+    const { id } = JSON.parse(target.form.dataset.fhArgs);
+    const on = target.checked;
+    // Kept there, it is nothing a redraw has to put back: by then another dish may stand on that day.
+    // Not kept is not lost: it is still ticked on the page.
+    post('reading', { op: 'change', id, changes: [{ n: Number(target.value), on }] }).then(() => { target.defaultChecked = on; }, () => {});
   });
 
   // The address she is to write down may stand in the form already.

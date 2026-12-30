@@ -58,7 +58,7 @@ do
   eq(table.concat(picks.days, ","), "2026-12-24", "a day")
   eq(#picks.others .. " " .. picks.others[1].id .. " " .. picks.others[1].eat .. " " .. tostring(picks.others[2].eat), "3 12 4 nil", "recipes, each once, with for how many")
   eq(F.text(picks), "2026-12-24.12x4.15.7", "and back")
-local ids = {}
+  local ids = {}
   for i = 1, 22 do ids[i] = i end
   eq(F.text(F.read(table.concat(ids, "."))), table.concat(ids, ".", 1, 20), "twenty at most")
   eq(F.url(F.read("12"), 'a.b"><script>'), "/plugins/family-hub/shopping?needs=12&got=a.b.script#recipe-needs", "nothing of a stranger's address gets into a link")

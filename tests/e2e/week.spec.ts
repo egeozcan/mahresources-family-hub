@@ -828,7 +828,10 @@ test('a day keeps its place while a recipe is being written, and a link brings i
   await saturday.fill('https://example.org/recipes/chicken-tikka-masala');
   await saturday.press('Enter');
   await expect(page.locator('#recipe-form').getByLabel('Name of the dish')).toHaveValue('Chicken tikka masala');
-  await expect(page.locator('#recipe-form')).toContainText('Copy the ingredients from that page');
+  // The hub can read that page itself; where it cannot, it says that they are to be copied (recipe_form_test.lua).
+  const link = page.locator('#week-recipe').getByRole('textbox', { name: 'Address of the page' });
+  await expect(link).toHaveValue('https://example.org/recipes/chicken-tikka-masala');
+  await expect(page.locator('#week-recipe').getByRole('button', { name: 'Read the page' })).toBeVisible();
   await plan({ week, friday: '' });
 });
 
