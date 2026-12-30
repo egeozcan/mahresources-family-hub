@@ -72,21 +72,19 @@ local function reset(role)
     if o.description then row.description = o.description end
     return row
   end
-  -- On a connection of its own: a query does not see what the transaction around it has written.
   function db.mrql_query(q)
-    local seen = lib.before or lib
     local kind, id = q:match("^type = (%a+) AND id = (%d+)$")
-    local one = kind and seen[kind][tonumber(id)]
+    local one = kind and lib[kind][tonumber(id)]
     if kind then return { items = { one and FH.util.copy(one) or nil } } end
     local items = {}
     -- The owner of a group is its `parent`, and any other field is refused.
     if q:find("type = group AND owner", 1, true) then return nil, "unknown or invalid field" end
     local owner = tonumber(q:match("owner = (%d+)") or q:match("parent = (%d+)") or "")
     if owner then
-      for _, row in pairs(q:find("type = note", 1, true) and seen.note or q:find("type = group", 1, true) and seen.group or {}) do if row.ownerId == owner then items[#items + 1] = row end end
+      for _, row in pairs(q:find("type = note", 1, true) and lib.note or q:find("type = group", 1, true) and lib.group or {}) do if row.ownerId == owner then items[#items + 1] = row end end
       return { items = items }
     end
-    if q:find("category = " .. tax.groups.person .. " ", 1, true) then for _, row in pairs(seen.group) do if row.categoryId == tax.groups.person then items[#items + 1] = row end end end
+    if q:find("category = " .. tax.groups.person .. " ", 1, true) then for _, row in pairs(lib.group) do if row.categoryId == tax.groups.person then items[#items + 1] = row end end end
     table.sort(items, function(a, b) return a.name < b.name end)
     return { items = items }
   end
@@ -105,16 +103,7 @@ local function reset(role)
     end
     db["delete_" .. kind] = function(id) lib[kind][id] = nil return true end
   end
-  function db.transaction(fn)
-    local before = { group = {}, relations = {}, note = {} }
-    for name, rows in pairs(before) do for id, row in pairs(lib[name]) do rows[id] = FH.util.copy(row) end end
-    lib.before = before
-    local good = pcall(fn)
-    lib.before = nil
-    if good then return true end
-    for name, rows in pairs(before) do lib[name] = rows end
-    return nil, "rolled back"
-  end
+  H.transactions(db, lib, { "group", "relations", "note" })
   _G.mah = {
     db = db, kv = { get = function(key) return key == "cfg_taxonomy" and tax or lib.kv[key] end, set = function(key, value) lib.kv[key] = value end, delete = function(key) lib.kv[key] = nil end },
     log = function(_, text, more) lib.logged = text .. " " .. tostring(more and more.error) end,

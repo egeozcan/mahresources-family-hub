@@ -5,7 +5,7 @@ local H = dofile("tests/lua/harness.lua")
 H.load_plugin()
 
 local eq, truthy, falsy = H.eq, H.truthy, H.falsy
-local W, A = FH.week, FH.actions
+local W = FH.week
 
 local tax = { groups = {}, notes = {}, resources = {}, default_resource_category = 1 }
 -- Tables, not locals: the host's Lua loses what is assigned to an outer local after an error.
@@ -92,14 +92,14 @@ eq(W.title("2026-12-21", "2026-12-22"), "This week, 21 to 27 December", "title, 
 eq(W.title("2026-12-28", "2026-12-22"), "Next week, 28 December to 3 January 2027", "title across the year")
 
 -- A small host: notes in a table, and just enough MRQL -------------------------
-local notes, asked = {}, { n = 0 }
+local small, asked = { notes = {} }, { n = 0 }
 local function add(id, type_key, name, meta, extra)
   local n = { id = id, noteTypeId = tax.notes[type_key], name = name, meta = meta or {}, entity_type = "note" }
   for k, v in pairs(extra or {}) do n[k] = v end
-  notes[#notes + 1] = n
+  small.notes[#small.notes + 1] = n
   return n
 end
-local function find(id) for i, n in ipairs(notes) do if n.id == id then return n, i end end end
+local function find(id) for i, n in ipairs(small.notes) do if n.id == id then return n, i end end end
 local P = dofile("tests/lua/jsonparse.lua")
 local trips = {}
 local people = {
@@ -120,7 +120,7 @@ mah = {
       local kind = tonumber((q:match("noteType = (%d+)")))
       local from, to = q:match('meta%.week_of >= "(.-)" AND meta%.week_of < "(.-)"')
       local id = tonumber((q:match("AND id = (%d+)")))
-      for _, n in ipairs(notes) do
+      for _, n in ipairs(small.notes) do
         local ok = (kind and n.noteTypeId == kind) or (id and n.id == id)
         if from then ok = ok and n.meta.week_of >= from and n.meta.week_of < to or false end
         if q:find("name = ", 1, true) then ok = ok and q:lower():find('name = "' .. n.name:lower() .. '"', 1, true) or false end
@@ -133,13 +133,13 @@ mah = {
     end,
     query_notes = function(f)
       local out = {}
-      for _, n in ipairs(notes) do
+      for _, n in ipairs(small.notes) do
         if f.note_type_id and n.noteTypeId == f.note_type_id or f.mrql and (f.mrql .. " "):find("id = " .. n.id .. " ", 1, true) then out[#out + 1] = n end
       end
       return out
     end,
     create_note = function(o)
-      return add(900 + #notes, "week_plan", o.name, P.decode(o.meta))
+      return add(900 + #small.notes, "week_plan", o.name, P.decode(o.meta))
     end,
     patch_note = function(id, o)
       find(id).meta = P.decode(o.meta)
@@ -147,6 +147,7 @@ mah = {
     end,
   },
 }
+H.transactions(mah.db, small, { "notes" })
 local RECIPE = "## Ingredients\n- 1 onion\n- 2 carrots\n## Steps\n1. Cook."
 add(1, "recipe", "Lentil soup", {}, { description = RECIPE })
 add(2, "recipe", "Pancakes", {}, { description = "## Ingredients\n- 2 eggs\n- 1 onion" })
@@ -162,10 +163,12 @@ local function env(today, query, can_write)
   return { tax = tax, today = today, query = query or {}, can_write = can_write ~= false, people = {
     { id = 502, name = "Lena <b>Example</b>", short = "Lena" }, { id = 501, name = "Mira Example", short = "Mira" } } }
 end
-local function op(name, args, today) return A.OPS[name](args, env(today or "2026-12-22")) end
+-- What an op answers, or its refusal.
+local function done(good, r) if not good then error(r, 0) end return r end
+local function op(name, args, today) return done(H.op(name, args, env(today or "2026-12-22"))) end
 local function plans()
   local out = {}
-  for _, n in ipairs(notes) do if n.noteTypeId == tax.notes.week_plan then out[#out + 1] = n end end
+  for _, n in ipairs(small.notes) do if n.noteTypeId == tax.notes.week_plan then out[#out + 1] = n end end
   return out
 end
 
@@ -202,7 +205,7 @@ do
   eq(plans()[1].meta.dinners.friday, "Fish fingers", "a day left alone in the form keeps the newer plan")
   eq(op("dinners", { week = "2026-12-21", tuesday = "Pancakes" }).undo, nil, "a second tap changes nothing")
 
-  notes[#notes + 1] = { id = 990, noteTypeId = tax.notes.week_plan, entity_type = "note", name = "copy",
+  small.notes[#small.notes + 1] = { id = 990, noteTypeId = tax.notes.week_plan, entity_type = "note", name = "copy",
     meta = { week_of = "2026-12-21", dinners = { friday = "Copy", sunday = "Roast" } } }
   local gone = op("dinners", { week = "2026-12-21", friday = "" })
   eq(gone.message, "No dinner planned for Fri 25 Dec any more.", "clearing says so")
@@ -351,7 +354,7 @@ end
 do
   local fakehost = dofile("tests/lua/fakehost.lua")
   H.load_plugin()
-  W, A = FH.week, FH.actions
+  W = FH.week
   -- One table over whichever is in use: the host's Lua loses what is assigned to an outer local after an error.
   local S, in_use = FH.shopping, {}
   local host = setmetatable({}, { __index = function(_, k) return in_use.host[k] end, __newindex = function(_, k, v) in_use.host[k] = v end })
@@ -378,7 +381,7 @@ do
     end
   end
   local function run(name, args)
-    local ok, r = pcall(A.OPS[name], args, env("2026-12-22"))
+    local ok, r = H.op(name, args, env("2026-12-22"))
     if ok then return r end
     return nil, type(r) == "table" and r.user or error(r)
   end
@@ -868,7 +871,7 @@ local function week_panel(week, want) return panel(want, week) end
   end
   -- A basket nobody cleared: what was for dinners that are eaten is gone.
   local function on(iso, name, args)
-    local ok, r = pcall(A.OPS[name], args, env(iso))
+    local ok, r = H.op(name, args, env(iso))
     return ok and r or error(type(r) == "table" and r.user or r)
   end
   start()
@@ -1021,7 +1024,7 @@ local function week_panel(week, want) return panel(want, week) end
   local function as(name, args)
     local mine = env("2026-12-22")
     mine.me = { short = name }
-    return A.OPS.dinners(args, mine)
+    return done(H.op("dinners", args, mine))
   end
   as("Jonas", { week = monday, thursday = "Pizza", was_thursday = "" })
   local both_planned = as("Mira", { week = monday, thursday = "Risotto", was_thursday = "" })
@@ -1051,12 +1054,12 @@ local function week_panel(week, want) return panel(want, week) end
     truthy(r.message:find("^Off the list: .* The rest stays%.$"), r.message)
     eq(open(), at_first - 1, "only that one")
     falsy(S.body_html(env("2026-12-22")):find("shop-leftover-1", 1, true), "and she is not asked again")
-    A.OPS.undo_all(r.undo, env("2026-12-22"))
+    done(H.op("undo_all", r.undo, env("2026-12-22")))
     eq(open(), at_first, "undone")
     eq(select(2, S.body_html(env("2026-12-22")):gsub("no dinner needs this", "")), 3, "and asked again")
     r = run("week_take_off", { shown = offered })
     eq(r.message, "They stay on the list.", "nothing ticked")
-    A.OPS[r.undo.op](r.undo, env("2026-12-22"))
+    done(H.op(r.undo.op, r.undo, env("2026-12-22")))
   end
   local spare = nil
   for _, item in pairs(W.unneeded(env("2026-12-22"))) do if item[1] == "no dinner needs this now" then spare = item end end
@@ -1082,7 +1085,7 @@ local function week_panel(week, want) return panel(want, week) end
   local _, n = W.body(with_theo()):gsub("<button.-</button>", ""):gsub(hint:gsub("%p", "%%%0"), "")
   eq(n, 3, "at the dinner, at its row of the plan and at the ingredient")
   local warned = with_theo()
-  eq(A.OPS.dinners({ week = monday, thursday = "Noodles" }, warned).message,
+  eq(done(H.op("dinners", { week = monday, thursday = "Noodles" }, warned)).message,
     "Dinner on Thu 24 Dec: Noodles. Contains peanuts: Lena. Not on the list: 500 g noodles and peanut butter.", "and right after planning it")
   run("dinners", { week = monday, thursday = "" })
   truthy(W.dinner_html(with_theo(), "2026-12-22"):find(hint, 1, true), "on Today")
@@ -1092,7 +1095,7 @@ local function week_panel(week, want) return panel(want, week) end
   -- On an idea, after writing a recipe down, and on its page.
   run("dinners", { week = monday, tuesday = "" })
   truthy(W.body(with_theo({ week = "2026-12-28" })):find("Noodles " .. '<span class="fh-pill fh-pill--warn fh-allergy">' .. hint, 1, true), "at the idea")
-  local pancakes = A.OPS.recipe_add({ name = "Pancakes", ingredients = "2 Eier\nMehl" }, with_theo())
+  local pancakes = done(H.op("recipe_add", { name = "Pancakes", ingredients = "2 Eier\nMehl" }, with_theo()))
   eq(pancakes.message, "Recipe saved: Pancakes. 2 ingredients: 2 Eier and Mehl. Contains eggs: Lena.", "said when it is saved")
   local all_people, taxonomy = FH.ui.people, FH.core.taxonomy
   FH.core.taxonomy = function() return tax end
@@ -1131,7 +1134,7 @@ local function week_panel(week, want) return panel(want, week) end
   eq(typed, "500 g flour\n\nFor the top:\n2 onions\nsalt", "as she would type it")
   eq(W.ingredients_typed({ description = "## Ingredients\n- 1 egg\nBeat it well first.\n- milk", blocks = {} }), nil, "words in between: on its own page")
   eq(W.ingredients_typed({ blocks = { { type = "todos", content = { items = { { label = "2 eggs" } } } } } }), nil, "a to-do block, too")
-  local known, refused = pcall(A.OPS.recipe_add, { name = "onion CAKE", ingredients = "x" }, env("2026-12-22"))
+  local known, refused = H.op("recipe_add", { name = "onion CAKE", ingredients = "x" }, env("2026-12-22"))
   eq(tostring(known) .. refused.url, "false/note?id=" .. cake, "the refusal leads to the recipe there is")
 
   local bare = mah.db.create_note({ name = "Mystery", note_type_id = tax.notes.recipe, meta = "{}", description = "Just know it." }).id

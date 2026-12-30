@@ -19,7 +19,7 @@ local function fresh(opts)
 end
 
 local function run(op, args)
-  local ok, result = pcall(FH.actions.OPS[op], args, env)
+  local ok, result = H.op(op, args, env)
   if ok then return result end
   return nil, type(result) == "table" and result.user or error(result)
 end

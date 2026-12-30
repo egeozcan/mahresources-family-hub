@@ -591,7 +591,6 @@ end
 -- Saving and changing, on a small library ---------------------------------------------------------
 do
   local P = dofile("tests/lua/jsonparse.lua")
-  local A = FH.actions
   local tax = { groups = { person = 1 }, notes = { memory = 9 }, resources = { photo = 2, keepsake = 3 }, default_resource_category = 1 }
   local people = {
     { id = 3, name = "Lena Example", short = "Lena", birthday = "2015-05-02" }, { id = 4, name = "Theo Example", short = "Theo", birthday = "2020-08-21" },
@@ -701,6 +700,7 @@ do
     lib.note[id].resources = keep
     return true
   end
+  H.transactions(db, lib, { "note", "resource", "group" })
   _G.mah = { db = db, html_escape = function(s) return s end, json = { encode = FH.json.encode, decode = P.decode } }
   local function photo(id, o)
     o.id, o.contentType, o.groups, o.meta = id, o.contentType or "image/jpeg", o.groups or {}, o.meta or {}
@@ -709,7 +709,7 @@ do
     return o
   end
   local function run(op, args)
-    local ok, result = pcall(A.OPS[op], args, env)
+    local ok, result = H.op(op, args, env)
     if ok then return result end
     return { error = type(result) == "table" and result.user or tostring(result) }
   end
@@ -802,7 +802,7 @@ do
   r = run("memory", { text = "x", resource_ids = { 15, 19, 21 }, fresh = { 19, 21 }, left_out = { "bad.png" } })
   eq(r.message, "Memory about all of you saved, with its photo. bad.png, notes.txt, broken.jpg are not pictures and were left out.", "the good one is saved")
   eq(table.concat(r.drop, " ") .. "", "19", "only what this save brought is deleted")
-  local ok, refused = pcall(A.OPS.memory, { text = "", resource_ids = { 19 }, fresh = { 19 } }, env)
+  local ok, refused = H.op("memory", { text = "", resource_ids = { 19 }, fresh = { 19 } }, env)
   eq(ok, false, "nothing is left of it")
   eq(refused.user .. " " .. refused.drop[1], "broken.jpg is not a picture and was left out. Write a few words, or choose a photo. 19", "says why, and deletes it")
 
@@ -1029,7 +1029,7 @@ do
     -- Two tabs: the later save does not go over the earlier one unseen, and nothing typed is lost.
     local opened = M.full_text(kite.name, kite.description)
     kite.name = "The red kite"
-    local passed, no = pcall(A.OPS.memory_edit, { id = kite.id, text = "The kite, broken", was_text = opened }, env)
+    local passed, no = H.op("memory_edit", { id = kite.id, text = "The kite, broken", was_text = opened }, env)
     eq(passed, false, "refused")
     truthy(no.user:find("It now reads: “The red kite”", 1, true), "it shows the newer words: " .. no.user)
     eq(no.offer.choices[1].label .. no.offer.choices[1].op.newer.text .. ", " .. no.offer.choices[2].label, "Load the newer oneThe red kite, Save mine anyway", "and both ways on")
@@ -1324,7 +1324,7 @@ end
 
 -- What goes on paper: one key for each choice, kept for everybody ---------------------------------
 do
-  local A, store = FH.actions, {}
+  local store = {}
   _G.mah.kv = {
     set = function(k, v) store[k] = v end, delete = function(k) store[k] = nil end,
     list = function(prefix)
@@ -1334,7 +1334,7 @@ do
     end,
   }
   local function run(op, args)
-    local ok, result = pcall(A.OPS[op], args, {})
+    local ok, result = H.op(op, args, {})
     return ok and result or { error = type(result) == "table" and result.user or tostring(result) }
   end
   local function chosen(year, person)

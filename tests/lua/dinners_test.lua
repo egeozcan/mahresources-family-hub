@@ -59,7 +59,7 @@ local function start(recipes)
 end
 -- Runs an op; for a refusal nil and its words, and the whole of it.
 local function run(name, args, today)
-  local ok, r = pcall(A.OPS[name], args, env(today))
+  local ok, r = H.op(name, args, env(today))
   if ok then return r end
   return nil, type(r) == "table" and r.user or error(r), r
 end
@@ -868,7 +868,7 @@ do
   eq(dinners() .. "|" .. tostring(at.trip.meta.goes_on), "Pie, Pizza, Roast|nil", "one Undo for both")
 
   -- The jobs are named by themselves, or five dinners would hide them.
-  local jobs = mrql
+  local jobs = host.mah.db.mrql_query
   host.mah.db.mrql_query = function(q)
     if q:find("meta.repeats != ", 1, true) and q:find("noteType = " .. tax.notes.todo .. " ", 1, true) then
       return { items = { { id = 77, name = "Water the plants", noteTypeId = tax.notes.todo, meta = { status = "open", due = "2027-01-01", repeats = "weekly" } } } }

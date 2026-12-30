@@ -113,21 +113,7 @@ local function reset()
       return { id = id, name = row.name, description = row.description, tags = tags, resources = row.resources or {} }
     end
   end
-  -- Like the host: a refusal inside takes back what was written.
-  function db.transaction(fn)
-    local before = P.decode(FH.json.encode({ note = {}, group = {} }))
-    for _, kind in ipairs({ "note", "group" }) do
-      for id, row in pairs(lib[kind]) do
-        local copy = {}
-        for k, v in pairs(row) do copy[k] = v end
-        before[kind][id] = copy
-      end
-    end
-    local ok, err = pcall(fn)
-    if ok then return true end
-    lib.note, lib.group = before.note, before.group
-    return nil, tostring(err)
-  end
+  H.transactions(db, lib, { "note", "group", "resource", "calendar" })
   function db.add_tags(kind, id, tags) for _, t in ipairs(tags) do lib[kind][id].tags[t] = true end return true end
   function db.remove_tags(kind, id, tags) for _, t in ipairs(tags) do lib[kind][id].tags[t] = nil end return true end
   _G.mah = {

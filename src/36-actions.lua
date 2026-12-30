@@ -3342,6 +3342,7 @@ local function atomic(fn, args, env)
     if out.good == nil or (out.good and not ok) then return false, tostring(err) end
     return out.good, out.value
 end
+A.atomic = atomic
 
 -- Deletes the files an op wants gone (`drop`), once everything else is written: the host
 -- cannot bring a file back, so it deletes none inside of a transaction.
