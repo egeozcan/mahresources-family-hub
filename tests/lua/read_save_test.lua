@@ -1856,6 +1856,221 @@ do -- Two trainings a week, a camp, a shift: what a letter means of all that is 
     "02-02 - Gym, 02-03 - Gym, 02-04 - Gym")
 end
 
+do -- A series and what changes in it, in one letter: the second is about the first, which is not in the hub yet.
+  local function choir(more)
+    local out = { title = "Choir", about = { "Theo" } }
+    for k, v in pairs(more) do out[k] = v end
+    return out
+  end
+  local WEEKLY = { date = "2027-01-05", repeats = "weekly", time = "17:00", location = "Hall 1" }
+  local function days(from, to) local out = {} for _, row in ipairs(lib.rows) do if row.categoryId == category("event") then
+    for i = 0, FH.dates.diff(from, to) do
+      local day, m = FH.dates.add(from, i), row.meta
+      if day >= m.date and FH.dates.next_round(m.date, m.repeats, day, m.skips, m.repeats_until) == day then out[#out + 1] = day:sub(6) .. " " .. tostring(m.time) .. " " .. tostring(m.location) end
+    end
+  end end table.sort(out) return table.concat(out, ", ") end
+  local function both(what, more, says, now, from, to)
+    for _, first in ipairs({ true, false }) do
+      reset()
+      local entries = first and { choir(WEEKLY), choir(more) } or { choir(more), choir(WEEKLY) }
+      there_and_back(what .. (first and "" or ", the other way round"), entries, nil, function(_, id)
+        eq(days(from, to), now, what .. ": is in the calendar")
+        eq(#saved(id), 2, what .. ": both are saved")
+      end)
+      local id = letter(entries)
+      local texts = {}
+      for i, note in ipairs(view_of(id).entries[first and 2 or 1].notices) do texts[i] = note.text end
+      eq(table.concat(texts, " / "), says, what .. ": is said")
+    end
+  end
+  both("another hour from February on", { date = "2027-02-02", repeats = "weekly", time = "18:00", change = "for_good" }, q("Choir") .. ", every Tue 17:00: from Tue 2 Feb every Tue 18:00.",
+    "01-26 17:00 Hall 1, 02-02 18:00 Hall 1, 02-09 18:00 Hall 1", "2027-01-26", "2027-02-10")
+  both("another hall for one of them", { date = "2027-01-19", location = "Hall 2", change = "once" }, "In this letter, every Tue. New, only on Tue 19 Jan: Hall 2 instead of Hall 1.",
+    "01-12 17:00 Hall 1, 01-19 17:00 Hall 2, 01-26 17:00 Hall 1", "2027-01-12", "2027-01-26")
+  both("none for two weeks", { date = "2027-02-01", ends_on = "2027-02-12", cancelled = true }, "Called off: " .. q("Choir") .. ", Tue 2 Feb and Tue 9 Feb.", "01-26 17:00 Hall 1, 02-16 17:00 Hall 1", "2027-01-26", "2027-02-16")
+  both("the last one", { date = "2027-02-09", cancelled = true, change = "for_good" }, q("Choir") .. " ends on 8 February.", "01-26 17:00 Hall 1, 02-02 17:00 Hall 1", "2027-01-26", "2027-02-16")
+  both("one on another day", { date = "2027-01-21", old_date = "2027-01-19", time = "16:00", change = "once" }, "Moves " .. q("Choir") .. ", Tue 19 Jan, to Thu 21 Jan.", "01-12 17:00 Hall 1, 01-21 16:00 Hall 1, 01-26 17:00 Hall 1", "2027-01-12", "2027-01-26")
+
+  -- Two weekdays are two trainings, and the week off is about both.
+  reset()
+  there_and_back("twice a week, and a week without", { choir(WEEKLY), choir({ date = "2027-01-07", repeats = "weekly", time = "18:00", location = "Hall 2" }), choir({ date = "2027-02-01", ends_on = "2027-02-05", cancelled = true }) }, nil, function()
+    eq(days("2027-01-26", "2027-02-11"), "01-26 17:00 Hall 1, 01-28 18:00 Hall 2, 02-09 17:00 Hall 1, 02-11 18:00 Hall 2", "")
+  end)
+
+  -- Without the series there is nothing to change.
+  local id = letter({ choir(WEEKLY), choir({ date = "2027-02-02", repeats = "weekly", time = "18:00", change = "for_good" }) })
+  change(id, { { n = 1, on = false } })
+  eq(view_of(id).entries[2].does.what, "new", "the series is left out")
+  eq(select(2, save(id)), 200, "")
+  eq(view_of(id).entries[1].does.what, "new", "and stays an entry of its own when the other is saved")
+
+  -- Either of them is taken back by itself.
+  reset()
+  local before = dump()
+  id = letter({ choir(WEEKLY), choir({ date = "2027-02-02", repeats = "weekly", time = "18:00", change = "for_good" }) })
+  save(id)
+  local out = undo(id, { only = 1 })
+  eq(out.error, q("Choir") .. " was changed since then, so it stays.", "the series, which was changed")
+  eq(undo(id, { only = 2 }).message, "Undone.", "the change goes first")
+  eq(days("2027-02-02", "2027-02-02"), "02-02 17:00 Hall 1", "")
+  eq(save(id, { only = 2, photos = {} }).message:find("^Choir: now at 18:00") ~= nil, true, "and is saved again by itself, for what is in the hub now")
+  undo(id, { only = 2 })
+  eq(undo(id, { only = 1 }).message, "Undone.", "")
+  eq(dump(), before, "nothing is left")
+end
+
+do -- The letter says "Football training", and the hub has "Football" twice a week.
+  local ON = { "Tue 16 Feb", "Thu 18 Feb", "Tue 23 Feb", "Thu 25 Feb" }
+  local function twice(more)
+    reset()
+    event(101, "Football", "2026-10-06", { repeats = "weekly", time = "17:00", location = "Gym", owner = THEO })
+    event(102, "Football", "2026-10-08", { repeats = "weekly", time = "18:00", location = "Gym", owner = THEO })
+    local before, entry = dump(), { title = "Football training", about = { "Theo" } }
+    for k, v in pairs(more) do entry[k] = v end
+    return letter({ entry }), before
+  end
+  local function skips() return tostring(find("Football") and W.find("group", 101).meta.skips) .. " " .. tostring(W.find("group", 102).meta.skips) end
+  local function labels(note) local out = {} for i, c in ipairs(note.choices) do out[i] = c.label end return table.concat(out, " | ") end
+
+  local id, before = twice({ date = "2027-02-15", ends_on = "2027-02-26", cancelled = true })
+  local note = view_of(id).entries[1].notices[1]
+  eq(note.text, "Is it " .. q("Football") .. ", " .. ON[1] .. ", " .. ON[2] .. ", " .. ON[3] .. " and " .. ON[4] .. ", that is called off?", "all of it is asked about")
+  eq(labels(note), "Take them off | No | Leave it out", "")
+  press(id, 1, "old", "Take them off")
+  eq(select(2, save(id)), 200, "")
+  eq(skips(), "2027-02-16, 2027-02-23 2027-02-18, 2027-02-25", "and all of it is off")
+  undo(id)
+  eq(dump(), before, "")
+
+  -- Two that may be meant: each with its days, and she says which.
+  id = twice({ title = "Training", date = "2027-02-15", ends_on = "2027-02-26", cancelled = true })
+  event(103, "Swim training", "2026-10-09", { repeats = "weekly", time = "15:00", owner = THEO })
+  event(104, "Band training", "2026-10-05", { repeats = "weekly", time = "15:00", owner = THEO })
+  note = view_of(id).entries[1].notices[1]
+  eq(note.text, "In that time the hub has " .. q("Band training") .. " and " .. q("Swim training") .. ". Is it one of them?", "")
+  eq(labels(note), q("Band training") .. ", Mon 15 Feb and Mon 22 Feb | " .. q("Swim training") .. ", Fri 19 Feb and Fri 26 Feb | Neither | Leave it out", "")
+
+  -- With an hour it is about those.
+  for _, title in ipairs({ "Football", "Football training" }) do
+    id = twice({ title = title, date = "2027-02-15", ends_on = "2027-02-26", time = "17:00", cancelled = true })
+    note = view_of(id).entries[1].notices[1]
+    local has = note.text:find(ON[1] .. " and " .. ON[3], 1, true) and not note.text:find("Thu", 1, true)
+    truthy(has, title .. " at 17:00: " .. note.text)
+    if title ~= "Football" then press(id, 1, "old", "Take them off") end
+    eq(select(2, save(id)), 200, "")
+    eq(skips(), "2027-02-16, 2027-02-23 nil", "the other weekday stays")
+  end
+
+  -- What goes on in another hall, and what ends, may be both.
+  id, before = twice({ date = "2027-02-22", location = "Hall 2", change = "for_good" })
+  note = view_of(id).entries[1].notices[1]
+  eq(note.text, "From Mon 22 Feb on: Hall 2. Which one changes?", "")
+  eq(labels(note), "Both | " .. q("Football") .. ", every Tue 17:00 | " .. q("Football") .. ", every Thu 18:00 | As well | Leave it out", "")
+  press(id, 1, "series", "Both")
+  eq(select(2, save(id)), 200, "")
+  local halls = {}
+  for _, row in ipairs(lib.rows) do if row.name == "Football" then halls[#halls + 1] = row.meta.date .. " " .. row.meta.location .. " " .. tostring(row.meta.repeats_until) end end
+  table.sort(halls)
+  eq(table.concat(halls, ", "), "2026-10-06 Gym 2027-02-22, 2026-10-08 Gym 2027-02-24, 2027-02-23 Hall 2 nil, 2027-02-25 Hall 2 nil", "each from its own next day on")
+  undo(id)
+  eq(dump(), before, "")
+  id = twice({ date = "2027-03-19", cancelled = true, change = "for_good" })
+  note = view_of(id).entries[1].notices[1]
+  eq(labels(note), "Both | " .. q("Football") .. ", every Tue 17:00 | " .. q("Football") .. ", every Thu 18:00 | Leave it | Leave it out", note.text)
+  press(id, 1, "series", "Both")
+  eq(select(2, save(id)), 200, "")
+  eq(W.find("group", 101).meta.repeats_until .. " " .. W.find("group", 102).meta.repeats_until, "2027-03-18 2027-03-18", "both end")
+
+  -- A round that moves to a day that has one of its own: both are said, and the one it was on goes.
+  id, before = twice({ title = "Football", date = "2027-02-18", old_date = "2027-02-16", time = "17:00", change = "once" })
+  eq(view_of(id).entries[1].notices[1].text, "Moves " .. q("Football") .. ", Tue 16 Feb, to Thu 18 Feb.", "from Tuesday to Thursday")
+  eq(select(2, save(id)), 200, "")
+  eq(skips(), "2027-02-16 nil", "Thursday's own stays")
+  undo(id)
+  eq(dump(), before, "")
+  id, before = twice({ title = "Football", date = "2027-02-23", old_date = "2027-02-16", change = "once" })
+  eq(view_of(id).entries[1].notices[1].text, q("Football") .. " is on Tue 23 Feb anyway, at 17:00. What about Tue 16 Feb?", "to the next Tuesday")
+  eq(select(2, save(id)), 200, "")
+  eq(skips(), "2027-02-16 nil", "")
+  undo(id)
+  eq(dump(), before, "")
+end
+
+do -- Moved to a day where it is already.
+  local function dentist() event(103, "Dentist", "2027-02-16", { time = "09:00", owner = THEO }) end
+  local function moved(more)
+    local out = { title = "Dentist", about = { "Theo" }, date = "2027-02-23", old_date = "2027-02-16", change = "once" }
+    for k, v in pairs(more) do out[k] = v end
+    local id = letter({ out })
+    return id, view_of(id).entries[1]
+  end
+  local function chosen(one) for _, c in ipairs(one.notices[1].choices) do if c.chosen then return c.label end end return nil end
+
+  -- Jonas has written the new one down and left the old one.
+  reset()
+  dentist()
+  event(104, "Dentist", "2027-02-23", { time = "11:00", owner = THEO })
+  local before = dump()
+  for _, time in ipairs({ false, "11:00" }) do
+    local id, one = moved({ time = time or nil })
+    eq(one.notices[1].text, q("Dentist") .. " is on Tue 23 Feb already, at 11:00. What about Tue 16 Feb?", "")
+    eq(chosen(one), "Take it off", "")
+    eq(select(2, save(id)), 200, "")
+    eq(W.find("group", 103), nil, "the old one goes")
+    truthy(W.find("group", 104), "and the new one stays")
+    undo(id)
+    eq(dump(), before, "")
+  end
+  -- At another hour it is one more.
+  local _, one = moved({ time = "15:00" })
+  eq(one.notices[1].text, "Moves " .. q("Dentist") .. ", Tue 16 Feb, to Tue 23 Feb.", "")
+  -- He has moved it himself: nothing is left to do.
+  reset()
+  event(103, "Dentist", "2027-02-23", { time = "09:00", owner = THEO })
+  _, one = moved({})
+  eq(one.does.what .. " " .. tostring(one.ticked), "nothing false", "")
+
+  -- Tuesday's is on Thursday, where there is one anyway: it may be both.
+  reset()
+  event(101, "Football", "2026-10-06", { repeats = "weekly", time = "17:00", owner = THEO })
+  event(102, "Football", "2026-10-08", { repeats = "weekly", time = "18:00", owner = THEO })
+  local id
+  id, one = moved({ title = "Football", date = "2027-02-18" })
+  eq(one.notices[1].text, q("Football") .. " is on Thu 18 Feb anyway, at 18:00. What about Tue 16 Feb?", "")
+  eq(chosen(one), nil, "is asked")
+  eq(one.open, "old", "")
+  press(id, 1, "old", "Move it there too")
+  eq(select(2, save(id)), 200, "")
+  eq(W.find("group", 101).meta.skips .. " " .. tostring(W.find("group", 102).meta.skips), "2027-02-16 nil", "")
+  eq(find("Football").meta.date .. " " .. find("Football").meta.time, "2027-02-18 17:00", "at its own hour")
+end
+
+do -- The name of a series stands in a link when it is divided, and signs are taken out of it for that.
+  local EVIL = "Choir &\\#91;property path=x default=\"&\\#60;img src=x onerror=alert(1)&\\#62;\" raw=true&\\#93;"
+  for _, kind in ipairs({ "event", "todo" }) do
+    reset()
+    local id = letter({ { kind = kind, title = EVIL, date = "2027-01-05", repeats = "weekly", time = "17:00", about = { "Theo" } } })
+    eq(select(2, save(id)), 200, "")
+    id = letter({ { kind = kind, title = EVIL, date = "2027-02-02", repeats = "weekly", time = "18:00", change = "for_good", about = { "Theo" } } })
+    eq(select(2, save(id)), 200, "")
+    local seen = 0
+    for _, row in ipairs(lib.rows) do
+      local text = tostring(row.description or "")
+      if text:find("From then on", 1, true) then seen = seen + 1 end
+      falsy(text:find("&\\?#") or text:find("&%a+;"), kind .. ": no entity in " .. text)
+    end
+    eq(seen, 1, kind .. " was divided")
+  end
+  -- Also one that was typed.
+  reset()
+  event(101, "Choir &\\#91;x&\\#93; [y] <b>", "2026-10-06", { repeats = "weekly", time = "17:00", owner = THEO })
+  local out, status = post({ op = "move", id = 101, rule = "event_date", only = "2027-02-02", span = "every", date = "2027-02-02", time = "18:00" })
+  eq(status, 200, tostring(out.error))
+  local text
+  for _, row in ipairs(lib.rows) do text = tostring(row.description or ""):match("From then on: (.*)$") or text end
+  eq(text, "[Choir & #91;x& #93; (y) \226\128\185b\226\128\186](/group?id=101).", "a name of the hub's own")
+end
+
 do -- A shift on another day now: only that one goes, and the new one has its hours.
   reset()
   early(101, "2027-01-04", "2027-01-08")

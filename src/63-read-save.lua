@@ -166,7 +166,15 @@ local function in_order(todo)
         end
         table.insert(out, at, one)
     end
-    return out
+    -- What changes a series that this letter begins comes after all that is new.
+    local first, last = {}, {}
+    for _, one in ipairs(out) do
+        local item = one.does.item
+        local to = item and U.int(item.id):sub(1, 1) == "-" and last or first
+        to[#to + 1] = one
+    end
+    for _, one in ipairs(last) do first[#first + 1] = one end
+    return first
 end
 
 -- Everything there is to know before the first write: { view, open, todo = the entries, files = for each file its entry }.
@@ -302,8 +310,15 @@ local function write_all(args, env)
     reading.saved, reading.state, reading.stays = only and reading.saved or {}, "saved", nil
     if not only then reading.back_as, reading.put = nil, nil end
     local before = touched(reading, env)
+    local made = {}
     for _, one in ipairs(seen.todo) do
+        -- (A series that this letter has begun has its id by now.)
+        for _, does in ipairs({ one.does, unpack(one.does.also or {}) }) do
+            local id = does.item and made[U.int(does.item.id)]
+            if id then does.item.id, does.item.url = id, FH.core.entity_url("group", U.int(id)) end
+        end
         local saved = save_entry(one, reading, seen, args.op, env)
+        if saved.line.at then made[U.int(-one.entry.n)] = saved.line.at[2] end
         reading.saved[#reading.saved + 1], count, last = saved.line, count + 1, saved.line
         for _, id in ipairs(saved.drop or {}) do drop[#drop + 1] = id end
     end

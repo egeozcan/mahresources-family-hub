@@ -126,7 +126,7 @@ R.DONE_BACK = 30     -- days for which a to-do that is done is still told of
 
 -- What the hub has around these entries (as FH.read.now gives them), read once for all of them: { on = { [day] = items },
 -- series, todos, shifts, institutions, persons, contracts, id_documents, recipes }.
-function R.known(env, entries)
+function R.known(env, entries, begun)
     local tax, today, list, want = env.tax, env.today, {}, {}
     local known = { on = {}, series = {}, todos = {}, shifts = {} }
     local people = {}
@@ -172,6 +172,13 @@ function R.known(env, entries)
 
     local data = H.fetch(list)
     for _, q in ipairs(list) do if data[q.key].err or q.complete and data[q.key].truncated then known.partial = true end end
+    -- (`begun`: series that the letter itself begins, which Save has made by the time it comes to what changes in them.)
+    if begun and data.events then
+        local items = {}
+        for i, row in ipairs(data.events.items or {}) do items[i] = row end
+        for _, row in ipairs(begun) do items[#items + 1] = row end
+        data.events.items = items
+    end
     local function rows(key) return data[key] and data[key].items or {} end
     local by_id = {}
     for _, key in ipairs({ "events", "trips" }) do for _, row in ipairs(data[key] and data[key].items or {}) do by_id[key .. U.int(row.id)] = row end end

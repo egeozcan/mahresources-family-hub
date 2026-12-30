@@ -2464,7 +2464,7 @@ local function split_series(kind, row, args, env)
     local ticked = D.parse(old.done_on) and old.done_on:sub(1, 10) < env.today
     for _, k in ipairs(event and {} or ticked and { "rounds", "done_undo" } or { "rounds", "done_on", "done_by", "done_undo" }) do old[k] = nil end
     local copy = copy_of(kind, row, old, row.ownerId, env, "Until " .. D.short(last, env.today) .. ". From then on: ["
-        .. (row.name or ""):gsub("[%[%]\\]", "") .. "](" .. FH.core.entity_url(kind, U.int(row.id)) .. ").")
+        .. FH.read.parts.disarm(((row.name or ""):gsub("\\", ""))) .. "](" .. FH.core.entity_url(kind, U.int(row.id)) .. ").")
     local undo = A.set_meta(kind, row, changes)
     if owner and owner ~= (row.ownerId or 0) then
         undo.owner_id, undo.owner_now = row.ownerId or 0, owner

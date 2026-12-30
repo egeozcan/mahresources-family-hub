@@ -155,7 +155,9 @@ local function start_html(env)
     end
     return back_html() .. U.section("read-start", "Read " .. what_goes(can) .. " with AI",
         '<p class="fh-muted">The AI makes a list of what is on it. You compare it, and only then is anything saved. Before anything goes out you see what, and to whom.</p>'
-        .. '<form id="read-form" autocomplete="off"' .. (can.link and " data-link" or "") .. ">" .. files
+        .. "<noscript>" .. U.notice("This page needs JavaScript. Without it nothing can be read.") .. "</noscript>"
+        -- (method="dialog": before its script is there, a form that is sent would put the letter into the address.)
+        .. '<form id="read-form" method="dialog" autocomplete="off"' .. (can.link and " data-link" or "") .. ">" .. files
         .. '<div class="fh-field"><label for="read-text">' .. (can.images and "Or paste the text of an e-mail" or "Paste the text") .. '</label><textarea class="fh-input" id="read-text" name="text" rows="' .. (can.images and 3 or 8) .. '" maxlength="' .. N.TYPED .. '"></textarea></div>'
         .. U.field("read-note", "Anything to add?", U.input("read-note", "note", "text", "", 'maxlength="300" aria-describedby="read-note-hint" enterkeyhint="done"'))
         .. '<p class="fh-muted fh-read-small" id="read-note-hint">For example <em>this is for Theo</em></p>'
@@ -569,7 +571,7 @@ end
 
 local function tell_html(reading, env)
     if not able(env).available then return "" end
-    return '<details class="fh-in fh-read-tell" id="read-tell"><summary>Something wrong or missing? Tell the AI</summary><form id="read-fix-form" autocomplete="off">'
+    return '<details class="fh-in fh-read-tell" id="read-tell"><summary>Something wrong or missing? Tell the AI</summary><form id="read-fix-form" method="dialog" autocomplete="off">'
         .. '<label for="read-fix">What is wrong or missing?</label><textarea class="fh-input" id="read-fix" name="fix" rows="2" maxlength="1000" aria-describedby="read-fix-hint"></textarea>'
         .. '<p class="fh-muted fh-read-small" id="read-fix-hint">For example <em>the trip is on the 22nd, and Lena has one too</em>. What you have changed stays.</p>'
         .. '<div class="fh-actions"><button type="submit" class="fh-btn"' .. (reading.conversation and "" or " data-read-anew") .. ">" .. (reading.conversation and "Tell the AI" or "Let the AI read it again with this") .. "</button></div></form></details>"
@@ -600,7 +602,7 @@ end
 
 -- Nothing on it: a photo of a birthday cake is a memory, and a letter in small print is read again.
 local function nothing_html(reading, env)
-    local again = able(env).available and '<form id="read-again-form" autocomplete="off">' .. U.field("read-hint", "Is there something on it? Say what to look for", U.input("read-hint", "note", "text", reading.hint or "", 'maxlength="300"'))
+    local again = able(env).available and '<form id="read-again-form" method="dialog" autocomplete="off">' .. U.field("read-hint", "Is there something on it? Say what to look for", U.input("read-hint", "note", "text", reading.hint or "", 'maxlength="300"'))
         .. '<div class="fh-actions"><button type="submit" class="fh-btn">Read it again with AI</button></div></form>' or ""
     return wrap(reading, env, "Nothing here for the hub", '<p class="fh-muted fh-read__sub">' .. esc(label_of(reading) .. (files_text(reading) ~= "" and ", " .. files_text(reading) or "")) .. ". The AI has found no date, no job and nothing else to keep.</p>"
         .. '<div class="fh-read__cols">' .. files_html(reading) .. '<div class="fh-read__main">' .. again .. '<div class="fh-actions">' .. memory_html(reading):gsub('"fh%-link"', '"fh-btn"') .. another_html(env) .. "</div></div></div>")

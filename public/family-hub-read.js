@@ -82,8 +82,27 @@
       const line = byId('fh-capture-text');
       const photos = byId('fh-capture-photos');
       const button = byId('fh-capture-read');
+      // What was pasted, with its lines. The field shows it in one line and cuts a letter off at 1,000 characters: `shown`
+      // is what it made of it, and `cut` what it has no room for.
       let pasted = '';
+      let shown = '';
+      let cut = '';
       let first = null;
+      // What was changed in the field since then counts: a sentence that was taken out is not to go.
+      const words = () => {
+        if (line.value === shown) return pasted;
+        // (It may be cut in the middle of a word.)
+        const goesOn = cut && line.value.endsWith(shown.slice(-9));
+        return `${line.value.split(' / ').join('\n')}${cut && !goesOn ? '\n' : ''}${cut}`.trim();
+      };
+      const forget = () => { pasted = shown = cut = ''; };
+      // The end of `text` behind as many letters as `part` has.
+      const behind = (text, part) => {
+        let left = part.replace(/\s/g, '').length;
+        let at = 0;
+        for (; at < text.length && left; at += 1) if (/\S/.test(text[at])) left -= 1;
+        return text.slice(at);
+      };
       const showWay = () => {
         // It was about what was chosen before.
         first?.remove();
@@ -92,20 +111,31 @@
         const some = photos.files.length;
         button.textContent = some && 'images' in box.dataset ? `Read what is on ${some === 1 ? 'it' : 'them'} with AI` : 'Read this text with AI';
       };
-      // From the paste itself: the field cuts a letter off at 1,000 characters.
       line.addEventListener('paste', (event) => {
         const text = (event.clipboardData?.getData('text') ?? '').trim();
-        if (text.length <= 300 && text.split('\n').length < 5) return;
-        pasted = text;
-        showWay();
+        if (!text || !pasted && text.length <= 300 && text.split('\n').length < 5) return;
+        const { value, selectionStart: from, selectionEnd: to } = line;
+        const [before, after] = [value.slice(0, from), value.slice(to)];
+        const behindAll = from === value.length;
+        // Written over what is in the field, to its end: what it had no room for goes with it.
+        if (!behindAll && !after) cut = '';
+        const all = (behindAll ? [words(), text] : [before, text, after, cut]).map((one) => one.trim()).filter(Boolean).join('\n');
+        // What the field takes of it is there after the event.
+        setTimeout(() => {
+          const rest = event.defaultPrevented ? '' : behind(text, line.value.slice(before.length, line.value.length - after.length));
+          cut = (behindAll ? [cut, rest] : [rest, cut]).filter(Boolean).join('\n');
+          pasted = all;
+          shown = line.value;
+          showWay();
+        });
       }, true);
       line.addEventListener('input', () => {
         if (line.value.trim()) return;
-        pasted = '';
+        forget();
         showWay();
       });
       photos.addEventListener('change', showWay);
-      byId('fh-capture').addEventListener('reset', () => { pasted = ''; setTimeout(showWay); });
+      byId('fh-capture').addEventListener('reset', () => { forget(); setTimeout(showWay); });
       // Photos of a line that was begun before come back later than this script.
       new MutationObserver(showWay).observe(byId('fh-capture-photos-chosen'), { childList: true });
       async function readBox(part = false) {
@@ -115,7 +145,7 @@
           hub.say(many, { bad: true });
           return;
         }
-        const text = pasted;
+        const text = pasted && words();
         const note = text ? '' : line.value.trim();
         const key = await putAside(files, text);
         const answer = await ask({ params: { key, note, text, ...(part && { first: '1' }) }, files });

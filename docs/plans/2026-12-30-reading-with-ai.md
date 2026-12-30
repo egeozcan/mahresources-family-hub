@@ -612,7 +612,8 @@ these buttons or a reading. When the AI is switched off while a letter waits, it
   shortcodes, so it goes through one function first, `FH.read.tame`, in `done` and in the endpoint for links, before anything reaches a form that
 cannot tell it from what was typed: square brackets become round ones,
   angle brackets the typographic kind, control characters go. The same written as a character reference (`&#91;`, `&lsqb;`) gets a
-  space behind its `&`, as the last thing that is done: whatever is taken out after that could join one up again. That leaves no
+  space behind its `&`, as the last thing that is done: whatever is taken out after that could join one up again. So does one with other signs
+  in between (`&\#91;`), since the hub takes signs out of a name that it puts into a link. That leaves no
   shortcode, no HTML, no mention and no remote picture.
 - It carries no op, no id, no link that is followed. A person is one of the names that were
   sent; the hub finds the id. A web address on a card is text until it is saved.
@@ -793,6 +794,21 @@ After the sixth one:
 - A letter that says where something is anyway, and until when, does not end it by itself: she is asked.
 - A shift that is moved was added, and the old one stayed. It goes, and the new one has its hours. A camp that begins a day earlier keeps its last day.
 - The message about a file lay over Save when the mouse was on it. It stands above that now, at any size of the window.
+
+After the seventh one:
+
+- **The name of a series that is divided** stands in a link, and the hub takes backslashes out of it for that. A letter could write a name that became a shortcode
+  by it, once a second letter changed that series, and without sign-in a script ran. The name goes through the filter again now, and
+  the filter leaves nothing that could become one when signs are taken out. It is tested that way, with random texts too.
+- **"Football training" is off for two weeks**, and the hub has "Football" on Tuesdays and Thursdays: it asked about Tuesday alone. The question names all of
+  the days, and a change or an end that may be about both offers "Both". With a time in the letter, only what is at that time is meant.
+- "Tuesday's training is on Thursday", where there is one anyway, changed Thursday's and left Tuesday's. The one that moves comes first now, and where
+  it is on the new day already, only the old one goes.
+- A letter that begins a series and changes it ("Tuesdays at 17:00, from February at 18:00") made two. The page shows the second as a
+  change of the first, and Save writes them in that order, whichever comes first in the letter.
+- What was taken out of the box after a letter was pasted into it went out all the same. What stands in the field counts, with what it had no room for behind it.
+- An account that is limited to one child could not save a photo with what is nobody's. It belongs to that child's part now, also from the box.
+- Without JavaScript the read page says that it needs it, and a letter that is sent nevertheless does not end up in the address.
 
 What sixty entries cost, with 300 events and 300 to-dos in the hub: the page 2.6 seconds, Save about 3. With thirty, which is as many as the AI gives at once, the page takes 0.9.
 

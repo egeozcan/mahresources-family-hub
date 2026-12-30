@@ -301,7 +301,7 @@ local function foot(photo_category, principal, reads)
         .. '<button type="button" class="fh-btn" id="fh-toast-close" aria-label="Dismiss message">'
         .. '<span aria-hidden="true">&times;</span></button></div>'
         .. '<script src="' .. U.ROOT .. "/public/family-hub.js?v=" .. FH.VERSION .. '" data-api="' .. U.API .. '"'
-        .. (photo_category and (' data-photo-category="' .. U.int(photo_category) .. '"') or "") .. (principal and U.positive_int(principal.scopeGroupId) and " data-limited" or "")
+        .. (photo_category and (' data-photo-category="' .. U.int(photo_category) .. '"') or "") .. (principal and U.positive_int(principal.scopeGroupId) and ' data-limited="' .. U.int(U.positive_int(principal.scopeGroupId)) .. '"' or "")
         .. (user and (' data-user="' .. U.int(user) .. '"') or "") .. " defer></script>"
         .. (reads and '<script src="' .. U.ROOT .. "/public/family-hub-read.js?v=" .. FH.VERSION .. '" defer></script>' or "")
 end

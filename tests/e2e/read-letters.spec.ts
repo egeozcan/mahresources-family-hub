@@ -273,6 +273,76 @@ test('a letter that arrives as a text is read from the paste itself', async ({ b
   await ctx.close();
 });
 
+test('what is changed in a pasted text is what goes out', async ({ browser }) => {
+  const { ai } = reading!;
+  const { ctx, page } = await own(browser, reading!);
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const line = page.locator('#fh-capture-text');
+  const paste = async (text: string) => {
+    await page.evaluate((words) => navigator.clipboard.writeText(words), text);
+    await line.focus();
+    await page.keyboard.press('ControlOrMeta+V');
+    await expect(page.locator('#fh-capture-read')).toHaveText('Read this text with AI');
+  };
+  const sent = async () => {
+    ai.reset();
+    ai.answers(letter(false));
+    await page.click('#fh-capture-read');
+    await pressSend(page);
+    await page.waitForURL(/\/read\?id=/);
+    return ai.text();
+  };
+  const lines = ['Dear parents,', 'we go to the museum on Friday.', 'Please keep this to yourself: the teacher is ill.', 'Bring a rain jacket.', 'Yours, class 1b'];
+
+  // A sentence that she takes out of the field stays with her, and what she writes goes along.
+  await page.goto(HUB_PATH);
+  await line.fill('Only for Theo.');
+  await line.press('End');
+  await paste(lines.join('\n'));
+  await line.fill((await line.inputValue()).replace(lines[2], ''));
+  await line.press('End');
+  await line.pressSequentially(' And a lunch box.');
+  let text = await sent();
+  for (const one of ['Only for Theo.', lines[1], lines[3], 'And a lunch box.']) expect(text).toContain(one);
+  expect(text).not.toContain('the teacher is ill');
+
+  // One long line, of which the field holds the beginning only: the rest goes along, once.
+  const long = `First of all: ${'We look at many things. '.repeat(60)}The end of the letter.`;
+  await page.goto(HUB_PATH);
+  await line.fill('');
+  await paste(long);
+  expect((await line.inputValue()).length).toBe(1000);
+  await line.fill((await line.inputValue()).replace('First of all: ', ''));
+  text = await sent();
+  expect(text).not.toContain('First of all');
+  expect(text.match(/We look at many things\./g)).toHaveLength(60);
+  expect(text.match(/The end of the letter\./g)).toHaveLength(1);
+
+  // Untouched it goes as it was written, line by line.
+  await page.goto(HUB_PATH);
+  await line.fill('');
+  await paste(lines.join('\n'));
+  text = await sent();
+  expect(text).toContain(lines.join('\n'));
+  await ctx.close();
+});
+
+test('without a script the page says so, and a letter does not get into the address', async ({ browser }) => {
+  const { ctx, page } = await own(browser, reading!, undefined, { ...PHONE, javaScriptEnabled: false });
+  await page.goto(`${HUB_PATH}/read`);
+  // (Playwright finds no text inside a noscript.)
+  const says = page.locator('#read-start noscript .fh-notice');
+  await expect(says).toBeVisible();
+  await expect(says).toContainText('This page needs JavaScript.');
+  await page.fill('#read-text', 'Dear parents, on Friday we go to the museum.');
+  await page.click('#read-form [type=submit]');
+  await page.fill('#read-note', 'for Theo');
+  await page.press('#read-note', 'Enter');
+  await expect(page.locator('#read-text')).toHaveValue(/museum/);
+  expect(page.url()).toMatch(/\/read$/);
+  await ctx.close();
+});
+
 test('a PDF, which the other device does not have', async ({ browser }) => {
   const { ctx, page, client } = await own(browser, reading!);
   const url = await toCheck(page, reading!.ai, { letter: 'Contract', entries: [{ n: 1, kind: 'contract', title: 'Example Mobile', provider: 'Example Mobile', amount: 20, billing: 'monthly', files: [1] }] }, { files: pdfFile() });

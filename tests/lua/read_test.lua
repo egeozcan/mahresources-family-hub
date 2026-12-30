@@ -115,11 +115,13 @@ do -- What the renderer makes of a text: an entity is a sign again, whatever was
     return (text:gsub("&#[xX](%x+);", function(n) return tonumber(n, 16) < 128 and string.char(tonumber(n, 16)) or "?" end):gsub("&#(%d+);", function(n) return tonumber(n) < 128 and string.char(tonumber(n)) or "?" end):gsub("&(%a+);", NAMES))
   end
   eq(rendered("&#9" .. "1;&#x5B;&lbrack;&lt;"), "[[[<", "")
-  for _, text in ipairs({ "&#9;1;mrql x&#9;3;", "&#6;0;img src=x&#6;2;", "&#&#9;1;", "&&#91;", "&am&amp;p;#91;", "&amp;#91;", "&amp;amp;#91;", "&\226\128\139#91;", "&#\0009\1;1;", "&#9\194\1551;", "&#91", "&lbrack", "&l&lt;t;", "&#x5;b;", "&lt;;;" }) do
+  for _, text in ipairs({ "&#9;1;mrql x&#9;3;", "&#6;0;img src=x&#6;2;", "&#&#9;1;", "&&#91;", "&am&amp;p;#91;", "&amp;#91;", "&amp;amp;#91;", "&\226\128\139#91;", "&#\0009\1;1;", "&#9\194\1551;", "&#91", "&lbrack", "&l&lt;t;", "&#x5;b;", "&lt;;;", "&\\#91;", "&@#91;", "&l\\t;", "&(l)brack;", "&*#*91;" }) do
     for _, whole in ipairs({ R.tame(text), R.tame(text, 100, true), R.tame(text) .. "; " .. R.tame(text) }) do falsy(rendered(whole):find("[%[%]<>]"), "no bracket comes back: " .. text) end
+    -- The hub takes signs out of a name that it puts into a link or a list.
+    for _, sign in ipairs({ "\\", "@", "[%[%]<>@]", "%p" }) do falsy(rendered((R.tame(text):gsub(sign, "")) .. "; "):find("[%[%]<>]"), "nor when signs are taken out later: " .. text) end
   end
   -- And of whatever can be put together from its pieces.
-  local PIECES, seed, back = { "&", "#", ";", "9", "1", "91", "93", "60", "x5b", "lt", "gt", "lbrack", "amp", " ", "\n", "\t", "\226\128\139", "\1", "\194\155", "[", "<", "&amp;", "&#" }, 7, 0
+  local PIECES, seed, back = { "&", "#", ";", "9", "1", "91", "93", "60", "x5b", "lt", "gt", "lbrack", "amp", " ", "\n", "\t", "\226\128\139", "\1", "\194\155", "[", "<", "&amp;", "&#", "\\", "@", "(" }, 7, 0
   for _ = 1, 4000 do
     local text = {}
     for i = 1, 3 + seed % 9 do
@@ -127,7 +129,8 @@ do -- What the renderer makes of a text: an entity is a sign again, whatever was
       text[i] = PIECES[seed % #PIECES + 1]
     end
     text = table.concat(text)
-    if rendered(R.tame(text, 100, seed % 2 == 0) .. "; "):find("[%[%]<>]") then back = back + 1 end
+    local tamed = R.tame(text, 100, seed % 2 == 0)
+    if rendered(tamed .. "; "):find("[%[%]<>]") or rendered((tamed:gsub("[\\@]", "")) .. "; "):find("[%[%]<>]") then back = back + 1 end
   end
   eq(back, 0, "in 4000 of them")
 end

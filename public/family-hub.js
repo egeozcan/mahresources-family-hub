@@ -615,9 +615,10 @@
     if (category) form.append('ResourceCategoryId', category);
     // Whose it is, is written with the memory. A picture that is there already would be
     // linked to this owner and look like a new one, so only an account that may not
-    // upload without an owner names one.
-    const limited = script.dataset.limited !== undefined;
-    if (owner && limited) form.append('OwnerId', owner);
+    // upload without an owner names one: whose it is, or else the group it is limited to.
+    const { limited } = script.dataset;
+    const whose = limited && (owner || limited);
+    if (whose) form.append('OwnerId', whose);
     if (taken) form.append('Meta', JSON.stringify({ taken_on: taken }));
     const response = await fetch('/v1/resource', {
       method: 'POST',
@@ -627,7 +628,7 @@
     const answer = await response.json().catch(() => null);
     if (response.ok) {
       const { ID, OwnerId, ownerId } = Array.isArray(answer) ? answer[0] : answer;
-      if (!limited || String(OwnerId ?? ownerId) === String(owner)) uploaded.add(ID);
+      if (!limited || String(OwnerId ?? ownerId) === String(whose)) uploaded.add(ID);
       return ID;
     }
     // The same picture is already in the library: use that one.

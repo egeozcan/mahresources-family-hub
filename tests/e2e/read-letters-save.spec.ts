@@ -2,9 +2,10 @@
  * What was read becomes entries of the hub: Save with its photos, what has become open meanwhile, what was left out and is
  * added later, a lost answer, and the way back. Against the real host with a provider in this process.
  */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, request as pwRequest, type Page } from '@playwright/test';
 import { offerAI, Reading, startReading } from '../fixtures/ai';
 import { day, HUB_PATH, letter, own, pdfFile, photoOf, seedFamily, toCheck } from '../fixtures/letters';
+import { Client } from '../fixtures/hub';
 import { weekdayOf } from '../fixtures/hub-data';
 import { createGroup, createNote } from '../fixtures/seed';
 
@@ -321,6 +322,49 @@ test('two trainings a week: none for a while, and then another hall for both', a
   await ctx.close();
 });
 
+test('a letter that begins a series and changes it from a day on', async ({ browser }) => {
+  const { ctx, page } = await own(browser, reading!);
+  const entry = { kind: 'event', title: 'Rowing', day_from: 'full', repeats: 'weekly', about: ['Lena'], quote: 'Rowing' };
+  const from = (n: number) => ({ date: day(n), weekday: weekdayOf(day(n)) });
+  await toCheck(page, reading!.ai, { letter: 'From the club', entries: [
+    { ...entry, n: 1, ...from(7), time: '12:00', location: 'Boat house' },
+    { ...entry, n: 2, ...from(28), time: '13:00', change: 'for_good' },
+    { ...entry, n: 3, ...from(14), location: 'Gym', change: 'once', repeats: undefined },
+  ] }, { text: 'Rowing at noon, from the fourth week on at one.' });
+  await expect(page.locator('#read-2')).toContainText('From then on');
+  await expect(page.locator('#read-3')).toContainText('Gym instead of Boat house.');
+  await page.click('#read-save');
+  await expect(title(page)).toHaveText('3 entries are saved');
+  const lessons = (await groups('Rowing')).map(({ Meta: m }) => [m.date, m.repeats_until ?? '', m.time, m.location, m.repeats ?? ''].join(' ')).sort();
+  expect(lessons).toEqual([`${day(7)} ${day(27)} 12:00 Boat house weekly`, `${day(14)}  12:00 Gym `, `${day(28)}  13:00 Boat house weekly`]);
+  await page.getByRole('button', { name: 'Undo all 3' }).click();
+  await expect(title(page)).toHaveText('Check what was read');
+  expect(await groups('Rowing')).toEqual([]);
+  await ctx.close();
+});
+
+test('signs in the name of a series stay signs when it is divided', async ({ browser }) => {
+  const { ctx, page } = await own(browser, reading!);
+  const name = String.raw`Chess &\#91;property path=x default="&\#60;img src=x&\#62;" raw=true&\#93;`;
+  const entry = { n: 1, kind: 'event', title: name, day_from: 'full', repeats: 'weekly', about: ['Theo'], quote: 'Chess' };
+  for (const more of [{ time: '17:00' }, { time: '18:00', change: 'for_good' }]) {
+    const on = day(more.change ? 21 : 7);
+    await toCheck(page, reading!.ai, { letter: 'Club', entries: [{ ...entry, ...more, date: on, weekday: weekdayOf(on) }] }, { text: `Chess at ${more.time}.` });
+    await page.click('#read-save');
+    await expect(title(page)).toHaveText('1 entry is saved');
+  }
+  const all = (await (await reading!.hub.admin.get('/v1/groups', { Name: 'Chess' })).json()) as Array<{ ID: number; Description: string }>;
+  expect(all).toHaveLength(2);
+  for (const { ID, Description } of all) {
+    expect(Description ?? '').not.toMatch(/&\\?[#a-z]/i);
+    await page.goto(`/group?id=${ID}`);
+    await expect(page.locator('img[src="x"]')).toHaveCount(0);
+    if (Description) await expect(page.locator('main')).toContainText('raw=true');
+  }
+  expect(all.filter(({ Description }) => Description?.includes('From then on:'))).toHaveLength(1);
+  await ctx.close();
+});
+
 test('what Save refuses leads to its field', async ({ browser }) => {
   const { ctx, page } = await own(browser, reading!);
   await toCheck(page, reading!.ai, { letter: 'Card', entries: [{ n: 1, kind: 'recipe', title: 'Pear cake', lines: ['3 pears'], steps: 'Bake.', files: [1] }] }, { files: await photoOf(browser, 'Pear cake') });
@@ -343,6 +387,28 @@ test('what Save refuses leads to its field', async ({ browser }) => {
   await expect(page.getByRole('link', { name: 'Pear cake of Helga' })).toBeVisible();
   const recipes = await reading!.hub.admin.get('/v1/notes', { Name: 'Pear cake' });
   expect((await recipes.json() as Array<{ Name: string }>).map((one) => one.Name)).toEqual(['Pear cake of Helga']);
+  await ctx.close();
+});
+
+test('an account that is limited to Theo keeps a photo with what is nobody\'s', async ({ browser }) => {
+  const { hub } = reading!;
+  const user = { username: 'sitter', displayName: 'Sitter Example', password: 'sitterpw1' };
+  expect((await hub.admin.postJSON('/v1/users', { ...user, role: 'user', scopeGroupId: family.theo })).ok()).toBe(true);
+  expect((await hub.admin.postForm('/v1/plugin/scopedAccess', { name: 'family-hub', allowed: 'true' })).ok()).toBe(true);
+  const request = await pwRequest.newContext({ baseURL: hub.baseURL });
+  await request.post('/v1/auth/login', { data: user });
+  const client = new Client(request, (await (await request.get('/v1/auth/me')).json()).csrfToken, user.username);
+  const { ctx, page } = await own(browser, reading!, client);
+  await toCheck(page, reading!.ai, { letter: 'From school', entries: [
+    { n: 1, kind: 'todo', title: 'Return the library card', date: day(5), day_from: 'full', quote: 'card', files: [1] },
+    { n: 2, kind: 'event', title: 'Zoo with the class', date: day(6), day_from: 'full', about: ['Theo'], quote: 'zoo', files: [1] },
+  ] }, { files: await photoOf(browser, 'Library card', { name: 'card.jpg' }) });
+  await page.click('#read-save');
+  await expect(title(page)).toHaveText('2 entries are saved');
+  await expect(page.locator('#read')).toContainText('with its photo');
+  const [card] = await pictures('card') as any[];
+  expect(card.OwnerId).toBe(family.theo);
+  await request.dispose();
   await ctx.close();
 });
 
