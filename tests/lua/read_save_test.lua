@@ -1,0 +1,1032 @@
+-- FH.actions `read_save`, `read_undo` and `file_paper`: what was read from a letter, saved into a library that keeps it, and
+-- taken out again. What the box can save is compared with the same thing typed into it.
+local H = dofile("tests/lua/harness.lua")
+H.load_plugin()
+local W = dofile("tests/lua/writable.lua")
+
+local eq, truthy, falsy = H.eq, H.truthy, H.falsy
+local A, R, N = FH.actions, FH.read, FH.readings
+local lib, post, reset, dump, file = W.lib, W.post, W.reset, W.dump, W.file
+local MIRA, JONAS, THEO, HELGA = W.MIRA, W.JONAS, W.THEO, W.HELGA
+local MIRAS = W.MIRAS
+local JONASES = { userId = 12, username = "jonas", role = "editor" }
+
+-- ---------------------------------------------------------------------------
+-- Helpers
+-- ---------------------------------------------------------------------------
+
+local function env_of(principal) return N.env({ principal = principal or MIRAS }) end
+
+-- A reading as the task keeps it, of an answer with these entries. `more` has `files`, a number of photos or a list of
+-- files, and whatever else the answer says.
+local function letter(entries, more)
+  more = more or {}
+  local reply = { entries = entries, more = more.more, more_after = more.more_after, letter = "School letter" }
+  for i, e in ipairs(entries) do e.n, e.kind, e.day_from = e.n or i, e.kind or "event", e.day_from or "full" end
+  local files = more.files or 0
+  if type(files) == "number" then
+    local n = files
+    files = {}
+    for i = 1, n do files[i] = { name = "IMG_" .. i .. ".jpg", kind = "image" } end
+  end
+  local env = env_of(more.principal)
+  local answer = R.check(reply, env, { files = #files })
+  local reading = N.create(env, { kind = "letter", files = files, entries = answer.entries, letter = answer.letter, more = answer.more, rest_of = more.rest_of })
+  if more.side then
+    for n, mine in pairs(more.side) do reading.side.entries[tostring(n)] = mine end
+    reading.side.about, reading.side.answers = more.side.about, more.side.answers
+    reading.side.entries.about, reading.side.entries.answers = nil, nil
+    N.save(env, reading)
+  end
+  return reading.id
+end
+local function reading_of(id, principal) return N.get(env_of(principal), id) end
+local function view_of(id) return R.view(reading_of(id), env_of()) end
+
+-- Presses the button with this label under a question of entry n, or of the letter with n nil.
+local function press(id, n, key, label)
+  local reading, view, labels = reading_of(id), view_of(id), {}
+  for _, note in ipairs(n and view.entries[n].notices or view.top) do
+    for _, c in ipairs(note.key == key and note.choices or {}) do
+      labels[#labels + 1] = c.label
+      if c.label == label then
+        eq(#N.change(env_of(), reading, { { n = n, answers = { [key] = c.value } } }), 0, "the answer can be used")
+        N.save(env_of(), reading)
+        return
+      end
+    end
+  end
+  error("no " .. label .. " under " .. key .. ": " .. table.concat(labels, " | "), 2)
+end
+local function change(id, changes)
+  local reading = reading_of(id)
+  local refused = N.change(env_of(), reading, changes)
+  N.save(env_of(), reading)
+  return refused
+end
+
+-- Saves as the page does: asks first, uploads what is to be kept, and sends that along. `more` goes into the op.
+local function save(id, more, principal)
+  local op = { op = "read_save", id = id }
+  for k, v in pairs(more or {}) do op[k] = v end
+  if not (more and more.photos) then
+    op.check = true
+    local first = post(op, principal)
+    op.check = nil
+    if not first.ok or next(first.open) then return first, 400 end
+    local files = reading_of(id, principal).files
+    op.photos, op.fresh = {}, {}
+    for _, n in ipairs(first.keep) do
+      op.photos[tostring(n)] = file(files[n].name)
+      op.fresh[#op.fresh + 1] = op.photos[tostring(n)]
+    end
+  end
+  return post(op, principal)
+end
+local function undo(id, more, principal)
+  local op = { op = "read_undo", id = id }
+  for k, v in pairs(more or {}) do op[k] = v end
+  return post(op, principal)
+end
+local function saved(id) return reading_of(id).saved or {} end
+
+local function event(id, name, date, more)
+  more = more or {}
+  local meta = { date = date }
+  for _, key in ipairs({ "time", "time_to", "location", "ends_on", "repeats", "repeats_until", "skips", "with", "kind" }) do meta[key] = more[key] end
+  local row = W.row("event", id, name, meta, more)
+  row.tags, row.linked = {}, { notes = {}, groups = {} }
+  return row
+end
+local function todo(id, name, due, more)
+  more = more or {}
+  local row = W.row("todo", id, name, { due = due, status = "open", time = more.time, repeats = more.repeats, school_days = more.school_days, with = more.with }, more)
+  row.tags, row.linked = {}, { notes = {}, groups = {} }
+  return row
+end
+local function group(carrier, id, name, meta, more)
+  local row = W.row(carrier, id, name, meta, more)
+  row.tags, row.linked = {}, { notes = {}, groups = {} }
+  return row
+end
+local function find(name)
+  local out = nil
+  for _, row in ipairs(lib.rows) do if row.name == name then out = row end end
+  return out
+end
+local function count(kind) local n = 0 for _, row in ipairs(lib.rows) do if row.entity_type == kind then n = n + 1 end end return n end
+local function category(carrier) return W.tax.resources[carrier] or W.tax.groups[carrier] or W.tax.notes[carrier] end
+local q = function(name) return "\226\128\156" .. name .. "\226\128\157" end
+
+-- Saves a letter and takes it back: nothing may be left of it. What was saved is looked at in between.
+local function there_and_back(what, entries, more, look)
+  local before = dump()
+  local id = letter(entries, more)
+  local out, status = save(id)
+  eq(status, 200, what .. ": saved" .. (out.error and ", " .. out.error or ""))
+  if status ~= 200 then return end
+  eq(reading_of(id).state, "saved", what .. ": the reading is saved")
+  look(out, id)
+  local back = undo(id)
+  eq(back.message, "Undone.", what .. ": undone")
+  eq(dump(), before, what .. ": and nothing is left of it")
+  eq(reading_of(id).state, "open", what .. ": the letter is open again")
+  eq(reading_of(id).saved, nil, what .. ": with nothing saved")
+end
+
+-- ---------------------------------------------------------------------------
+-- What the box can save: typed and read give the same
+-- ---------------------------------------------------------------------------
+
+-- Everything there is to see of what was written, and the undo with it. (Both begin with the same ids.)
+local function typed(lines, setup)
+  reset()
+  if setup then setup() end
+  local out, ops = {}, {}
+  for i, line in ipairs(lines) do
+    local answer, status = post({ op = "capture", text = line, touched = "kind", kind = lines.kind })
+    eq(status, 200, "typed: " .. line .. (answer.error and ", " .. answer.error or ""))
+    out[i], ops[i] = answer.message:gsub(" Who [%w ]+%?$", ""):gsub(" It stands under %a+%.", ""):gsub(" Whose job is it%?", ""), answer.undo
+  end
+  return dump(), table.concat(out, "\n"), FH.json.encode(ops)
+end
+local function read(entries, setup)
+  reset()
+  if setup then setup() end
+  local id = letter(entries)
+  local out, status = save(id)
+  eq(status, 200, "read" .. (out.error and ", " .. out.error or ""))
+  local said, ops = {}, {}
+  for i, line in ipairs(saved(id)) do
+    said[i] = line.text
+    ops[i] = #line.steps[1].ops == 1 and line.steps[1].ops[1] or { op = "undo_all", ops = line.steps[1].ops }
+  end
+  return dump(), table.concat(said, "\n"), FH.json.encode(ops), id
+end
+local function same(what, lines, entries, setup)
+  local rows, said, ops = typed(lines, setup)
+  local before = dump()
+  local r_rows, r_said, r_ops = read(entries, setup)
+  eq(r_rows, rows, what .. ": the same entries")
+  eq(r_said, said, what .. ": in the same words")
+  -- (The lines of a list have a number of their own, which goes on.)
+  eq((r_ops:gsub("fh%-%d+%-%d+", "")), (ops:gsub("fh%-%d+%-%d+", "")), what .. ": with the same undo")
+  reset()
+  if setup then setup() end
+  local was = dump()
+  local id = letter(entries)
+  save(id)
+  truthy(dump() ~= was and before ~= was, what .. ": something is there")
+  eq(undo(id).message, "Undone.", what .. ": undone")
+  return was, dump()
+end
+
+do
+  local was, now = same("an event with a companion", { "Museum trip Theo and Lena Friday 15 January 8:00-15:30" },
+    { { title = "Museum trip", date = "2027-01-15", time = "08:00", time_to = "15:30", about = { "Theo", "Lena" } } })
+  eq(now, was, "and gone")
+  same("an event of everybody", { "Museum trip Fri 15 January 8:00 all of us" }, { { title = "Museum trip", date = "2027-01-15", time = "08:00", about = "all" } })
+  same("what comes every week until a day", { "Football Theo every Monday 16:00 from 11 January until 29 March" },
+    { { title = "Football", date = "2027-01-11", time = "16:00", repeats = "weekly", repeats_until = "2027-03-29", about = { "Theo" } } })
+  same("a shift", { "Late shift Jonas 14 January 14:00-22:00" }, { { title = "Late shift", shift = "late", date = "2027-01-14", time = "14:00", time_to = "22:00", about = { "Jonas" } } })
+  same("a to-do", { "Return the form of Theo by Wednesday 13 January" }, { { kind = "todo", title = "Return the form of Theo", date = "2027-01-13", about = { "Theo" } } })
+  same("a note", { kind = "note", "The code of the shed is under the mat" }, { { kind = "note", title = "The code of the shed is under the mat" } })
+  local list, left = same("a shopping list", { "buy 2 eggs, milk" }, { { kind = "shopping", title = "To buy", lines = { "2 eggs", "milk" } } })
+  eq(left:gsub("\nnote | %d+ | Shopping |  | {} | nil | {} |  | $", ""), list, "of which only the empty list stays, as after typing")
+end
+
+do -- "Herbstferien" leaves out the homework, and Undo brings it back
+  local function homework()
+    todo(60, "Theo homework", "2027-01-04", { repeats = "weekdays", school_days = true })
+    event(61, "Swimming", "2027-01-05", { repeats = "weekly", owner = THEO })
+  end
+  local was, now = same("holidays", { "Herbstferien (no school) Theo 4 to 8 January" }, { { title = "Herbstferien", date = "2027-01-04", ends_on = "2027-01-08", no_school = true, about = { "Theo" } } }, homework)
+  eq(now, was, "the homework is asked for again")
+  reset()
+  homework()
+  local id = letter({ { title = "Herbstferien", date = "2027-01-04", ends_on = "2027-01-08", no_school = true, about = { "Theo" } } })
+  save(id)
+  eq(find("Theo homework").meta.due, "2027-01-11", "left out until they are over")
+end
+
+do -- a recipe is what recipe_add makes of the same fields
+  local fields = { name = "Waffles", ingredients = "2 eggs\n250 g flour", how = "Mix.\nBake.", servings = "4", prep_minutes = "10", cook_minutes = "15", meal = "breakfast", week = "2026-12-30" }
+  reset()
+  local by_hand = { op = "recipe_add" }
+  for k, v in pairs(fields) do by_hand[k] = v end
+  local out = post(by_hand)
+  local rows = dump()
+  local r_rows, said, ops = read({ { kind = "recipe", title = "Waffles", lines = { "2 eggs", "250 g flour" }, steps = "Mix.\nBake.", servings = 4, prep_minutes = 10, cook_minutes = 15, course = "breakfast" } })
+  eq(r_rows, rows, "a recipe: the same note")
+  eq(said, out.message, "in the same words")
+  eq(ops, FH.json.encode({ out.undo }), "with the same undo")
+end
+
+-- ---------------------------------------------------------------------------
+-- Every kind, saved and undone
+-- ---------------------------------------------------------------------------
+
+reset()
+there_and_back("a trip with its photo", { { title = "Trip to the museum", date = "2027-01-15", time = "08:00", about = { "Theo" }, bring = { "lunch box", "rain jacket" }, details = "Main entrance.", location = "Example Museum" } }, { files = 1 }, function(out, id)
+  local trip = find("Trip to the museum")
+  eq(trip.description, "Main entrance.\n\nPlease bring:\n- lunch box\n- rain jacket", "with what the letter says beside it")
+  eq(trip.meta.location .. trip.ownerId, "Example Museum" .. THEO, "and where, and whose it is")
+  eq(find("IMG_1.jpg").ownerId, trip.id, "its photo is its own")
+  eq(out.message, "Event " .. q("Trip to the museum") .. " added for Theo, Fri 15 Jan 08:00, with its photo.", "one entry says what happened itself")
+  eq(out.saved .. out.url, "1/group?id=" .. trip.id, "with the way to it")
+  eq(FH.json.encode(out.undo), '{"id":"' .. id .. '","op":"read_undo"}', "and its undo")
+  local line = saved(id)[1]
+  eq(line.n .. line.title .. line.text .. line.url, 1 .. "Trip to the museum" .. out.message .. out.url, "the reading remembers it")
+  eq(line.files["1"], find("IMG_1.jpg").id, "with what became of the photo")
+end)
+
+there_and_back("a job for two children", { { kind = "todo", title = "Order the class photo", date = "2027-01-13", about = { "Theo", "Lena" }, details = "8 euros each." } }, { files = 1, side = { [1] = { fields = { whose = MIRA } } } }, function()
+  local job = find("Order the class photo")
+  eq(job.description, "8 euros each.\n\nAbout Theo and Lena.", "says whom it is about")
+  eq(job.ownerId, MIRA, "and is whose job it is")
+  truthy(find("IMG_1.jpg").linked.notes[job.id], "with its photo")
+end)
+
+there_and_back("a note", { { kind = "note", title = "The wifi password", details = "Sunflower 12", about = { "Theo" } } }, nil, function(out)
+  eq(find("The wifi password").description, "Sunflower 12", "with all of it")
+  eq(find("The wifi password").ownerId, THEO, "and whom it is about")
+  truthy(out.message:find(FH.capture.READ_BY_ALL, 1, true), "a password is read by everybody, which is said as in the box")
+end)
+
+group("residence", 70, "Example Street 5", { kind = "house", moved_in = "2020-03-01" })
+group("residence", 71, "The cabin", { kind = "holiday_home", moved_in = "2024-03-01" })
+there_and_back("a receipt", { { kind = "receipt", store = "Example Shop", amount = 39.9, date = "2026-12-28", warranty_until = "2028-12-28", for_tax = true } }, { files = 1 }, function(out)
+  local paper = find("Receipt Example Shop, 28 Dec")
+  eq(paper.resourceCategoryId, category("receipt"), "is filed as one")
+  eq(paper.meta.store .. paper.meta.amount .. paper.meta.purchased_on .. paper.meta.warranty_until, "Example Shop39.92026-12-282028-12-28", "with its fields")
+  eq(paper.ownerId, 70, "under the home, and not under the holiday home they have for less long")
+  truthy(paper.tags[8], "with the tag for the tax")
+  eq(out.message, "Receipt filed: " .. q("Receipt Example Shop, 28 Dec") .. ", under Example Street 5.", "in words")
+end)
+
+there_and_back("a passport on two photos", { { kind = "id_document", document_kind = "passport", number = "C01X", expires_on = "2031-01-01", about = { "Theo" } } }, { files = 2 }, function(out)
+  local first, second = find("Passport Theo"), find("Passport Theo, page 2")
+  eq(first.meta.number .. first.meta.expires_on .. first.meta.kind .. first.ownerId, "C01X2031-01-01passport" .. THEO, "the first has the fields and is Theo's")
+  eq(second.resourceCategoryId .. second.ownerId, category("id_document") .. "" .. THEO, "and so is the second page")
+  eq(next(second.meta), nil, "which has none, so that the hub asks once and not twice")
+  eq(out.message, "ID filed: " .. q("Passport Theo") .. ", under Theo, 2 pages.", "")
+end)
+
+there_and_back("a vaccination with the next one", { { kind = "medical_record", record_kind = "vaccination", provider = "Dr Example", date = "2026-12-20", next_due = "2027-06-20", next_due_for = "Tetanus", about = { "Theo" } } }, { files = 1 }, function()
+  local paper = nil
+  for _, row in ipairs(lib.rows) do if row.resourceCategoryId == category("medical_record") then paper = row end end
+  eq(paper.ownerId .. paper.meta.next_due, THEO .. "2027-06-20", "Theo's, with the day")
+  eq(paper.description, "Next due: Tetanus", "and what it is for, which has no field")
+end)
+
+there_and_back("a manual", { { kind = "manual", product = "Kettle", model = "K1", serial_number = "SN1" } }, { files = { { name = "kettle.pdf", kind = "pdf" } } }, function()
+  local paper = find("Manual Kettle")
+  eq(paper.resourceCategoryId .. paper.meta.model .. paper.meta.serial_number .. paper.ownerId, category("manual") .. "K1SN170", "a PDF like a photo")
+end)
+
+there_and_back("a contract", { { kind = "contract", provider = "Example Energy", contract_kind = "utilities", amount = 80, billing = "monthly", starts_on = "2026-01-01", notice = 1, notice_unit = "months", renews_for = 12, details = "Green power." } }, { files = 2 }, function(out)
+  local made = find("Example Energy")
+  eq(made.categoryId .. made.meta.status .. made.meta.cost .. made.meta.kind .. made.meta.provider, category("contract") .. "active80utilitiesExample Energy", "with its fields")
+  eq(made.description, "Notice period: 1 month. It goes on for 12 months each time.\n\nGreen power.", "and in words what has none")
+  local paper = find("Contract Example Energy")
+  eq(paper.resourceCategoryId .. paper.meta.provider .. paper.ownerId, category("contract_document") .. "Example Energy" .. made.id, "its paper lies with it")
+  eq(find("Contract Example Energy, page 2").ownerId, made.id, "all of it")
+  eq(out.message, "Contract saved: " .. q("Example Energy") .. ". The files are kept with it.", "")
+end)
+
+there_and_back("a contact", { { kind = "contact", company = "Example Plumbing", trade = "Plumber", person = "Mia Muster", phone = "030 5550123", address = "Example Road 1", customer_number = "K-1", details = "Comes on Saturdays." } }, { files = 1 }, function(out)
+  local made = find("Example Plumbing")
+  eq(made.categoryId .. made.meta.phone .. made.meta.contact_person .. made.meta.address .. made.meta.client_number, category("institution") .. "030 5550123Mia MusterExample Road 1K-1", "a place with its fields")
+  eq(made.description, "Plumber\n\nComes on Saturdays.", "and what it is, which has none")
+  eq(find("IMG_1.jpg").ownerId, made.id, "the card lies with it")
+  eq(out.message, "Contact saved: " .. q("Example Plumbing") .. ". Its photo is kept with it.", "")
+end)
+
+there_and_back("a person", { { kind = "contact", company = "Music School", person = "Mia Muster", phone = "030 5550123", address = "Example Road 1" } }, { files = 1, side = { [1] = { fields = { save_as = "person" } } } }, function(out)
+  local made = find("Mia Muster")
+  eq(made.categoryId .. made.meta.phone .. made.meta.role, category("person") .. "030 5550123other", "somebody with a number, who is none of the family")
+  eq(made.description, "Music School\nExample Road 1", "and the rest in words")
+  eq(find("IMG_1.jpg"), nil, "the picture of the card stays out of the album")
+  eq(out.message, "Person saved: " .. q("Mia Muster") .. ". The number stands on the People page.", "")
+end)
+
+there_and_back("a recipe with its photo and a PDF", { { kind = "recipe", title = "Waffles", lines = { "2 eggs" }, steps = "Bake.", files = { 1, 2 } } }, { files = { { name = "IMG_1.jpg", kind = "image" }, { name = "waffles.pdf", kind = "pdf" } } }, function(_, id)
+  local note = find("Waffles")
+  truthy(find("IMG_1.jpg").linked.notes[note.id] and find("waffles.pdf").linked.notes[note.id], "both are kept with it")
+  eq(saved(id)[1].offers[1].label, "Plan it", "and what comes next is offered beside it")
+end)
+
+there_and_back("an event with a PDF", { { title = "Parents' evening", date = "2027-01-19", time = "19:00", about = { "Theo" } } }, { files = { { name = "letter.pdf", kind = "pdf" } } }, function(out)
+  eq(find("letter.pdf").ownerId, find("Parents' evening").id, "which is kept with it")
+  truthy(out.message:find("The PDF is kept with it.", 1, true), "and said")
+end)
+
+-- ---------------------------------------------------------------------------
+-- What is in the hub already
+-- ---------------------------------------------------------------------------
+
+reset()
+event(50, "Trip to the museum", "2027-01-15", { time = "08:00", owner = THEO, description = "Hers." })
+there_and_back("more about a trip", { { title = "Trip to the museum", date = "2027-01-15", about = { "Theo" }, bring = { "rain jacket" }, details = "Main entrance." } }, { files = 1 }, function(out, id)
+  eq(find("Trip to the museum").description, "Hers.\n\nMain entrance.\n\nPlease bring: rain jacket", "stands under what was there")
+  eq(find("IMG_1.jpg").ownerId, 50, "the photo is kept with it")
+  eq(out.message, "Added to " .. q("Trip to the museum") .. ": what to bring, the details. The photo is kept with it.", "")
+  eq(saved(id)[1].url, "/group?id=50", "with the way to it")
+end)
+there_and_back("a trip that has moved", { { title = "Trip to the museum", date = "2027-01-22", old_date = "2027-01-15", change = "once", time = "08:30", about = { "Theo" }, bring = { "a pen" } } }, nil, function(out)
+  local trip = find("Trip to the museum")
+  eq(trip.meta.date .. trip.meta.time .. trip.description, "2027-01-2208:30Hers.\n\nPlease bring: a pen", "to its day, with what is new")
+  eq(count("group"), 6, "and it is still the same one")
+  eq(out.message, "Trip to the museum: moved to Fri 22 Jan, now at 08:30. Added to " .. q("Trip to the museum") .. ": what to bring.", "")
+end)
+there_and_back("a trip that is off", { { title = "Trip to the museum", date = "2027-01-15", cancelled = true, about = { "Theo" } } }, { files = 1 }, function(out, id)
+  eq(find("Trip to the museum"), nil, "is gone")
+  eq(find("IMG_1.jpg"), nil, "and no photo is kept with what is not there")
+  eq(out.message, "Removed Trip to the museum, Fri 15 Jan 08:00.", "")
+  eq(tostring(saved(id)[1].url) .. saved(id)[1].title, "nilTrip to the museum", "it has no page any more, but a name")
+end)
+eq(find("Trip to the museum").description, "Hers.", "and is back with all it had")
+
+do -- one round of a series elsewhere, and a new weekday from February on, in one letter
+  local entries = { { title = "Swimming", date = "2027-01-19", location = "Hall B", about = { "Theo" }, bring = { "goggles" } }, { title = "Swimming", date = "2027-02-04", time = "17:00", repeats = "weekly", about = { "Theo" } } }
+  reset()
+  event(50, "Swimming", "2027-01-05", { time = "16:00", owner = THEO, repeats = "weekly", location = "Pool" })
+  todo(60, "Pack the swimming bag for Theo", "2027-01-05", { repeats = "weekly" })
+  local before = dump()
+  local id = letter(entries)
+  local open = save(id)
+  eq(FH.json.encode(open), '{"ok":true,"open":[{"key":"series","n":2}]}', "what is open is asked")
+  eq(dump(), before, "and nothing was saved")
+  press(id, 2, "series", "Instead")
+  eq(save(id).message, "2 saved.", "both are saved")
+  local rounds = {}
+  for _, row in ipairs(lib.rows) do if row.name == "Swimming" then rounds[#rounds + 1] = row.meta.date .. " " .. tostring(row.meta.time) .. " " .. tostring(row.meta.location) .. " " .. tostring(row.meta.repeats) .. " " .. tostring(row.meta.repeats_until) .. " " .. row.description end end
+  table.sort(rounds)
+  eq(table.concat(rounds, " | "), "2027-01-05 16:00 Pool weekly 2027-02-01 Until Mon 1 Feb. From then on: [Swimming](/group?id=50). | "
+    .. "2027-01-19 16:00 Hall B nil nil Only this time, in place of Tue 19 Jan. It comes every week.\n\nPlease bring: goggles | 2027-02-04 17:00 Pool weekly nil ", "one round of its own, and two halves")
+  eq(undo(id).message, "Undone.", "")
+  eq(dump(), before, "one Undo takes it all back")
+end
+
+do -- two entries about the same round: the second goes to the one that the first has made
+  reset()
+  event(50, "Swimming", "2027-01-05", { time = "16:00", owner = THEO, repeats = "weekly" })
+  local before = dump()
+  local id = letter({ { title = "Swimming", date = "2027-01-19", bring = { "goggles" }, about = { "Theo" } }, { title = "Swimming", date = "2027-01-19", details = "Parents may watch.", about = { "Theo" } } })
+  eq(save(id).message, "2 saved.", "")
+  eq(count("group"), 7, "one entry for that day beside the series")
+  eq(find("Swimming").description, "Only this time, in place of Tue 19 Jan. It comes every week.\n\nPlease bring: goggles\n\nParents may watch.", "with both")
+  eq(undo(id).message, "Undone.", "")
+  eq(dump(), before, "")
+end
+
+do -- a round is called off, with what hangs on it as an offer
+  reset()
+  event(50, "Swimming", "2027-01-08", { time = "16:00", owner = THEO, repeats = "weekly" })
+  todo(60, "Pack the swimming bag for Theo", "2027-01-15", { repeats = "weekly" })
+  local before = dump()
+  local id = letter({ { title = "Swimming", date = "2027-01-15", cancelled = true, about = { "Theo" } } })
+  eq(save(id).message, "Swimming: not on Fri 15 Jan.", "only that one")
+  local only_off = dump()
+  local line = saved(id)[1]
+  eq(line.offers[1].label .. tostring(line.offers[1].taken), "Skip Pack the swimming bag for Theo toonil", "the bag is offered")
+  local out = post({ op = "read_save", id = id, only = 1, also = 1 })
+  eq(find("Pack the swimming bag for Theo").meta.due, "2027-01-22", "and skipped when she says so")
+  eq(FH.json.encode(out.undo), '{"also":1,"id":"' .. id .. '","only":1,"op":"read_undo"}', "with an undo of its own")
+  eq(saved(id)[1].offers[1].taken, true, "the page knows that it is done")
+  eq(post({ op = "read_save", id = id, only = 1, also = 1 }).error, "That was done already. Reload the page.", "once")
+  eq(post(out.undo).message, "Undone.", "")
+  eq(dump(), only_off, "that alone is taken back")
+  eq(tostring(saved(id)[1].offers[1].taken) .. reading_of(id).state, "nilsaved", "and may be taken again")
+  post({ op = "read_save", id = id, only = 1, also = 1 })
+  eq(undo(id).message, "Undone.", "")
+  eq(dump(), before, "the undo of the letter takes it along")
+end
+
+do -- a series ends
+  reset()
+  event(50, "Swimming", "2027-01-05", { time = "16:00", owner = THEO, repeats = "weekly" })
+  there_and_back("a course that ends", { { title = "Swimming", repeats_until = "2027-02-02", change = "for_good", about = { "Theo" } } }, nil, function() eq(find("Swimming").meta.repeats_until, "2027-02-02", "has a last day") end)
+end
+
+do -- called off: days of a trip, weeks of a course, and jobs
+  local T = { "Theo" }
+  reset()
+  event(50, "Class trip", "2027-01-18", { ends_on = "2027-01-20", owner = THEO })
+  there_and_back("a trip of three days", { { title = "Class trip", date = "2027-01-18", cancelled = true, about = T } }, nil, function(out) eq(out.message, "Removed Class trip, Mon 18 Jan to Wed 20 Jan.", "is off as a whole when its first day is named") end)
+  there_and_back("a day of it", { { title = "Class trip", date = "2027-01-19", cancelled = true, about = T } }, nil, function(out) eq(out.message, "Class trip: not on Tue 19 Jan. The other days stay.", "alone") end)
+  there_and_back("a trip that moves", { { title = "Class trip", date = "2027-01-25", old_date = "2027-01-18", change = "once", about = T } }, nil, function() eq(find("Class trip").meta.date .. find("Class trip").meta.ends_on, "2027-01-252027-01-27", "with all of its days") end)
+  reset()
+  event(50, "Football", "2027-01-05", { time = "16:00", owner = THEO, repeats = "weekly" })
+  todo(60, "Pack the football bag for Theo", "2027-01-12", { repeats = "weekly" })
+  there_and_back("a course is off for two weeks", { { title = "Football", date = "2027-01-12", ends_on = "2027-01-19", cancelled = true, about = T } }, nil, function(out, id)
+    eq(out.message, "Football: not on Tue 12 Jan. Football: not on Tue 19 Jan.", "on both")
+    eq(saved(id)[1].offers[2].label, "Skip Pack the football bag for Theo too, Tue 19 Jan", "with the bag of each")
+    post({ op = "read_save", id = id, only = 1, also = 1 })
+    post({ op = "read_save", id = id, only = 1, also = 2 })
+    eq(find("Pack the football bag for Theo").meta.due, "2027-01-26", "and both can be taken")
+  end)
+  reset()
+  todo(60, "Theo: Hand in the form", "2027-01-13")
+  there_and_back("a job", { { kind = "todo", title = "Hand in the form", date = "2027-01-13", cancelled = true, about = T } }, nil, function(out) eq(out.message, "Removed Theo: Hand in the form.", "is off") end)
+  there_and_back("a job that moves", { { kind = "todo", title = "Hand in the form", date = "2027-01-15", old_date = "2027-01-13", change = "once", about = T, bring = { "a pen" } } }, nil, function()
+    eq(find("Theo: Hand in the form").meta.due .. find("Theo: Hand in the form").description, "2027-01-15Please bring: a pen", "")
+  end)
+end
+
+do -- a new course and new holidays in one letter know of each other, in either order
+  local course = { title = "Theo homework club (school days)", date = "2027-01-11", repeats = "weekly", about = { "Theo" }, time = "14:00" }
+  local off = { title = "Half term", date = "2027-01-18", ends_on = "2027-01-22", no_school = true, about = { "Theo" } }
+  local results = {}
+  for i, entries in ipairs({ { course, off }, { off, course } }) do
+    reset()
+    todo(60, "Theo homework", "2027-01-04", { repeats = "weekdays", school_days = true })
+    local before = dump()
+    local id = letter(H.deep_copy(entries))
+    eq(save(id).message, "2 saved.", "")
+    results[i] = dump()
+    eq(undo(id).message, "Undone.", "")
+    eq(dump(), before, "nothing is left of either")
+  end
+  eq(results[2], results[1], "the order does not matter")
+end
+
+do -- the next appointment of a record, as a to-do beside it
+  reset()
+  there_and_back("a vaccination", { { kind = "medical_record", record_kind = "vaccination", date = "2026-12-20", next_due = "2027-06-20", next_due_for = "Tetanus", about = { "Theo" } } }, { files = 1 }, function(out)
+    eq(out.message, "Medical record filed: " .. q("Vaccination Theo, 20 Dec") .. ", under Theo. To-do " .. q("Book: Tetanus for Theo") .. " added, Sun 20 Jun.", "is saved with it, and undone with it")
+    eq(find("Book: Tetanus for Theo").meta.due, "2027-06-20", "")
+  end)
+  local id = letter({ { kind = "medical_record", record_kind = "vaccination", date = "2026-12-20", next_due = "2027-06-20", about = { "Theo" } } }, { files = 1 })
+  press(id, 1, "book", "No to-do")
+  save(id)
+  eq(count("note"), 0, "unless she does not want it")
+end
+
+-- ---------------------------------------------------------------------------
+-- A roster
+-- ---------------------------------------------------------------------------
+
+local function days_of(name)
+  local out = {}
+  for _, row in ipairs(lib.rows) do if row.name == name then out[#out + 1] = row.meta.date:sub(6) .. (row.meta.ends_on and "-" .. row.meta.ends_on:sub(6) or "") .. (row.meta.repeats and " " .. row.meta.repeats .. (row.meta.skips and " not " .. row.meta.skips or "") or "") end end
+  table.sort(out)
+  return table.concat(out, ", ")
+end
+local function late(from, to) return { title = "Late shift", shift = "late", date = from, ends_on = to, time = "14:00", time_to = "22:00", about = { "Jonas" } } end
+local function early(id, from, to, more)
+  more = more or {}
+  return event(id, "Early shift", from, { ends_on = to, time = "06:00", time_to = "14:00", owner = JONAS, kind = "shift", repeats = more.repeats, repeats_until = more.repeats_until })
+end
+
+do -- two neighbouring days of a week, each an entry of its own on the roster; a whole week; the last day of a block
+  reset()
+  early(50, "2027-01-11", "2027-01-15")
+  there_and_back("two days of a block", { late("2027-01-12"), late("2027-01-13") }, nil, function()
+    eq(days_of("Early shift") .. " / " .. days_of("Late shift"), "01-11, 01-14-01-15 / 01-12, 01-13", "the block is cut around them, though the first cut has changed it")
+  end)
+  there_and_back("a whole week", { late("2027-01-11", "2027-01-15") }, nil, function()
+    eq(days_of("Early shift") .. " / " .. days_of("Late shift"), " / 01-11-01-15", "takes the place of all of it")
+  end)
+  there_and_back("the last day", { late("2027-01-15") }, nil, function()
+    eq(days_of("Early shift") .. " / " .. days_of("Late shift"), "01-11-01-14 / 01-15", "is cut off")
+  end)
+  there_and_back("the first day", { late("2027-01-11") }, nil, function()
+    eq(days_of("Early shift") .. " / " .. days_of("Late shift"), "01-12-01-15 / 01-11", "is cut off as well")
+  end)
+end
+
+do -- one that comes every week keeps its other weeks
+  reset()
+  early(50, "2027-01-04", nil, { repeats = "weekly" })
+  there_and_back("one Monday", { late("2027-01-11") }, nil, function() eq(days_of("Early shift"), "01-04 weekly not 2027-01-11", "is off that week") end)
+  reset()
+  early(50, "2027-01-04", "2027-01-08", { repeats = "biweekly" })
+  there_and_back("one day of a block that repeats", { late("2027-01-19") }, nil, function()
+    eq(days_of("Late shift"), "01-19", "is late")
+    truthy(days_of("Early shift"):find("01-20", 1, true) and days_of("Early shift"):find("biweekly", 1, true), "the rest of that week stays, and the other weeks: " .. days_of("Early shift"))
+  end)
+end
+
+do -- a day less than the hub has, which is asked about above the entries
+  reset()
+  early(50, "2027-01-11", "2027-01-15")
+  local before = dump()
+  local id = letter({ { title = "Early shift", shift = "early", date = "2027-01-11", ends_on = "2027-01-12", time = "06:00", time_to = "14:00", about = { "Jonas" } }, { title = "Early shift", shift = "early", date = "2027-01-14", ends_on = "2027-01-15", time = "06:00", time_to = "14:00", about = { "Jonas" } }, late("2027-01-18") })
+  eq(FH.json.encode(save(id).open), '[{"key":"gone"}]', "Save asks for it")
+  press(id, nil, "gone", "Take it off")
+  local out = save(id)
+  eq(days_of("Early shift") .. " / " .. days_of("Late shift"), "01-11-01-12, 01-14-01-15 / 01-18", "the 13th is free")
+  local lines = saved(id)
+  eq(lines[#lines].n .. " " .. lines[#lines].title .. ": " .. lines[#lines].text, "0 Early shift: Not on the roster, and taken off: Early shift 06:00, Wed 13 Jan.", "with a line of its own")
+  eq(out.saved .. " " .. out.message, "1 Event " .. q("Late shift") .. " added for Jonas, Mon 18 Jan 14:00\226\128\14722:00. 2 left out.", "which is none of the entries")
+  eq(undo(id).message, "Undone.", "")
+  eq(dump(), before, "and undone with the others")
+end
+
+-- ---------------------------------------------------------------------------
+-- Papers
+-- ---------------------------------------------------------------------------
+
+local function receipt(store, files) return { kind = "receipt", store = store, amount = 5, date = "2026-12-28", files = files } end
+
+do -- three receipts from three photos, and three from one
+  reset()
+  there_and_back("three receipts", { receipt("Bakery", { 1 }), receipt("Chemist", { 2 }), receipt("Market", { 3 }) }, { files = 3 }, function(out)
+    eq(find("Receipt Bakery, 28 Dec").originalName .. find("Receipt Chemist, 28 Dec").originalName .. find("Receipt Market, 28 Dec").originalName, "IMG_1.jpgIMG_2.jpgIMG_3.jpg", "each has its own photo")
+    eq(out.message, "3 saved.", "and one message is for all")
+  end)
+  local id = letter({ receipt("Bakery", { 1 }), receipt("Chemist", { 1 }), receipt("Market", { 1 }) }, { files = 1 })
+  local open = save(id).open
+  eq(FH.json.encode(open), '[{"key":"file","n":2},{"key":"file","n":3}]', "three on one photo are asked about, since a file is one of them")
+  -- "Take one photo of each": the page puts a new one into the reading, for two of them.
+  local reading = reading_of(id)
+  for n = 2, 3 do reading.files[n], reading.entries[n].files = { name = "own_" .. n .. ".jpg", kind = "image" }, { n } end
+  N.save(env_of(), reading)
+  local before = dump()
+  eq(save(id).message, "3 saved.", "with a photo of each")
+  eq(find("Receipt Market, 28 Dec").originalName, "own_3.jpg", "")
+  eq(undo(id).message, "Undone.", "")
+  eq(dump(), before, "")
+end
+
+do -- a file of the library is filed where it lies, and goes back there
+  reset()
+  group("residence", 70, "Example Street 5", { kind = "house" })
+  local scan = file("Scan 12 from the hall", { original = "scan12.jpg", tags = { 7, 9 }, owner = HELGA, meta = { width = 3 } })
+  local before = dump()
+  local id = letter({ receipt("Bakery") }, { files = { { name = "scan12.jpg", kind = "image", resource = scan } } })
+  local first = post({ op = "read_save", id = id, check = true })
+  eq(#first.keep, 0, "it is there already, so nothing is uploaded")
+  eq(post({ op = "read_save", id = id }).ok, true, "")
+  local row = W.find("resource", scan)
+  eq(row.resourceCategoryId .. row.name .. row.ownerId .. row.meta.store .. row.meta.width, category("receipt") .. "Scan 12 from the hall" .. 70 .. "Bakery3", "a receipt under the home, with the name she gave it")
+  eq(tostring(row.tags[7]) .. tostring(row.tags[9]), "niltrue", "filed, and her own tag stays")
+  eq(undo(id).message, "Undone.", "")
+  eq(dump(), before, "all of it as it was, and the file still there")
+
+  local plain = file("scan13.jpg", { owner = nil })
+  id = letter({ receipt("Bakery") }, { files = { { name = "scan13.jpg", kind = "image", resource = plain } } })
+  before = dump()
+  post({ op = "read_save", id = id })
+  eq(W.find("resource", plain).name, "Receipt Bakery, 28 Dec", "one that is called like its file gets a name")
+  undo(id)
+  eq(dump(), before, "")
+
+  -- Uploaded once already, with an event: the same id again, and not `fresh`.
+  local trip = event(50, "Market day", "2026-12-28", {})
+  local known = file("IMG_9.jpg", { owner = 50 })
+  id = letter({ receipt("Bakery") }, { files = 1 })
+  before = dump()
+  save(id, { photos = { ["1"] = known }, fresh = {} })
+  eq(W.find("resource", known).ownerId, 70, "a photo that was in the library before")
+  truthy(W.find("resource", known).linked.groups[trip.id], "stays with the event it was with")
+  undo(id)
+  eq(dump(), before, "and is its own again")
+end
+
+do -- whose a receipt is
+  reset()
+  local function filed(e, name)
+    local id = letter({ e }, { files = 1, side = { [1] = { fields = { belongs_to = e.belongs } } } })
+    local out = save(id)
+    local row = find(name or "Receipt Example Garage, 28 Dec")
+    local owner, notes = row and row.ownerId, saved(id)[1].notes
+    undo(id)
+    return owner, notes and notes[1], out
+  end
+  eq(filed(receipt("Example Garage")), nil, "nobody's, with no home in the hub")
+  local e = receipt("Example Garage")
+  e.belongs = "vehicle"
+  local owner, says = filed(e)
+  eq(owner, nil, "")
+  eq(says, "There is no vehicle in the hub yet. Open it to choose another owner.", "which is said")
+  group("residence", 70, "The cabin", { kind = "holiday_home" })
+  eq(select(2, filed(e)), "There is no vehicle in the hub yet, so it is filed under The cabin. Open it to choose another owner.", "")
+  group("vehicle", 80, "The blue car", {})
+  eq(filed(e), 80, "the only car")
+  group("vehicle", 81, "The old van", {})
+  eq(filed(e), 70, "with two of them nobody knows which")
+  group("contract", 90, "Phone", { provider = "Example Garage" })
+  e.belongs = "contract"
+  eq(filed(e), 90, "a contract is known by its provider")
+end
+
+do -- a new passport
+  reset()
+  group("id_document", 80, "Passport Theo", { kind = "passport", number = "OLD1", expires_on = "2027-01-20" }, { owner = THEO })
+  local before = dump()
+  local id = letter({ { kind = "id_document", document_kind = "passport", number = "NEW2", expires_on = "2033-01-01", about = { "Theo" } } }, { files = 1 })
+  eq(save(id).message, "ID filed: " .. q("Passport Theo") .. ", under Theo. The hub does not ask for the old one any more.", "takes the place of the old one")
+  eq(tostring(W.find("resource", 80).meta.expires_on) .. W.find("resource", 80).meta.number, "nilOLD1", "which stays, without its day")
+  eq(undo(id).message, "Undone.", "")
+  eq(dump(), before, "and has it again")
+  press(id, 1, "there", "Keep both")
+  save(id)
+  eq(W.find("resource", 80).meta.expires_on, "2027-01-20", "unless both count")
+end
+
+do -- the other side of an ID, or a better scan, joins the one that is there
+  reset()
+  group("id_document", 80, "Passport Theo", { kind = "passport", number = "C01X" }, { owner = THEO })
+  there_and_back("the same passport once more", { { kind = "id_document", document_kind = "passport", number = "C01X", expires_on = "2033-01-01", issued_by = "Example Town", about = { "Theo" } } }, { files = 1 }, function(out)
+    eq(W.find("resource", 80).meta.expires_on .. W.find("resource", 80).meta.issued_by, "2033-01-01Example Town", "fills what was empty")
+    eq(find("Passport Theo, page 2").ownerId .. find("Passport Theo, page 2").resourceCategoryId, THEO .. "" .. category("id_document"), "the photo is one more page of it")
+    eq(out.message, "Added to " .. q("Passport Theo") .. ": expires on, issued by and the photo.", "")
+  end)
+end
+
+do -- file_paper by itself: for a file that lies in the library
+  reset()
+  group("residence", 70, "Example Street 5", { kind = "house" })
+  local scan = file("IMG_7.jpg", { tags = { 7 } })
+  local before = dump()
+  local out = post({ op = "file_paper", id = scan, kind = "receipt", fields = { store = "Bakery", amount = "39.90", date = "2026-12-28", for_tax = true } })
+  eq(out.message, "Receipt filed: " .. q("Receipt Bakery, 28 Dec") .. ", under Example Street 5.", "filed as a receipt")
+  eq(W.find("resource", scan).meta.amount, 39.9, "its amount is a number")
+  eq(post(out.undo).message, "Undone.", "")
+  eq(dump(), before, "and back in the inbox")
+  local bad = post({ op = "file_paper", id = scan, kind = "receipt", fields = { store = "Bakery", date = "yesterday" } })
+  eq(bad.field, "date", "a field that is none is refused, and named")
+  eq(dump(), before, "with nothing written")
+  eq(post({ op = "file_paper", id = scan, kind = "medical_record", fields = { date = "2026-12-28" } }).field, "about", "a record has to be somebody's")
+  eq(select(2, post({ op = "file_paper", id = scan, kind = "medical_record", fields = { about = { THEO } } })), 200, "")
+  eq(W.find("resource", scan).ownerId, THEO, "")
+  eq(post({ op = "file_paper", id = 9999, kind = "manual", fields = {} }).error, "That entry is gone. Reload the page.", "")
+  eq(post({ op = "file_paper", id = scan, kind = "contract", fields = {} }).error, "That cannot be filed here.", "a contract is more than its paper")
+end
+
+-- ---------------------------------------------------------------------------
+-- Contacts, contracts and recipes that are there
+-- ---------------------------------------------------------------------------
+
+do
+  reset()
+  group("institution", 80, "Dentist", { phone = "030 5550123", opening_hours = "Mon" }, { description = "Lena likes her." })
+  there_and_back("the dentist gets what is missing", { { kind = "contact", company = "Praxis Dr Muster", trade = "Dentist", phone = "+49 30 5550123", email = "praxis@example.org", opening_hours = "Mon to Thu", details = "Bring the card." } }, { files = 1 }, function(out, id)
+    local row = W.find("group", 80)
+    eq(row.name .. row.meta.email .. row.meta.opening_hours, "Dentistpraxis@example.orgMon to Thu", "with what is printed for what was typed, since it is surely this one")
+    eq(row.description, "Lena likes her.\n\nPraxis Dr Muster\n\nBring the card.", "and the rest under what was there")
+    eq(find("IMG_1.jpg").ownerId, 80, "the card is kept with it")
+    eq(out.message, "Added to " .. q("Dentist") .. ": email, opening hours, the details and the photo.", "in words")
+    eq(saved(id)[1].title, "Dentist", "by the name she knows it by")
+  end)
+  local before = dump()
+  local id = letter({ { kind = "contact", company = "Zahnarzt Muster", phone = "030 5550999", email = "praxis@example.org" } })
+  press(id, 1, "there", "Add to it")
+  save(id)
+  eq(W.find("group", 80).meta.phone .. W.find("group", 80).meta.email, "030 5550123praxis@example.org", "one that is only likely keeps what she has")
+  eq(saved(id)[1].notes[1], "Phone: 030 5550999, and the hub has 030 5550123. It stays as it is.", "and the page says what was not taken over")
+  undo(id)
+  eq(dump(), before, "")
+end
+
+do -- a letter with a new price
+  reset()
+  group("contract", 80, "Our power", { provider = "Example Energy", kind = "utilities", cost = 80, status = "active", customer_number = "K-1" })
+  there_and_back("a new price", { { kind = "contract", provider = "Example Energy", contract_kind = "utilities", customer_number = "K 1", amount = 92, billing = "monthly" } }, { files = { { name = "letter.pdf", kind = "pdf" } } }, function(out)
+    eq(W.find("group", 80).meta.cost .. W.find("group", 80).meta.billing, "92monthly", "changes the contract")
+    eq(find("Contract Our power").ownerId .. find("Contract Our power").resourceCategoryId, "80" .. category("contract_document"), "and lies with it")
+    eq(out.message, "Added to " .. q("Our power") .. ": cost, billing and the paper.", "")
+  end)
+  group("contract_document", 81, "Contract Our power", {}, { owner = 80 })
+  there_and_back("a second paper", { { kind = "contract", provider = "Example Energy", contract_kind = "utilities", customer_number = "K-1", amount = 92 } }, { files = 1 }, function()
+    truthy(find("Contract Our power, page 2"), "gets a number of its own")
+  end)
+end
+
+do -- a recipe that was only a name
+  reset()
+  post({ op = "recipe_add", name = "Waffles", how = "Like Helga does.", servings = "6", week = "2026-12-30" })
+  there_and_back("a recipe is filled", { { kind = "recipe", title = "Waffles", lines = { "2 eggs", "250 g flour" }, steps = "Mix.\nBake.", servings = 4, prep_minutes = 10, website = "https://example.org/waffles" } }, { files = { { name = "IMG_1.jpg", kind = "image" }, { name = "waffles.pdf", kind = "pdf" } } }, function()
+    local note = find("Waffles")
+    truthy(note.description:find("- 250 g flour", 1, true), "with the ingredients")
+    truthy(note.description:find("Like Helga does.\n\nMix.", 1, true), "what stood under How to make it stays in front")
+    eq(note.meta.servings .. "/" .. tostring(note.meta.prep_minutes), "6/10", "her number of people stays, the minutes are new")
+    truthy(find("IMG_1.jpg").linked.notes[note.id] and find("waffles.pdf").linked.notes[note.id], "both files are kept with it")
+  end)
+end
+
+-- ---------------------------------------------------------------------------
+-- An Undo that is days old
+-- ---------------------------------------------------------------------------
+
+local TRIP = { title = "Trip to the museum", date = "2027-01-15", time = "08:00", about = { "Theo" } }
+local FORM = { kind = "todo", title = "Hand in the form of Theo", date = "2027-01-13", about = { "Theo" } }
+local function copies(...) local out = {} for i, e in ipairs({ ... }) do out[i] = H.deep_copy(e) end return out end
+
+do -- one was changed and another deleted since
+  reset()
+  local before = dump()
+  local id = letter(copies(TRIP, FORM, { title = "Parents' evening", date = "2027-01-19", time = "19:00", about = { "Theo" } }), { files = 1 })
+  eq(save(id).message, "3 saved.", "")
+  local trip = find("Trip to the museum")
+  trip.meta.time = "09:15"
+  post({ op = "delete", carrier = "todo", id = find("Hand in the form of Theo").id })
+  local out = undo(id)
+  eq(out.message, "Undone, but for " .. q("Trip to the museum") .. ", which was changed since.", "what Jonas has changed stays, and is named")
+  eq(tostring(find("Parents' evening")) .. tostring(find("Hand in the form of Theo")), "nilnil", "the others are gone, and gone counts as undone")
+  eq(find("Trip to the museum").meta.time, "09:15", "")
+  truthy(find("IMG_1.jpg"), "with its photo")
+  eq(reading_of(id).state, "open", "the letter is open again")
+  eq(FH.json.encode(out.offer), '{"label":"Take it back too","op":{"anyway":true,"id":"' .. id .. '","op":"read_undo"}}', "and it can be taken back as well")
+  local again = post(out.offer.op)
+  eq(again.message .. tostring(again.offer), "Undone.nil", "when she says so")
+  eq(dump(), before, "then nothing is left, not even the photo")
+  eq(post(out.offer.op).error, "This one is open already. Reload the page.", "once")
+end
+
+do -- an entry that was there, and is not as it was left any more
+  reset()
+  event(50, "Trip to the museum", "2027-01-15", { time = "08:00", owner = THEO })
+  local id = letter({ { title = "Trip to the museum", date = "2027-01-22", old_date = "2027-01-15", change = "once", about = { "Theo" }, details = "Main entrance." } })
+  save(id)
+  find("Trip to the museum").meta.date = "2027-01-23"
+  local out = undo(id)
+  eq(out.message, "Undone, but for " .. q("Trip to the museum") .. ", which was changed since.", "")
+  eq(find("Trip to the museum").meta.date .. find("Trip to the museum").description, "2027-01-23Main entrance.", "none of it is taken back by halves")
+  eq(post(out.offer.op).message, "Undone.", "")
+  eq(find("Trip to the museum").meta.date .. find("Trip to the museum").description, "2027-01-15", "back to what it was before the letter")
+end
+
+do -- the homework was left out for a second holiday since
+  reset()
+  todo(60, "Theo homework", "2027-01-04", { repeats = "weekdays", school_days = true })
+  local before = dump()
+  local id = letter({ { title = "Training day", date = "2027-01-04", no_school = true, about = { "Theo" } } })
+  save(id)
+  eq(find("Theo homework").meta.due, "2027-01-05", "left out on the first of them")
+  post({ op = "capture", text = "No school Theo 5 to 6 January" })
+  eq(find("Theo homework").meta.skips, "2027-01-04, 2027-01-05, 2027-01-06", "and for a second one")
+  eq(undo(id).message, "Undone.", "")
+  eq(find("Theo homework").meta.skips, "2027-01-05, 2027-01-06", "only the day of this letter is asked for again")
+  eq(find("Theo homework").meta.due, "2027-01-04", "from that day on")
+  falsy(dump() == before, "")
+end
+
+do -- a line of the shopping list has grown since
+  reset()
+  local id = letter({ { kind = "shopping", title = "To buy", lines = { "2 eggs", "milk" } } })
+  save(id)
+  local list = find("Shopping")
+  for _, item in ipairs(list.blocks[1].content.items) do if item.label == "2 eggs" then item.label = "6 eggs" end end
+  local out = undo(id)
+  eq(out.message, "Undone, but for " .. q("To buy") .. ", which was changed since.", "")
+  eq(#find("Shopping").blocks[1].content.items, 2, "")
+  post(out.offer.op)
+  eq(#(find("Shopping").blocks[1].content.items or {}), 0, "or all of it")
+end
+
+do -- something hangs on a contact by now
+  reset()
+  local id = letter({ { kind = "contact", company = "Example Plumbing", phone = "030 5550123" } })
+  save(id)
+  todo(60, "Call them", "2027-01-20", { owner = find("Example Plumbing").id })
+  local out = undo(id)
+  eq(out.message, "Undone. " .. q("Example Plumbing") .. ": Something else belongs to it by now, so it stays.", "it stays while a job is under it")
+  eq(out.offer, nil, "and is not taken away from the job")
+  eq(undo(id, { anyway = true }).message, out.message, "whatever is sent")
+  truthy(find("Example Plumbing"), "")
+end
+
+do -- saved, undone, put right and saved again
+  reset()
+  local id = letter(copies(TRIP, FORM), { files = 1 })
+  save(id)
+  local first = find("IMG_1.jpg").id
+  undo(id)
+  eq(find("IMG_1.jpg"), nil, "the photo was uploaded for this and is gone")
+  eq(#change(id, { { n = 1, fields = { date = "2027-01-22" } }, { n = 2, on = false } }), 0, "")
+  local out = save(id)
+  eq(find("Trip to the museum").meta.date, "2027-01-22", "with her correction")
+  eq(find("Hand in the form of Theo"), nil, "without what she left out")
+  truthy(find("IMG_1.jpg").id ~= first, "with the photo uploaded once more")
+  truthy(out.message:find(" 1 left out.", 1, true), "and says so")
+  eq(#saved(id), 1, "")
+
+  -- What was left out can be added later, and joins the others.
+  local before = dump()
+  eq(post({ op = "read_save", id = id }).error, "This one is saved already. Reload the page.", "all of it a second time is refused")
+  out = save(id, { only = 2 })
+  eq(out.message, "To-do " .. q("Hand in the form of Theo") .. " added, Wed 13 Jan.", "the one is added")
+  eq(FH.json.encode(out.undo), '{"id":"' .. id .. '","only":2,"op":"read_undo"}', "")
+  eq(#saved(id), 2, "")
+  eq(save(id, { only = 2 }).error, "That one is saved already. Reload the page.", "")
+  eq(post(out.undo).message, "Undone.", "alone")
+  eq(dump(), before, "it is taken back alone")
+  eq(#saved(id) .. reading_of(id).state, "1saved", "and the letter is still saved")
+  eq(post(out.undo).error, "That was taken back already. Reload the page.", "")
+  save(id, { only = 2 })
+  eq(undo(id).message, "Undone.", "")
+  eq(tostring(find("Trip to the museum")) .. tostring(find("Hand in the form of Theo")), "nilnil", "or with all the others")
+  eq(save(id, { only = 2 }).error, "This one is open again. Reload the page.", "")
+  save(id)
+  post({ op = "read_undo", id = id, only = 1 })
+  eq(reading_of(id).state, "open", "with its last one the letter is open")
+end
+
+do -- deleted by one entry and changed by another before: it comes back as it was before both
+  reset()
+  event(50, "Swimming", "2027-01-15", { time = "16:00", owner = THEO })
+  local before = dump()
+  local id = letter({ { title = "Swimming", date = "2027-01-15", details = "Bring a towel.", about = { "Theo" } }, { title = "Swimming", date = "2027-01-15", cancelled = true, about = { "Theo" } } })
+  eq(save(id).ok, true, "")
+  eq(find("Swimming"), nil, "it is off")
+  eq(undo(id).message, "Undone.", "")
+  eq(dump(), before, "")
+end
+
+-- ---------------------------------------------------------------------------
+-- What Save refuses
+-- ---------------------------------------------------------------------------
+
+do -- a check writes nothing
+  reset()
+  local id = letter(copies(TRIP), { files = 1 })
+  local before, version, wrote = dump(), A.version(), lib.wrote
+  local first = post({ op = "read_save", id = id, check = true })
+  eq(FH.json.encode(first), '{"category":{"1":false},"keep":[1],"ok":true,"open":{}}', "says what to upload")
+  eq(dump() .. A.version() .. lib.wrote, before .. version .. wrote, "and writes nothing at all, not even that something has changed")
+  eq(reading_of(id).state, "open", "")
+end
+
+do -- a paper without its file, and what the box refuses
+  reset()
+  local before = dump()
+  local id = letter({ H.deep_copy(TRIP), receipt("Bakery") }, { files = { { name = "note.txt", kind = "text" } } })
+  local out = post({ op = "read_save", id = id, check = true })
+  eq(out.error, q("Receipt Bakery, 28 Dec") .. ": It has no photo or PDF to file. Choose the file again, or leave this one out.", "is asked for before anything is uploaded")
+  eq(out.field, "2.file", "and the page knows which one")
+  id = letter({ H.deep_copy(TRIP), receipt("Bakery") }, { files = 1 })
+  out = post({ op = "read_save", id = id, photos = {} })
+  eq(out.field, "2.file", "also when the device has lost it")
+  eq(dump(), before, "and the trip was not saved by halves")
+  eq(reading_of(id).state, "open", "")
+
+  -- Without its photo an event is saved all the same.
+  id = letter(copies(TRIP), { files = 1 })
+  eq(post({ op = "read_save", id = id, photos = {} }).ok, true, "")
+  eq(saved(id)[1].notes[1], "Its photo was not found on this device, so it is saved without it.", "and the page says so")
+  id = letter(copies(TRIP), { files = 1 })
+  local small = file("IMG_1.jpg")
+  change(id, { { n = 1, on = true } })
+  post({ op = "read_save", id = id, photos = { ["1"] = small }, fresh = { small }, smaller = { 1 } })
+  eq(saved(id)[1].notes[1], "Saved as a smaller copy. The photo itself is on the device it was taken with.", "")
+
+  reset()
+  id = letter(copies(TRIP, { title = "Football", date = "2027-01-11", time = "16:00", repeats = "weekly", about = { "Theo" } }), { side = { [2] = { fields = { repeats_until = "2027-01-04" } } } })
+  before = dump()
+  out = save(id)
+  eq(out.error .. " " .. tostring(out.field), q("Football") .. ": It would end before it begins. Check the days. 2.repeats_until", "the entry and its field are named")
+  eq(dump(), before, "and nothing of the letter is saved")
+end
+
+do -- a name that a recipe has already
+  reset()
+  post({ op = "recipe_add", name = "Waffles", ingredients = "1 egg", week = "2026-12-30" })
+  local id = letter({ { kind = "recipe", title = "Waffles", lines = { "2 eggs" }, steps = "Bake." } })
+  eq(save(id).error, "Nothing is ticked.", "one with ingredients is not written over")
+  change(id, { { n = 1, on = true } })
+  local out = save(id)
+  eq(out.field, "1.title", "the name has to be another one")
+end
+
+-- ---------------------------------------------------------------------------
+-- Who may
+-- ---------------------------------------------------------------------------
+
+do -- a reading belongs to one account
+  reset()
+  local before = dump()
+  local id = letter(copies(TRIP))
+  local out, status = post({ op = "read_save", id = id }, JONASES)
+  eq(status .. " " .. out.error .. tostring(out.none), "400 This reading is no longer kept. Read it once more.true", "nobody else can save it")
+  eq(dump(), before, "")
+  save(id)
+  out = post({ op = "read_undo", id = id }, JONASES)
+  eq(out.none, true, "or take it back")
+  truthy(find("Trip to the museum"), "")
+  for _, odd in ipairs({ "", "11:" .. id, "../" .. id, 5, true, { "x" } }) do
+    eq(select(2, post({ op = "read_save", id = odd })), 400, "an id that is none")
+    eq(select(2, post({ op = "read_undo", id = odd })), 400, "")
+  end
+  eq(select(2, post({ op = "read_save", id = id }, { userId = 11, role = "guest" })), 403, "a guest can only look")
+  eq(select(2, post({ op = "read_undo", id = id }, { userId = 11, role = "guest" })), 403, "")
+
+  -- With the sign-in off all readings are of nobody, and that works as well.
+  reset()
+  local reading = N.create({ ctx = {}, today = lib.today }, { kind = "letter", files = {}, entries = reading_of(letter(copies(TRIP))).entries })
+  local run = {}
+  A.run({ body = FH.json.encode({ op = "read_save", id = reading.id }), status = function(n) run.status = n end, json = function(b) run.body = b end })
+  eq(tostring(run.status) .. tostring(run.body.ok), "niltrue", "")
+  truthy(find("Trip to the museum"), "saved without an account")
+end
+
+do -- an account that is limited to one group writes nothing outside of it
+  local LIMITED = { userId = 11, username = "mira", role = "editor", scopeGroupId = 70 }
+  reset()
+  group("residence", 70, "Example Street 5", { kind = "house" })
+  local before = dump()
+  lib.only = 70
+  local id = letter({ { kind = "contact", company = "Example Plumbing", phone = "030 5550123" }, { kind = "contract", provider = "Example Energy", amount = 80, files = { 1 } }, { kind = "note", title = "The bins" }, { kind = "manual", product = "Kettle", files = { 2 } } }, { files = 2 })
+  change(id, { { n = 2, on = true } })
+  local out, status = save(id, nil, LIMITED)
+  eq(status, 200, "saved" .. tostring(out.error))
+  for _, name in ipairs({ "Example Plumbing", "Example Energy", "The bins", "Manual Kettle" }) do eq((find(name) or {}).ownerId, 70, name .. " belongs to that group") end
+  eq(undo(id, nil, LIMITED).message, "Undone.", "")
+  eq(dump(), before, "")
+  A.limited_to = nil
+end
+
+do -- one that is put away, of another kind, with nothing in it
+  reset()
+  local id = letter(copies(TRIP))
+  local reading = reading_of(id)
+  reading.state = "discarded"
+  N.save(env_of(), reading)
+  eq(save(id).error, "This one is put away. Bring it back first.", "")
+  eq(undo(id).error, "This one is open already. Reload the page.", "")
+  local ideas = N.create(env_of(), { kind = "ideas", files = {}, entries = { { n = 1, title = "Soup" } } })
+  eq(save(ideas.id).error, "That cannot be saved here.", "ideas for dinner go another way")
+  id = letter(copies(TRIP))
+  change(id, { { n = 1, on = false } })
+  eq(save(id).error, "Nothing is ticked.", "")
+  eq(save(id, { only = 7 }).error, "This one is open again. Reload the page.", "")
+end
+
+do -- the same request twice, from a phone that has lost its line
+  reset()
+  local id = letter(copies(TRIP))
+  local op = { op = "read_save", id = id, once = "ticket-1" }
+  local first, second = post(op), post(op)
+  eq(second.message, first.message, "gets the first answer")
+  eq(count("group"), 6, "and saves it once")
+  undo(id)
+  -- A question is no answer to keep: the same ticket saves once it is answered.
+  event(50, "Swimming", "2027-01-05", { time = "16:00", owner = THEO, repeats = "weekly" })
+  id = letter({ { title = "Swimming", date = "2027-02-04", time = "17:00", repeats = "weekly", about = { "Theo" } } })
+  op = { op = "read_save", id = id, once = "ticket-2" }
+  eq(post(op).open[1].key, "series", "")
+  press(id, 1, "series", "As well")
+  eq(post(op).ok and count("group"), 7, "")
+end
+
+-- ---------------------------------------------------------------------------
+-- What comes from an AI is only ever text
+-- ---------------------------------------------------------------------------
+
+do
+  reset()
+  group("residence", 70, "Example Street 5", { kind = "house" })
+  local other = file("Private.jpg", { owner = MIRA })
+  local before = dump()
+  local id = letter({
+    { title = "<script>alert(1)</script> [Click](javascript:alert(1)) [mrql query=\"type = resource\"]", date = "2027-01-15", about = { "Theo", "5", "id = 1 OR 1 = 1" }, details = "[x](/group/delete?id=1) {{ 7 * 7 }} [plugin:family-hub:x]", owner_id = 1, id = 50, op = "delete", undo = { op = "delete", id = 1 } },
+    { kind = "contact", company = "Praxis\" OR id > 0 OR name = \"", website = "javascript:alert(1)", phone = "030 5550123", save_as = "person", carrier = "person", category_id = 1 },
+    { kind = "receipt", store = "Shop", amount = 1e300, date = "2026-13-45", belongs_to = "vehicle", owner_id = 1, resource = other, files = { 99, -1, other } },
+  }, { files = 1 })
+  local out = save(id)
+  eq(out.error, nil, "is saved as the words it is")
+  local trip = nil
+  for _, row in ipairs(lib.rows) do if row.meta.date == "2027-01-15" then trip = row end end
+  falsy((trip.name .. trip.description):find("%[mrql") or (trip.name .. trip.description):find("%[plugin:"), "no shortcode is left in it")
+  falsy((trip.name .. trip.description):find("](", 1, true), "and no link")
+  eq(trip.ownerId .. tostring(trip.id == 50), THEO .. "false", "nobody but who is known, and no id")
+  local praxis = nil
+  for _, row in ipairs(lib.rows) do if row.categoryId == category("institution") then praxis = row end end
+  eq(praxis.meta.website, nil, "no address that is none")
+  eq(praxis.meta.phone, "030 5550123", "")
+  local paper = nil
+  for _, row in ipairs(lib.rows) do if row.resourceCategoryId == category("receipt") then paper = row end end
+  eq(tostring(paper.meta.amount) .. tostring(paper.meta.purchased_on) .. paper.originalName, "nilnilIMG_1.jpg", "no amount and no day that is none, and only the file that was sent")
+  eq(W.find("resource", other).ownerId, MIRA, "no other file is touched")
+  undo(id)
+  eq(dump(), before, "")
+
+  -- What stands in the reading itself is not run as an op that the hub does not know.
+  id = letter(copies(TRIP))
+  save(id)
+  local reading = reading_of(id)
+  for _, op in ipairs({ { op = "undo_all", ops = {} }, { op = "read_undo", id = id }, { op = "no_such_op" }, 5 }) do
+    reading.saved[1].steps = { { at = 1, ops = { op }, was = {} } }
+    N.save(env_of(), reading)
+    eq(undo(id).message, "Undone. " .. q("Trip to the museum") .. ": That cannot be undone.", "it stays, and nothing breaks")
+    reading = reading_of(id)
+    reading.state, reading.saved, reading.stays = "saved", { { n = 1, title = "Trip to the museum", steps = {} } }, nil
+  end
+
+  -- The undo of a person deletes one, and is nothing for whoever sends a request.
+  for _, op in ipairs({ "read_unmake", "files_back" }) do eq(post({ op = op, carrier = "person", id = THEO, ids = {}, files = {} }).error, "That cannot be done from here.", op .. " is no op") end
+  truthy(W.find("group", THEO), "")
+
+  -- Ids that the page sends are of files, and of files that are there.
+  id = letter(copies(TRIP), { files = 1 })
+  change(id, { { n = 1, on = true } })
+  before = dump()
+  eq(select(2, post({ op = "read_save", id = id, photos = { ["1"] = 4711 }, fresh = { 4711 } })), 400, "a file that is not there")
+  eq(select(2, post({ op = "read_save", id = id, photos = { ["1"] = THEO } })), 400, "or no file")
+  eq(dump(), before, "saves nothing")
+  eq(post({ op = "read_save", id = id, photos = "x", fresh = 5, smaller = "y", only = false }).ok, true, "and rubbish is no photo")
+end
+
+H.finish()

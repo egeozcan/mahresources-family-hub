@@ -1,0 +1,273 @@
+-- Save for what an AI has read, first part: what the box can save goes through the box's own ops, so that an entry from a
+-- letter and the same one typed end the same; and what is there already is changed by the ops that change it by hand.
+--
+--   FH.read.saving.NEW[kind](v, does, files, env)     writes a new one and answers like an op: { message, undo, offer, url,
+--                                                     drop }, and `notes`, sentences of what else there is to say
+--   FH.read.saving.DO[what](v, does, files, env)      does the same to one that is there
+--   FH.read.saving.BACK[op](args, env)                undos that only a reading can run (src/63-read-papers.lua)
+--
+-- `v` is the entry and `does` what it does, as FH.read.view has them; `files` are those to be kept with it, a list of
+-- { n, id, fresh, image }. `env` is that of the op, for all entries of a letter: env.taken_off are the days that an entry
+-- before this one has taken off, env.rounds the single rounds that one has made an entry of its own.
+
+FH.read.saving = { NEW = {}, DO = {}, BACK = {} }
+local S, R, N = FH.read.saving, FH.read, FH.readings
+local A, M, D, U, H, C = FH.actions, FH.memories, FH.dates, FH.ui, FH.hub, FH.capture
+local contains, copy = FH.util.contains, FH.util.copy
+
+local function quoted(name) return "\226\128\156" .. A.brief(name) .. "\226\128\157" end
+local function url_of(kind, id) return FH.core.entity_url(kind, U.int(id)) end
+local function again(item) return (item.repeats or "") ~= "" end
+local function ops_of(undo, into)
+    into = into or {}
+    for _, op in ipairs(undo and undo.op == "undo_all" and undo.ops or {}) do ops_of(op, into) end
+    if undo and undo.op ~= "undo_all" then into[#into + 1] = undo end
+    return into
+end
+
+-- Adds what a second op has done for the same entry: its undo goes in front, its message behind.
+local function join(out, more)
+    if not more then return out end
+    if more.undo then out.undo = out.undo and A.undo_with(out.undo, ops_of(more.undo)) or more.undo end
+    if (more.message or "") ~= "" then out.message = (out.message and out.message .. " " or "") .. more.message end
+    for _, id in ipairs(more.drop or {}) do
+        out.drop = out.drop or {}
+        table.insert(out.drop, id)
+    end
+    for _, one in ipairs(more.notes or {}) do
+        out.notes = out.notes or {}
+        table.insert(out.notes, one)
+    end
+    out.offer, out.url = out.offer or more.offer, out.url or more.url
+    return out
+end
+
+-- ---------------------------------------------------------------------------
+-- What the box can save
+-- ---------------------------------------------------------------------------
+
+local function names_of(ids, env, but)
+    local out = {}
+    for _, id in ipairs(type(ids) == "table" and ids or {}) do
+        local p = id ~= but and H.person_in(env, id) or nil
+        if p and not contains(out, p.short) then out[#out + 1] = p.short end
+    end
+    return out
+end
+local function bring_of(list) return list and #list > 0 and { "Please bring:", unpack(list) } or nil end
+local function below(...)
+    local out = {}
+    for _, text in ipairs({ ... }) do if text ~= "" then out[#out + 1] = text end end
+    return #out > 0 and table.concat(out, "\n\n") or nil
+end
+
+-- An entry as the box's reader would have it (`read` in src/36-actions.lua).
+local function as_typed(v, env)
+    local about, title = type(v.about) == "table" and v.about or {}, M.cut(v.title, A.TITLE_MAX)
+    if v.kind == "shopping" then return { kind = "shopping", title = title, items = v.lines or {} } end
+    -- Two children: nobody can be the owner for both, so the text says whom it is about.
+    local both = #about > 1 and "About " .. FH.shopping.names(names_of(about, env)) .. "." or ""
+    if v.kind == "note" then
+        return { kind = "note", title = title, note = below(v.details or "", both), person_id = #about == 1 and about[1] or nil, hint = C.secret(title .. " " .. (v.details or "")) and C.READ_BY_ALL or nil }
+    end
+    local read = { kind = v.kind, title = title, date = v.date, time = v.time, repeats = v.repeats, until_day = v.repeats and v.repeats_until or nil, skips = v.repeats and v.not_on or nil, note = v.details, bring = bring_of(v.bring) }
+    if v.kind == "todo" then
+        for _, id in ipairs(about) do if #C.all_mentioned(title, env.people) > 0 and contains(names_of(about, env), (H.person_in(env, id) or {}).short) and title:find((H.person_in(env, id) or {}).short, 1, true) then both = "" end end
+        read.person_id, read.note = v.whose, below(v.details or "", both)
+        return read
+    end
+    read.ends_on, read.time_to, read.location, read.event_kind = v.ends_on, v.time_to, v.location, v.event_kind
+    if v.all then read.with = FH.rules.ALL_OF_US return read end
+    read.person_id = about[1]
+    local with = names_of({ unpack(about, 2) }, env)
+    for _, name in ipairs(names_of(v.with, env, about[1])) do if not contains(with, name) then with[#with + 1] = name end end
+    read.with = #with > 0 and table.concat(with, ", ") or nil
+    return read
+end
+
+-- The photos and the PDFs of an entry, { n, id, fresh, image }, as the ops of the box take the first and FH.memories the
+-- second.
+local function ids_of(files, want)
+    local ids, fresh = {}, {}
+    for _, f in ipairs(files or {}) do
+        if want == nil or f.image == want then
+            ids[#ids + 1] = f.id
+            if f.fresh then fresh[#fresh + 1] = f.id end
+        end
+    end
+    return ids, fresh
+end
+
+-- Puts the PDFs with an entry that was made just now, so that its undo takes them along.
+local function with_pdfs(out, carrier, id, files, env)
+    local ids, fresh = ids_of(files, false)
+    if #ids == 0 then return out end
+    local kind = A.stored_as(carrier)
+    M.hold_again(env, kind, id, ids)
+    for _, op in ipairs(ops_of(out.undo)) do
+        if op.op == "remove" and op.id == id then op.op, op.id, op.kind, op.ids, op.fresh = "entry_unsave", nil, nil, { id }, fresh
+        elseif op.op == "entry_unsave" and contains(op.ids, id) or op.op == "recipe_undo" and op.id == id then
+            op.fresh = op.fresh or {}
+            for _, one in ipairs(fresh) do table.insert(op.fresh, one) end
+        end
+    end
+    return join(out, { message = #ids == 1 and "The PDF is kept with it." or "The PDFs are kept with it." })
+end
+
+-- Puts files with an entry that was there before.
+local function with_files(out, carrier, id, files, env)
+    local ids, fresh = ids_of(files)
+    local undo = #ids > 0 and M.put_with(env, carrier, id, ids, fresh) or nil
+    return undo and join(out, { undo = undo, message = #ids == 1 and (files[1].image and "The photo is kept with it." or "The PDF is kept with it.") or "The files are kept with it." }) or out
+end
+
+-- One day of something is off: a round of what repeats, a day of several, or all of it.
+local function take_off(item, day, env)
+    local key = item.carrier .. " " .. U.int(item.id) .. " " .. (day or "")
+    env.taken_off = env.taken_off or {}
+    if env.taken_off[key] then return {} end
+    env.taken_off[key] = true
+    if again(item) and item.last and item.first and item.last > item.first then return A.OPS.block_day({ rule = item.rule, id = item.id, only = item.first, day = day, to = "skip" }, env) end
+    if day and (again(item) or item.only or item.last and item.first and item.last > item.first) then return A.OPS.skip({ rule = item.rule, id = item.id, date = day }, env) end
+    return A.OPS.delete({ carrier = item.carrier, id = item.id, dated = item.carrier == "event" }, env)
+end
+
+local function shift_words(items, env, dated)
+    local out = {}
+    for i, one in ipairs(items) do out[i] = A.brief(one.name) .. (one.time and " " .. one.time or "") .. ((dated or #items > 1) and ", " .. D.short(one.day, env.today) or "") end
+    return table.concat(out, "; ")
+end
+
+local NEW = S.NEW
+local function by_box(v, does, files, env)
+    local out = nil
+    if v.repeats and v.date and v.repeats_until and v.repeats_until < v.date then error({ user = "It would end before it begins. Check the days.", field = "repeats_until" }, 0) end
+    local ids, fresh = ids_of(files, true)
+    for i, part in ipairs(does.parts or { false }) do
+        local read = as_typed(v, env)
+        if part then read.date, read.ends_on = part.from, part.to ~= part.from and part.to or nil end
+        if i == 1 and does.instead then read.hint = "In place of " .. shift_words(does.instead, env) .. "." end
+        local one = A.save(read, { touched = "kind", resource_ids = i == 1 and ids or nil, fresh = i == 1 and fresh or nil }, env, false)
+        if i == 1 and read.saved_as then one = with_pdfs(one, v.kind, read.saved_as, files, env) end
+        out = out and join(out, one) or one
+    end
+    -- (The shift that goes is about another entry, and its undo stands behind.)
+    for _, item in ipairs(does.instead or {}) do
+        local gone = take_off(item, item.day, env)
+        if gone.undo then out.undo = A.undo_with(out.undo, ops_of(gone.undo), true) end
+    end
+    return out
+end
+NEW.event, NEW.todo, NEW.shopping, NEW.note = by_box, by_box, by_box, by_box
+
+local function recipe_args(v, files, env)
+    local form = N.recipe_form(v)
+    local ids, fresh = ids_of(files, true)
+    local function said(n) return n and U.int(n) or nil end
+    return { name = form.name, ingredients = form.ingredients, how = form.how, link = form.link, servings = said(form.servings), prep_minutes = said(form.prep_minutes), cook_minutes = said(form.cook_minutes), meal = form.course,
+        week = env.today, resource_ids = ids, fresh = fresh }
+end
+function NEW.recipe(v, _, files, env)
+    local out = A.OPS.recipe_add(recipe_args(v, files, env), env)
+    return with_pdfs(out, "recipe", env.written.id, files, env)
+end
+
+-- ---------------------------------------------------------------------------
+-- What is there already: added to, changed, moved, called off
+-- ---------------------------------------------------------------------------
+
+local DO = S.DO
+
+-- The one round of a series that an entry before this one has made: it is an entry of its own by now.
+local function round_of(does, env)
+    local item, key = does.item, does.only and does.item.carrier .. " " .. U.int(does.item.id) .. " " .. does.only or ""
+    local made = env.rounds and env.rounds[key]
+    if not made then return item, does.only, key end
+    item = copy(item)
+    item.id, item.repeats = made, nil
+    return item, nil, key
+end
+local function went_to(out, item, only, key, env)
+    local first = only and ops_of(out.undo)[1] or nil
+    local id = first and first.op == "remove" and first.id or item.id
+    if id ~= item.id then
+        env.rounds = env.rounds or {}
+        env.rounds[key] = id
+    end
+    return id
+end
+
+local function add(item, only, f, env)
+    return A.OPS.entry_add({ carrier = item.carrier, id = item.id, only = only, time = f.time, time_to = f.time_to, ends_on = f.ends_on, location = f.location, text = f.details, bring = bring_of(f.bring) }, env)
+end
+local function has(fields) return next(fields or {}) ~= nil end
+
+function DO.add(_, does, files, env)
+    local item, only, key = round_of(does, env)
+    local out = add(item, only, does.fields or {}, env)
+    return with_files(out, item.carrier, went_to(out, item, only, key, env), files, env)
+end
+
+-- Another time, place or day. Of one round only that one changes, and what else the letter says stands with it.
+function DO.change(_, does, files, env)
+    local item, only, key = round_of(does, env)
+    local set, f = does.set or {}, does.fields or {}
+    local args = { rule = item.rule, id = item.id, date = does.to, time = set.time, time_to = set.time_to }
+    local out
+    if only then
+        args.only, args.span, args.time, args.time_to = only, "once", set.time or f.time, set.time_to or f.time_to
+        out = A.this_time(args, { place = set.location or f.location, text = A.in_full({ note = f.details, bring = bring_of(f.bring) }) }, env)
+    else
+        args.location, args.ends_on, args.span = set.location, set.ends_on or does.ends_on, again(item) and "every" or nil
+        out = A.OPS.move(args, env)
+        if has(f) then out = join(out, add(item, nil, f, env)) end
+    end
+    return with_files(out, item.carrier, went_to(out, item, only, key, env), files, env)
+end
+DO.move = DO.change
+
+function DO.series(v, does, files, env)
+    local item, set = does.item, does.set or {}
+    local out = A.OPS.move({ rule = item.rule, id = item.id, only = does.first, date = does.from, span = "every", repeats = does.repeats ~= item.repeats and does.repeats or nil, repeats_until = does.on,
+        time = set.time, time_to = set.time_to, location = item.carrier == "event" and set.location or nil }, env)
+    if v.details or v.bring then out = join(out, add(item, nil, { details = v.details, bring = v.bring }, env)) end
+    return with_files(out, item.carrier, item.id, files, env)
+end
+function DO.ends(_, does, files, env)
+    local item = does.item
+    return with_files(A.OPS.move({ rule = item.rule, id = item.id, span = "every", repeats_until = does.on }, env), item.carrier, item.id, files, env)
+end
+
+-- Called off, on one day or on all from one to another.
+function DO.off(v, does, _, env)
+    local item, from = does.item, does.only or does.date
+    local to, last = does.to or from, item.last or item.first
+    local several = item.first and last and last > item.first
+    local all = {}
+    if again(item) and not several then
+        local row = A.entry((A.stored_as(item.carrier)), item.id, item.carrier, env.tax)
+        all[1] = from
+        for _, iso in ipairs(to > from and D.occurrences(from, item.repeats, D.add(from, 1), D.add(to, 1), row.meta.skips, row.meta.repeats_until) or {}) do all[#all + 1] = iso end
+    elseif several and (does.to or v.shift or R.shift_of(item.name, nil, env.people) or from > item.first) and (from > item.first or to < last) then
+        for i = 0, D.diff(from, to < last and to or last) do all[#all + 1] = D.add(from, i) end
+    elseif several and again(item) then
+        return A.OPS.skip({ rule = item.rule, id = item.id, date = item.first }, env)
+    end
+    if #all == 0 then return A.OPS.delete({ carrier = item.carrier, id = item.id, dated = item.carrier == "event" }, env) end
+    local out, offers = nil, {}
+    for _, day in ipairs(all) do
+        local one = take_off(item, day, env)
+        -- The bag of each of these days is a button of its own.
+        for _, button in ipairs(#all > 1 and S.buttons(one.offer) or {}) do
+            button.label = button.label .. ", " .. D.short(day, env.today)
+            offers[#offers + 1] = button
+        end
+        out = out and join(out, one) or one
+    end
+    if #offers > 0 then out.offer = { choices = offers } end
+    return out
+end
+
+for name, fn in pairs({ quoted = quoted, url_of = url_of, ops_of = ops_of, join = join, below = below, has = has, as_typed = as_typed, ids_of = ids_of, with_pdfs = with_pdfs, take_off = take_off, shift_words = shift_words, recipe_args = recipe_args }) do
+    S[name] = fn
+end
