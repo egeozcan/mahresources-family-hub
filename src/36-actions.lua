@@ -994,6 +994,8 @@ local function save(read, args, env, alone)
         url = read.kind == "memory" and FH.memories.place("note", row.id, read.date) or FH.core.entity_url(entity, U.int(row.id)),
     }
 end
+-- For whoever has several of them to save in one transaction (`alone` is false there): what a letter says is read like that, too.
+A.save = save
 
 -- Saves several things that were typed in one go: the dinners first and together. Returns what
 -- the last of them would have answered, the undos, what to say and the files that are deleted after it.

@@ -6904,6 +6904,25 @@ do
   eq(moved, true, "both")
   eq(send(lib.kept).message .. facts(lib.group[zoo], "date", "time") .. lib.group[zoo].description, "Undone.2027-01-15 08:15", "and back")
 
+  -- What a letter says is saved like what is typed, and it may say what kind of event it is.
+  local function letter(kind)
+    return A.atomic(function()
+      local env = { tax = tax, today = TODAY, people = FH.ui.people(tax), me = ME, can_write = true, ctx = {} }
+      local out = {}
+      for i, title in ipairs({ "Sports day", "Chess club" }) do
+        out[i] = A.save({ kind = "event", title = title, date = "2027-02-10", time = "09:00", location = "Example Park", event_kind = kind, items = {} }, {}, env, false)
+      end
+      lib.kept = out
+    end, {}, {})
+  end
+  eq(letter("activity"), true, "two in one save")
+  for _, one in ipairs(lib.kept) do
+    eq(facts(lib.group[one.undo.id], "date", "time", "location", "kind"), "2027-02-10 09:00 Example Park activity", "with the kind")
+    eq(send(one.undo).message:sub(1, 7), "Removed", "and an undo of its own")
+  end
+  local refused, why = letter("nonsense")
+  eq(tostring(refused) .. " " .. tostring(why.user), "false That choice could not be read.", "a kind that there is not is refused")
+
   -- One time of what repeats: an entry of its own, and the others know nothing of it.
   local swim = add("group", "event", "Swimming", { date = "2026-12-01", time = "16:00", repeats = "weekly" }, theo)
   lib.group[swim].description = "Please bring: towel"
