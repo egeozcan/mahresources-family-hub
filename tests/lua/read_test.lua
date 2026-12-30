@@ -499,8 +499,8 @@ do -- a new date without the old one
   local taken = answered(reading, env, 1, "old", new, "Move it").entries[1]
   eq(taken.does.from .. taken.does.to .. taken.does.set.time, "2027-01-152027-01-2210:30", "")
   eq(answered(reading, env, 1, "old", new, "No, a new one").entries[1].does.what, "new", "")
-  eq(says(one({ title = "Haircut", date = "2027-01-22", change = "once" }), "nothing_there"), "This changes something, and the hub does not know what.", "")
-  eq(says(one({ title = "Dentist", date = "2027-01-22", change = "once", about = { "Lena" } }), "nothing_there"), "This changes something, and the hub does not know what.", "never another child's")
+  eq(says(one({ title = "Haircut", date = "2027-01-22", change = "once" }), "nothing_there"), "This changes something, and the hub does not know what. Save adds it as it stands here.", "")
+  eq(says(one({ title = "Dentist", date = "2027-01-22", change = "once", about = { "Lena" } }), "nothing_there"), "This changes something, and the hub does not know what. Save adds it as it stands here.", "never another child's")
 end
 
 do -- another time on the same day, under a name of another language
@@ -513,8 +513,20 @@ do -- another time on the same day, under a name of another language
     falsy(says(new, "also") or says(new, "nothing_there") or says(new, "old"), "and nothing else is said about it")
     local taken = answered(reading, env, 1, "there", new, "It is this one").entries[1]
     eq(taken.does.what .. taken.does.item.id .. taken.does.set.time, "change5019:30", "it has the new time then")
+    eq(says(taken, "becomes"), "\226\128\156Parents' evening 1b\226\128\157: at 19:30 instead of 19:00.", "which is said before Save")
     eq(answered(reading, env, 1, "there", new, "No, a new one").entries[1].does.what, "new", "or is one of its own")
   end
+end
+
+do -- an answer with entries that are of no use
+  reset()
+  local answer = R.check({ entries = {
+    { n = 1, kind = "event", title = "Choir", date = "2027-01-20", day_from = "full" },
+    { n = 2, kind = "contact", trade = "plumber" }, { n = 3, kind = "nothing such", title = "Fair" }, {},
+    { n = 4, kind = "event", shift = "other", title = "frei", date = "2027-01-22", day_from = "full" },
+  } }, environment())
+  eq(#answer.entries .. " " .. tostring(answer.unused), "1 2", "are counted, and a day off is none of them")
+  eq(R.check({ entries = { { n = 1, kind = "event", title = "Choir" } } }, environment()).unused, nil, "")
 end
 
 do -- details for one round of a series
@@ -1003,7 +1015,7 @@ do
   local third = view.entries[3].entry
   eq(third.date, "2027-01-22", "a field she had changed and the answer names is the answer's")
   eq(third.quote, "now on the 22nd", "with the words it was read from")
-  eq(third.had.date .. tostring(third.changed.date), "2027-01-21true", "hers is remembered, and it is marked")
+  eq(third.had.date .. third.changed.date, "2027-01-212027-01-21", "hers is remembered, and it is marked")
   eq(third.location, "North hall", "one that it does not name stays hers")
   eq(third.title .. third.time, "Lesson 310:00", "and what nobody named stays")
   eq(view.entries[4].entry.title, "Choir", "an entry it does not name stays as it was")
@@ -1195,6 +1207,87 @@ do
   local found = nil
   for _, n in ipairs(first.notices) do for _, c in ipairs(n.choices or {}) do if c.label == "Helga" then found = c.set.about[1] end end end
   eq(found, family.HELGA, "")
+end
+
+-- ---------------------------------------------------------------------------
+-- What the second review has found
+-- ---------------------------------------------------------------------------
+
+local function read_as(e)
+  e.kind, e.n = e.kind or "event", 1
+  return R.check({ entries = { e } }, environment()).entries[1] or {}
+end
+
+do -- a day off in a roster, also where only the words beside it say so
+  reset()
+  for _, off in ipairs({ { title = "frei" }, { quote = "frei" }, { quote = "Tue 12 Jan  frei" }, { quote = "-" }, { title = "Day off" } }) do
+    off.event_kind, off.date, off.day_from = "shift", "2027-01-12", "full"
+    eq(read_as(off).title, nil, "no shift: " .. (off.title or off.quote))
+  end
+  eq(read_as({ event_kind = "shift", quote = "frei", date = "2027-01-12", time = "14:00", day_from = "full" }).title, "Shift", "but with a time it is one")
+end
+
+do -- a shift that only its title names is that one
+  reset()
+  eq(read_as({ title = "Fr\195\188hdienst", event_kind = "shift", date = "2027-01-12", day_from = "full" }).shift, "early", "")
+  eq(read_as({ title = "Nachtschicht", shift = "other", date = "2027-01-12", day_from = "full" }).shift, "night", "")
+  eq(read_as({ title = "Bereitschaft", shift = "other", date = "2027-01-12", day_from = "full" }).shift, "other", "")
+  event(50, "Early shift", "2027-01-12", { time = "06:00", time_to = "14:00", owner = JONAS, kind = "shift" })
+  local early = one({ title = "Fr\195\188hdienst", event_kind = "shift", date = "2027-01-12", about = { "Jonas" } })
+  eq(says(early, "there") .. tostring(says(early, "instead")) .. early.does.what, "In the hub already.nilnothing", "and takes the place of none")
+end
+
+do -- the year of the first day is put right: the others follow only where theirs was wrong as well
+  reset()
+  local function days(e)
+    e.title, e.day_from = "Course", "no_year"
+    local got = read_as(e)
+    return table.concat({ got.date, got.ends_on or "-", got.repeats_until or "-", got.not_on and table.concat(got.not_on, " ") or "-" }, ", ")
+  end
+  eq(days({ date = "2026-01-12", ends_on = "2027-01-15" }), "2027-01-12, 2027-01-15, -, -", "right already")
+  eq(days({ date = "2026-01-12", ends_on = "2026-01-15" }), "2027-01-12, 2027-01-15, -, -", "wrong like the first")
+  eq(days({ date = "2026-01-12", repeats = "weekly", repeats_until = "2027-06-30", not_on = { "2027-02-09" } }), "2027-01-12, -, 2027-06-30, 2027-02-09", "")
+  eq(days({ date = "2026-01-12", repeats = "weekly", repeats_until = "2026-06-30", not_on = { "2026-02-09" } }), "2027-01-12, -, 2027-06-30, 2027-02-09", "")
+  eq(days({ date = "2026-09-08", repeats = "weekly", repeats_until = "2027-07-15" }), "2026-09-08, -, 2027-07-15, -", "one that has begun and goes on is of this year")
+  eq(days({ date = "2026-07-01", ends_on = "2026-09-10" }), "2027-07-01, 2027-09-10, -, -", "a long one keeps its length")
+  eq(days({ date = "2026-02-10", ends_on = "2026-02-08" }), "2027-02-10, -, -, -", "and an end before the beginning is none")
+end
+
+do -- the firm on the letterhead is a place where none is known, and no reason to doubt the one that is
+  reset()
+  event(50, "Parents' evening", "2027-01-19", { time = "19:00", location = "Gym", owner = THEO })
+  local there = one({ title = "Parents' evening", date = "2027-01-19", time = "19:00", company = "Example School", address = "Example Street 1" })
+  eq(says(there, "there"), "In the hub already: \226\128\156Parents' evening\226\128\157, Tue 19 Jan 19:00, Theo.", "the same one")
+  eq(there.does.what, "nothing", "and the gym stays")
+  local named = one({ title = "Parents' evening", date = "2027-01-19", time = "19:00", location = "Hall" })
+  eq(named.does.set.location, "Hall", "a place that is printed as one counts")
+  event(51, "Choir", "2027-01-20", { time = "15:00", owner = THEO })
+  eq(one({ title = "Choir", date = "2027-01-20", time = "15:00", company = "Example School" }).does.fields.location, "Example School", "it fills an empty one")
+end
+
+do -- one that changes for good, without a day and without anything it could be
+  reset()
+  local new, reading = one({ title = "Swimming", change = "for_good", time = "17:00" })
+  eq(new.open .. ": " .. says(new, "day"), "day: No day on it. When is it?", "is asked for its day, and Save does not refuse the letter")
+  eq(tostring(new.ticked), "false", "")
+  eq(one({ title = "Late shift", shift = "late", change = "for_good", about = { "Jonas" } }).open, "day", "so is a shift")
+  side_of(reading, 1).fields = { date = "2027-01-14" }
+  eq(R.view(reading, environment()).entries[1].open, nil, "")
+end
+
+do -- something on a day of a trip: a trip has no time and no place, so its text says them
+  reset()
+  row("trip", 60, "Ski holiday", { starts_on = "2027-02-06", ends_on = "2027-02-13" })
+  local photo, reading, env = one({ title = "Class photo", date = "2027-02-08", time = "09:30", location = "School", change = "once", details = "Wear white." })
+  local taken = answered(reading, env, 1, "there", photo, "It is this one").entries[1]
+  eq(taken.does.what .. ": " .. tostring((taken.does.fields or {}).details), "add: Class photo, 8 February 09:30, School: Wear white.", "")
+end
+
+do -- a correction that empties a title
+  reset()
+  local _, reading, env = letter({ { kind = "todo", title = "Hand in the form", date = "2027-01-15" } })
+  R.merge(reading, R.check({ entries = { { n = 1, kind = "todo", title = "", date = "2027-01-16", day_from = "full" } } }, env, { correction = true }), env)
+  eq(reading.entries[1].title .. reading.entries[1].date, "Hand in the form2027-01-16", "leaves the name it had")
 end
 
 -- Few queries, however much there is on a letter.

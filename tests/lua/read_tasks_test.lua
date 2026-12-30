@@ -314,11 +314,15 @@ end
 do -- the rest of a year planner is a reading of its own
   fresh()
   local first = run("read", { files = { PHOTO }, params = { note = "for Theo, 1b" } }, { more = true, more_after = "14 March", entries = { { kind = "event", title = "Sports day", date = "2027-03-14", day_from = "full", about = { "Theo" } } } })
+  local begun = N.get(env(), first.id)
+  N.change(env(), begun, { { about = "all" } })
+  N.save(env(), begun)
   local rest, sent = run("read", { files = { PHOTO }, params = { after = "14 March", rest_of = first.id } }, { entries = { { kind = "event", title = "Sports day", date = "2027-03-20", day_from = "full", about = { "Theo" } } } })
   eq(readings(), 2, "")
   eq(N.get(env(), rest.id).rest_of, first.id, "that knows the first")
   truthy(sent.text:find("The family says about it: for Theo, 1b", 1, true) and sent.text:find("Only what comes after \226\128\15614 March", 1, true), "and is asked for with what she said about the first")
   eq(N.get(env(), rest.id).hint, "for Theo, 1b", "as a third one would be")
+  eq(N.get(env(), rest.id).side.about, "all", "whom it is about is not asked twice")
   eq(#N.get(env(), first.id).entries, 1, "which does not grow")
 end
 

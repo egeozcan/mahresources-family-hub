@@ -70,9 +70,12 @@ local function list_html(view, reading)
         end
     end
     if open == 0 then return "" end
+    for _, iso in ipairs(reading.none or {}) do
+        if not view.dinners[iso] and D.diff(view.monday, iso) >= 0 and D.diff(view.monday, iso) < 7 then rows[#rows + 1] = '<li><p class="fh-muted">No idea came back for ' .. esc(D.short(iso, view.today)) .. ".</p></li>" end
+    end
     return '<form id="plan-ideas-form" class="fh-ai" data-fh-form="ideas_plan"' .. data("data-fh-args", { id = reading.id }) .. ' autocomplete="off"><p id="plan-ideas-found" tabindex="-1">Suggested by an AI. Nothing of it is on the plan yet.</p>' .. W.no_guarantee(env)
         .. '<ul class="fh-list fh-ideas__days" role="list">' .. table.concat(rows) .. '</ul><div class="fh-actions"><button type="submit" class="fh-btn fh-btn--main"' .. data("data-fh-count", PLAN) .. ">" .. (ticked == 0 and PLAN.none or ticked == 1 and PLAN.one or (PLAN.many:gsub("#", tostring(ticked)))) .. "</button>"
-        .. U.link(W.url(view.monday, "dinners"), "Never mind", "fh-btn") .. "</div></form>"
+        .. '<a class="fh-btn" href="' .. esc(W.url(view.monday, "dinners")) .. '" data-fh-never-mind="ideas">Never mind</a></div></form>'
 end
 
 function W.ask_ideas_html(view)
@@ -94,7 +97,7 @@ function W.ask_ideas_html(view)
     return '<div class="fh-from fh-ask-ideas" data-fh-from="plan-ideas-form">' .. (#days > 0 and '<details class="fh-reveal" id="plan-ask"><summary class="fh-btn" id="plan-ask-open">Ask an AI for ideas</summary>'
             .. '<form id="plan-ask-form" data-fh-ask-ideas autocomplete="off">' .. U.field("plan-ask-wish", "A wish (optional)", U.input("plan-ask-wish", "wish", "text", reading and reading.wish or "", 'maxlength="500" placeholder="quick on Tuesday, use up the pumpkin"'))
             .. '<fieldset class="fh-ask-ideas__days"><legend>For these days</legend>' .. table.concat(days) .. '</fieldset><button type="submit" class="fh-btn fh-btn--main">Ask the AI</button></form></details>' or "")
-        .. '<div class="fh-from__says"><p role="status"></p><div class="fh-actions" hidden></div></div>' .. list .. "</div>"
+        .. FH.ui.go_on_html("ideas", "Back to the ideas from before") .. '<div class="fh-from__says"><p role="status"></p><div class="fh-actions" hidden></div></div>' .. list .. "</div>"
 end
 
 -- Puts the ticked ones on the plan, `picks` being their numbers in the reading. A day that has got a dinner in the meantime

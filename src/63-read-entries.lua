@@ -143,6 +143,7 @@ local function by_box(v, does, files, env)
     local out = nil
     if v.repeats and v.date and v.repeats_until and v.repeats_until < v.date then error({ user = "It would end before it begins. Check the days.", field = "repeats_until" }, 0) end
     local ids, fresh = ids_of(files, true)
+    env.instead = does.instead
     for i, part in ipairs(does.parts or { false }) do
         local read = as_typed(v, env)
         if part then read.date, read.ends_on = part.from, part.to ~= part.from and part.to or nil end
@@ -151,6 +152,7 @@ local function by_box(v, does, files, env)
         if i == 1 and read.saved_as then one = with_pdfs(one, v.kind, read.saved_as, files, env) end
         out = out and join(out, one) or one
     end
+    env.instead = nil
     -- (The shift that goes is about another entry, and its undo stands behind.)
     for _, item in ipairs(does.instead or {}) do
         local gone = take_off(item, item.day, env)
@@ -267,7 +269,7 @@ function DO.off(v, does, _, env)
     local to, last = does.to or from, item.last or item.first
     local several = item.first and last and last > item.first
     local all = {}
-    if again(item) and not several then
+    if again(item) and from and not several then
         local row = A.entry((A.stored_as(item.carrier)), item.id, item.carrier, env.tax)
         all[1] = from
         for _, iso in ipairs(to > from and D.occurrences(from, item.repeats, D.add(from, 1), D.add(to, 1), row.meta.skips, row.meta.repeats_until) or {}) do all[#all + 1] = iso end

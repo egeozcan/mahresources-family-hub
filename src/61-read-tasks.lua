@@ -154,7 +154,8 @@ function N.saved_of(reading)
     return n
 end
 
--- { id, kind, label, day, state, quiet, count, saved, left, rest_of, until_day, last }: "School letter", made on `day`, with `count`
+-- { id, kind, label, day, state, quiet, count, saved, left, rest_of, until_day, last }: "School letter", or "Year planner, part 2" of a
+-- long one that was read in parts, made on `day`, with `count`
 -- entries of which `saved` are saved and `left` were left out. `until_day` is the last day it is kept, `last` that it is
 -- time to say so.
 -- `day` is for the page of the day, which is drawn all the time: it looks at no other account's.
@@ -169,6 +170,14 @@ function N.list(env, day)
                 rest_of = r.rest_of, until_day = D.add(r.used_on, N.DAYS), last = D.diff(r.used_on, env.today) >= N.SOON - 1 or nil }
         end
     end
+    local by_id, first = {}, {}
+    for _, one in ipairs(out) do by_id[one.id], first[one.rest_of or 0] = one, true end
+    for _, one in ipairs(out) do
+        local n, before = 1, by_id[one.rest_of or 0]
+        while before and n < 20 do n, before = n + 1, by_id[before.rest_of or 0] end
+        if n > 1 or first[one.id] then one.part = n end
+    end
+    for _, one in ipairs(out) do if one.part then one.label = one.label .. ", part " .. U.int(one.part) end end
     table.sort(out, function(a, b) if a.made ~= b.made then return (a.made or 0) > (b.made or 0) end return a.id < b.id end)
     return out
 end
@@ -466,10 +475,12 @@ function TASKS.read.done(ctx)
         N.save(env, reading)
         return { id = reading.id, redirect = N.PAGE .. reading.id }
     end
-    reading = { kind = "letter", letter = answer.letter, letter_date = answer.letter_date, entries = answer.entries, more = answer.more, more_after = answer.more_after, bins = answer.bins,
+    reading = { kind = "letter", letter = answer.letter, letter_date = answer.letter_date, entries = answer.entries, more = answer.more, more_after = answer.more_after, bins = answer.bins, unused = answer.unused,
         key = device_key(p.key), files = files_of(ctx), conversation = ctx.conversation, hint = said(p.note) ~= "" and said(p.note) or nil, pasted = said(p.text) ~= "" or nil }
     local rest = N.get(env, said(p.rest_of))
     reading.rest_of, reading.hint = rest and rest.id or nil, reading.hint or rest and rest.hint or nil
+    -- Whom the letter is about she has said already.
+    if rest then reading.side = { entries = {}, about = rest.side.about } end
     local shifts = false
     for _, e in ipairs(reading.entries) do shifts = shifts or e.shift ~= nil end
     if shifts then
@@ -686,11 +697,13 @@ function TASKS.dinners.done(ctx)
         entries[i] = by_day[day]
         entries[i].n, side[tostring(i)] = i, ticks[day]
     end
+    local none = {}
+    for _, day in ipairs(state.days or {}) do if not by_day[day] then none[#none + 1] = day end end
     if reading then
         reading.entries, reading.side.entries, reading.conversation = entries, side, ctx.conversation
         N.save(env, reading)
     else
-        reading = N.create(env, { kind = "ideas", entries = entries, side = { entries = side }, wish = wish ~= "" and wish or nil, conversation = ctx.conversation })
+        reading = N.create(env, { kind = "ideas", none = none, entries = entries, side = { entries = side }, wish = wish ~= "" and wish or nil, conversation = ctx.conversation })
     end
     return { ok = true, id = reading.id, found = #entries > 0 }
 end

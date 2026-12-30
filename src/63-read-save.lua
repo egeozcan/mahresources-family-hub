@@ -7,6 +7,7 @@
 --
 -- A reading that is saved has `saved`, in the order of the letter:
 --   { n, title, url, text, notes, offers = { { label, op, text, taken } }, files = { ["1"] = id }, at = { carrier, id }, steps }
+-- `put` has the files that were uploaded for it, as Save left them: { ["id"] = as in `was` }.
 -- `n` is 0 for what was asked above the entries. `steps` is what Undo needs: { at, offer, ops, was }, `ops` in the order in
 -- which they run, and `was` what each entry it made was saved as. What an Undo had to keep back stands in `stays`, a list
 -- of { title, step }, until the next Save, and `back_as` has the new ids of what was deleted and is back.
@@ -43,12 +44,22 @@ local function about(op)
     return {}
 end
 
+-- The files that were uploaded for a step, and would go again with it.
+local function fresh_of(step)
+    local out = {}
+    for _, op in ipairs(step.ops or {}) do
+        for _, id in ipairs(op.op == "file_back" and op.fresh and { op.id } or A.resource_ids(op.fresh)) do out[#out + 1] = id end
+    end
+    return out
+end
+
 local function step_of(out, reading)
     local step = { at = (reading.steps or 0) + 1, ops = ops_of(out.undo), was = {} }
-    reading.steps = step.at
+    reading.steps, reading.put = step.at, reading.put or {}
     for _, op in ipairs(step.ops) do
         for _, one in ipairs(about(op)) do step.was[#step.was + 1] = snapshot(one[1], one[2]) end
     end
+    for _, id in ipairs(fresh_of(step)) do reading.put[U.int(id)] = snapshot("resource", id) end
     return step
 end
 
@@ -233,6 +244,29 @@ local function also(reading, line, i, env)
     return { message = out.message, url = out.url, goto_url = out.goto_url, drop = out.drop, undo = #step.ops > 0 and { op = "read_undo", id = reading.id, only = line.n, also = i } or nil }
 end
 
+-- Whether it is a paper whose file is still to be uploaded.
+local function waits_for_file(v, files)
+    for _, f in ipairs(files) do if f.to == v.n and f.paper and not f.resource then return true end end
+    return false
+end
+
+-- Writes every entry. Returns the files that go, how many entries there were, and the line of the last one.
+local function write_all(args, env)
+    local reading, seen, only = args.reading, args.seen, args.only
+    local drop, count, last = {}, 0, nil
+    reading.saved, reading.state, reading.stays = only and reading.saved or {}, "saved", nil
+    if not only then reading.back_as, reading.put = nil, nil end
+    for _, one in ipairs(seen.todo) do
+        local saved = save_entry(one, reading, seen, args.op, env)
+        reading.saved[#reading.saved + 1], count, last = saved.line, count + 1, saved.line
+        for _, id in ipairs(saved.drop or {}) do drop[#drop + 1] = id end
+    end
+    if not only then table.sort(reading.saved, function(a, b) return a.n < b.n end) end
+    reading.saved[#reading.saved + 1] = not only and save_top(seen.view, reading, env) or nil
+    if args.rehearse then error({ rehearsed = true }, 0) end
+    return { drop = drop, count = count, last = last }
+end
+
 A.op("read_save", function(args, env)
     local reading, only = reading_of(args, env), U.positive_int(args.only)
     if reading.kind ~= "letter" then A.fail("That cannot be saved here.") end
@@ -255,19 +289,25 @@ A.op("read_save", function(args, env)
     if args.check then
         local keep, category = {}, {}
         for _, f in ipairs(seen.files) do if not f.resource then keep[#keep + 1], category[tostring(f.n)] = f.n, false end end
+        -- Whatever Save would refuse is said now, and not when a picture of a passport is in the library: all of it is
+        -- written once, and taken back. (A paper is left out, which needs its file.)
+        local todo = {}
+        for _, one in ipairs(seen.todo) do
+            if not waits_for_file(one.entry, seen.files) then todo[#todo + 1] = one end
+        end
+        seen.todo = todo
+        local _, why = A.atomic(write_all, { reading = reading, seen = seen, only = only, op = args, rehearse = true }, env)
+        if type(why) ~= "table" or not why.rehearsed then error(why, 0) end
         return { open = {}, keep = keep, category = category, unwritten = true }
     end
 
-    local drop, count, last = {}, 0, nil
-    reading.saved, reading.state, reading.stays = only and reading.saved or {}, "saved", nil
-    if not only then reading.back_as = nil end
-    for _, one in ipairs(seen.todo) do
-        local saved = save_entry(one, reading, seen, args, env)
-        reading.saved[#reading.saved + 1], count, last = saved.line, count + 1, saved.line
-        for _, id in ipairs(saved.drop or {}) do drop[#drop + 1] = id end
+    local fine, out = A.atomic(write_all, { reading = reading, seen = seen, only = only, op = args }, env)
+    if not fine then
+        -- What was uploaded for it goes again: nothing of it was saved.
+        if type(out) == "table" and not A.limited_to then out.drop = FH.memories.only_here(env, A.resource_ids(args.fresh)) end
+        error(out, 0)
     end
-    if not only then table.sort(reading.saved, function(a, b) return a.n < b.n end) end
-    reading.saved[#reading.saved + 1] = not only and save_top(seen.view, reading, env) or nil
+    local drop, count, last = out.drop, out.count, out.last
     N.save(env, reading)
     local left = #reading.entries - #reading.saved + (line_of(reading, 0) and 1 or 0)
     return {
@@ -292,6 +332,8 @@ function S.pass_on(reading, line, drop, env)
     for _, id in ipairs(drop) do
         local to, n = nil, nil
         for k, file in pairs(line.at and line.files or {}) do if file == id then n = tonumber(k) to = heir(n) end end
+        -- (One that was there before the letter is there still, and lets go of it.)
+        if to and now_of((A.stored_as(line.at[1])), line.at[2]) then FH.memories.let_go((A.stored_as(line.at[1])), line.at[2], id, env) end
         local kept = to and S.with_files({}, to.at[1], to.at[2], { { n = n, id = id, fresh = true, image = reading.files[n].kind == "image" } }, env)
         if kept and kept.undo then
             to.files = to.files or {}
@@ -302,4 +344,4 @@ function S.pass_on(reading, line, drop, env)
     return out, said
 end
 
-S.now_of, S.reading_of, S.line_of, S.buttons = now_of, reading_of, line_of, buttons
+S.now_of, S.reading_of, S.line_of, S.buttons, S.fresh_of = now_of, reading_of, line_of, buttons, fresh_of

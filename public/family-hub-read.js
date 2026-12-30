@@ -676,10 +676,14 @@
         if (left !== before) tell(left ? `${left === 1 ? '1 question' : `${left} questions`} left.` : `Everything is answered. ${byId('read-save')?.textContent ?? byId('read-bar-says')?.textContent ?? ''}`);
       }
       // The hub has drawn all of it again: after an Undo, or because something changed elsewhere.
+      let was = state();
       document.addEventListener('fh:refreshed', () => {
         drawn.clear();
         for (const one of partsOf(document)) drawn.set(one.id, one.outerHTML);
         if (!page()) return;
+        // Saved, or taken back: it is another page now, and begins at its top.
+        if (state() !== was) focusTitle();
+        was = state();
         showPictures();
         showLost();
         showFix();
@@ -824,7 +828,7 @@
         try {
           sessionStorage.setItem('fh-capture-begun', JSON.stringify({ line: page().dataset.hint, hand: { kind: 'memory', touched: 'kind' }, was: 'memory', photos: true, at: Date.now() }));
         } catch { /* a browser that keeps nothing */ }
-        await post('do', { op: 'read_discard', id }).catch(() => null);
+        await post('do', { op: 'read_discard', id, fresh: stranded }).catch(() => null);
         location.assign(`${script.dataset.api.replace(/^\/v1|\/api$/g, '')}#fh-capture`);
       }
 
@@ -832,6 +836,12 @@
       // `only` is one that was left out before. Asked first whether anything is open: a picture of a
       // passport is not to stay in the library because she put it away at a question.
       const tickets = new Map();
+      // What was uploaded for a save that got no answer: it goes again when she discards the letter instead.
+      let stranded = [];
+      root.addEventListener('click', ({ target }) => {
+        const button = stranded.length && target.closest('[data-fh-do*="read_discard"]');
+        if (button) button.dataset.fhDo = JSON.stringify({ ...JSON.parse(button.dataset.fhDo), fresh: stranded });
+      }, true);
       async function save(button, only) {
         if (button.classList.contains('fh-busy')) return;
         button.classList.add('fh-busy');
@@ -879,8 +889,10 @@
           // The same number until there was an answer: sent twice, it is saved once.
           const what = JSON.stringify(op);
           if (!tickets.has(what)) tickets.set(what, newKey().slice(8));
+          stranded = fresh;
           const answer = await post('do', { ...op, photos, fresh, ...(smaller.length && { smaller }), once: tickets.get(what) });
           tickets.delete(what);
+          stranded = answer.open?.length ? fresh : [];
           if (answer.open?.length) {
             await openQuestions(answer.open);
             return;
@@ -893,6 +905,7 @@
         } catch (error) {
           if (error.answer) {
             tickets.clear();
+            stranded = [];
             await redraw();
           }
           const [, n, name] = /^(\d+)\.(\w*)$/.exec(error.answer?.field ?? '') ?? [];
@@ -1446,6 +1459,29 @@
     there = Boolean(form);
     root.querySelectorAll('[data-fh-count]').forEach(({ form: one }) => count(one));
   }
+  // What an AI has found for the dinners or for a list stands in the address only. Whoever looks at Today in between comes
+  // back without it, so the address is kept until it is used or not wanted.
+  const PANELS = { needs: 'recipe-needs-form', ideas: 'plan-ideas-form' };
+  const wayTo = (what) => `family-hub-go-on:${script.dataset.user ?? 0}:${what}`;
+  const shown = {};
+  function goOn() {
+    for (const [what, id] of Object.entries(PANELS)) {
+      const panel = document.getElementById(id);
+      const line = root.querySelector(`[data-fh-go-on="${what}"]`);
+      if (panel) sessionStorage.setItem(wayTo(what), location.pathname + location.search);
+      else if (shown[what]) sessionStorage.removeItem(wayTo(what));
+      shown[what] = Boolean(panel);
+      const address = !panel && sessionStorage.getItem(wayTo(what));
+      if (!line) continue;
+      line.hidden = !address;
+      if (address) line.firstElementChild.href = `${address}#${id}`;
+    }
+  }
+  root.addEventListener('click', ({ target }) => {
+    const never = target.closest('[data-fh-never-mind]');
+    if (never) sessionStorage.removeItem(wayTo(never.dataset.fhNeverMind));
+  });
+
   // A button that says how many are ticked above it.
   function count(form) {
     for (const button of form.querySelectorAll('[data-fh-count]')) {
@@ -1535,10 +1571,12 @@
   document.addEventListener('fh:refreshed', () => {
     showRead();
     showNeeds();
+    goOn();
     drawTold({ again: true });
   });
   showRead();
   showNeeds();
+  goOn();
   const now = root.querySelector('[data-fh-read-now]');
   if (now) {
     inAddress('from', null);

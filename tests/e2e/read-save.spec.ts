@@ -181,6 +181,43 @@ test('what somebody has changed since stays, until she wants that back too', asy
   await ctx.close();
 });
 
+test('a photo that somebody has put into the album since stays there', async ({ browser }) => {
+  const { hub } = reading!;
+  const mira = await reader(hub);
+  const jonas = await reader(hub);
+  const hers = await pageFor(browser, hub, mira);
+  const id = await read(hers.page, [{ kind: 'event', title: 'Party of Ada', date: day(16), about: ['Theo'] }], ['ada.png']);
+  const { files: [file] } = await save(mira, id, ['ada.png']);
+  const [event] = named(await library(), 'Party of Ada')[0];
+  expect((await post(jonas, { op: 'delete', carrier: 'event', id: Number(event.slice(6)) })).ok).toBe(true);
+  const his = await pageFor(browser, hub, jonas);
+  await his.page.goto('/plugins/family-hub/memories');
+  await his.page.locator('#unfiled-form').getByRole('button', { name: 'Add to the album' }).click();
+  await expect(his.page.locator('#fh-toast')).toContainText('1 photo added to the album');
+  await hers.page.goto(`/plugins/family-hub/read?id=${id}`);
+  await hers.page.getByRole('button', { name: 'Undo it' }).click();
+  await expect(hers.page.locator('#fh-toast')).toContainText('“ada.png” stays in the library, used or changed since.');
+  expect((await hub.admin.get('/v1/resource', { id: file })).status()).toBe(200);
+  await hub.admin.postForm('/v1/resource/delete', { id: String(file) });
+  await his.ctx.close();
+  await hers.ctx.close();
+});
+
+test('two entries on one photo: the first is taken back, and the photo belongs to the second', async ({ browser }) => {
+  const { hub } = reading!;
+  const client = await reader(hub);
+  const { ctx, page } = await pageFor(browser, hub, client);
+  const before = await library();
+  const id = await read(page, [{ kind: 'event', title: 'Concert A', date: day(17), about: ['Theo'] }, { kind: 'event', title: 'Concert B', date: day(18), about: ['Theo'] }], ['concert.png']);
+  const { files: [file] } = await save(client, id, ['concert.png']);
+  expect((await post(client, { op: 'read_undo', id, only: 1 })).message).toContain('The photo is kept with “Concert B” now.');
+  const now = await library();
+  expect((now[`resource ${file}`] as any).owner).toBe(Number(named(now, 'Concert B')[0][0].slice(6)));
+  expect(await post(client, { op: 'read_undo', id })).toMatchObject({ ok: true, message: 'Undone.' });
+  expect(await library()).toEqual(before);
+  await ctx.close();
+});
+
 test('one entry that is refused leaves nothing of the others, and nobody else saves a reading', async ({ browser }) => {
   const { hub } = reading!;
   const client = await reader(hub);
@@ -227,8 +264,13 @@ test('an account that may only change what is Theo\'s saves under Theo, and can 
   expect(added.map((one) => one.name).sort()).toEqual(['Hand in the slip', 'Passport Theo', 'Summer party', 'Zoo with the class']);
   expect(added.map((one) => one.owner)).toEqual([ids.theo, ids.theo, ids.theo, ids.theo]);
   expect(now[`group ${ids.party}`]).toEqual(before[`group ${ids.party}`]);
-  expect(await post(client, { op: 'read_undo', id })).toMatchObject({ ok: true, message: 'Undone.' });
-  expect(await library()).toEqual(before);
+  // Who else has the picture by now she cannot see, so it stays.
+  const picture = Object.keys(now).find((key) => key.startsWith('resource ') && !(key in before))!;
+  expect(await post(client, { op: 'read_undo', id })).toMatchObject({ ok: true, message: 'Undone. “form.png” stays in the library.' });
+  const after = await library();
+  expect((after[picture] as any).name).toBe('form.png');
+  delete after[picture];
+  expect(after).toEqual(before);
   await request.dispose();
   await ctx.close();
 });

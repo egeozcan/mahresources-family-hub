@@ -12,8 +12,9 @@ M.DEFAULT = RESOURCE.default
 tax.default_resource_category = RESOURCE.default
 tax.tags = { to_file = 7, tax = 8 }
 
--- The host keeps a value as JSON.
+-- The host keeps a value as JSON, so whoever asks for it has a copy.
 kv.set = function(key, value) host.kv[key] = P.decode(FH.json.encode(value)) end
+kv.get = function(key) return H.deep_copy(host.kv[key]) end
 
 local function find(kind, id)
   for i, row in ipairs(lib.rows) do if row.entity_type == kind and row.id == id then return row, i end end

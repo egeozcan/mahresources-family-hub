@@ -6,7 +6,7 @@
 -- What is kept in a reading for it is explained in src/63-read-save.lua.
 
 local S, N = FH.read.saving, FH.readings
-local A, M, D, U = FH.actions, FH.memories, FH.dates, FH.ui
+local A, D, U = FH.actions, FH.dates, FH.ui
 local contains, copy = FH.util.contains, FH.util.copy
 local quoted, now_of, line_of, BACK = S.quoted, S.now_of, S.line_of, S.BACK
 
@@ -15,6 +15,22 @@ local function same(a, b)
     for k, x in pairs(a) do if not same(x, b[k]) then return false end end
     for k in pairs(b) do if a[k] == nil then return false end end
     return true
+end
+
+-- Whether an entry or a file is as it was then.
+local function as_it_was(row, was)
+    return row.name == was.name and (row.description or "") == was.description and (row.ownerId or 0) == was.owner_id and row.resourceCategoryId == was.category and same(row.meta or {}, was.meta or {})
+end
+
+-- The files that were uploaded for a reading and are the family's by now: somebody has changed one, or has kept it when its
+-- entry was deleted. An account that sees only a part of the library cannot know who else has them. These stay.
+local function theirs(reading)
+    local out = {}
+    for id, was in pairs(reading.put or {}) do
+        local row = now_of("resource", tonumber(id))
+        if row and (A.limited_to or not as_it_was(row, was)) then out[tonumber(id)] = true end
+    end
+    return out
 end
 
 local function days(text)
@@ -74,6 +90,14 @@ local function take_back(op, anyway, env)
     local run = type(op) == "table" and op.op ~= "undo_all" and op.op ~= "read_undo" and (BACK[op.op] or A.OPS[op.op])
     if not run then A.fail("That cannot be undone.") end
     op = copy(op)
+    if op.op == "file_back" then
+        -- (A paper is its file, and was asked for by itself where it was changed.)
+        if A.limited_to then op.fresh = nil end
+    elseif op.fresh then
+        local fresh = {}
+        for _, id in ipairs(A.resource_ids(op.fresh)) do if not env.theirs[id] then fresh[#fresh + 1] = id end end
+        op.fresh = fresh
+    end
     if op.op == "recreate" then
         local out = A.OPS.recreate(op, env)
         if op.was then env.back_as[(A.stored_as(op.carrier)) .. " " .. U.int(op.was)] = out.back_as end
@@ -88,7 +112,7 @@ local function take_back(op, anyway, env)
         if op.id then op.id = env.back_as[TARGET[op.op](op) .. " " .. U.int(op.id)] or op.id end
         local id = op.id or op.list
         local row = id and now_of(TARGET[op.op](op), id)
-        if not row then return op.fresh and op.op ~= "file_back" and { drop = M.only_here(env, A.resource_ids(op.fresh)) } or {} end
+        if not row then return {} end
         op = only_ours(op, row)
         if anyway and (op.op == "restore" or op.op == "file_back") then op = by_force(op, row) end
         if anyway and op.op == "recipe_undo" then op.now = FH.week.recipe_parts(A.must(mah.db.query_notes({ mrql = "id = " .. U.int(op.id), limit = 1, include_blocks = true }))[1]).at.text end
@@ -110,7 +134,7 @@ local function back(args, env)
         local row = now_of(was.kind, was.id)
         -- (What a holiday has left out is the hub's own list, and no change of anybody's.)
         if row and row.meta and was.meta then row.meta.skipped = was.meta.skipped end
-        if row and not (row.name == was.name and (row.description or "") == was.description and (row.ownerId or 0) == was.owner_id and row.resourceCategoryId == was.category and same(row.meta or {}, was.meta or {})) then A.fail("changed") end
+        if row and not as_it_was(row, was) then A.fail("changed") end
     end
     for _, op in ipairs(step.ops or {}) do
         local out = take_back(op, args.anyway, env)
@@ -123,6 +147,8 @@ end
 A.op("read_undo", function(args, env)
     local reading, only, offer = S.reading_of(args, env), args.only ~= nil and (tonumber(args.only) or -1) or nil, U.positive_int(args.also)
     local anyway, list = args.anyway == true, {}
+    -- (An old button for what an Undo had left: by now it would take back all of a new Save.)
+    if anyway and not only and reading.state == "saved" then A.fail("This one was saved again since. Reload the page.") end
     if reading.state == "discarded" or reading.state ~= "saved" and not (anyway and reading.stays) then A.fail("This one is open already. Reload the page.") end
     if reading.state == "saved" then
         for _, line in ipairs(reading.saved or {}) do
@@ -137,20 +163,27 @@ A.op("read_undo", function(args, env)
     -- What was done last is taken back first, each by itself.
     table.sort(list, function(a, b) return a.step.at > b.step.at end)
     reading.back_as = reading.back_as or {}
-    env.back_as = reading.back_as
-    local drop, said, stays = {}, "", {}
+    env.back_as, env.theirs = reading.back_as, theirs(reading)
+    local drop, said, stays, left = {}, "", {}, {}
     for _, one in ipairs(list) do
         local known = copy(reading.back_as)
         local fine, out = A.atomic(back, { step = one.step, anyway = anyway }, env)
         if not fine then reading.back_as, env.back_as = known, known end
         if fine then
             for _, id in ipairs(out.drop) do drop[#drop + 1] = id end
+            for _, id in ipairs(S.fresh_of(one.step)) do if not contains(out.drop, id) then left[#left + 1] = id end end
             said = said .. table.concat(out.stays)
         elseif type(out) == "table" and out.user then
             stays[#stays + 1] = one
             one.why = not tostring(out.user):find("changed", 1, true) and quoted(one.title) .. ": " .. out.user or nil
         else error(out, 0) end
     end
+    local files = {}
+    for _, id in ipairs(left) do
+        local row = not contains(drop, id) and now_of("resource", id)
+        if row and not contains(files, quoted(row.name)) then files[#files + 1] = quoted(row.name) end
+    end
+    if #files > 0 then said = said .. " " .. FH.shopping.names(files) .. (#files == 1 and " stays" or " stay") .. " in the library" .. (A.limited_to and "." or ", used or changed since.") end
     -- What was changed since can be taken back all the same; for the rest it is said why not.
     local names, whys = {}, ""
     for _, one in ipairs(stays) do

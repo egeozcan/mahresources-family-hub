@@ -2457,7 +2457,7 @@ local PAGE = { [[
 .fh-capture__ai{display:none;margin:.5rem 0 0}.fh-capture__photos:has(.fh-chosen li)+.fh-capture__ai[data-images],.fh-capture__ai[data-pasted]{display:block}
 .fh-read-way{margin:-.35rem 0 .75rem;font-size:.875rem}.fh-read-way a{display:inline-flex;align-items:center;min-height:2.75rem}
 .fh-read-wait{border:1px solid var(--fh-line);border-left:4px solid var(--fh-plans);border-radius:0 .5rem .5rem 0;background:var(--fh-warn-bg);color:var(--fh-warn-ink);padding:.4rem .75rem;margin:0 0 .75rem;display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .75rem}
-.fh-read-wait p{margin:0;font-weight:600}.fh-read-wait ul{list-style:none;margin:0;padding:0;flex:0 1 auto}.fh-read-wait__row{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .5rem;padding:.15rem 0}.fh-read-wait__do{display:inline-flex;gap:.5rem}.fh-hub .fh-read-wait .fh-muted{color:inherit}
+.fh-read-wait p{margin:0;font-weight:600}.fh-read-wait ul{list-style:none;margin:0;padding:0;flex:0 1 auto;min-width:0}.fh-read-wait__row{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .5rem;padding:.15rem 0}.fh-read-wait__do{display:inline-flex;flex-wrap:wrap;gap:.5rem}.fh-hub .fh-read-wait .fh-muted{color:inherit}
 @media (prefers-reduced-motion:reduce){.fh-fold>summary::before{transition:none}}
 @media (forced-colors:active){.fh-kind input:checked+span,.fh-strip a[aria-current]{outline:2px solid CanvasText}.fh-tick[aria-pressed=true] span{background:CanvasText}.fh-toast{border:1px solid CanvasText}}
 @media print{.fh-strip,.fh-capture,.fh-toast,.fh-item__actions,.fh-tick{display:none}}
@@ -13560,6 +13560,9 @@ end
 local function as_noted(one, found)
     local row = FH.util.copy(found or one.row)
     for field, v in pairs(one and one.set or {}) do row[field] = v or nil end
+    -- What belonged to an entry that this op has deleted is nobody's now.
+    local owner = row.ownerId and S.rows and S.rows["group " .. math.floor(row.ownerId)]
+    if owner and owner.gone then row.ownerId = nil end
     row.meta = deep(type(row.meta) == "table" and row.meta or {})
     return row
 end
@@ -13681,6 +13684,12 @@ end
 function U.notice(html, warn, role)
     return '<div class="fh-notice' .. (warn and " fh-notice--warn" or "") .. '"'
         .. (role and (' role="' .. role .. '"') or "") .. ">" .. html .. "</div>"
+end
+
+-- The way back to what an AI had found when she left the page. Which address that is, the device knows
+-- (goOn in public/family-hub-read.js), and until then there is nothing to see.
+function U.go_on_html(what, label)
+    return '<p class="fh-go-on" data-fh-go-on="' .. what .. '" hidden><a class="fh-btn" href="#">' .. esc(label) .. "</a></p>"
 end
 
 -- A page section. opts.fold puts the body behind the heading, closed at first;
@@ -22504,9 +22513,13 @@ function H.clash_text(env, event)
     local data = H.fetch(list)
     data.persons = { items = people }
     local on, away = {}, ""
-    -- `gone` is about to be removed for this one.
+    -- `gone` is about to be removed for this one, and so is what it takes the place of: { id, day }.
+    local function goes(at)
+        for _, one in ipairs(env.instead or {}) do if one.id == at.id and (one.day or date) == date then return true end end
+        return at.id == event.gone
+    end
     for _, at in ipairs(H.agenda(env.today, data, date, D.add(date, 1))) do
-        if at.id ~= event.gone then on[#on + 1] = at end
+        if not goes(at) then on[#on + 1] = at end
         -- (What was just added is not its own clash.)
         if (event.kind == "todo" or at.id ~= event.id and at.title ~= event.title) and H.journey(at, env.people) then
             local names, travel, home = {}, H.travels(at, env.people), #going == 0
@@ -27074,6 +27087,7 @@ function N.register()
 end
 
 FH.css.add([[
+.fh-hub #places{margin-top:1rem}
 @media (min-width:64rem){.fh-kins{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 1rem;align-items:start}}
 .fh-type-it{margin:0 0 .75rem;font-size:.9375rem}.fh-find{max-width:30rem;margin:0 0 .75rem}.fh-find p{margin:0}
 .fh-hub .fh-person{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:0 .75rem;align-items:start;padding:.5rem 0}.fh-hub .fh-person[hidden]{display:none}
@@ -45750,21 +45764,22 @@ function M.keep_beside(env, args, carrier, id, made)
     return { said = undo and (with_text(#undo.ids):gsub("^, with ", "")) or nil, after = left_out_text(left_out), drop = drop, undo = undo }
 end
 
+-- Takes a file from an entry, and leaves it in the library.
+function M.let_go(kind, id, file, env)
+    if kind == "note" then return A.must(mah.db.remove_resources_from_note(id, { file })) end
+    local row = A.entry("resource", file, nil, env.tax)
+    if row.ownerId == id then A.write("resource", row, { owner_id = A.nobody() or 0 }) else A.must(mah.db.remove_groups("resource", file, { id })) end
+end
+
 -- They go from the entry again, and out of the library when they were uploaded for it and nothing else has them by now.
 A.op("entry_unhold", function(args, env)
     if args.carrier ~= "todo" and args.carrier ~= "event" and args.carrier ~= "trip" and args.carrier ~= "recipe" then A.fail("That cannot be undone here.") end
     local kind, carrier = A.stored_as(args.carrier)
     local id = A.entry(kind, args.id, carrier, env.tax).id
-    local drop, stay = only_here(env, A.resource_ids(args.fresh), kind == "note" and id or nil, kind == "group" and { [id] = true } or nil), {}
+    local drop = only_here(env, A.resource_ids(args.fresh), kind == "note" and id or nil, kind == "group" and { [id] = true } or nil)
     for _, file in ipairs(A.resource_ids(args.ids)) do
-        local fine, row = pcall(A.entry, "resource", file, nil, env.tax)
-        if fine and not listed(drop, file) then
-            stay[#stay + 1] = file
-            if kind == "group" and row.ownerId == id then A.write("resource", row, { owner_id = A.nobody() or 0 })
-            elseif kind == "group" then A.must(mah.db.remove_groups("resource", file, { id })) end
-        end
+        if not listed(drop, file) and pcall(A.entry, "resource", file, nil, env.tax) then M.let_go(kind, id, file, env) end
     end
-    if kind == "note" and #stay > 0 then A.must(mah.db.remove_resources_from_note(id, stay)) end
     return { message = "Undone.", drop = drop }
 end)
 
@@ -46682,7 +46697,7 @@ do
 --   FH.read.schema()                   the form of an answer, for the host
 --   FH.read.instructions(env)          what the AI is told: today, first names and roles, and how to read
 --   FH.read.tame(text, max, lines)     text of an AI or a web page, with nothing in it that a page would run or follow
---   FH.read.check(reply, env, opts)    an answer as { letter, letter_date, entries, more, more_after, bins, taken_out }
+--   FH.read.check(reply, env, opts)    an answer as { letter, letter_date, entries, more, more_after, bins, taken_out, unused }
 --   FH.read.merge(reading, answer, env)  puts the differences of a correction into a reading
 --   FH.read.now(entry, side, env)      an entry with what she changed, and with what the hub adds to it
 -- What of it is in the hub already is in 61-read-match, what is said and asked about it in 61-read-notices.
@@ -46783,6 +46798,7 @@ R.KINDS = {
 R.KIND = {}
 for _, k in ipairs(R.KINDS) do R.KIND[k.key] = k end
 R.KIND.recipe.field.lines.label = "Ingredients"
+R.KIND.shopping.field.lines.max = FH.shopping.LABEL_MAX
 
 -- What is a file first and an entry second: the file itself is filed, and a file can be filed once.
 R.PAPERS = { receipt = true, id_document = true, contract = true, medical_record = true, manual = true }
@@ -47030,6 +47046,15 @@ local function clock(v)
     return H.event_time({ time = h .. ":" .. (m or "00") })
 end
 
+-- "Glue stick, 2 exercise books, scissors" in one line that is too long for the list is one thing after the other.
+local function in_pieces(v, max)
+    local out = {}
+    for i = 1, type(v) == "table" and math.min(#v, R.LINES) or 0 do
+        if type(v[i]) == "string" and FH.util.ulen(v[i]) > max then for piece in v[i]:gmatch("[^,;\n]+") do out[#out + 1] = piece end else out[#out + 1] = v[i] end
+    end
+    return out
+end
+
 -- The value of a field as an entry has it, or nil for one that says nothing or is not to be used. What she types under
 -- Change goes through here as well.
 function R.value(f, v, people)
@@ -47045,7 +47070,7 @@ function R.value(f, v, people)
         table.sort(out)
         return #out > 0 and out or nil
     elseif f.type == "lines" then
-        local out = some_of(v, R.LINES, function(line) return R.tame(line, A.TITLE_MAX) end, true)
+        local out = some_of(f.max and in_pieces(v, f.max) or v, R.LINES, function(line) return R.tame(line, f.max or A.TITLE_MAX) end, true)
         return #out > 0 and out or nil
     elseif f.type == "people" then
         if v == "all" then return v end
@@ -47124,6 +47149,13 @@ local function letter_day(reply, today)
     return day and D.diff(day, today) >= -7 and day or nil
 end
 
+-- That day in the year in which it is first not before `from`, unless that is more than `most` days on in the next one.
+local function first_from(day, from, most)
+    local year = D.parse(from)
+    local at, later = in_year(day, year), in_year(day, year + 1)
+    return at and at >= from and at or later and D.diff(from, later) <= most and later or nil
+end
+
 -- Puts the days of an entry right that have just come from the AI. The others follow the first one into its year.
 local function settle_days(e, letter, today)
     -- What was bought or written lies behind us.
@@ -47145,22 +47177,17 @@ local function settle_days(e, letter, today)
         if e.day_from == "words" then
             e.date = by_weekday(e.date, e.weekday, letter, today)
         elseif e.day_from == "no_year" then
-            e.date = R.year_of(e.date, e.weekday, from) or e.date
+            -- A course from September to July, read in December: it has begun, and goes on.
+            local last = e.repeats_until or e.ends_on
+            if not (last and e.date < from and last >= from and D.diff(e.date, last) <= 366) then e.date = R.year_of(e.date, e.weekday, from) or e.date end
         end
+        -- (One that has the right year already stays where it is.)
         local by = D.parse(e.date) - was
-        for _, name in ipairs(by ~= 0 and { "ends_on", "repeats_until", "old_date" } or {}) do
-            local year = D.parse(e[name])
-            if year then e[name] = in_year(e[name], year + by) or e[name] end
-        end
-        for i, day in ipairs(by ~= 0 and e.not_on or {}) do e.not_on[i] = in_year(day, D.parse(day) + by) or day end
+        local function off(day) return day and (by < 0 or day < e.date) end
         -- From 28 December to 8 January.
-        for _, name in ipairs(R.KIND[e.kind].field.old_date and { "ends_on", "repeats_until" } or {}) do
-            if e[name] and e[name] < e.date then
-                local year = D.parse(e[name])
-                local later = in_year(e[name], year + 1)
-                e[name] = later and later >= e.date and D.diff(e.date, later) <= (name == "ends_on" and R.OLD or 366) and later or nil
-            end
-        end
+        if off(e.ends_on) then e.ends_on = first_from(e.ends_on, e.date, R.OLD) end
+        if off(e.repeats_until) then e.repeats_until = first_from(e.repeats_until, e.date, 366) end
+        for i, day in ipairs(by ~= 0 and e.not_on or {}) do if off(day) then e.not_on[i] = first_from(day, e.date, 366) or day end end
         if e.old_date and math.abs(D.diff(e.old_date, e.date)) > R.NEAR then e.old_date = R.year_of(e.old_date, nil, D.add(e.date, -R.NEAR + R.OLD)) end
         if e.ends_on == e.date and R.KIND[e.kind].field.old_date then e.ends_on = nil end
     elseif e.old_date and e.day_from ~= "full" then
@@ -47249,14 +47276,21 @@ local function give_name(e, raw)
         local where = R.tame(raw.address, 200)
         where = where ~= "" and (firm and firm .. ", " or "") .. where or firm
         e.location = where and R.value(R.KIND.event.field.location, where)
+        -- A letterhead, perhaps: good enough where no place is known, and no reason to doubt one that is.
+        e.maybe_there = e.location ~= nil or nil
     end
     if not e.title and (e.shift or e.quote == "" and e.date) then
         e.title = label_of(e.kind, "shift", e.shift) or e.no_school and "No school" or e.event_kind ~= "other" and label_of(e.kind, "event_kind", e.event_kind) or R.KIND[e.kind].label
     end
 end
 
--- A day off in a roster is no shift.
+-- A day off in a roster is no shift: by its title, or by what stands beside the day.
 local FREE = { frei = true, dienstfrei = true, free = true, off = true, ["day off"] = true, ["-"] = true }
+local function is_free(e)
+    if e.shift ~= "other" or e.time then return false end
+    local text = trim((e.title or e.quote or ""):lower())
+    return FREE[text] or not e.title and FREE[text:match("(%S+)$") or ""] or false
+end
 
 -- Whether there is anything in an entry that could be saved.
 local function says_something(e)
@@ -47343,18 +47377,20 @@ function R.check(reply, env, opts)
         local e, named = nil, nil
         if k then e, named = clean(raw, k, env.people, opts.files) end
         if e and k.key == "event" then
-            if e.shift then e.event_kind = "shift" elseif e.event_kind == "shift" then e.shift = "other" end
+            if e.shift == "other" or not e.shift and e.event_kind == "shift" then e.shift = R.shift_of(e.title, true, env.people) end
+            if e.shift then e.event_kind = "shift" end
         end
+        local free = e and is_free(e)
         if e and not (opts.correction and raw.n) then give_name(e, raw) end
         if e and opts.correction then
             e.n = type(raw.n) == "number" and raw.n or nil
             e.named = named
             out.entries[#out.entries + 1] = e
-        elseif e and says_something(e) and not (e.shift == "other" and not e.time and FREE[e.title:lower()]) then
+        elseif e and not free and says_something(e) then
             settle_days(e, letter, env.today)
             e.n = #out.entries + 1
             out.entries[e.n] = e
-        end
+        elseif not (e and e.shift) and next(raw) ~= nil then out.unused = (out.unused or 0) + 1 end
     end
     -- That there are more of them is said, and not kept quiet. The rest begins behind the last one that is here: an AI also
     -- names the next one, or a day as 2027-05-05, which stands on no paper.
@@ -47404,10 +47440,12 @@ function R.merge(reading, answer, env)
                 if fields.kind then fields.kind = nil end
             end
             for _, f in ipairs(R.KIND[d.kind].fields) do
-                if named[f.name] then
+                -- (Without a name it would be called "To-do": it keeps the one it had.)
+                if named[f.name] and (f.name ~= "title" or d.title) then
+                    if f.name == "location" then e.maybe_there = d.maybe_there end
                     local before = fields[f.name]
                     if before == nil then before = e[f.name] elseif FH.json.encode({ before }) ~= FH.json.encode({ d[f.name] }) then e.had[f.name] = before end
-                    if FH.json.encode({ before }) ~= FH.json.encode({ d[f.name] }) then e.changed[f.name] = true end
+                    if FH.json.encode({ before }) ~= FH.json.encode({ d[f.name] }) then e.changed[f.name] = (f.type == "date" or f.type == "time") and before or true end
                     e[f.name], fields[f.name] = d[f.name], nil
                 end
             end
@@ -47520,8 +47558,9 @@ function R.now(entry, side, env)
         v.hers[name] = true
         if value == "" then v[name] = nil else v[name] = value end
     end
+    if v.hers.location then v.maybe_there = nil end
     if not R.KIND[v.kind] then v.kind = entry.kind end
-    if v.kind == "shopping" and not v.lines then v.lines = v.bring or { v.title } end
+    if v.kind == "shopping" then v.lines = R.value(R.KIND.shopping.field.lines, v.lines or v.bring or { v.title }) end
     if (v.kind == "event" or v.kind == "todo") and v.ends_on and v.date and v.ends_on <= v.date then v.ends_on = nil end
     if R.KIND[v.kind].field.about and v.about == nil and not v.hers.about and (v.kind == "event" or v.kind == "todo") and side then
         -- (Said once for all of the letter: the question at the top stays, so that it can be said otherwise.)
@@ -47839,7 +47878,7 @@ local function same_place(a, b)
 end
 -- Whether it is at another time or in another place than what the hub has.
 local function elsewhere(e, item)
-    return e.time and item.time and e.time ~= item.time or not same_place(e.location, item.location) or false
+    return e.time and item.time and e.time ~= item.time or not e.maybe_there and not same_place(e.location, item.location) or false
 end
 
 -- Whether something that repeats has one of its rounds on that day.
@@ -48088,7 +48127,7 @@ local function compare(v, item, today)
             if (has or "") == "" then
                 out.fields[name] = v[name]
                 if say then news[#news + 1] = say end
-            elseif name == "location" and not same_place(has, v[name]) or name ~= "location" and has ~= v[name] then
+            elseif name == "location" and not v.maybe_there and not same_place(has, v[name]) or name ~= "location" and has ~= v[name] then
                 out.set[name] = v[name]
                 if was then other[#other + 1] = was end
             end
@@ -48125,6 +48164,12 @@ local function compare(v, item, today)
             if #days > 4 then days = { days[1], days[2], days[3], #days - 3 .. " more days" } end
             news[#news + 1] = "not on " .. FH.shopping.names(days)
         end
+    end
+    -- A trip has no field for what is on one of its days.
+    if item.carrier == "trip" and v.date and (v.time or v.location) then
+        local line = v.title .. ", " .. D.day_month(v.date) .. (v.time and " " .. v.time or "") .. (v.location and ", " .. v.location or "")
+        v = FH.util.copy(v)
+        v.details = line .. (v.details and ": " .. v.details or "")
     end
     local bring = {}
     for _, line in ipairs(v.bring or {}) do if not knows(text, line) then bring[#bring + 1] = line end end
@@ -48300,6 +48345,14 @@ local function look_at_same(look, item, env, sure, all)
     return taken
 end
 
+-- She has said that it is one of those that are there: what of it is about to change.
+local function tell_of(look, taken)
+    local does = look.out.does
+    if not taken or not taken.does then return end
+    if does.what == "nothing" then look.out.ticked = false
+    elseif taken.tells then look.say("becomes", taken.tells) end
+end
+
 -- What comes on the day, or on any day of that name: sure, likely, several, or something else.
 local function look_for_same(look, known, env)
     local v, today = look.v, env.today
@@ -48323,16 +48376,17 @@ local function look_for_same(look, known, env)
         for i, item in ipairs(m.others) do
             if i <= 5 then
                 names[i] = quoted(item.name) .. (item.time and " " .. item.time or "")
-                choices[i] = { value = value_of("add", item, m.others), label = "It is " .. (#m.others == 1 and "this one" or quoted(item.name)), does = add_to(v, item, compare(v, item, today)) }
+                local new = compare(v, item, today)
+                choices[i] = { value = value_of("add", item, m.others), label = "It is " .. (#m.others == 1 and "this one" or quoted(item.name)), does = add_to(v, item, new),
+                    tells = (new.other or new.news) and quoted(item.name) .. ": " .. (new.other or "") .. (new.other and new.news and ", " or "") .. (new.news and "new " .. new.news or "") .. "." or nil }
             end
         end
         if v.change == "once" and not v.old_date then
             -- Something changes on that day, and in another language it has another name.
             choices[#choices + 1] = { value = "new", label = "No, a new one" }
-            look.ask("there", "This changes something. On that day there is " .. FH.shopping.names(names) .. ". Is it " .. (#names == 1 and "this one?" or "one of them?"), choices)
-            if look.out.does.what == "nothing" then look.out.ticked = false end
+            tell_of(look, look.ask("there", "This changes something. On that day there is " .. FH.shopping.names(names) .. ". Is it " .. (#names == 1 and "this one?" or "one of them?"), choices))
         else
-            look.ask("also", "On that day there is also: " .. FH.shopping.names(names) .. ".", choices, true)
+            tell_of(look, look.ask("also", "On that day there is also: " .. FH.shopping.names(names) .. ".", choices, true))
         end
     end
 end
@@ -48428,7 +48482,7 @@ local function look_for_coming(look, known, env, others)
     local v, today = look.v, env.today
     local found = P.coming(v, known, env)
     if #found == 0 then
-        if not others then look.say("nothing_there", "This changes something, and the hub does not know what.") end
+        if not others then look.say("nothing_there", "This changes something, and the hub does not know what. Save adds it as it stands here.") end
         return false
     end
     local choices = {}
@@ -48482,7 +48536,7 @@ local function look_for_series(look, known, env, all)
     end
     local one, choices = #found == 1 and found[1] or nil, {}
     for _, item in ipairs(found) do if not one and v.old_date and D.next_repeat(item.date, item.repeats, v.old_date) == v.old_date then one = item end end
-    local set = { time = v.time, time_to = v.time_to, location = v.location }
+    local set = { time = v.time, time_to = v.time_to, location = not v.maybe_there and v.location or nil }
     local function change(item) return { what = "series", item = ref(item), first = round_near(item, v.date), from = v.date, set = set, repeats = v.repeats or item.repeats, on = v.repeats_until } end
     if v.change == "for_good" or v.change and v.repeats then
         if one then
@@ -48561,8 +48615,10 @@ local function look_at_dated(look, known, env, all)
         end
         return
     end
-    if v.kind == "event" and v.shift then return look_at_shift(look, known, env) end
-    if (v.repeats or v.change == "for_good") and look_for_series(look, known, env, all) then return end
+    local shift = v.kind == "event" and v.shift
+    if not shift and (v.repeats or v.change == "for_good") and look_for_series(look, known, env, all) then return end
+    if v.kind == "event" and not v.date then return look.ask("day", "No day on it. When is it?", {}) end
+    if shift then return look_at_shift(look, known, env) end
     -- "Not at 19:00 but at 19:30" is on the same day.
     if v.date and v.old_date == v.date then v.old_date, v.change = nil, v.change or "once" end
     if v.old_date or v.change == "once" then
@@ -49031,7 +49087,8 @@ function N.saved_of(reading)
     return n
 end
 
--- { id, kind, label, day, state, quiet, count, saved, left, rest_of, until_day, last }: "School letter", made on `day`, with `count`
+-- { id, kind, label, day, state, quiet, count, saved, left, rest_of, until_day, last }: "School letter", or "Year planner, part 2" of a
+-- long one that was read in parts, made on `day`, with `count`
 -- entries of which `saved` are saved and `left` were left out. `until_day` is the last day it is kept, `last` that it is
 -- time to say so.
 -- `day` is for the page of the day, which is drawn all the time: it looks at no other account's.
@@ -49046,6 +49103,14 @@ function N.list(env, day)
                 rest_of = r.rest_of, until_day = D.add(r.used_on, N.DAYS), last = D.diff(r.used_on, env.today) >= N.SOON - 1 or nil }
         end
     end
+    local by_id, first = {}, {}
+    for _, one in ipairs(out) do by_id[one.id], first[one.rest_of or 0] = one, true end
+    for _, one in ipairs(out) do
+        local n, before = 1, by_id[one.rest_of or 0]
+        while before and n < 20 do n, before = n + 1, by_id[before.rest_of or 0] end
+        if n > 1 or first[one.id] then one.part = n end
+    end
+    for _, one in ipairs(out) do if one.part then one.label = one.label .. ", part " .. U.int(one.part) end end
     table.sort(out, function(a, b) if a.made ~= b.made then return (a.made or 0) > (b.made or 0) end return a.id < b.id end)
     return out
 end
@@ -49343,10 +49408,12 @@ function TASKS.read.done(ctx)
         N.save(env, reading)
         return { id = reading.id, redirect = N.PAGE .. reading.id }
     end
-    reading = { kind = "letter", letter = answer.letter, letter_date = answer.letter_date, entries = answer.entries, more = answer.more, more_after = answer.more_after, bins = answer.bins,
+    reading = { kind = "letter", letter = answer.letter, letter_date = answer.letter_date, entries = answer.entries, more = answer.more, more_after = answer.more_after, bins = answer.bins, unused = answer.unused,
         key = device_key(p.key), files = files_of(ctx), conversation = ctx.conversation, hint = said(p.note) ~= "" and said(p.note) or nil, pasted = said(p.text) ~= "" or nil }
     local rest = N.get(env, said(p.rest_of))
     reading.rest_of, reading.hint = rest and rest.id or nil, reading.hint or rest and rest.hint or nil
+    -- Whom the letter is about she has said already.
+    if rest then reading.side = { entries = {}, about = rest.side.about } end
     local shifts = false
     for _, e in ipairs(reading.entries) do shifts = shifts or e.shift ~= nil end
     if shifts then
@@ -49563,11 +49630,13 @@ function TASKS.dinners.done(ctx)
         entries[i] = by_day[day]
         entries[i].n, side[tostring(i)] = i, ticks[day]
     end
+    local none = {}
+    for _, day in ipairs(state.days or {}) do if not by_day[day] then none[#none + 1] = day end end
     if reading then
         reading.entries, reading.side.entries, reading.conversation = entries, side, ctx.conversation
         N.save(env, reading)
     else
-        reading = N.create(env, { kind = "ideas", entries = entries, side = { entries = side }, wish = wish ~= "" and wish or nil, conversation = ctx.conversation })
+        reading = N.create(env, { kind = "ideas", none = none, entries = entries, side = { entries = side }, wish = wish ~= "" and wish or nil, conversation = ctx.conversation })
     end
     return { ok = true, id = reading.id, found = #entries > 0 }
 end
@@ -49879,10 +49948,9 @@ local function value_text(f, value, env)
 end
 
 local DATED = { event = true, todo = true }
--- What stands on the entry in a field of its own, or in its heading.
-local APART = { title = true, lines = true, steps = true, details = true, bring = true }
-
 local function facts_html(v, env)
+    -- What stands on the entry in a field of its own, or in its heading.
+    local APART = { title = true, lines = true, steps = true, details = true, bring = true }
     if DATED[v.kind] then
         local out = { when_text(v, env) or v.kind == "todo" and "no day" or "no day yet" }
         local about, with = names_of(env, v.about), names_of(env, v.with)
@@ -50055,8 +50123,11 @@ local function changed_html(e, v, env)
     local k = R.KIND[v.kind]
     if e.changed and e.changed.kind then words[1] = "what it is" end
     for _, f in ipairs(k.fields) do
-        if e.changed and e.changed[f.name] then words[#words + 1] = f.label:gsub("^%u%l", string.lower) end
-        local had = e.had and e.had[f.name]
+        local had, was = e.had and e.had[f.name], e.changed and e.changed[f.name]
+        if was then
+            words[#words + 1] = f.name == "about" and "whom it is about" or f.label:gsub("^%u%l", string.lower)
+            if had == nil and type(was) == "string" and was ~= "" then words[#words] = words[#words] .. " (it was " .. (f.type == "date" and D.short(was, env.today) or was) .. ")" end
+        end
         if had ~= nil and v[f.name] ~= had then
             local text = had == "" and "nothing there" or f.type == "date" and D.short(had, env.today) or value_text(f, had, env)
             back[#back + 1] = '<p class="fh-read-had">You had ' .. esc(text) .. '. <button type="button" class="fh-btn" id="read-' .. n .. "-" .. f.name .. '-back" data-read-back="' .. esc(FH.json.encode({ n = v.n, field = f.name, value = had })) .. '">' .. esc("Take back " .. (had == "" and "“nothing”" or text)) .. "</button></p>"
@@ -50199,7 +50270,7 @@ local function keep_html(reading, view, env)
         -- (An account that may only upload for somebody has to name one.)
         local owner = file.to and owners[file.to] and ' data-owner="' .. int(owners[file.to]) .. '"' or ""
         if file.paper then
-            out[#out + 1] = '<p class="fh-read-keep" data-read-keeps="' .. file.n .. '" data-paper' .. owner .. ">" .. esc(name or (file.kind == "pdf" and "The PDF" or "The photo")) .. " is filed as " .. esc(quoted(titles[file.to])) .. ".</p>"
+            out[#out + 1] = '<p class="fh-read-keep" data-read-keeps="' .. file.n .. '" data-paper' .. owner .. ">" .. esc(name or (file.kind == "pdf" and "The PDF" or "The photo")) .. " will be filed as " .. esc(quoted(titles[file.to])) .. ".</p>"
         elseif #file.choices > 0 then
             local options = {}
             for i, n in ipairs(file.choices) do options[i] = U.option(int(n), "with " .. quoted(FH.memories.cut(titles[n], 60)), n == file.to) end
@@ -50221,7 +50292,7 @@ local function bar_html(reading, view)
         local all = view.ticked
         for _, one in ipairs(view.entries) do if one.open then all = all + 1 end end
         main = '<button type="button" class="fh-btn fh-btn--main" id="read-go">Go to the ' .. (open == 1 and "open question" or "next question") .. "</button>"
-        says = (open > 1 and open .. " questions are open. " or "") .. "Then " .. (all > 0 and count(all, "entry", "entries") or "it") .. " can be saved"
+        says = (open == 1 and "1 question is open. " or open .. " questions are open. ") .. "Then " .. (all > 0 and count(all, "entry", "entries") or "it") .. " can be saved"
     elseif view.there then main, says = U.link(HOME, "Back to Today", "fh-btn fh-btn--main"), "Everything here is in the hub already"
     elseif view.ticked == 0 then says = "Nothing is ticked"
     else main = '<button type="button" class="fh-btn fh-btn--main" id="read-save">Save ' .. count(view.ticked, "entry", "entries") .. "</button>" end
@@ -50285,6 +50356,7 @@ local function open_html(reading, env)
     if reading.stays then
         top[#top + 1] = U.notice('<p>What was changed after it was saved has stayed in the hub.</p><div class="fh-actions">' .. U.action("Take it back too", { op = "read_undo", id = reading.id, anyway = true }) .. "</div>", true)
     end
+    if reading.unused then top[#top + 1] = U.notice((reading.unused == 1 and "One more entry" or U.int(reading.unused) .. " more entries") .. " could not be used. Compare with the letter.", true) end
     if view.partial then top[#top + 1] = U.notice("There is so much in the hub on these days that not all of it could be looked through. Something of this may be in it already.") end
     local open = 0
     for _, one in ipairs(view.entries) do if one.open then open = open + 1 end end
@@ -50297,6 +50369,18 @@ local function open_html(reading, env)
         .. part("read-top", more_html(reading, env) .. table.concat(top)) .. '<ul class="fh-read__list" role="list">' .. table.concat(rows) .. "</ul>"
         .. part("read-keep", keep_html(reading, view, env)) .. '<div class="fh-read__after">' .. tell_html(reading, env) .. memory_html(reading) .. "</div>"
         .. '<div class="fh-read-bar"><p class="fh-read-lost" id="read-lost" hidden></p>' .. bar_html(reading, view) .. "</div></div></div>")
+end
+
+-- The other parts of a long one that wait to be saved.
+local function parts_html(reading, env)
+    local out = {}
+    for _, one in ipairs(N.list(env)) do
+        local before = one.id == reading.rest_of
+        if (before or one.rest_of == reading.id) and one.state == "open" and not one.quiet then
+            out[#out + 1] = U.notice(esc(before and "What comes before this is not saved yet: " or "What comes after this is not saved yet: ") .. count(one.count, "entry", "entries") .. ". " .. U.link(N.PAGE .. one.id, "Check it"), true)
+        end
+    end
+    return table.concat(out)
 end
 
 -- After Save, for as long as the reading is kept: what became of each, what was left out, and the way back.
@@ -50327,9 +50411,16 @@ local function saved_html(reading, env)
             for _, note in ipairs(one.notices) do if note.key == "trip" then rows[#rows + 1] = '<li class="fh-read-done" data-key="yours-' .. int(v.n) .. '"><span class="fh-read-done__tick" aria-hidden="true">→</span><div><p class="fh-read-title">Yours to change</p>' .. R.note_html(v.n, note) .. "</div></li>" end end
         end
     end
-    return wrap(reading, env, done == 1 and "1 entry is saved" or done .. " entries are saved", '<p class="fh-muted fh-read__sub">' .. esc(label_of(reading) .. ", read " .. on_day(reading.made_on, env.today)) .. "</p>"
-        .. '<ul class="fh-read__list" role="list">' .. table.concat(rows) .. "</ul>" .. (#left > 0 and '<h3 class="fh-section__sub">Left out</h3><ul class="fh-read__list" role="list">' .. table.concat(left) .. "</ul>" or "")
-        .. '<div class="fh-actions fh-read__end">' .. another_html(env, "fh-btn fh-btn--main") .. U.link(HOME, "Back to Today", "fh-btn") .. U.action(done == 1 and "Undo it" or "Undo all " .. done, { op = "read_undo", id = reading.id }) .. "</div>"
+    -- A list on paper: what counts is the things, and the list is where she was.
+    local things = 0
+    if done == 1 and #reading.entries == 1 then
+        local v = R.view(reading, env).entries[1].entry
+        things = v.kind == "shopping" and #(v.lines or {}) or 0
+    end
+    local title = things > 0 and count(things, "thing", "things") .. (things == 1 and " is" or " are") .. " on the list" or done == 1 and "1 entry is saved" or done .. " entries are saved"
+    return wrap(reading, env, title, '<p class="fh-muted fh-read__sub">' .. esc(label_of(reading) .. ", read " .. on_day(reading.made_on, env.today)) .. "</p>"
+        .. parts_html(reading, env) .. '<ul class="fh-read__list" role="list">' .. table.concat(rows) .. "</ul>" .. (#left > 0 and '<h3 class="fh-section__sub">Left out</h3><ul class="fh-read__list" role="list">' .. table.concat(left) .. "</ul>" or "")
+        .. '<div class="fh-actions fh-read__end">' .. (things > 0 and U.link(FH.shopping.PATH, "Back to Shopping", "fh-btn fh-btn--main") .. another_html(env) or another_html(env, "fh-btn fh-btn--main")) .. U.link(HOME, "Back to Today", "fh-btn") .. U.action(done == 1 and "Undo it" or "Undo all " .. done, { op = "read_undo", id = reading.id }) .. "</div>"
         .. more_html(reading, env)
         .. '<p class="fh-muted fh-read-small">Undo opens it again as it was, with what you have changed.</p>')
 end
@@ -50368,7 +50459,9 @@ A.op("read_discard", function(args, env)
     if reading.state == "saved" then A.fail("This one is saved already. Undo that first.") end
     reading.state = "discarded"
     N.save(env, reading)
-    return { message = "Discarded: " .. label_of(reading) .. ".", undo = { op = "read_reopen", id = reading.id } }
+    -- (`fresh` was uploaded for a save that never got through.)
+    local drop = not A.limited_to and FH.memories.only_here(env, A.resource_ids(args.fresh)) or nil
+    return { message = "Discarded: " .. label_of(reading) .. ".", drop = drop, undo = { op = "read_reopen", id = reading.id } }
 end)
 
 A.op("read_reopen", function(args, env)
@@ -50423,10 +50516,10 @@ R.PAGE_CSS = [[
 .fh-hub .fh-read-wrong{margin:.25rem 0 0;color:var(--fh-bad-ink);font-size:.875rem}.fh-read-wrong[hidden]{display:none}.fh-hub .fh-input[aria-invalid=true]{border:2px solid #b91c1c}.fh-link#read-memory{padding-left:0}
 .fh-read-keep{margin:0 0 .75rem}.fh-read-keep label{display:block;font-size:.875rem;margin:0 0 .15rem}.fh-read-keep .fh-input{max-width:26rem}
 .fh-read-bar{position:sticky;bottom:0;z-index:5;background:var(--fh-surface);border-top:1px solid var(--fh-line);margin:0 -.75rem;padding:.5rem .75rem max(.5rem,env(safe-area-inset-bottom))}
-.fh-hub .fh-read-bar p{margin:0 0 .35rem;font-size:.9375rem}.fh-read-bar .fh-actions{margin:0;flex-wrap:nowrap}.fh-hub .fh-read-bar .fh-btn--main{flex:1 1 auto;max-width:26rem;min-height:3rem;font-size:1rem}
+.fh-hub .fh-read-bar p{margin:0 0 .35rem;font-size:.9375rem}.fh-read-bar .fh-actions{margin:0;flex-wrap:nowrap}.fh-hub .fh-read-bar .fh-btn{overflow-wrap:normal}.fh-hub .fh-read-bar .fh-btn--main{flex:1 1 auto;max-width:26rem;min-height:3rem;font-size:1rem}
 .fh-read-lost{color:var(--fh-warn-ink)}.fh-read-lost[hidden]{display:none}
 .fh-hub:has(.fh-read-bar) .fh-toast{bottom:6.5rem}
-.fh-read-entry :is(input,select,textarea,button,summary),.fh-read__main .fh-read-note{scroll-margin:4rem 0 8rem}
+.fh-read__main :is(input,select,textarea,button,summary),.fh-read__main .fh-read-note{scroll-margin:4rem 0 8rem}
 .fh-read__after{padding:.25rem 0 0}.fh-read-tell textarea{display:block}.fh-hub .fh-read-tell>summary{font-size:1rem;color:var(--fh-link)}.fh-read-tell form{padding:0 0 .75rem;max-width:40rem}.fh-read-tell label{display:block;font-size:.875rem}
 .fh-read-done,.fh-read-left{border-top:1px solid var(--fh-line);padding:.5rem 0}.fh-read-done{display:grid;grid-template-columns:1.75rem minmax(0,1fr)}.fh-read-done__tick{color:var(--fh-ok-ink);font-weight:700}.fh-read-left__row{display:flex;gap:.75rem;align-items:center;justify-content:space-between}.fh-hub .fh-read-left form{margin:0}.fh-hub .fh-read-left__row .fh-btn{flex:none}
 .fh-hub .fh-read-done a{display:inline-flex;align-items:center;min-height:2rem}.fh-read__end{padding:.5rem 0}
@@ -50434,7 +50527,7 @@ R.PAGE_CSS = [[
 .fh-read-large[open]{display:grid;grid-template-rows:auto minmax(0,1fr)}.fh-read-large__bar{display:flex;gap:.5rem;align-items:center;justify-content:space-between;padding:.5rem}.fh-read-large__bar p{margin:0;overflow-wrap:anywhere}.fh-read-large__in{overflow:auto;touch-action:pan-x pan-y pinch-zoom}.fh-read-large img{display:block;max-width:100%;max-height:100%;margin:auto}.fh-read-large .fh-read-large__near img{max-width:none;max-height:none;width:250%}
 @media (max-width:22rem){.fh-read-fields{grid-template-columns:minmax(0,1fr)}}
 @media (min-width:64rem){.fh-read__cols:has(.fh-read-file){grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:1.5rem;align-items:start}
-.fh-read__files{position:sticky;top:.5rem;display:block;max-height:calc(100vh - 1rem);overflow:auto}.fh-read-file{margin:0 0 .75rem}.fh-read__cols>.fh-read__files img{height:auto;object-fit:contain}}
+.fh-read__files{position:sticky;top:2.75rem;display:block;max-height:calc(100vh - 3.25rem);overflow:auto}.fh-read-file{margin:0 0 .75rem}.fh-read__cols>.fh-read__files img{height:auto;object-fit:contain}}
 @media (forced-colors:active){.fh-read-note .fh-btn[aria-pressed=true]{outline:2px solid CanvasText}}
 ]]
 
@@ -50604,6 +50697,7 @@ local function by_box(v, does, files, env)
     local out = nil
     if v.repeats and v.date and v.repeats_until and v.repeats_until < v.date then error({ user = "It would end before it begins. Check the days.", field = "repeats_until" }, 0) end
     local ids, fresh = ids_of(files, true)
+    env.instead = does.instead
     for i, part in ipairs(does.parts or { false }) do
         local read = as_typed(v, env)
         if part then read.date, read.ends_on = part.from, part.to ~= part.from and part.to or nil end
@@ -50612,6 +50706,7 @@ local function by_box(v, does, files, env)
         if i == 1 and read.saved_as then one = with_pdfs(one, v.kind, read.saved_as, files, env) end
         out = out and join(out, one) or one
     end
+    env.instead = nil
     -- (The shift that goes is about another entry, and its undo stands behind.)
     for _, item in ipairs(does.instead or {}) do
         local gone = take_off(item, item.day, env)
@@ -50728,7 +50823,7 @@ function DO.off(v, does, _, env)
     local to, last = does.to or from, item.last or item.first
     local several = item.first and last and last > item.first
     local all = {}
-    if again(item) and not several then
+    if again(item) and from and not several then
         local row = A.entry((A.stored_as(item.carrier)), item.id, item.carrier, env.tax)
         all[1] = from
         for _, iso in ipairs(to > from and D.occurrences(from, item.repeats, D.add(from, 1), D.add(to, 1), row.meta.skips, row.meta.repeats_until) or {}) do all[#all + 1] = iso end
@@ -51064,10 +51159,7 @@ function BACK.files_back(args, env)
     local id = A.entry("group", args.id, nil, env.tax).id
     local drop = M.only_here(env, A.resource_ids(args.fresh), nil, { [id] = true })
     for _, file in ipairs(A.resource_ids(args.ids)) do
-        local fine, row = pcall(A.entry, "resource", file, nil, env.tax)
-        if fine and not contains(drop, file) then
-            if row.ownerId == id then A.write("resource", row, { owner_id = A.nobody() or 0 }) else A.must(mah.db.remove_groups("resource", file, { id })) end
-        end
+        if not contains(drop, file) and pcall(A.entry, "resource", file, nil, env.tax) then M.let_go("group", id, file, env) end
     end
     return { message = "Undone.", drop = drop }
 end
@@ -51109,6 +51201,7 @@ do
 --
 -- A reading that is saved has `saved`, in the order of the letter:
 --   { n, title, url, text, notes, offers = { { label, op, text, taken } }, files = { ["1"] = id }, at = { carrier, id }, steps }
+-- `put` has the files that were uploaded for it, as Save left them: { ["id"] = as in `was` }.
 -- `n` is 0 for what was asked above the entries. `steps` is what Undo needs: { at, offer, ops, was }, `ops` in the order in
 -- which they run, and `was` what each entry it made was saved as. What an Undo had to keep back stands in `stays`, a list
 -- of { title, step }, until the next Save, and `back_as` has the new ids of what was deleted and is back.
@@ -51145,12 +51238,22 @@ local function about(op)
     return {}
 end
 
+-- The files that were uploaded for a step, and would go again with it.
+local function fresh_of(step)
+    local out = {}
+    for _, op in ipairs(step.ops or {}) do
+        for _, id in ipairs(op.op == "file_back" and op.fresh and { op.id } or A.resource_ids(op.fresh)) do out[#out + 1] = id end
+    end
+    return out
+end
+
 local function step_of(out, reading)
     local step = { at = (reading.steps or 0) + 1, ops = ops_of(out.undo), was = {} }
-    reading.steps = step.at
+    reading.steps, reading.put = step.at, reading.put or {}
     for _, op in ipairs(step.ops) do
         for _, one in ipairs(about(op)) do step.was[#step.was + 1] = snapshot(one[1], one[2]) end
     end
+    for _, id in ipairs(fresh_of(step)) do reading.put[U.int(id)] = snapshot("resource", id) end
     return step
 end
 
@@ -51335,6 +51438,29 @@ local function also(reading, line, i, env)
     return { message = out.message, url = out.url, goto_url = out.goto_url, drop = out.drop, undo = #step.ops > 0 and { op = "read_undo", id = reading.id, only = line.n, also = i } or nil }
 end
 
+-- Whether it is a paper whose file is still to be uploaded.
+local function waits_for_file(v, files)
+    for _, f in ipairs(files) do if f.to == v.n and f.paper and not f.resource then return true end end
+    return false
+end
+
+-- Writes every entry. Returns the files that go, how many entries there were, and the line of the last one.
+local function write_all(args, env)
+    local reading, seen, only = args.reading, args.seen, args.only
+    local drop, count, last = {}, 0, nil
+    reading.saved, reading.state, reading.stays = only and reading.saved or {}, "saved", nil
+    if not only then reading.back_as, reading.put = nil, nil end
+    for _, one in ipairs(seen.todo) do
+        local saved = save_entry(one, reading, seen, args.op, env)
+        reading.saved[#reading.saved + 1], count, last = saved.line, count + 1, saved.line
+        for _, id in ipairs(saved.drop or {}) do drop[#drop + 1] = id end
+    end
+    if not only then table.sort(reading.saved, function(a, b) return a.n < b.n end) end
+    reading.saved[#reading.saved + 1] = not only and save_top(seen.view, reading, env) or nil
+    if args.rehearse then error({ rehearsed = true }, 0) end
+    return { drop = drop, count = count, last = last }
+end
+
 A.op("read_save", function(args, env)
     local reading, only = reading_of(args, env), U.positive_int(args.only)
     if reading.kind ~= "letter" then A.fail("That cannot be saved here.") end
@@ -51357,19 +51483,25 @@ A.op("read_save", function(args, env)
     if args.check then
         local keep, category = {}, {}
         for _, f in ipairs(seen.files) do if not f.resource then keep[#keep + 1], category[tostring(f.n)] = f.n, false end end
+        -- Whatever Save would refuse is said now, and not when a picture of a passport is in the library: all of it is
+        -- written once, and taken back. (A paper is left out, which needs its file.)
+        local todo = {}
+        for _, one in ipairs(seen.todo) do
+            if not waits_for_file(one.entry, seen.files) then todo[#todo + 1] = one end
+        end
+        seen.todo = todo
+        local _, why = A.atomic(write_all, { reading = reading, seen = seen, only = only, op = args, rehearse = true }, env)
+        if type(why) ~= "table" or not why.rehearsed then error(why, 0) end
         return { open = {}, keep = keep, category = category, unwritten = true }
     end
 
-    local drop, count, last = {}, 0, nil
-    reading.saved, reading.state, reading.stays = only and reading.saved or {}, "saved", nil
-    if not only then reading.back_as = nil end
-    for _, one in ipairs(seen.todo) do
-        local saved = save_entry(one, reading, seen, args, env)
-        reading.saved[#reading.saved + 1], count, last = saved.line, count + 1, saved.line
-        for _, id in ipairs(saved.drop or {}) do drop[#drop + 1] = id end
+    local fine, out = A.atomic(write_all, { reading = reading, seen = seen, only = only, op = args }, env)
+    if not fine then
+        -- What was uploaded for it goes again: nothing of it was saved.
+        if type(out) == "table" and not A.limited_to then out.drop = FH.memories.only_here(env, A.resource_ids(args.fresh)) end
+        error(out, 0)
     end
-    if not only then table.sort(reading.saved, function(a, b) return a.n < b.n end) end
-    reading.saved[#reading.saved + 1] = not only and save_top(seen.view, reading, env) or nil
+    local drop, count, last = out.drop, out.count, out.last
     N.save(env, reading)
     local left = #reading.entries - #reading.saved + (line_of(reading, 0) and 1 or 0)
     return {
@@ -51394,6 +51526,8 @@ function S.pass_on(reading, line, drop, env)
     for _, id in ipairs(drop) do
         local to, n = nil, nil
         for k, file in pairs(line.at and line.files or {}) do if file == id then n = tonumber(k) to = heir(n) end end
+        -- (One that was there before the letter is there still, and lets go of it.)
+        if to and now_of((A.stored_as(line.at[1])), line.at[2]) then FH.memories.let_go((A.stored_as(line.at[1])), line.at[2], id, env) end
         local kept = to and S.with_files({}, to.at[1], to.at[2], { { n = n, id = id, fresh = true, image = reading.files[n].kind == "image" } }, env)
         if kept and kept.undo then
             to.files = to.files or {}
@@ -51404,7 +51538,7 @@ function S.pass_on(reading, line, drop, env)
     return out, said
 end
 
-S.now_of, S.reading_of, S.line_of, S.buttons = now_of, reading_of, line_of, buttons
+S.now_of, S.reading_of, S.line_of, S.buttons, S.fresh_of = now_of, reading_of, line_of, buttons, fresh_of
 end
 
 -- ===== src/63-read-undo.lua =====
@@ -51417,7 +51551,7 @@ do
 -- What is kept in a reading for it is explained in src/63-read-save.lua.
 
 local S, N = FH.read.saving, FH.readings
-local A, M, D, U = FH.actions, FH.memories, FH.dates, FH.ui
+local A, D, U = FH.actions, FH.dates, FH.ui
 local contains, copy = FH.util.contains, FH.util.copy
 local quoted, now_of, line_of, BACK = S.quoted, S.now_of, S.line_of, S.BACK
 
@@ -51426,6 +51560,22 @@ local function same(a, b)
     for k, x in pairs(a) do if not same(x, b[k]) then return false end end
     for k in pairs(b) do if a[k] == nil then return false end end
     return true
+end
+
+-- Whether an entry or a file is as it was then.
+local function as_it_was(row, was)
+    return row.name == was.name and (row.description or "") == was.description and (row.ownerId or 0) == was.owner_id and row.resourceCategoryId == was.category and same(row.meta or {}, was.meta or {})
+end
+
+-- The files that were uploaded for a reading and are the family's by now: somebody has changed one, or has kept it when its
+-- entry was deleted. An account that sees only a part of the library cannot know who else has them. These stay.
+local function theirs(reading)
+    local out = {}
+    for id, was in pairs(reading.put or {}) do
+        local row = now_of("resource", tonumber(id))
+        if row and (A.limited_to or not as_it_was(row, was)) then out[tonumber(id)] = true end
+    end
+    return out
 end
 
 local function days(text)
@@ -51485,6 +51635,14 @@ local function take_back(op, anyway, env)
     local run = type(op) == "table" and op.op ~= "undo_all" and op.op ~= "read_undo" and (BACK[op.op] or A.OPS[op.op])
     if not run then A.fail("That cannot be undone.") end
     op = copy(op)
+    if op.op == "file_back" then
+        -- (A paper is its file, and was asked for by itself where it was changed.)
+        if A.limited_to then op.fresh = nil end
+    elseif op.fresh then
+        local fresh = {}
+        for _, id in ipairs(A.resource_ids(op.fresh)) do if not env.theirs[id] then fresh[#fresh + 1] = id end end
+        op.fresh = fresh
+    end
     if op.op == "recreate" then
         local out = A.OPS.recreate(op, env)
         if op.was then env.back_as[(A.stored_as(op.carrier)) .. " " .. U.int(op.was)] = out.back_as end
@@ -51499,7 +51657,7 @@ local function take_back(op, anyway, env)
         if op.id then op.id = env.back_as[TARGET[op.op](op) .. " " .. U.int(op.id)] or op.id end
         local id = op.id or op.list
         local row = id and now_of(TARGET[op.op](op), id)
-        if not row then return op.fresh and op.op ~= "file_back" and { drop = M.only_here(env, A.resource_ids(op.fresh)) } or {} end
+        if not row then return {} end
         op = only_ours(op, row)
         if anyway and (op.op == "restore" or op.op == "file_back") then op = by_force(op, row) end
         if anyway and op.op == "recipe_undo" then op.now = FH.week.recipe_parts(A.must(mah.db.query_notes({ mrql = "id = " .. U.int(op.id), limit = 1, include_blocks = true }))[1]).at.text end
@@ -51521,7 +51679,7 @@ local function back(args, env)
         local row = now_of(was.kind, was.id)
         -- (What a holiday has left out is the hub's own list, and no change of anybody's.)
         if row and row.meta and was.meta then row.meta.skipped = was.meta.skipped end
-        if row and not (row.name == was.name and (row.description or "") == was.description and (row.ownerId or 0) == was.owner_id and row.resourceCategoryId == was.category and same(row.meta or {}, was.meta or {})) then A.fail("changed") end
+        if row and not as_it_was(row, was) then A.fail("changed") end
     end
     for _, op in ipairs(step.ops or {}) do
         local out = take_back(op, args.anyway, env)
@@ -51534,6 +51692,8 @@ end
 A.op("read_undo", function(args, env)
     local reading, only, offer = S.reading_of(args, env), args.only ~= nil and (tonumber(args.only) or -1) or nil, U.positive_int(args.also)
     local anyway, list = args.anyway == true, {}
+    -- (An old button for what an Undo had left: by now it would take back all of a new Save.)
+    if anyway and not only and reading.state == "saved" then A.fail("This one was saved again since. Reload the page.") end
     if reading.state == "discarded" or reading.state ~= "saved" and not (anyway and reading.stays) then A.fail("This one is open already. Reload the page.") end
     if reading.state == "saved" then
         for _, line in ipairs(reading.saved or {}) do
@@ -51548,20 +51708,27 @@ A.op("read_undo", function(args, env)
     -- What was done last is taken back first, each by itself.
     table.sort(list, function(a, b) return a.step.at > b.step.at end)
     reading.back_as = reading.back_as or {}
-    env.back_as = reading.back_as
-    local drop, said, stays = {}, "", {}
+    env.back_as, env.theirs = reading.back_as, theirs(reading)
+    local drop, said, stays, left = {}, "", {}, {}
     for _, one in ipairs(list) do
         local known = copy(reading.back_as)
         local fine, out = A.atomic(back, { step = one.step, anyway = anyway }, env)
         if not fine then reading.back_as, env.back_as = known, known end
         if fine then
             for _, id in ipairs(out.drop) do drop[#drop + 1] = id end
+            for _, id in ipairs(S.fresh_of(one.step)) do if not contains(out.drop, id) then left[#left + 1] = id end end
             said = said .. table.concat(out.stays)
         elseif type(out) == "table" and out.user then
             stays[#stays + 1] = one
             one.why = not tostring(out.user):find("changed", 1, true) and quoted(one.title) .. ": " .. out.user or nil
         else error(out, 0) end
     end
+    local files = {}
+    for _, id in ipairs(left) do
+        local row = not contains(drop, id) and now_of("resource", id)
+        if row and not contains(files, quoted(row.name)) then files[#files + 1] = quoted(row.name) end
+    end
+    if #files > 0 then said = said .. " " .. FH.shopping.names(files) .. (#files == 1 and " stays" or " stay") .. " in the library" .. (A.limited_to and "." or ", used or changed since.") end
     -- What was changed since can be taken back all the same; for the rest it is said why not.
     local names, whys = {}, ""
     for _, one in ipairs(stays) do
@@ -52341,7 +52508,7 @@ end
 
 function F.link_html(env)
     local ways = (FH.core.carrier_id(env.tax, "recipe") and U.link(S.PATH .. "?from=recipes#from-recipes", "From recipes", "fh-btn") or "") .. FH.read.list_html(env)
-    return ways ~= "" and '<div class="fh-actions fh-from-recipes">' .. ways .. "</div>" or ""
+    return ways ~= "" and '<div class="fh-actions fh-from-recipes">' .. ways .. "</div>" .. U.go_on_html("needs", "Go on with the recipes from before") or ""
 end
 
 local function count_button(id, label, words)
@@ -52701,10 +52868,10 @@ end
 
 -- Says what has come, once: the script goes there.
 local function found_line(sum)
-    local names, by_ai = {}, false
-    for i, one in ipairs(sum.found) do names[i], by_ai = one.name, by_ai or not one.e.by_hub end
+    local names, by_ai, read = {}, false, false
+    for i, one in ipairs(sum.found) do names[i], by_ai, read = one.name, by_ai or not one.e.by_hub, read or one.e.from ~= "suggested" end
     if #names == 0 then return "" end
-    return '<p class="fh-notice' .. (by_ai and " fh-ai" or "") .. '" id="recipe-needs-found" tabindex="-1">Ingredients found for ' .. esc(S.names(names)) .. "." .. (by_ai and " An AI can be wrong: compare the amounts." or "") .. "</p>"
+    return '<p class="fh-notice' .. (by_ai and " fh-ai" or "") .. '" id="recipe-needs-found" tabindex="-1">Ingredients found for ' .. esc(S.names(names)) .. "." .. (by_ai and (read and " An AI can be wrong: compare the amounts." or " An AI thought of them: see whether they fit your recipe.") or "") .. "</p>"
 end
 
 local function needs_html(env)
@@ -52715,7 +52882,7 @@ local function needs_html(env)
         dishes[i] = "<li>" .. (one.id and U.link(FH.core.entity_url("note", U.int(one.id)), one.name) or esc(one.name)) .. ' <span class="fh-muted">' .. esc(one.says) .. "</span></li>"
         if one.unsized and not FH.util.contains(unsized, one.unsized) then unsized[#unsized + 1] = one.unsized end
     end
-    local again = '<div class="fh-actions">' .. U.link(back_to_ticks(picks, got), "Choose others", "fh-btn") .. U.link(S.PATH, "Never mind", "fh-btn") .. "</div>"
+    local again = '<div class="fh-actions">' .. U.link(back_to_ticks(picks, got), "Choose others", "fh-btn") .. '<a class="fh-btn" href="' .. S.PATH .. '" data-fh-never-mind="needs">Never mind</a></div>'
     if #dishes == 0 then return U.section("recipe-needs", "What they need", "<p>These are not planned any more, or the recipes are gone.</p>" .. again) end
     local ticked = 0
     for _, r in ipairs(sum.rows) do
@@ -52921,9 +53088,12 @@ local function list_html(view, reading)
         end
     end
     if open == 0 then return "" end
+    for _, iso in ipairs(reading.none or {}) do
+        if not view.dinners[iso] and D.diff(view.monday, iso) >= 0 and D.diff(view.monday, iso) < 7 then rows[#rows + 1] = '<li><p class="fh-muted">No idea came back for ' .. esc(D.short(iso, view.today)) .. ".</p></li>" end
+    end
     return '<form id="plan-ideas-form" class="fh-ai" data-fh-form="ideas_plan"' .. data("data-fh-args", { id = reading.id }) .. ' autocomplete="off"><p id="plan-ideas-found" tabindex="-1">Suggested by an AI. Nothing of it is on the plan yet.</p>' .. W.no_guarantee(env)
         .. '<ul class="fh-list fh-ideas__days" role="list">' .. table.concat(rows) .. '</ul><div class="fh-actions"><button type="submit" class="fh-btn fh-btn--main"' .. data("data-fh-count", PLAN) .. ">" .. (ticked == 0 and PLAN.none or ticked == 1 and PLAN.one or (PLAN.many:gsub("#", tostring(ticked)))) .. "</button>"
-        .. U.link(W.url(view.monday, "dinners"), "Never mind", "fh-btn") .. "</div></form>"
+        .. '<a class="fh-btn" href="' .. esc(W.url(view.monday, "dinners")) .. '" data-fh-never-mind="ideas">Never mind</a></div></form>'
 end
 
 function W.ask_ideas_html(view)
@@ -52945,7 +53115,7 @@ function W.ask_ideas_html(view)
     return '<div class="fh-from fh-ask-ideas" data-fh-from="plan-ideas-form">' .. (#days > 0 and '<details class="fh-reveal" id="plan-ask"><summary class="fh-btn" id="plan-ask-open">Ask an AI for ideas</summary>'
             .. '<form id="plan-ask-form" data-fh-ask-ideas autocomplete="off">' .. U.field("plan-ask-wish", "A wish (optional)", U.input("plan-ask-wish", "wish", "text", reading and reading.wish or "", 'maxlength="500" placeholder="quick on Tuesday, use up the pumpkin"'))
             .. '<fieldset class="fh-ask-ideas__days"><legend>For these days</legend>' .. table.concat(days) .. '</fieldset><button type="submit" class="fh-btn fh-btn--main">Ask the AI</button></form></details>' or "")
-        .. '<div class="fh-from__says"><p role="status"></p><div class="fh-actions" hidden></div></div>' .. list .. "</div>"
+        .. FH.ui.go_on_html("ideas", "Back to the ideas from before") .. '<div class="fh-from__says"><p role="status"></p><div class="fh-actions" hidden></div></div>' .. list .. "</div>"
 end
 
 -- Puts the ticked ones on the plan, `picks` being their numbers in the reading. A day that has got a dinner in the meantime

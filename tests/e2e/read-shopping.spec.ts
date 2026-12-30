@@ -94,7 +94,8 @@ test('a list on paper is read from its photo, looked over and put on the list', 
   await expect(page.locator('#read-1')).toContainText('dishwasher salt');
   const checked = page.url();
   await page.locator('#read-save').click();
-  await page.locator('#read').getByRole('link', { name: 'To buy' }).click();
+  await expect(page.locator('#read-title')).toHaveText('3 things are on the list');
+  await page.locator('#read').getByRole('link', { name: 'Back to Shopping' }).click();
   await page.waitForURL(/\/shopping$/);
   for (const thing of ['2 l milk', 'dishwasher salt', 'bread']) await expect(page.locator('#to-buy')).toContainText(thing);
   await page.goto(checked);
@@ -216,6 +217,12 @@ test('recipes without ingredients: from the link, from the photo and suggested, 
   await checkState(page, 'recipes-found', '#recipe-needs');
   await page.reload();
   await expect(needs(page).locator('li.fh-ai', { hasText: '400 g beans' })).toBeVisible();
+  // She looks at Today, and comes back by the menu.
+  await page.goto('/plugins/family-hub/index');
+  await page.goto(SHOPPING);
+  await expect(needs(page)).toHaveCount(0);
+  await page.getByRole('link', { name: 'Go on with the recipes from before' }).click();
+  await expect(needs(page).locator('li.fh-ai', { hasText: '400 g beans' })).toBeVisible();
 
   await needs(page).getByRole('button', { name: /^Put \d+ things on the list$/ }).click();
   await expect(toast(page)).toContainText('Written into the recipes: Goulash and Leek soup.');
@@ -226,6 +233,8 @@ test('recipes without ingredients: from the link, from the photo and suggested, 
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(listed(page)).toHaveCount(0);
   expect(await text(recipes.Goulash)).toBe('');
+  await page.goto(SHOPPING);
+  await expect(page.locator('[data-fh-go-on]')).toBeHidden();
   await close();
 });
 

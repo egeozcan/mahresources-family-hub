@@ -242,7 +242,7 @@ local function same_place(a, b)
 end
 -- Whether it is at another time or in another place than what the hub has.
 local function elsewhere(e, item)
-    return e.time and item.time and e.time ~= item.time or not same_place(e.location, item.location) or false
+    return e.time and item.time and e.time ~= item.time or not e.maybe_there and not same_place(e.location, item.location) or false
 end
 
 -- Whether something that repeats has one of its rounds on that day.

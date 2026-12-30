@@ -485,6 +485,9 @@ do -- two neighbouring days of a week, each an entry of its own on the roster; a
   there_and_back("two days of a block", { late("2027-01-12"), late("2027-01-13") }, nil, function()
     eq(days_of("Early shift") .. " / " .. days_of("Late shift"), "01-11, 01-14-01-15 / 01-12, 01-13", "the block is cut around them, though the first cut has changed it")
   end)
+  local said = {}
+  there_and_back("late on one of them", { { title = "Late shift", shift = "late", date = "2027-01-15", time = "13:00", time_to = "21:00", about = { "Jonas" } } }, nil, function(_, id) said.text = saved(id)[1].text end)
+  truthy(said.text:find("In place of Early shift 06:00.", 1, true) and not said.text:find("At that time", 1, true), "what goes is not in its way: " .. said.text)
   there_and_back("a whole week", { late("2027-01-11", "2027-01-15") }, nil, function()
     eq(days_of("Early shift") .. " / " .. days_of("Late shift"), " / 01-11-01-15", "takes the place of all of it")
   end)
@@ -981,11 +984,37 @@ end
 do -- a check writes nothing
   reset()
   local id = letter(copies(TRIP), { files = 1 })
-  local before, version, wrote = dump(), A.version(), lib.wrote
+  local before, version = dump(), A.version()
   local first = post({ op = "read_save", id = id, check = true })
   eq(FH.json.encode(first), '{"category":{"1":false},"keep":[1],"ok":true,"open":{}}', "says what to upload")
-  eq(dump() .. A.version() .. lib.wrote, before .. version .. wrote, "and writes nothing at all, not even that something has changed")
+  eq(dump() .. A.version(), before .. version, "and leaves nothing behind, not even that something has changed")
   eq(reading_of(id).state, "open", "")
+end
+
+do -- what Save would refuse is said by the check: nothing is in the library then
+  reset()
+  local id = letter({ { kind = "recipe", title = "Soup", lines = { "1 egg" } }, { kind = "recipe", title = "Soup", lines = { "2 eggs" } } }, { files = 1 })
+  local before = dump()
+  local first = post({ op = "read_save", id = id, check = true })
+  eq(tostring(first.error) .. tostring(first.field), q("Soup") .. ": There is a recipe called Soup already. Change that one, or choose another name.2.title", "")
+  eq(dump(), before, "")
+  -- And what is refused all the same takes its photos away again.
+  local photo = file("IMG_1.jpg")
+  local out, status = post({ op = "read_save", id = id, photos = { ["1"] = photo }, fresh = { photo } })
+  eq(status .. tostring(out.ok), "400false", "")
+  eq(dump(), before, "a photo that was uploaded for it is gone")
+  eq(find("Soup"), nil, "")
+  photo = file("IMG_1.jpg")
+  eq(post({ op = "read_discard", id = id, fresh = { photo } }).message, "Discarded: School letter.", "")
+  eq(dump(), before, "so is one of a save that got lost, when she discards the letter")
+end
+
+do -- one long line, which is several things
+  reset()
+  local id = letter({ { kind = "shopping", lines = { "glue stick, 2 exercise books A4 with a margin, 1 box of wax crayons, scissors with round tips, gym shoes with light soles, a painting shirt", "bread" } } })
+  eq(select(2, save(id)), 200, "is no reason to refuse the letter")
+  eq(saved(id)[1].text:match("^Added glue stick, 2 exercise books A4 with a margin") ~= nil, true, saved(id)[1].text)
+  eq(R.KIND.shopping.field.lines.max, FH.shopping.LABEL_MAX, "")
 end
 
 do -- a paper without its file, and what the box refuses
@@ -1071,7 +1100,9 @@ do -- an account that is limited to one group writes nothing outside of it
   local out, status = save(id, nil, LIMITED)
   eq(status, 200, "saved" .. tostring(out.error))
   for _, name in ipairs({ "Example Plumbing", "Example Energy", "The bins", "Manual Kettle" }) do eq((find(name) or {}).ownerId, 70, name .. " belongs to that group") end
-  eq(undo(id, nil, LIMITED).message, "Undone.", "")
+  -- Who else has the photos by now it cannot see, so they stay; everything else goes.
+  eq(undo(id, nil, LIMITED).message, "Undone. " .. q("IMG_2.jpg") .. " and " .. q("IMG_1.jpg") .. " stay in the library.", "")
+  for i = #lib.rows, 1, -1 do if lib.rows[i].entity_type == "resource" then table.remove(lib.rows, i) end end
   eq(dump(), before, "")
   A.limited_to = nil
 end
@@ -1185,6 +1216,39 @@ do -- The photo of a letter was filed as a receipt since: it is a paper now, and
   eq(W.find("resource", photo).meta.amount, 12.5, "")
 end
 
+do -- A photo that somebody has done something with since is no longer only of this letter: it stays, and is named.
+  local since = {
+    { "deleted its event, and kept it for the album", function(photo) A.OPS.delete({ carrier = "event", id = find("Party of Ada").id }, env_of()) W.find("resource", photo).resourceCategoryId = category("photo") end },
+    { "deleted its event, and keeps it out of the album", function(photo) A.OPS.delete({ carrier = "event", id = find("Party of Ada").id }, env_of()) W.find("resource", photo).meta.album = "no" end },
+    { "only deleted its event: it says that the photo stays", function() A.OPS.delete({ carrier = "event", id = find("Party of Ada").id }, env_of()) end },
+    { "gave it a name", function(photo) W.find("resource", photo).name = "Ada" end },
+    { "made it Theo's", function(photo) W.find("resource", photo).ownerId = THEO end },
+    { "put it with a memory", function(photo) W.find("resource", photo).linked.notes[77] = true end },
+  }
+  for _, one in ipairs(since) do
+    reset()
+    local id = letter({ { title = "Party of Ada", date = "2027-01-16", about = { "Theo" } } }, { files = 1 })
+    save(id)
+    local photo = saved(id)[1].files["1"]
+    one[2](photo)
+    local out = undo(id)
+    truthy(W.find("resource", photo), "Jonas " .. one[1])
+    eq(out.message, "Undone. " .. q((W.find("resource", photo) or {}).name or "") .. " stays in the library, used or changed since.", "Jonas " .. one[1])
+    eq(find("Party of Ada"), nil, "")
+  end
+end
+
+do -- "Take it back too" of an Undo, pressed when the letter was saved again: it is about what is there no more
+  reset()
+  local id = letter({ { title = "Party of Ada", date = "2027-01-16", about = { "Theo" } }, { title = "Choir", date = "2027-01-17", about = { "Theo" } } })
+  save(id)
+  find("Choir").meta.date = "2027-01-18"
+  local old = undo(id).offer.op
+  save(id)
+  eq(post(old).error, "This one was saved again since. Reload the page.", "")
+  truthy(find("Party of Ada"), "nothing of the new one goes")
+end
+
 do -- The entry with the photo is taken back alone: another one was read from it as well.
   reset()
   local clean = dump()
@@ -1196,6 +1260,7 @@ do -- The entry with the photo is taken back alone: another one was read from it
   local back = undo(id, { only = 1 })
   eq(back.message, "Undone. The photo is kept with " .. q("Choir concert") .. " now.", "it moves on")
   eq(#FH.memories.held("group", find("Choir concert").id), 1, "and stands on its page")
+  eq(W.find("resource", photo).ownerId, find("Choir concert").id, "as its own, and is no loose picture for the album")
   eq(saved(id)[1].files["1"], photo, "and the reading knows")
   eq(undo(id, { only = 2 }).message, "Undone.", "with the last one it goes")
   eq(dump(), clean, "and nothing is left")
@@ -1205,6 +1270,30 @@ do -- The entry with the photo is taken back alone: another one was read from it
   undo(id, { only = 1 })
   eq(undo(id).message, "Undone.", "or with all of it")
   eq(dump(), clean, "")
+end
+
+do -- The same where the first was there before the letter: it lets go of the photo.
+  reset()
+  event(50, "Trip to the museum", "2027-01-23", { owner = THEO })
+  local clean = dump()
+  local id = letter({ { title = "Trip to the museum", date = "2027-01-23", details = "Bring a towel.", about = { "Theo" }, files = { 1 } }, { title = "Choir concert", date = "2027-01-30", about = { "Theo" }, files = { 1 } } }, { files = 1 })
+  save(id)
+  undo(id, { only = 1 })
+  eq(#FH.memories.held("group", 50) .. #FH.memories.held("group", find("Choir concert").id), "01", "")
+  eq(undo(id).message, "Undone.", "")
+  eq(dump(), clean, "and nothing is left")
+end
+
+do -- a to-do that comes again and has no day, called off
+  reset()
+  todo(130, "Water the plants", nil, { repeats = "weekly", owner = MIRA })
+  local before = dump()
+  local id = letter({ { kind = "todo", title = "Water the plants", cancelled = true, about = { "Mira" } } })
+  local out, status = save(id)
+  eq(status, 200, tostring(out.error))
+  eq(find("Water the plants"), nil, "")
+  undo(id)
+  eq(dump(), before, "")
 end
 
 do -- What was changed since stays, and Save does not make it again.

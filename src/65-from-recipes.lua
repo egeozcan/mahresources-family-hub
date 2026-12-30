@@ -95,7 +95,7 @@ end
 
 function F.link_html(env)
     local ways = (FH.core.carrier_id(env.tax, "recipe") and U.link(S.PATH .. "?from=recipes#from-recipes", "From recipes", "fh-btn") or "") .. FH.read.list_html(env)
-    return ways ~= "" and '<div class="fh-actions fh-from-recipes">' .. ways .. "</div>" or ""
+    return ways ~= "" and '<div class="fh-actions fh-from-recipes">' .. ways .. "</div>" .. U.go_on_html("needs", "Go on with the recipes from before") or ""
 end
 
 local function count_button(id, label, words)
@@ -455,10 +455,10 @@ end
 
 -- Says what has come, once: the script goes there.
 local function found_line(sum)
-    local names, by_ai = {}, false
-    for i, one in ipairs(sum.found) do names[i], by_ai = one.name, by_ai or not one.e.by_hub end
+    local names, by_ai, read = {}, false, false
+    for i, one in ipairs(sum.found) do names[i], by_ai, read = one.name, by_ai or not one.e.by_hub, read or one.e.from ~= "suggested" end
     if #names == 0 then return "" end
-    return '<p class="fh-notice' .. (by_ai and " fh-ai" or "") .. '" id="recipe-needs-found" tabindex="-1">Ingredients found for ' .. esc(S.names(names)) .. "." .. (by_ai and " An AI can be wrong: compare the amounts." or "") .. "</p>"
+    return '<p class="fh-notice' .. (by_ai and " fh-ai" or "") .. '" id="recipe-needs-found" tabindex="-1">Ingredients found for ' .. esc(S.names(names)) .. "." .. (by_ai and (read and " An AI can be wrong: compare the amounts." or " An AI thought of them: see whether they fit your recipe.") or "") .. "</p>"
 end
 
 local function needs_html(env)
@@ -469,7 +469,7 @@ local function needs_html(env)
         dishes[i] = "<li>" .. (one.id and U.link(FH.core.entity_url("note", U.int(one.id)), one.name) or esc(one.name)) .. ' <span class="fh-muted">' .. esc(one.says) .. "</span></li>"
         if one.unsized and not FH.util.contains(unsized, one.unsized) then unsized[#unsized + 1] = one.unsized end
     end
-    local again = '<div class="fh-actions">' .. U.link(back_to_ticks(picks, got), "Choose others", "fh-btn") .. U.link(S.PATH, "Never mind", "fh-btn") .. "</div>"
+    local again = '<div class="fh-actions">' .. U.link(back_to_ticks(picks, got), "Choose others", "fh-btn") .. '<a class="fh-btn" href="' .. S.PATH .. '" data-fh-never-mind="needs">Never mind</a></div>'
     if #dishes == 0 then return U.section("recipe-needs", "What they need", "<p>These are not planned any more, or the recipes are gone.</p>" .. again) end
     local ticked = 0
     for _, r in ipairs(sum.rows) do

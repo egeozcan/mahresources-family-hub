@@ -759,21 +759,22 @@ function M.keep_beside(env, args, carrier, id, made)
     return { said = undo and (with_text(#undo.ids):gsub("^, with ", "")) or nil, after = left_out_text(left_out), drop = drop, undo = undo }
 end
 
+-- Takes a file from an entry, and leaves it in the library.
+function M.let_go(kind, id, file, env)
+    if kind == "note" then return A.must(mah.db.remove_resources_from_note(id, { file })) end
+    local row = A.entry("resource", file, nil, env.tax)
+    if row.ownerId == id then A.write("resource", row, { owner_id = A.nobody() or 0 }) else A.must(mah.db.remove_groups("resource", file, { id })) end
+end
+
 -- They go from the entry again, and out of the library when they were uploaded for it and nothing else has them by now.
 A.op("entry_unhold", function(args, env)
     if args.carrier ~= "todo" and args.carrier ~= "event" and args.carrier ~= "trip" and args.carrier ~= "recipe" then A.fail("That cannot be undone here.") end
     local kind, carrier = A.stored_as(args.carrier)
     local id = A.entry(kind, args.id, carrier, env.tax).id
-    local drop, stay = only_here(env, A.resource_ids(args.fresh), kind == "note" and id or nil, kind == "group" and { [id] = true } or nil), {}
+    local drop = only_here(env, A.resource_ids(args.fresh), kind == "note" and id or nil, kind == "group" and { [id] = true } or nil)
     for _, file in ipairs(A.resource_ids(args.ids)) do
-        local fine, row = pcall(A.entry, "resource", file, nil, env.tax)
-        if fine and not listed(drop, file) then
-            stay[#stay + 1] = file
-            if kind == "group" and row.ownerId == id then A.write("resource", row, { owner_id = A.nobody() or 0 })
-            elseif kind == "group" then A.must(mah.db.remove_groups("resource", file, { id })) end
-        end
+        if not listed(drop, file) and pcall(A.entry, "resource", file, nil, env.tax) then M.let_go(kind, id, file, env) end
     end
-    if kind == "note" and #stay > 0 then A.must(mah.db.remove_resources_from_note(id, stay)) end
     return { message = "Undone.", drop = drop }
 end)
 

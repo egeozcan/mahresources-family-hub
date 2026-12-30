@@ -260,6 +260,7 @@ function N.register()
 end
 
 FH.css.add([[
+.fh-hub #places{margin-top:1rem}
 @media (min-width:64rem){.fh-kins{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 1rem;align-items:start}}
 .fh-type-it{margin:0 0 .75rem;font-size:.9375rem}.fh-find{max-width:30rem;margin:0 0 .75rem}.fh-find p{margin:0}
 .fh-hub .fh-person{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:0 .75rem;align-items:start;padding:.5rem 0}.fh-hub .fh-person[hidden]{display:none}

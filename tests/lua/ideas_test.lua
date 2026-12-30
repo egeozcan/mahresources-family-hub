@@ -65,6 +65,15 @@ end
 -- ---------------------------------------------------------------------------
 -- The list
 -- ---------------------------------------------------------------------------
+do -- a day without an idea
+  K.start()
+  local id = ask({ days = { "2026-12-22", "2026-12-24", "2027-01-05" } }, { { day = "2026-12-22", dish = "Omelette" } }).id
+  local html = week({ ideas = id })
+  truthy(html:find("No idea came back for Thu 24 Dec.", 1, true), "is named")
+  falsy(html:find("5 Jan.", 1, true), "but not one of another week")
+  truthy(html:find('data-fh-go-on="ideas" hidden', 1, true) and html:find('data-fh-never-mind="ideas"', 1, true), "")
+end
+
 do
   K.start({ ["Lentil soup"] = "300 g lentils", ["Peanut stew"] = "200 g peanuts", Risotto = "300 g rice" })
   dinners("2026-11-09", { thursday = "Lentil soup" })

@@ -170,7 +170,7 @@ a to-do, the old day as printed and whether it is called off. The hub looks for 
   that day". What was called off has nothing to take off: not ticked, "Called off; the hub has nothing on that day".
 - **It was moved, and the old day is not printed** ("Ihr neuer Termin: 22.1., 10:30"): the hub looks through what is
   coming, as the box does for "dentist new date 12 January" (`K.find`, which wants all words; here one that tells something is enough). One that fits by a telling word or by the kind of place, and is not another child's, becomes a question: "Does this take the place of *Dentist*, Fri 15 Jan?" [Move it] [No, a new one].
-  None: a new entry, "This changes something, and the hub does not know what".
+  None: a new entry, "This changes something, and the hub does not know what. Save adds it as it stands here."
 
 A to-do of the same name with another day is offered as a move by `K.other_day` already, and that offer is
 taken over. Saving runs the hub's own ops, `move`, `skip` for one round of what repeats, `delete`, each with its undo.
@@ -731,6 +731,21 @@ A first review by two others found one fault that lost a file, and two that got 
 - **A link is no text for an AI.** It leads to the form that reads recipe pages, and so does the message after one is saved.
 
 Seen, and left as it is: a business card with the family's own surname asks about every member of the family; "no early shift on 5 and 6 January" typed in one line adds an event.
+
+A second one, by two others and after the trial with a real model below, found one more way to lose a photo and a dozen small things. Mended as well:
+
+- **A photo that somebody has put to use.** Jonas deletes the event of a letter, is told that its photo stays, and adds that to the album; days
+  later the Undo of the letter deleted it. A reading now remembers each file as Save left it, and one that has changed since stays and is named.
+  Of an account that is limited to one group every photo stays, since it cannot see who else has it.
+- **Refused after the upload.** Two recipes of one name, or a list in one long line, were refused when the photos were in the library already, and
+  stayed there. Save tries all of it before anything is uploaded, takes a photo away again when it is refused all the same, and a long line becomes several things.
+- **Years.** When the year of a day was put right, an end that had the right one moved along and an event of three days became one of a year.
+- **Rosters.** "frei" without a title became a shift, and "Frühdienst" took the place of the early shift that was there.
+- **The name on the letterhead** took the place of the gym. It fills an empty place only.
+- **On the pages.** "Undo all" leads to the top, the two parts of a year planner are told apart, a list on paper leads back to Shopping, the way back to
+  ingredients and ideas is on the page after a look at Today, and no field hides behind the bar with Save.
+
+What sixty entries cost, with 300 events and 300 to-dos in the hub: the page 2.6 seconds, Save about 3. With thirty, which is as many as the AI gives at once, the page takes 0.9.
 
 ### With a real model
 

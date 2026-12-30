@@ -284,6 +284,11 @@ do -- telling the AI: what is new, and what she had
   local html = page(r.id)
   has(words(html), "changed now time and location")
   has(words(html), "You had 07:45. Take back 07:45")
+  r.entries[1].had, r.entries[1].changed = nil, { date = "2027-01-14", time = "07:45", about = true }
+  N.save(env(), r)
+  has(words(page(r.id)), "whom it is about", "in words")
+  has(words(page(r.id)), "(it was Thu 14 Jan)", "and with what was there")
+  has(words(page(r.id)), "(it was 07:45)")
   r.conversation = nil
   N.save(env(), r)
   has(page(r.id), 'data-read-anew>Let the AI read it again with this</button>', "without its conversation it is read again")
@@ -320,6 +325,27 @@ do -- a part of it, and its rest
   has(words(page(r.id)), "What comes after that has been read as well. Open it")
   lacks(page(r.id), "read-rest", "it is not read twice")
   has(page(rest.id), 'read?id=' .. r.id .. '">The first part of it')
+  local called = {}
+  for _, one in ipairs(N.list(env())) do called[one.id] = one.label end
+  eq(called[r.id] .. " | " .. called[rest.id], "School letter, part 1 | School letter, part 2", "in a list each has a name of its own")
+  has(words(R.waiting_html(env())), "School letter, part 2, read today")
+  rest.state, rest.saved = "saved", { { n = 1, title = "Hand in the form" } }
+  N.save(env(), rest)
+  has(words(page(rest.id)), "What comes before this is not saved yet: 1 entry. Check it", "and one that waits is not forgotten")
+  r.state, r.saved = "saved", { { n = 1, title = "Trip" } }
+  N.save(env(), r)
+  lacks(words(page(rest.id)), "not saved yet")
+end
+
+do -- entries nothing could be made of, and a list on paper
+  fresh()
+  has(words(page(reading({ trip() }, { unused = 1 }).id)), "One more entry could not be used. Compare with the letter.")
+  has(words(page(reading({ trip() }, { unused = 2 }).id)), "2 more entries could not be used.")
+  local list = reading({ { kind = "shopping", lines = { "2 l milk", "bread", "rice" } } })
+  list.state, list.saved = "saved", { { n = 1, title = "To buy", text = "Added 2 l milk, bread and rice." } }
+  N.save(env(), list)
+  has(words(page(list.id)), "3 things are on the list", "what counts is the things")
+  has(page(list.id), '<a class="fh-btn fh-btn--main" href="' .. FH.shopping.PATH .. '">Back to Shopping</a>')
 end
 
 -- ---------------------------------------------------------------------------
@@ -344,7 +370,7 @@ do
   eq(to(r), "1>1(1) 2>nil(1)", "but with nothing that is left out")
   r = reading({ { kind = "receipt", title = "Receipt", amount = 2, date = "2026-12-29", day_from = "full" }, trip() })
   eq(to(r), "1!>1()", "a receipt is the photo itself")
-  has(words(page(r.id)), "The photo is filed as “Receipt, 29 Dec”.")
+  has(words(page(r.id)), "The photo will be filed as “Receipt, 29 Dec”.")
   r = reading({ { kind = "shopping", title = "List", lines = { "milk" } } })
   eq(to(r), "1>nil()", "the shopping list keeps none")
   r = reading({ { kind = "contact", title = "Paula Sample", person = "Paula Sample", phone = "030 5550100", save_as = "person" } })

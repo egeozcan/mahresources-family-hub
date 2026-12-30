@@ -145,7 +145,7 @@ local PAGE = { [[
 .fh-capture__ai{display:none;margin:.5rem 0 0}.fh-capture__photos:has(.fh-chosen li)+.fh-capture__ai[data-images],.fh-capture__ai[data-pasted]{display:block}
 .fh-read-way{margin:-.35rem 0 .75rem;font-size:.875rem}.fh-read-way a{display:inline-flex;align-items:center;min-height:2.75rem}
 .fh-read-wait{border:1px solid var(--fh-line);border-left:4px solid var(--fh-plans);border-radius:0 .5rem .5rem 0;background:var(--fh-warn-bg);color:var(--fh-warn-ink);padding:.4rem .75rem;margin:0 0 .75rem;display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .75rem}
-.fh-read-wait p{margin:0;font-weight:600}.fh-read-wait ul{list-style:none;margin:0;padding:0;flex:0 1 auto}.fh-read-wait__row{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .5rem;padding:.15rem 0}.fh-read-wait__do{display:inline-flex;gap:.5rem}.fh-hub .fh-read-wait .fh-muted{color:inherit}
+.fh-read-wait p{margin:0;font-weight:600}.fh-read-wait ul{list-style:none;margin:0;padding:0;flex:0 1 auto;min-width:0}.fh-read-wait__row{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .5rem;padding:.15rem 0}.fh-read-wait__do{display:inline-flex;flex-wrap:wrap;gap:.5rem}.fh-hub .fh-read-wait .fh-muted{color:inherit}
 @media (prefers-reduced-motion:reduce){.fh-fold>summary::before{transition:none}}
 @media (forced-colors:active){.fh-kind input:checked+span,.fh-strip a[aria-current]{outline:2px solid CanvasText}.fh-tick[aria-pressed=true] span{background:CanvasText}.fh-toast{border:1px solid CanvasText}}
 @media print{.fh-strip,.fh-capture,.fh-toast,.fh-item__actions,.fh-tick{display:none}}

@@ -73,7 +73,7 @@ local function compare(v, item, today)
             if (has or "") == "" then
                 out.fields[name] = v[name]
                 if say then news[#news + 1] = say end
-            elseif name == "location" and not same_place(has, v[name]) or name ~= "location" and has ~= v[name] then
+            elseif name == "location" and not v.maybe_there and not same_place(has, v[name]) or name ~= "location" and has ~= v[name] then
                 out.set[name] = v[name]
                 if was then other[#other + 1] = was end
             end
@@ -110,6 +110,12 @@ local function compare(v, item, today)
             if #days > 4 then days = { days[1], days[2], days[3], #days - 3 .. " more days" } end
             news[#news + 1] = "not on " .. FH.shopping.names(days)
         end
+    end
+    -- A trip has no field for what is on one of its days.
+    if item.carrier == "trip" and v.date and (v.time or v.location) then
+        local line = v.title .. ", " .. D.day_month(v.date) .. (v.time and " " .. v.time or "") .. (v.location and ", " .. v.location or "")
+        v = FH.util.copy(v)
+        v.details = line .. (v.details and ": " .. v.details or "")
     end
     local bring = {}
     for _, line in ipairs(v.bring or {}) do if not knows(text, line) then bring[#bring + 1] = line end end
@@ -285,6 +291,14 @@ local function look_at_same(look, item, env, sure, all)
     return taken
 end
 
+-- She has said that it is one of those that are there: what of it is about to change.
+local function tell_of(look, taken)
+    local does = look.out.does
+    if not taken or not taken.does then return end
+    if does.what == "nothing" then look.out.ticked = false
+    elseif taken.tells then look.say("becomes", taken.tells) end
+end
+
 -- What comes on the day, or on any day of that name: sure, likely, several, or something else.
 local function look_for_same(look, known, env)
     local v, today = look.v, env.today
@@ -308,16 +322,17 @@ local function look_for_same(look, known, env)
         for i, item in ipairs(m.others) do
             if i <= 5 then
                 names[i] = quoted(item.name) .. (item.time and " " .. item.time or "")
-                choices[i] = { value = value_of("add", item, m.others), label = "It is " .. (#m.others == 1 and "this one" or quoted(item.name)), does = add_to(v, item, compare(v, item, today)) }
+                local new = compare(v, item, today)
+                choices[i] = { value = value_of("add", item, m.others), label = "It is " .. (#m.others == 1 and "this one" or quoted(item.name)), does = add_to(v, item, new),
+                    tells = (new.other or new.news) and quoted(item.name) .. ": " .. (new.other or "") .. (new.other and new.news and ", " or "") .. (new.news and "new " .. new.news or "") .. "." or nil }
             end
         end
         if v.change == "once" and not v.old_date then
             -- Something changes on that day, and in another language it has another name.
             choices[#choices + 1] = { value = "new", label = "No, a new one" }
-            look.ask("there", "This changes something. On that day there is " .. FH.shopping.names(names) .. ". Is it " .. (#names == 1 and "this one?" or "one of them?"), choices)
-            if look.out.does.what == "nothing" then look.out.ticked = false end
+            tell_of(look, look.ask("there", "This changes something. On that day there is " .. FH.shopping.names(names) .. ". Is it " .. (#names == 1 and "this one?" or "one of them?"), choices))
         else
-            look.ask("also", "On that day there is also: " .. FH.shopping.names(names) .. ".", choices, true)
+            tell_of(look, look.ask("also", "On that day there is also: " .. FH.shopping.names(names) .. ".", choices, true))
         end
     end
 end
@@ -413,7 +428,7 @@ local function look_for_coming(look, known, env, others)
     local v, today = look.v, env.today
     local found = P.coming(v, known, env)
     if #found == 0 then
-        if not others then look.say("nothing_there", "This changes something, and the hub does not know what.") end
+        if not others then look.say("nothing_there", "This changes something, and the hub does not know what. Save adds it as it stands here.") end
         return false
     end
     local choices = {}
@@ -467,7 +482,7 @@ local function look_for_series(look, known, env, all)
     end
     local one, choices = #found == 1 and found[1] or nil, {}
     for _, item in ipairs(found) do if not one and v.old_date and D.next_repeat(item.date, item.repeats, v.old_date) == v.old_date then one = item end end
-    local set = { time = v.time, time_to = v.time_to, location = v.location }
+    local set = { time = v.time, time_to = v.time_to, location = not v.maybe_there and v.location or nil }
     local function change(item) return { what = "series", item = ref(item), first = round_near(item, v.date), from = v.date, set = set, repeats = v.repeats or item.repeats, on = v.repeats_until } end
     if v.change == "for_good" or v.change and v.repeats then
         if one then
@@ -546,8 +561,10 @@ local function look_at_dated(look, known, env, all)
         end
         return
     end
-    if v.kind == "event" and v.shift then return look_at_shift(look, known, env) end
-    if (v.repeats or v.change == "for_good") and look_for_series(look, known, env, all) then return end
+    local shift = v.kind == "event" and v.shift
+    if not shift and (v.repeats or v.change == "for_good") and look_for_series(look, known, env, all) then return end
+    if v.kind == "event" and not v.date then return look.ask("day", "No day on it. When is it?", {}) end
+    if shift then return look_at_shift(look, known, env) end
     -- "Not at 19:00 but at 19:30" is on the same day.
     if v.date and v.old_date == v.date then v.old_date, v.change = nil, v.change or "once" end
     if v.old_date or v.change == "once" then

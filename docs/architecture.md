@@ -698,6 +698,10 @@ An answer is text of a stranger, read by a machine that can be wrong. So:
 - `read_save` asks `R.view` again inside its transaction. Each entry goes through the op that would have saved it by hand (`A.save`, `move`, `skip`, ...),
   so an entry of a letter and the same one typed end the same. `read_undo` runs their undos in reverse for as long as the reading is
   kept, leaves alone what somebody has changed since, and names it.
+- With `check` it writes everything once and rolls it back, so that whatever would be refused is said before the page uploads a photo.
+  When a save is refused all the same, the files it names as `fresh` are deleted again.
+- A reading remembers how Save left each file that was uploaded for it (`put`). The Undo deletes one only while it is still like that and
+  nothing else holds it, and never for an account that is limited to one group, which cannot see who else has it.
 - Her side of a reading (`side`) is kept apart from the answer: ticks, changed fields and answers to questions. A correction by the AI
   (`R.merge`) changes only what she has not touched.
 - What goes out besides the photo or the text: today, the first names and roles at home, and for recipes the allergies that

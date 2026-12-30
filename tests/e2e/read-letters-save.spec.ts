@@ -52,8 +52,11 @@ test('Save writes all of it with its photo, and Undo takes all of it back', asyn
   await page.goto(HUB_PATH);
   await expect(page.locator('#read-waiting')).toHaveCount(0);
   await page.goBack();
+  await page.setViewportSize({ width: 390, height: 500 });
   await page.getByRole('button', { name: 'Undo all 2' }).click();
   await expect(title(page)).toHaveText('Check what was read');
+  await expect(title(page)).toBeFocused();
+  await expect(title(page)).toBeInViewport();
   await expect(page.locator('#read-large-1 img')).toBeVisible();
   expect(await groups('Trip to the harbour')).toHaveLength(0);
   expect(await pictures('harbour')).toHaveLength(0);
@@ -130,6 +133,28 @@ test('an answer that got lost: the second try saves nothing twice', async ({ bro
   await expect(title(page)).toHaveText('2 entries are saved');
   expect(await groups('Trip to the castle')).toHaveLength(1);
   expect(await pictures('castle')).toHaveLength(1);
+  await ctx.close();
+});
+
+test('what Save would refuse is said before anything is uploaded, and what a lost one has uploaded goes with Discard', async ({ browser }) => {
+  const { ctx, page } = await own(browser, reading!);
+  const soups = { letter: 'Recipes', entries: [1, 2].map((n) => ({ n, kind: 'recipe', title: 'Tower soup', lines: [`${n} eggs`], files: [1] })) };
+  await toCheck(page, reading!.ai, soups, { files: await photoOf(browser, 'Tower', { name: 'tower.jpg' }) });
+  await page.click('#read-save');
+  await expect(page.locator('#fh-toast')).toContainText('There is a recipe called Tower soup already.');
+  expect(await pictures('tower')).toHaveLength(0);
+  await page.locator('#read-2-on').uncheck();
+  await expect(page.locator('#read-save')).toHaveText('Save 1 entry');
+  await page.route('**/api/do', (route) => {
+    const sent = route.request().postDataJSON();
+    return sent.op === 'read_save' && !sent.check ? route.abort() : route.continue();
+  });
+  await page.click('#read-save');
+  await expect(page.locator('#fh-toast')).toContainText('The connection was lost.');
+  expect(await pictures('tower')).toHaveLength(1);
+  await page.locator('#read-bar').getByRole('button', { name: 'Discard' }).click();
+  await expect(title(page)).toHaveText('This one is discarded');
+  expect(await pictures('tower')).toHaveLength(0);
   await ctx.close();
 });
 

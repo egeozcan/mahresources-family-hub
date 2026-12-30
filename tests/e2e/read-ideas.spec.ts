@@ -109,7 +109,9 @@ test('ideas for the empty days are ticked and go on the plan, beside a dinner ty
   await page.locator('#plan-tuesday').blur();
   await expect(list(page)).toContainText('Pancakes is planned by now, and not Lentil soup.');
   await expect(idea(page, 1)).toHaveCount(0);
-  await page.reload();
+  await page.goto(WEEK);
+  await expect(list(page)).toHaveCount(0);
+  await page.getByRole('link', { name: 'Back to the ideas from before' }).click();
   await expect(idea(page, 3)).not.toBeChecked();
   await expect(list(page).getByRole('button', { name: 'Put 1 on the plan' })).toBeVisible();
   await checkState(page, 'ideas-and-a-dinner', '.fh-ask-ideas');
@@ -128,6 +130,7 @@ test('ideas for the empty days are ticked and go on the plan, beside a dinner ty
   await expect(idea(page, 3)).toBeVisible();
   await list(page).getByRole('link', { name: 'Never mind' }).click();
   await expect(list(page)).toHaveCount(0);
+  await expect(page.locator('[data-fh-go-on]')).toBeHidden();
   await close();
 });
 

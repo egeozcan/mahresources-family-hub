@@ -195,7 +195,7 @@ test('what cannot be used is said at its field, and holds Save', async ({ browse
   const { ctx, page } = await own(browser, reading!);
   await toCheck(page, reading!.ai, { letter: 'Receipt', entries: [{ n: 1, kind: 'receipt', title: 'Receipt Example Drugstore', date: day(-1), day_from: 'full', amount: 12.5, store: 'Example Drugstore', files: [1] }] }, { files: photo });
   await expect(entry(page, 1)).toContainText('12.50 EUR');
-  await expect(page.locator('#read-keep')).toContainText('The photo is filed as “Receipt Example Drugstore, ');
+  await expect(page.locator('#read-keep')).toContainText('The photo will be filed as “Receipt Example Drugstore, ');
   await page.locator('#read-1-change > summary').click();
   await page.fill('#read-1-f-amount', 'twelve');
   await Promise.all([change(page), page.locator('#read-1-change > summary').focus()]);
@@ -236,7 +236,7 @@ test('the photos: large, a copy for the other device, and one of its own for the
   await page.locator('input[data-read-own="2"]').setInputFiles(await photoOf(browser, 'Receipt two', { name: 'IMG_8.jpg' }));
   await expect(page.locator('#read-large-2 img')).toBeVisible();
   await expect(page.locator('#read-save')).toHaveText('Save 2 entries');
-  await expect(page.locator('#read-keep')).toContainText('Photo 2 is filed as “Receipt Shop two, ');
+  await expect(page.locator('#read-keep')).toContainText('Photo 2 will be filed as “Receipt Shop two, ');
 
   const other = await own(browser, reading!, client);
   await other.page.goto(url);
@@ -277,7 +277,7 @@ test('a PDF, which the other device does not have', async ({ browser }) => {
   const { ctx, page, client } = await own(browser, reading!);
   const url = await toCheck(page, reading!.ai, { letter: 'Contract', entries: [{ n: 1, kind: 'contract', title: 'Example Mobile', provider: 'Example Mobile', amount: 20, billing: 'monthly', files: [1] }] }, { files: pdfFile() });
   await expect(page.locator('#read-large-1')).toHaveText('Open the PDF');
-  await expect(page.locator('#read-keep')).toContainText('The PDF is filed as “Example Mobile”.');
+  await expect(page.locator('#read-keep')).toContainText('The PDF will be filed as “Example Mobile”.');
   await expect(page.locator('#read-file-1')).toContainText('letter.pdf');
   const [opened] = await Promise.all([ctx.waitForEvent('page'), page.click('#read-large-1')]);
   await opened.close();
@@ -377,13 +377,16 @@ test('the rest of a year planner is a reading of its own', async ({ browser }) =
   const { ctx, page } = await own(browser, reading!);
   const first = await toCheck(page, ai, { ...letter(false), more: true, more_after: '14 March' }, { files: photo });
   await expect(page.locator('#read-top')).toContainText('There is more on it, after 14 March.');
-  ai.answers({ letter: 'School letter', entries: [{ n: 1, kind: 'event', title: 'Summer fair', date: day(90), day_from: 'full' }] });
+  ai.answers({ letter: 'School letter', entries: [{ n: 1, kind: 'event', title: 'Summer fair', date: day(90), day_from: 'full', about: ['Theo'] }] });
   await page.click('#read-rest');
   await pressSend(page);
   await expect(page.locator('#read-1-title')).toHaveText('Summer fair');
   expect(ai.text()).toContain('14 March');
   expect(page.url()).not.toBe(first);
-  await page.getByRole('link', { name: 'The first part of it' }).click();
+  await page.click('#read-save');
+  await expect(page.locator('#read')).toContainText('What comes before this is not saved yet: ');
+  await page.locator('#read').getByRole('link', { name: 'Check it' }).click();
+  await expect(page).toHaveURL(first);
   await expect(page.locator('#read-top')).toContainText('What comes after that has been read as well.');
   await ctx.close();
 });
@@ -483,6 +486,25 @@ test('a file of the library, from the hub and from its own page', async ({ brows
   await page.getByRole('button', { name: 'Read into the Family hub with AI' }).click();
   await pressSend(page);
   await page.waitForURL(/\/read\?id=/);
+  await ctx.close();
+});
+
+test('what has the focus is never under the bar', async ({ browser }) => {
+  const { ctx, page } = await own(browser, reading!, undefined, { viewport: { width: 1280, height: 600 } });
+  await toCheck(page, reading!.ai, letter(false), { files: photo });
+  await page.locator('#read-title').focus();
+  const hidden: string[] = [];
+  for (let i = 0; i < 60; i += 1) {
+    await page.keyboard.press('Tab');
+    const at = await page.evaluate(() => {
+      const el = document.activeElement!;
+      const bar = document.querySelector('.fh-read-bar')!;
+      return { id: el.id || el.textContent!.trim().slice(0, 40), inside: Boolean(el.closest('.fh-read__main')) && !bar.contains(el), under: el.getBoundingClientRect().bottom > bar.getBoundingClientRect().top + 1, end: bar.contains(el) };
+    });
+    if (at.inside && at.under) hidden.push(at.id);
+    if (at.end) break;
+  }
+  expect(hidden).toEqual([]);
   await ctx.close();
 });
 

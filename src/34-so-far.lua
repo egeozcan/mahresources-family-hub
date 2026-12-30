@@ -63,6 +63,9 @@ end
 local function as_noted(one, found)
     local row = FH.util.copy(found or one.row)
     for field, v in pairs(one and one.set or {}) do row[field] = v or nil end
+    -- What belonged to an entry that this op has deleted is nobody's now.
+    local owner = row.ownerId and S.rows and S.rows["group " .. math.floor(row.ownerId)]
+    if owner and owner.gone then row.ownerId = nil end
     row.meta = deep(type(row.meta) == "table" and row.meta or {})
     return row
 end

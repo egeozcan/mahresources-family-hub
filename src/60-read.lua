@@ -5,7 +5,7 @@
 --   FH.read.schema()                   the form of an answer, for the host
 --   FH.read.instructions(env)          what the AI is told: today, first names and roles, and how to read
 --   FH.read.tame(text, max, lines)     text of an AI or a web page, with nothing in it that a page would run or follow
---   FH.read.check(reply, env, opts)    an answer as { letter, letter_date, entries, more, more_after, bins, taken_out }
+--   FH.read.check(reply, env, opts)    an answer as { letter, letter_date, entries, more, more_after, bins, taken_out, unused }
 --   FH.read.merge(reading, answer, env)  puts the differences of a correction into a reading
 --   FH.read.now(entry, side, env)      an entry with what she changed, and with what the hub adds to it
 -- What of it is in the hub already is in 61-read-match, what is said and asked about it in 61-read-notices.
@@ -106,6 +106,7 @@ R.KINDS = {
 R.KIND = {}
 for _, k in ipairs(R.KINDS) do R.KIND[k.key] = k end
 R.KIND.recipe.field.lines.label = "Ingredients"
+R.KIND.shopping.field.lines.max = FH.shopping.LABEL_MAX
 
 -- What is a file first and an entry second: the file itself is filed, and a file can be filed once.
 R.PAPERS = { receipt = true, id_document = true, contract = true, medical_record = true, manual = true }
@@ -353,6 +354,15 @@ local function clock(v)
     return H.event_time({ time = h .. ":" .. (m or "00") })
 end
 
+-- "Glue stick, 2 exercise books, scissors" in one line that is too long for the list is one thing after the other.
+local function in_pieces(v, max)
+    local out = {}
+    for i = 1, type(v) == "table" and math.min(#v, R.LINES) or 0 do
+        if type(v[i]) == "string" and FH.util.ulen(v[i]) > max then for piece in v[i]:gmatch("[^,;\n]+") do out[#out + 1] = piece end else out[#out + 1] = v[i] end
+    end
+    return out
+end
+
 -- The value of a field as an entry has it, or nil for one that says nothing or is not to be used. What she types under
 -- Change goes through here as well.
 function R.value(f, v, people)
@@ -368,7 +378,7 @@ function R.value(f, v, people)
         table.sort(out)
         return #out > 0 and out or nil
     elseif f.type == "lines" then
-        local out = some_of(v, R.LINES, function(line) return R.tame(line, A.TITLE_MAX) end, true)
+        local out = some_of(f.max and in_pieces(v, f.max) or v, R.LINES, function(line) return R.tame(line, f.max or A.TITLE_MAX) end, true)
         return #out > 0 and out or nil
     elseif f.type == "people" then
         if v == "all" then return v end
@@ -447,6 +457,13 @@ local function letter_day(reply, today)
     return day and D.diff(day, today) >= -7 and day or nil
 end
 
+-- That day in the year in which it is first not before `from`, unless that is more than `most` days on in the next one.
+local function first_from(day, from, most)
+    local year = D.parse(from)
+    local at, later = in_year(day, year), in_year(day, year + 1)
+    return at and at >= from and at or later and D.diff(from, later) <= most and later or nil
+end
+
 -- Puts the days of an entry right that have just come from the AI. The others follow the first one into its year.
 local function settle_days(e, letter, today)
     -- What was bought or written lies behind us.
@@ -468,22 +485,17 @@ local function settle_days(e, letter, today)
         if e.day_from == "words" then
             e.date = by_weekday(e.date, e.weekday, letter, today)
         elseif e.day_from == "no_year" then
-            e.date = R.year_of(e.date, e.weekday, from) or e.date
+            -- A course from September to July, read in December: it has begun, and goes on.
+            local last = e.repeats_until or e.ends_on
+            if not (last and e.date < from and last >= from and D.diff(e.date, last) <= 366) then e.date = R.year_of(e.date, e.weekday, from) or e.date end
         end
+        -- (One that has the right year already stays where it is.)
         local by = D.parse(e.date) - was
-        for _, name in ipairs(by ~= 0 and { "ends_on", "repeats_until", "old_date" } or {}) do
-            local year = D.parse(e[name])
-            if year then e[name] = in_year(e[name], year + by) or e[name] end
-        end
-        for i, day in ipairs(by ~= 0 and e.not_on or {}) do e.not_on[i] = in_year(day, D.parse(day) + by) or day end
+        local function off(day) return day and (by < 0 or day < e.date) end
         -- From 28 December to 8 January.
-        for _, name in ipairs(R.KIND[e.kind].field.old_date and { "ends_on", "repeats_until" } or {}) do
-            if e[name] and e[name] < e.date then
-                local year = D.parse(e[name])
-                local later = in_year(e[name], year + 1)
-                e[name] = later and later >= e.date and D.diff(e.date, later) <= (name == "ends_on" and R.OLD or 366) and later or nil
-            end
-        end
+        if off(e.ends_on) then e.ends_on = first_from(e.ends_on, e.date, R.OLD) end
+        if off(e.repeats_until) then e.repeats_until = first_from(e.repeats_until, e.date, 366) end
+        for i, day in ipairs(by ~= 0 and e.not_on or {}) do if off(day) then e.not_on[i] = first_from(day, e.date, 366) or day end end
         if e.old_date and math.abs(D.diff(e.old_date, e.date)) > R.NEAR then e.old_date = R.year_of(e.old_date, nil, D.add(e.date, -R.NEAR + R.OLD)) end
         if e.ends_on == e.date and R.KIND[e.kind].field.old_date then e.ends_on = nil end
     elseif e.old_date and e.day_from ~= "full" then
@@ -572,14 +584,21 @@ local function give_name(e, raw)
         local where = R.tame(raw.address, 200)
         where = where ~= "" and (firm and firm .. ", " or "") .. where or firm
         e.location = where and R.value(R.KIND.event.field.location, where)
+        -- A letterhead, perhaps: good enough where no place is known, and no reason to doubt one that is.
+        e.maybe_there = e.location ~= nil or nil
     end
     if not e.title and (e.shift or e.quote == "" and e.date) then
         e.title = label_of(e.kind, "shift", e.shift) or e.no_school and "No school" or e.event_kind ~= "other" and label_of(e.kind, "event_kind", e.event_kind) or R.KIND[e.kind].label
     end
 end
 
--- A day off in a roster is no shift.
+-- A day off in a roster is no shift: by its title, or by what stands beside the day.
 local FREE = { frei = true, dienstfrei = true, free = true, off = true, ["day off"] = true, ["-"] = true }
+local function is_free(e)
+    if e.shift ~= "other" or e.time then return false end
+    local text = trim((e.title or e.quote or ""):lower())
+    return FREE[text] or not e.title and FREE[text:match("(%S+)$") or ""] or false
+end
 
 -- Whether there is anything in an entry that could be saved.
 local function says_something(e)
@@ -666,18 +685,20 @@ function R.check(reply, env, opts)
         local e, named = nil, nil
         if k then e, named = clean(raw, k, env.people, opts.files) end
         if e and k.key == "event" then
-            if e.shift then e.event_kind = "shift" elseif e.event_kind == "shift" then e.shift = "other" end
+            if e.shift == "other" or not e.shift and e.event_kind == "shift" then e.shift = R.shift_of(e.title, true, env.people) end
+            if e.shift then e.event_kind = "shift" end
         end
+        local free = e and is_free(e)
         if e and not (opts.correction and raw.n) then give_name(e, raw) end
         if e and opts.correction then
             e.n = type(raw.n) == "number" and raw.n or nil
             e.named = named
             out.entries[#out.entries + 1] = e
-        elseif e and says_something(e) and not (e.shift == "other" and not e.time and FREE[e.title:lower()]) then
+        elseif e and not free and says_something(e) then
             settle_days(e, letter, env.today)
             e.n = #out.entries + 1
             out.entries[e.n] = e
-        end
+        elseif not (e and e.shift) and next(raw) ~= nil then out.unused = (out.unused or 0) + 1 end
     end
     -- That there are more of them is said, and not kept quiet. The rest begins behind the last one that is here: an AI also
     -- names the next one, or a day as 2027-05-05, which stands on no paper.
@@ -727,10 +748,12 @@ function R.merge(reading, answer, env)
                 if fields.kind then fields.kind = nil end
             end
             for _, f in ipairs(R.KIND[d.kind].fields) do
-                if named[f.name] then
+                -- (Without a name it would be called "To-do": it keeps the one it had.)
+                if named[f.name] and (f.name ~= "title" or d.title) then
+                    if f.name == "location" then e.maybe_there = d.maybe_there end
                     local before = fields[f.name]
                     if before == nil then before = e[f.name] elseif FH.json.encode({ before }) ~= FH.json.encode({ d[f.name] }) then e.had[f.name] = before end
-                    if FH.json.encode({ before }) ~= FH.json.encode({ d[f.name] }) then e.changed[f.name] = true end
+                    if FH.json.encode({ before }) ~= FH.json.encode({ d[f.name] }) then e.changed[f.name] = (f.type == "date" or f.type == "time") and before or true end
                     e[f.name], fields[f.name] = d[f.name], nil
                 end
             end
@@ -843,8 +866,9 @@ function R.now(entry, side, env)
         v.hers[name] = true
         if value == "" then v[name] = nil else v[name] = value end
     end
+    if v.hers.location then v.maybe_there = nil end
     if not R.KIND[v.kind] then v.kind = entry.kind end
-    if v.kind == "shopping" and not v.lines then v.lines = v.bring or { v.title } end
+    if v.kind == "shopping" then v.lines = R.value(R.KIND.shopping.field.lines, v.lines or v.bring or { v.title }) end
     if (v.kind == "event" or v.kind == "todo") and v.ends_on and v.date and v.ends_on <= v.date then v.ends_on = nil end
     if R.KIND[v.kind].field.about and v.about == nil and not v.hers.about and (v.kind == "event" or v.kind == "todo") and side then
         -- (Said once for all of the letter: the question at the top stays, so that it can be said otherwise.)

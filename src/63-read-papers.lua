@@ -303,10 +303,7 @@ function BACK.files_back(args, env)
     local id = A.entry("group", args.id, nil, env.tax).id
     local drop = M.only_here(env, A.resource_ids(args.fresh), nil, { [id] = true })
     for _, file in ipairs(A.resource_ids(args.ids)) do
-        local fine, row = pcall(A.entry, "resource", file, nil, env.tax)
-        if fine and not contains(drop, file) then
-            if row.ownerId == id then A.write("resource", row, { owner_id = A.nobody() or 0 }) else A.must(mah.db.remove_groups("resource", file, { id })) end
-        end
+        if not contains(drop, file) and pcall(A.entry, "resource", file, nil, env.tax) then M.let_go("group", id, file, env) end
     end
     return { message = "Undone.", drop = drop }
 end

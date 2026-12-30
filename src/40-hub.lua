@@ -1006,9 +1006,13 @@ function H.clash_text(env, event)
     local data = H.fetch(list)
     data.persons = { items = people }
     local on, away = {}, ""
-    -- `gone` is about to be removed for this one.
+    -- `gone` is about to be removed for this one, and so is what it takes the place of: { id, day }.
+    local function goes(at)
+        for _, one in ipairs(env.instead or {}) do if one.id == at.id and (one.day or date) == date then return true end end
+        return at.id == event.gone
+    end
     for _, at in ipairs(H.agenda(env.today, data, date, D.add(date, 1))) do
-        if at.id ~= event.gone then on[#on + 1] = at end
+        if not goes(at) then on[#on + 1] = at end
         -- (What was just added is not its own clash.)
         if (event.kind == "todo" or at.id ~= event.id and at.title ~= event.title) and H.journey(at, env.people) then
             local names, travel, home = {}, H.travels(at, env.people), #going == 0

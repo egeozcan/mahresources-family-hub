@@ -206,10 +206,9 @@ local function value_text(f, value, env)
 end
 
 local DATED = { event = true, todo = true }
--- What stands on the entry in a field of its own, or in its heading.
-local APART = { title = true, lines = true, steps = true, details = true, bring = true }
-
 local function facts_html(v, env)
+    -- What stands on the entry in a field of its own, or in its heading.
+    local APART = { title = true, lines = true, steps = true, details = true, bring = true }
     if DATED[v.kind] then
         local out = { when_text(v, env) or v.kind == "todo" and "no day" or "no day yet" }
         local about, with = names_of(env, v.about), names_of(env, v.with)
@@ -382,8 +381,11 @@ local function changed_html(e, v, env)
     local k = R.KIND[v.kind]
     if e.changed and e.changed.kind then words[1] = "what it is" end
     for _, f in ipairs(k.fields) do
-        if e.changed and e.changed[f.name] then words[#words + 1] = f.label:gsub("^%u%l", string.lower) end
-        local had = e.had and e.had[f.name]
+        local had, was = e.had and e.had[f.name], e.changed and e.changed[f.name]
+        if was then
+            words[#words + 1] = f.name == "about" and "whom it is about" or f.label:gsub("^%u%l", string.lower)
+            if had == nil and type(was) == "string" and was ~= "" then words[#words] = words[#words] .. " (it was " .. (f.type == "date" and D.short(was, env.today) or was) .. ")" end
+        end
         if had ~= nil and v[f.name] ~= had then
             local text = had == "" and "nothing there" or f.type == "date" and D.short(had, env.today) or value_text(f, had, env)
             back[#back + 1] = '<p class="fh-read-had">You had ' .. esc(text) .. '. <button type="button" class="fh-btn" id="read-' .. n .. "-" .. f.name .. '-back" data-read-back="' .. esc(FH.json.encode({ n = v.n, field = f.name, value = had })) .. '">' .. esc("Take back " .. (had == "" and "“nothing”" or text)) .. "</button></p>"
@@ -526,7 +528,7 @@ local function keep_html(reading, view, env)
         -- (An account that may only upload for somebody has to name one.)
         local owner = file.to and owners[file.to] and ' data-owner="' .. int(owners[file.to]) .. '"' or ""
         if file.paper then
-            out[#out + 1] = '<p class="fh-read-keep" data-read-keeps="' .. file.n .. '" data-paper' .. owner .. ">" .. esc(name or (file.kind == "pdf" and "The PDF" or "The photo")) .. " is filed as " .. esc(quoted(titles[file.to])) .. ".</p>"
+            out[#out + 1] = '<p class="fh-read-keep" data-read-keeps="' .. file.n .. '" data-paper' .. owner .. ">" .. esc(name or (file.kind == "pdf" and "The PDF" or "The photo")) .. " will be filed as " .. esc(quoted(titles[file.to])) .. ".</p>"
         elseif #file.choices > 0 then
             local options = {}
             for i, n in ipairs(file.choices) do options[i] = U.option(int(n), "with " .. quoted(FH.memories.cut(titles[n], 60)), n == file.to) end
@@ -548,7 +550,7 @@ local function bar_html(reading, view)
         local all = view.ticked
         for _, one in ipairs(view.entries) do if one.open then all = all + 1 end end
         main = '<button type="button" class="fh-btn fh-btn--main" id="read-go">Go to the ' .. (open == 1 and "open question" or "next question") .. "</button>"
-        says = (open > 1 and open .. " questions are open. " or "") .. "Then " .. (all > 0 and count(all, "entry", "entries") or "it") .. " can be saved"
+        says = (open == 1 and "1 question is open. " or open .. " questions are open. ") .. "Then " .. (all > 0 and count(all, "entry", "entries") or "it") .. " can be saved"
     elseif view.there then main, says = U.link(HOME, "Back to Today", "fh-btn fh-btn--main"), "Everything here is in the hub already"
     elseif view.ticked == 0 then says = "Nothing is ticked"
     else main = '<button type="button" class="fh-btn fh-btn--main" id="read-save">Save ' .. count(view.ticked, "entry", "entries") .. "</button>" end
@@ -612,6 +614,7 @@ local function open_html(reading, env)
     if reading.stays then
         top[#top + 1] = U.notice('<p>What was changed after it was saved has stayed in the hub.</p><div class="fh-actions">' .. U.action("Take it back too", { op = "read_undo", id = reading.id, anyway = true }) .. "</div>", true)
     end
+    if reading.unused then top[#top + 1] = U.notice((reading.unused == 1 and "One more entry" or U.int(reading.unused) .. " more entries") .. " could not be used. Compare with the letter.", true) end
     if view.partial then top[#top + 1] = U.notice("There is so much in the hub on these days that not all of it could be looked through. Something of this may be in it already.") end
     local open = 0
     for _, one in ipairs(view.entries) do if one.open then open = open + 1 end end
@@ -624,6 +627,18 @@ local function open_html(reading, env)
         .. part("read-top", more_html(reading, env) .. table.concat(top)) .. '<ul class="fh-read__list" role="list">' .. table.concat(rows) .. "</ul>"
         .. part("read-keep", keep_html(reading, view, env)) .. '<div class="fh-read__after">' .. tell_html(reading, env) .. memory_html(reading) .. "</div>"
         .. '<div class="fh-read-bar"><p class="fh-read-lost" id="read-lost" hidden></p>' .. bar_html(reading, view) .. "</div></div></div>")
+end
+
+-- The other parts of a long one that wait to be saved.
+local function parts_html(reading, env)
+    local out = {}
+    for _, one in ipairs(N.list(env)) do
+        local before = one.id == reading.rest_of
+        if (before or one.rest_of == reading.id) and one.state == "open" and not one.quiet then
+            out[#out + 1] = U.notice(esc(before and "What comes before this is not saved yet: " or "What comes after this is not saved yet: ") .. count(one.count, "entry", "entries") .. ". " .. U.link(N.PAGE .. one.id, "Check it"), true)
+        end
+    end
+    return table.concat(out)
 end
 
 -- After Save, for as long as the reading is kept: what became of each, what was left out, and the way back.
@@ -654,9 +669,16 @@ local function saved_html(reading, env)
             for _, note in ipairs(one.notices) do if note.key == "trip" then rows[#rows + 1] = '<li class="fh-read-done" data-key="yours-' .. int(v.n) .. '"><span class="fh-read-done__tick" aria-hidden="true">→</span><div><p class="fh-read-title">Yours to change</p>' .. R.note_html(v.n, note) .. "</div></li>" end end
         end
     end
-    return wrap(reading, env, done == 1 and "1 entry is saved" or done .. " entries are saved", '<p class="fh-muted fh-read__sub">' .. esc(label_of(reading) .. ", read " .. on_day(reading.made_on, env.today)) .. "</p>"
-        .. '<ul class="fh-read__list" role="list">' .. table.concat(rows) .. "</ul>" .. (#left > 0 and '<h3 class="fh-section__sub">Left out</h3><ul class="fh-read__list" role="list">' .. table.concat(left) .. "</ul>" or "")
-        .. '<div class="fh-actions fh-read__end">' .. another_html(env, "fh-btn fh-btn--main") .. U.link(HOME, "Back to Today", "fh-btn") .. U.action(done == 1 and "Undo it" or "Undo all " .. done, { op = "read_undo", id = reading.id }) .. "</div>"
+    -- A list on paper: what counts is the things, and the list is where she was.
+    local things = 0
+    if done == 1 and #reading.entries == 1 then
+        local v = R.view(reading, env).entries[1].entry
+        things = v.kind == "shopping" and #(v.lines or {}) or 0
+    end
+    local title = things > 0 and count(things, "thing", "things") .. (things == 1 and " is" or " are") .. " on the list" or done == 1 and "1 entry is saved" or done .. " entries are saved"
+    return wrap(reading, env, title, '<p class="fh-muted fh-read__sub">' .. esc(label_of(reading) .. ", read " .. on_day(reading.made_on, env.today)) .. "</p>"
+        .. parts_html(reading, env) .. '<ul class="fh-read__list" role="list">' .. table.concat(rows) .. "</ul>" .. (#left > 0 and '<h3 class="fh-section__sub">Left out</h3><ul class="fh-read__list" role="list">' .. table.concat(left) .. "</ul>" or "")
+        .. '<div class="fh-actions fh-read__end">' .. (things > 0 and U.link(FH.shopping.PATH, "Back to Shopping", "fh-btn fh-btn--main") .. another_html(env) or another_html(env, "fh-btn fh-btn--main")) .. U.link(HOME, "Back to Today", "fh-btn") .. U.action(done == 1 and "Undo it" or "Undo all " .. done, { op = "read_undo", id = reading.id }) .. "</div>"
         .. more_html(reading, env)
         .. '<p class="fh-muted fh-read-small">Undo opens it again as it was, with what you have changed.</p>')
 end
@@ -695,7 +717,9 @@ A.op("read_discard", function(args, env)
     if reading.state == "saved" then A.fail("This one is saved already. Undo that first.") end
     reading.state = "discarded"
     N.save(env, reading)
-    return { message = "Discarded: " .. label_of(reading) .. ".", undo = { op = "read_reopen", id = reading.id } }
+    -- (`fresh` was uploaded for a save that never got through.)
+    local drop = not A.limited_to and FH.memories.only_here(env, A.resource_ids(args.fresh)) or nil
+    return { message = "Discarded: " .. label_of(reading) .. ".", drop = drop, undo = { op = "read_reopen", id = reading.id } }
 end)
 
 A.op("read_reopen", function(args, env)
@@ -750,10 +774,10 @@ R.PAGE_CSS = [[
 .fh-hub .fh-read-wrong{margin:.25rem 0 0;color:var(--fh-bad-ink);font-size:.875rem}.fh-read-wrong[hidden]{display:none}.fh-hub .fh-input[aria-invalid=true]{border:2px solid #b91c1c}.fh-link#read-memory{padding-left:0}
 .fh-read-keep{margin:0 0 .75rem}.fh-read-keep label{display:block;font-size:.875rem;margin:0 0 .15rem}.fh-read-keep .fh-input{max-width:26rem}
 .fh-read-bar{position:sticky;bottom:0;z-index:5;background:var(--fh-surface);border-top:1px solid var(--fh-line);margin:0 -.75rem;padding:.5rem .75rem max(.5rem,env(safe-area-inset-bottom))}
-.fh-hub .fh-read-bar p{margin:0 0 .35rem;font-size:.9375rem}.fh-read-bar .fh-actions{margin:0;flex-wrap:nowrap}.fh-hub .fh-read-bar .fh-btn--main{flex:1 1 auto;max-width:26rem;min-height:3rem;font-size:1rem}
+.fh-hub .fh-read-bar p{margin:0 0 .35rem;font-size:.9375rem}.fh-read-bar .fh-actions{margin:0;flex-wrap:nowrap}.fh-hub .fh-read-bar .fh-btn{overflow-wrap:normal}.fh-hub .fh-read-bar .fh-btn--main{flex:1 1 auto;max-width:26rem;min-height:3rem;font-size:1rem}
 .fh-read-lost{color:var(--fh-warn-ink)}.fh-read-lost[hidden]{display:none}
 .fh-hub:has(.fh-read-bar) .fh-toast{bottom:6.5rem}
-.fh-read-entry :is(input,select,textarea,button,summary),.fh-read__main .fh-read-note{scroll-margin:4rem 0 8rem}
+.fh-read__main :is(input,select,textarea,button,summary),.fh-read__main .fh-read-note{scroll-margin:4rem 0 8rem}
 .fh-read__after{padding:.25rem 0 0}.fh-read-tell textarea{display:block}.fh-hub .fh-read-tell>summary{font-size:1rem;color:var(--fh-link)}.fh-read-tell form{padding:0 0 .75rem;max-width:40rem}.fh-read-tell label{display:block;font-size:.875rem}
 .fh-read-done,.fh-read-left{border-top:1px solid var(--fh-line);padding:.5rem 0}.fh-read-done{display:grid;grid-template-columns:1.75rem minmax(0,1fr)}.fh-read-done__tick{color:var(--fh-ok-ink);font-weight:700}.fh-read-left__row{display:flex;gap:.75rem;align-items:center;justify-content:space-between}.fh-hub .fh-read-left form{margin:0}.fh-hub .fh-read-left__row .fh-btn{flex:none}
 .fh-hub .fh-read-done a{display:inline-flex;align-items:center;min-height:2rem}.fh-read__end{padding:.5rem 0}
@@ -761,7 +785,7 @@ R.PAGE_CSS = [[
 .fh-read-large[open]{display:grid;grid-template-rows:auto minmax(0,1fr)}.fh-read-large__bar{display:flex;gap:.5rem;align-items:center;justify-content:space-between;padding:.5rem}.fh-read-large__bar p{margin:0;overflow-wrap:anywhere}.fh-read-large__in{overflow:auto;touch-action:pan-x pan-y pinch-zoom}.fh-read-large img{display:block;max-width:100%;max-height:100%;margin:auto}.fh-read-large .fh-read-large__near img{max-width:none;max-height:none;width:250%}
 @media (max-width:22rem){.fh-read-fields{grid-template-columns:minmax(0,1fr)}}
 @media (min-width:64rem){.fh-read__cols:has(.fh-read-file){grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:1.5rem;align-items:start}
-.fh-read__files{position:sticky;top:.5rem;display:block;max-height:calc(100vh - 1rem);overflow:auto}.fh-read-file{margin:0 0 .75rem}.fh-read__cols>.fh-read__files img{height:auto;object-fit:contain}}
+.fh-read__files{position:sticky;top:2.75rem;display:block;max-height:calc(100vh - 3.25rem);overflow:auto}.fh-read-file{margin:0 0 .75rem}.fh-read__cols>.fh-read__files img{height:auto;object-fit:contain}}
 @media (forced-colors:active){.fh-read-note .fh-btn[aria-pressed=true]{outline:2px solid CanvasText}}
 ]]
 

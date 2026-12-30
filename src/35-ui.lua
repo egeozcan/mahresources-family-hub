@@ -74,6 +74,12 @@ function U.notice(html, warn, role)
         .. (role and (' role="' .. role .. '"') or "") .. ">" .. html .. "</div>"
 end
 
+-- The way back to what an AI had found when she left the page. Which address that is, the device knows
+-- (goOn in public/family-hub-read.js), and until then there is nothing to see.
+function U.go_on_html(what, label)
+    return '<p class="fh-go-on" data-fh-go-on="' .. what .. '" hidden><a class="fh-btn" href="#">' .. esc(label) .. "</a></p>"
+end
+
 -- A page section. opts.fold puts the body behind the heading, closed at first;
 -- opts.count shows how many entries wait there, and opts.wide lets the script open
 -- it where there is room: on a laptop, or from the width it names ("40rem").
