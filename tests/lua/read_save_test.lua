@@ -1009,6 +1009,79 @@ do -- what Save would refuse is said by the check: nothing is in the library the
   eq(dump(), before, "so is one of a save that got lost, when she discards the letter")
 end
 
+do -- the browser names the files that go again, and the hub looks at each of them itself
+  reset()
+  local id = letter({ { kind = "event", title = "Zoo", date = "2027-01-16", about = { "Theo" } } })
+  local old, album, tagged = file("IMG_1.jpg", { created = "1970-01-01T01:16:39+01:00" }), file("IMG_2.jpg", { category = W.tax.resources.photo }), file("IMG_3.jpg", { tags = { 8 } })
+  local mine = file("IMG_4.jpg")
+  local out = post({ op = "read_discard", id = id, fresh = { old, album, tagged, mine, 99999 } })
+  eq(out.ok, true, out.error)
+  local left = {}
+  for _, one in ipairs({ old, album, tagged, mine }) do left[#left + 1] = tostring(W.find("resource", one) ~= nil) end
+  eq(table.concat(left, " "), "true true true false", "one from before the letter, one in the album and one with a tag stay")
+end
+
+do -- saved on two devices at the same time, each with a photo of its own
+  reset()
+  local id = letter({ { kind = "event", title = "Zoo", date = "2027-01-16", about = { "Theo" } }, { kind = "todo", title = "Pay", date = "2027-01-15", about = { "Theo" } } }, { files = 1 })
+  local one, two = file("IMG_1.jpg"), file("IMG_1.jpg")
+  eq(post({ op = "read_save", id = id, photos = { ["1"] = one }, fresh = { one } }).ok, true, "")
+  local second = post({ op = "read_save", id = id, photos = { ["1"] = two }, fresh = { two, one } })
+  eq(second.error, "This one is saved already. Reload the page.", "")
+  eq(tostring(W.find("resource", two)) .. tostring(W.find("resource", one) ~= nil), "niltrue", "the photo of the second goes again, and that of the first is in use")
+end
+
+do -- a photo goes from entry to entry, and with the last of them out of the library
+  reset()
+  local before = dump()
+  local contract = { kind = "contract", provider = "Example Power", title = "Example Power", amount = 80, billing = "monthly" }
+  local id = letter({ { kind = "event", title = "Zoo", date = "2027-01-16", about = { "Theo" }, files = { 1 } }, H.deep_copy(contract) }, { files = 1, side = { [2] = { on = false, fields = {}, answers = {} } } })
+  eq(save(id).ok, true, "")
+  eq(post({ op = "read_save", id = id, only = 2 }).ok, true, "the contract on the same photo is added")
+  eq(undo(id, { only = 1 }).message, "Undone.", "the event goes, and nobody has changed the photo: it is that of the contract")
+  eq(#lib.rows, 7, "")
+  eq(undo(id).message, "Undone.", "")
+  eq(dump(), before, "the photo goes with the last that had it")
+  -- A second page of the contract, added later.
+  local page = H.deep_copy(contract)
+  contract.files, page.files = { 1 }, { 2 }
+  id = letter({ H.deep_copy(contract), H.deep_copy(page) }, { files = 2, side = { [2] = { on = false, fields = {}, answers = {} } } })
+  eq(save(id).ok, true, "")
+  local second = file("IMG_2.jpg")
+  local out = post({ op = "read_save", id = id, only = 2, photos = { ["2"] = second }, fresh = { second } })
+  eq(out.ok, true, out.error)
+  eq(undo(id).message, "Undone.", "")
+  eq(dump(), before, "is not in the way when all of it is taken back")
+end
+
+do -- what the hub does to a photo itself, later, is no change of anybody's
+  reset()
+  local before = dump()
+  local id = letter({ { kind = "event", title = "Zoo", date = "2027-01-16", about = { "Theo" } }, { kind = "receipt", store = "Example Shop", amount = 12.5, date = "2026-12-27" } }, { files = 1, side = { [2] = { on = false, fields = {}, answers = {} } } })
+  local function photo() return W.find("resource", saved(id)[1].files["1"]) end
+  local out = save(id)
+  eq(out.ok, true, out.error)
+  eq(post({ op = "read_save", id = id, only = 2 }).ok, true, "the receipt on the same photo is added")
+  eq(photo().name ~= "IMG_1.jpg", true, "")
+  eq(undo(id).message, "Undone.", "so all of it goes")
+  eq(dump(), before, "")
+  -- The receipt alone, then the rest.
+  local again = save(id)
+  eq(again.ok, true, again.error)
+  post({ op = "read_save", id = id, only = 2 })
+  eq(undo(id, { only = 2 }).ok, true, "")
+  eq(undo(id).message, "Undone.", "")
+  eq(dump(), before, "")
+  -- And when somebody did change it after that, it stays.
+  again = save(id)
+  eq(again.ok, true, again.error)
+  post({ op = "read_save", id = id, only = 2 })
+  local other = photo()
+  other.description = "Ask for the money back"
+  truthy(undo(id).message:find("changed since", 1, true), "")
+  truthy(W.find("resource", other.id), "")
+end
+
 do -- one long line, which is several things
   reset()
   local id = letter({ { kind = "shopping", lines = { "glue stick, 2 exercise books A4 with a margin, 1 box of wax crayons, scissors with round tips, gym shoes with light soles, a painting shirt", "bread" } } })
@@ -1101,7 +1174,7 @@ do -- an account that is limited to one group writes nothing outside of it
   eq(status, 200, "saved" .. tostring(out.error))
   for _, name in ipairs({ "Example Plumbing", "Example Energy", "The bins", "Manual Kettle" }) do eq((find(name) or {}).ownerId, 70, name .. " belongs to that group") end
   -- Who else has the photos by now it cannot see, so they stay; everything else goes.
-  eq(undo(id, nil, LIMITED).message, "Undone. " .. q("IMG_2.jpg") .. " and " .. q("IMG_1.jpg") .. " stay in the library.", "")
+  eq(undo(id, nil, LIMITED).message, "Undone. " .. q("IMG_1.jpg") .. " and " .. q("IMG_2.jpg") .. " stay in the library.", "")
   for i = #lib.rows, 1, -1 do if lib.rows[i].entity_type == "resource" then table.remove(lib.rows, i) end end
   eq(dump(), before, "")
   A.limited_to = nil

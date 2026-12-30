@@ -218,6 +218,49 @@ test('two entries on one photo: the first is taken back, and the photo belongs t
   await ctx.close();
 });
 
+test('a photo goes from the event to the contract, gets a receipt later, and goes with the last of them', async ({ browser }) => {
+  const { hub } = reading!;
+  const client = await reader(hub);
+  const { ctx, page } = await pageFor(browser, hub, client);
+  const before = await library();
+  const off = { op: 'change', changes: [{ n: 2, on: false }] };
+  const about = { kind: 'event', title: 'Visit of the heating company', date: day(19), about: ['Theo'] };
+  const id = await read(page, [about, { kind: 'contract', title: 'Northern Heating', provider: 'Northern Heating', amount: 80, billing: 'monthly' }], ['heating.png']);
+  await client.postJSON(api('api/reading'), { ...off, id });
+  const { files: [file] } = await save(client, id, ['heating.png']);
+  expect(await post(client, { op: 'read_save', id, only: 2 })).toMatchObject({ ok: true, saved: 1 });
+  expect(await post(client, { op: 'read_undo', id, only: 1 })).toMatchObject({ ok: true, message: 'Undone.' });
+  expect((await library())[`resource ${file}`]).toMatchObject({ name: 'Contract Northern Heating' });
+  expect(await post(client, { op: 'read_undo', id })).toMatchObject({ ok: true, message: 'Undone.' });
+  expect(await library()).toEqual(before);
+  const other = await read(page, [{ ...about, title: 'Fair' }, { kind: 'receipt', store: 'Example Shop', amount: 12.5, date: day(-3) }], ['fair.png']);
+  await client.postJSON(api('api/reading'), { ...off, id: other });
+  await save(client, other, ['fair.png']);
+  expect(await post(client, { op: 'read_save', id: other, only: 2 })).toMatchObject({ ok: true, saved: 1 });
+  expect(await post(client, { op: 'read_undo', id: other })).toMatchObject({ ok: true, message: 'Undone.' });
+  expect(await library()).toEqual(before);
+  await ctx.close();
+});
+
+test('two devices save at the same time, each with its own photo: one is saved, and the photo of the other goes again', async ({ browser }) => {
+  const { hub } = reading!;
+  const client = await reader(hub);
+  const { ctx, page } = await pageFor(browser, hub, client);
+  const id = await read(page, [{ kind: 'event', title: 'Museum night', date: day(20), about: ['Theo'] }], ['night.png']);
+  const upload = async (name: string) => {
+    const answer = await client.ctx.post('/v1/resource', { multipart: { resource: { name, mimeType: 'image/png', buffer: photo(name, 0) }, Name: name }, headers: { 'X-CSRF-Token': client.csrf, Accept: 'application/json' } });
+    const body = await answer.json();
+    return (Array.isArray(body) ? body[0] : body).ID as number;
+  };
+  const [one, two] = [await upload('night-1.png'), await upload('night-2.png')];
+  expect(await post(client, { op: 'read_save', id, photos: { 1: one }, fresh: [one] })).toMatchObject({ ok: true });
+  expect((await post(client, { op: 'read_save', id, photos: { 1: two }, fresh: [two, one] })).error).toBe('This one is saved already. Reload the page.');
+  const now = await library();
+  expect([`resource ${one}` in now, `resource ${two}` in now]).toEqual([true, false]);
+  expect(await post(client, { op: 'read_undo', id })).toMatchObject({ ok: true, message: 'Undone.' });
+  await ctx.close();
+});
+
 test('one entry that is refused leaves nothing of the others, and nobody else saves a reading', async ({ browser }) => {
   const { hub } = reading!;
   const client = await reader(hub);

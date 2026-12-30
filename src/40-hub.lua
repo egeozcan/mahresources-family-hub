@@ -3111,6 +3111,7 @@ U.PAGES[#U.PAGES + 1] = { key = "upcoming", path = H.UPCOMING_PATH, label = "Upc
 
 -- The compact navigation block for the global sidebar. It reads kv only.
 function H.sidebar_html()
+    FH.begin()
     local tax = FH.core.taxonomy()
     local links = { { H.PATH, "Family hub" } }
     if tax then

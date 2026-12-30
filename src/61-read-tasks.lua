@@ -99,6 +99,29 @@ local function too_old(reading, today)
     return not days or days > N.DAYS
 end
 
+-- When a file came into the library, in seconds, or nil.
+local function added_at(row)
+    local day, h, m, s, zone = tostring(row.createdAt or ""):match("^(%d%d%d%d%-%d%d%-%d%d)T(%d%d):(%d%d):(%d%d)[%.%d]*(.*)$")
+    if not day then return nil end
+    local sign, hours, minutes = zone:match("^([+-])(%d%d):(%d%d)$")
+    local off = sign and (hours * 60 + minutes) * (sign == "-" and -60 or 60) or 0
+    return D.diff("1970-01-01", day) * 86400 + h * 3600 + m * 60 + s - off
+end
+
+-- A save came to nothing, and `ids` are what the browser says it has uploaded for it: those that go again. A file is asked for
+-- itself, whatever the browser says: it is younger than the reading, no entry of that has it, and nobody has put it to use.
+function N.left_behind(env, reading, ids)
+    if A.limited_to then return nil end
+    local out = {}
+    for _, id in ipairs(A.resource_ids(ids)) do
+        local fine, row = pcall(A.entry, "resource", id, nil, env.tax)
+        local at = fine and added_at(row)
+        local album = fine and A.is_a(row, "photo", env.tax) and not mah.get_setting("auto_categorize_photos")
+        if at and at >= math.floor(tonumber(reading.made) or at + 1) and not album and not (reading.put or {})[U.int(row.id)] then out[#out + 1] = row.id end
+    end
+    return FH.memories.only_here(env, out)
+end
+
 -- Whoever looks at readings takes away those whose week is over, of any account: some never come back to theirs.
 local function clean(today)
     for _, key in ipairs(mah.kv.list("reading:") or {}) do
@@ -721,6 +744,7 @@ end
 
 -- What both endpoints begin with: the body and the env, or nil once it has answered.
 local function request(ctx)
+    FH.begin()
     if not U.can_write(ctx) then return refuse(ctx, 403, "Your account can only read the hub.") end
     local ok, body = pcall(mah.json.decode, ctx.body or "")
     if not ok or type(body) ~= "table" then return refuse(ctx, 400, "The request could not be read.") end
@@ -797,7 +821,8 @@ function R.register()
     if mah.agent then
         for _, id in ipairs({ "read", "recipe", "ingredients", "dinners" }) do
             local t = TASKS[id]
-            mah.agent.task({ id = id, label = t.label, purpose = t.purpose, files = t.files, prepare = t.prepare, done = t.done })
+            local function begun(fn) return function(...) FH.begin() return fn(...) end end
+            mah.agent.task({ id = id, label = t.label, purpose = t.purpose, files = t.files, prepare = begun(t.prepare), done = begun(t.done) })
         end
     end
     mah.api("POST", "api/recipe-page", N.recipe_page)

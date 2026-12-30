@@ -14,7 +14,7 @@ notice, so `compat_test.lua` looks for it.
 | File | Owner | Purpose |
 | --- | --- | --- |
 | 00-manifest | A | `plugin` table, `FH.NAME/VERSION/CURRENCY/TZ`, kv key names |
-| 10-core | A | `FH.util`, `FH.json`, `FH.dates`, `FH.core` helpers |
+| 10-core | A | `FH.begin`, `FH.util`, `FH.json`, `FH.dates`, `FH.core` helpers |
 | 11-taxonomy | A | `FH.carriers`, `FH.carrier[key]`, field constructors, relation types, tags |
 | 12-schema | A | `FH.schema.build(spec)`, `FH.schema.section_config(spec)` |
 | 13-rules | A | `FH.RULES`, `FH.rules.*` MRQL builders, `FH.SAVED_QUERIES` |
@@ -292,6 +292,11 @@ nothing says whether the bins went out. Their menu is the one of a chore under t
 test it shares with Needs attention.
 
 ### Pages and ops
+
+Every function that is given to the host, a page, an endpoint, a shortcode or a task, calls `FH.begin()` first. When a request is
+cut off, because the phone went off or it took too long, the host stops the plugin's code wherever it is. The transaction is
+rolled back, but no line after it runs, so what a module keeps only while it works on a request is still there. It adds a function that
+clears it to `FH.FORGETS`. `tests/lua/begin_test.lua` tries every function that `init()` registers.
 
 A page registers with `FH.ui.page(ctx, {key, body, capture, after})`, which
 checks the host and setup, then draws the frame, the page links and the capture
@@ -699,9 +704,11 @@ An answer is text of a stranger, read by a machine that can be wrong. So:
   so an entry of a letter and the same one typed end the same. `read_undo` runs their undos in reverse for as long as the reading is
   kept, leaves alone what somebody has changed since, and names it.
 - With `check` it writes everything once and rolls it back, so that whatever would be refused is said before the page uploads a photo.
-  When a save is refused all the same, the files it names as `fresh` are deleted again.
-- A reading remembers how Save left each file that was uploaded for it (`put`). The Undo deletes one only while it is still like that and
-  nothing else holds it, and never for an account that is limited to one group, which cannot see who else has it.
+  When a save is refused all the same, or the letter is discarded, the files that the browser names as `fresh` are deleted again
+  (`N.left_behind`): only those that are younger than the reading, and that nothing and nobody uses.
+- A reading remembers how the hub left each file that was uploaded for it (`put`). The Undo deletes one only while it is still like that and
+  nothing else holds it, and never for an account that is limited to one group, which cannot see who else has it. A photo may go from
+  entry to entry of a letter; with the last of them it goes from the library.
 - Her side of a reading (`side`) is kept apart from the answer: ticks, changed fields and answers to questions. A correction by the AI
   (`R.merge`) changes only what she has not touched.
 - What goes out besides the photo or the text: today, the first names and roles at home, and for recipes the allergies that

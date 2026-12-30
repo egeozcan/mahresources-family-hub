@@ -8,30 +8,7 @@
 local S, N = FH.read.saving, FH.readings
 local A, D, U = FH.actions, FH.dates, FH.ui
 local contains, copy = FH.util.contains, FH.util.copy
-local quoted, now_of, line_of, BACK = S.quoted, S.now_of, S.line_of, S.BACK
-
-local function same(a, b)
-    if type(a) ~= "table" or type(b) ~= "table" then return a == b end
-    for k, x in pairs(a) do if not same(x, b[k]) then return false end end
-    for k in pairs(b) do if a[k] == nil then return false end end
-    return true
-end
-
--- Whether an entry or a file is as it was then.
-local function as_it_was(row, was)
-    return row.name == was.name and (row.description or "") == was.description and (row.ownerId or 0) == was.owner_id and row.resourceCategoryId == was.category and same(row.meta or {}, was.meta or {})
-end
-
--- The files that were uploaded for a reading and are the family's by now: somebody has changed one, or has kept it when its
--- entry was deleted. An account that sees only a part of the library cannot know who else has them. These stay.
-local function theirs(reading)
-    local out = {}
-    for id, was in pairs(reading.put or {}) do
-        local row = now_of("resource", tonumber(id))
-        if row and (A.limited_to or not as_it_was(row, was)) then out[tonumber(id)] = true end
-    end
-    return out
-end
+local quoted, now_of, line_of, as_it_was, BACK = S.quoted, S.now_of, S.line_of, S.as_it_was, S.BACK
 
 local function days(text)
     local out = {}
@@ -93,6 +70,9 @@ local function take_back(op, anyway, env)
     if op.op == "file_back" then
         -- (A paper is its file, and was asked for by itself where it was changed.)
         if A.limited_to then op.fresh = nil end
+    elseif op.fresh and A.limited_to then
+        -- (An account that sees only a part of the library cannot know who else has them by now.)
+        op.fresh = {}
     elseif op.fresh then
         local fresh = {}
         for _, id in ipairs(A.resource_ids(op.fresh)) do if not env.theirs[id] then fresh[#fresh + 1] = id end end
@@ -163,8 +143,9 @@ A.op("read_undo", function(args, env)
     -- What was done last is taken back first, each by itself.
     table.sort(list, function(a, b) return a.step.at > b.step.at end)
     reading.back_as = reading.back_as or {}
-    env.back_as, env.theirs = reading.back_as, theirs(reading)
+    env.back_as, env.theirs = reading.back_as, S.touched(reading)
     local drop, said, stays, left = {}, "", {}, {}
+    env.dropping = drop
     for _, one in ipairs(list) do
         local known = copy(reading.back_as)
         local fine, out = A.atomic(back, { step = one.step, anyway = anyway }, env)
@@ -178,12 +159,6 @@ A.op("read_undo", function(args, env)
             one.why = not tostring(out.user):find("changed", 1, true) and quoted(one.title) .. ": " .. out.user or nil
         else error(out, 0) end
     end
-    local files = {}
-    for _, id in ipairs(left) do
-        local row = not contains(drop, id) and now_of("resource", id)
-        if row and not contains(files, quoted(row.name)) then files[#files + 1] = quoted(row.name) end
-    end
-    if #files > 0 then said = said .. " " .. FH.shopping.names(files) .. (#files == 1 and " stays" or " stay") .. " in the library" .. (A.limited_to and "." or ", used or changed since.") end
     -- What was changed since can be taken back all the same; for the rest it is said why not.
     local names, whys = {}, ""
     for _, one in ipairs(stays) do
@@ -205,6 +180,25 @@ A.op("read_undo", function(args, env)
         drop, more = S.pass_on(reading, line, drop, env)
         said = said .. more
     end
+    -- What is left of it holds its files still.
+    local all, held, files = not offer and (not only or #reading.saved == 0), {}, {}
+    for _, one in ipairs(all and stays or reading.saved) do
+        for _, id in pairs((one.line or one).files or {}) do held[id] = true end
+    end
+    -- With the last of it goes whatever was uploaded for it, also a photo that has come from one entry to another since.
+    if all then
+        left = {}
+        for id in pairs(reading.put or {}) do left[#left + 1] = tonumber(id) end
+        table.sort(left)
+        for _, id in ipairs(A.limited_to and {} or left) do
+            if not held[id] and not env.theirs[id] and not contains(drop, id) and FH.memories.only_here(env, { id })[1] then drop[#drop + 1] = id end
+        end
+    end
+    for _, id in ipairs(left) do
+        local row = not held[id] and not contains(drop, id) and now_of("resource", id)
+        if row and not contains(files, quoted(row.name)) then files[#files + 1] = quoted(row.name) end
+    end
+    if #files > 0 then said = said .. " " .. FH.shopping.names(files) .. (#files == 1 and " stays" or " stay") .. " in the library" .. (A.limited_to and "." or ", used or changed since.") end
     -- What was changed since is still in the hub: saved again with the others it would be there twice.
     local entries = (reading.side or {}).entries or {}
     for _, one in ipairs(offer and {} or list) do
@@ -217,6 +211,7 @@ A.op("read_undo", function(args, env)
             entries[key].stays, entries[key].on = { was.kind, was.id }, nil
         end
     end
+    S.put_again(reading, env.theirs)
     if not only or #reading.saved == 0 then
         reading.state, reading.saved, reading.stays = "open", nil, nil
         for _, one in ipairs(stays) do

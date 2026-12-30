@@ -745,6 +745,17 @@ A second one, by two others and after the trial with a real model below, found o
 - **On the pages.** "Undo all" leads to the top, the two parts of a year planner are told apart, a list on paper leads back to Shopping, the way back to
   ingredients and ideas is on the page after a look at Today, and no field hides behind the bar with Save.
 
+A third one looked at those changes again, and found a fault that was worse than any before:
+
+- **A request that is cut off.** The hub notes what an op has written, since a query does not find it before the transaction ends. The host stops
+  the plugin's code where it is when the phone goes off in the middle of an op, and the notes stayed: from then on they were laid over
+  whatever was read, for everybody, and an event that was changed on its own page lost its new time to the next tap in the hub. Every function
+  that the host calls now begins by forgetting them (`FH.begin`).
+- **A photo that goes from entry to entry.** With a receipt or a contract added later on the same photo, Undo said that somebody had changed the photo, or
+  left it in the library without a word. A contract with a second page that was added later could not be undone.
+- **Two devices, and Discard.** The photo of the device that came second stayed in the library. What goes again with Discard was up to the
+  browser alone; the hub looks at each file itself now.
+
 What sixty entries cost, with 300 events and 300 to-dos in the hub: the page 2.6 seconds, Save about 3. With thirty, which is as many as the AI gives at once, the page takes 0.9.
 
 ### With a real model

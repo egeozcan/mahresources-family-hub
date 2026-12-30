@@ -7,7 +7,7 @@
 --
 -- A reading that is saved has `saved`, in the order of the letter:
 --   { n, title, url, text, notes, offers = { { label, op, text, taken } }, files = { ["1"] = id }, at = { carrier, id }, steps }
--- `put` has the files that were uploaded for it, as Save left them: { ["id"] = as in `was` }.
+-- `put` has the files that were uploaded for it, as the hub left them last: { ["id"] = as in `was` }.
 -- `n` is 0 for what was asked above the entries. `steps` is what Undo needs: { at, offer, ops, was }, `ops` in the order in
 -- which they run, and `was` what each entry it made was saved as. What an Undo had to keep back stands in `stays`, a list
 -- of { title, step }, until the next Save, and `back_as` has the new ids of what was deleted and is back.
@@ -51,6 +51,38 @@ local function fresh_of(step)
         for _, id in ipairs(op.op == "file_back" and op.fresh and { op.id } or A.resource_ids(op.fresh)) do out[#out + 1] = id end
     end
     return out
+end
+
+local function same(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+    for k, x in pairs(a) do if not same(x, b[k]) then return false end end
+    for k in pairs(b) do if a[k] == nil then return false end end
+    return true
+end
+
+-- Whether an entry or a file is as it was then.
+local function as_it_was(row, was)
+    return row.name == was.name and (row.description or "") == was.description and (row.ownerId or 0) == was.owner_id and row.resourceCategoryId == was.category and same(row.meta or {}, was.meta or {})
+end
+
+-- The files that were uploaded for a reading and are the family's by now: somebody has changed one, or has kept it when its
+-- entry was deleted. { [id] = true }
+local function touched(reading)
+    local out = {}
+    for id, was in pairs(reading.put or {}) do
+        local row = now_of("resource", tonumber(id))
+        if row and not as_it_was(row, was) then out[tonumber(id)] = true end
+    end
+    return out
+end
+
+-- What the hub does to a file itself, as with a receipt that is added later, is no change of anybody's: `before` is what
+-- `touched` said when it began.
+local function put_again(reading, before)
+    for id in pairs(reading.put or {}) do
+        local n = tonumber(id)
+        if not before[n] then reading.put[id] = snapshot("resource", n) or reading.put[id] end
+    end
 end
 
 local function step_of(out, reading)
@@ -234,8 +266,10 @@ end
 local function also(reading, line, i, env)
     local offer = line.offers and line.offers[i]
     if not offer or offer.taken then A.fail("That was done already. Reload the page.") end
+    local before = touched(reading)
     local out = A.OPS[offer.op.op](copy(offer.op), env)
     local step = step_of(out, reading)
+    put_again(reading, before)
     step.offer = i
     line.steps[#line.steps + 1] = step
     offer.taken = true
@@ -256,6 +290,7 @@ local function write_all(args, env)
     local drop, count, last = {}, 0, nil
     reading.saved, reading.state, reading.stays = only and reading.saved or {}, "saved", nil
     if not only then reading.back_as, reading.put = nil, nil end
+    local before = touched(reading)
     for _, one in ipairs(seen.todo) do
         local saved = save_entry(one, reading, seen, args.op, env)
         reading.saved[#reading.saved + 1], count, last = saved.line, count + 1, saved.line
@@ -263,11 +298,12 @@ local function write_all(args, env)
     end
     if not only then table.sort(reading.saved, function(a, b) return a.n < b.n end) end
     reading.saved[#reading.saved + 1] = not only and save_top(seen.view, reading, env) or nil
+    put_again(reading, before)
     if args.rehearse then error({ rehearsed = true }, 0) end
     return { drop = drop, count = count, last = last }
 end
 
-A.op("read_save", function(args, env)
+local function save(args, env)
     local reading, only = reading_of(args, env), U.positive_int(args.only)
     if reading.kind ~= "letter" then A.fail("That cannot be saved here.") end
     local line = only and line_of(reading, only) or nil
@@ -302,11 +338,7 @@ A.op("read_save", function(args, env)
     end
 
     local fine, out = A.atomic(write_all, { reading = reading, seen = seen, only = only, op = args }, env)
-    if not fine then
-        -- What was uploaded for it goes again: nothing of it was saved.
-        if type(out) == "table" and not A.limited_to then out.drop = FH.memories.only_here(env, A.resource_ids(args.fresh)) end
-        error(out, 0)
-    end
+    if not fine then error(out, 0) end
     local drop, count, last = out.drop, out.count, out.last
     N.save(env, reading)
     local left = #reading.entries - #reading.saved + (line_of(reading, 0) and 1 or 0)
@@ -314,6 +346,15 @@ A.op("read_save", function(args, env)
         message = count == 1 and last.text .. (left > 0 and not only and " " .. U.int(left) .. " left out." or "") or U.int(count) .. " saved" .. (left > 0 and ", " .. U.int(left) .. " left out" or "") .. ".",
         undo = { op = "read_undo", id = reading.id, only = only }, saved = count, url = count == 1 and last.url or nil, drop = #drop > 0 and drop or nil,
     }
+end
+
+A.op("read_save", function(args, env)
+    local fine, out = pcall(save, args, env)
+    if fine then return out end
+    -- What was uploaded for it goes again: nothing of it was saved. (Or another device was first, with a photo of its own.)
+    local reading = N.get(env, args.id)
+    if type(out) == "table" and reading then out.drop = N.left_behind(env, reading, args.fresh) end
+    error(out, 0)
 end)
 
 -- The photo of a letter lies with one of its entries. When that one is taken back, it goes to the next that was read from
@@ -345,3 +386,4 @@ function S.pass_on(reading, line, drop, env)
 end
 
 S.now_of, S.reading_of, S.line_of, S.buttons, S.fresh_of = now_of, reading_of, line_of, buttons, fresh_of
+S.as_it_was, S.touched, S.put_again = as_it_was, touched, put_again

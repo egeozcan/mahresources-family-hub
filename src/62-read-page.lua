@@ -718,8 +718,7 @@ A.op("read_discard", function(args, env)
     reading.state = "discarded"
     N.save(env, reading)
     -- (`fresh` was uploaded for a save that never got through.)
-    local drop = not A.limited_to and FH.memories.only_here(env, A.resource_ids(args.fresh)) or nil
-    return { message = "Discarded: " .. label_of(reading) .. ".", drop = drop, undo = { op = "read_reopen", id = reading.id } }
+    return { message = "Discarded: " .. label_of(reading) .. ".", drop = N.left_behind(env, reading, args.fresh), undo = { op = "read_reopen", id = reading.id } }
 end)
 
 A.op("read_reopen", function(args, env)

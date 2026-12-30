@@ -41,6 +41,7 @@ function init()
     -- GET api/status: what the hub needs to decide between the setup call to
     -- action, the working hub and the "update the host" notice. Any signed-in user.
     mah.api("GET", "api/status", function(ctx)
+        FH.begin()
         local ok, result = pcall(FH.setup.status, ctx)
         if not ok then
             api_error(ctx, 500, "status failed: " .. tostring(result))
@@ -51,6 +52,7 @@ function init()
 
     -- POST api/setup: idempotent provisioning. Administrators only.
     mah.api("POST", "api/setup", function(ctx)
+        FH.begin()
         if not admin_only(ctx) then return end
         respond(ctx, function() return FH.setup.run({ mode = "setup" }) end)
     end, { timeout = 120 })
@@ -58,6 +60,7 @@ function init()
     -- POST api/reset: rewrite the bundled templates over operator edits. The body
     -- {"include_schemas": true} also rewrites meta schemas and saved queries.
     mah.api("POST", "api/reset", function(ctx)
+        FH.begin()
         if not admin_only(ctx) then return end
         local include = request_flag(ctx, "include_schemas")
         respond(ctx, function() return FH.setup.reset(include) end)
@@ -66,6 +69,7 @@ function init()
     -- GET api/rules?today=YYYY-MM-DD: the MRQL every rule generates for that day.
     -- A diagnostic for administrators; the tests run each query on a real database.
     mah.api("GET", "api/rules", function(ctx)
+        FH.begin()
         if not admin_only(ctx) then return end
         local today = ctx.query and ctx.query.today
         if type(today) == "table" then today = today[1] end

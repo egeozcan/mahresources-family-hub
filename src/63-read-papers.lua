@@ -69,6 +69,8 @@ A.op("file_back", function(args, env)
     local drop = args.fresh and M.only_here(env, { row.id }, nil, nil, true) or {}
     if #drop > 0 then return { message = "Undone.", drop = drop } end
     if U.positive_int(args.category) then A.write("resource", row, { resource_category_id = args.category }) end
+    -- (The entry it belonged to may have been taken back before.)
+    if U.positive_int(back.owner_id) and not pcall(A.entry, "group", back.owner_id, nil, env.tax) then back.owner_id = 0 end
     back.kind, back.id = "resource", row.id
     A.OPS.restore(back, env)
     if U.positive_int(args.held) then A.must(mah.db.remove_groups("resource", row.id, { args.held })) end
@@ -195,6 +197,8 @@ end
 function BACK.read_unmake(args, env)
     local row = A.entry("group", args.id, args.carrier, env.tax)
     local fresh, files = A.resource_ids(args.fresh), A.resource_ids(args.files)
+    -- (Its second page came later and goes with this Undo, when all of it is written: until then it is there.)
+    for _, id in ipairs(env.dropping or {}) do files[#files + 1] = id end
     if hangs_on(row.id, files) then A.fail("Something else belongs to it by now, so it stays.") end
     local drop = M.only_here(env, fresh, nil, { [row.id] = true })
     A.erase("group", row.id)

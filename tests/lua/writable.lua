@@ -30,11 +30,11 @@ local OWN = { group = "categoryId", note = "noteTypeId", resource = "resourceCat
 local GIVEN = { group = "category_id", note = "note_type_id", resource = "resource_category_id" }
 local function set_of(list) local out = {} for _, id in ipairs(list or {}) do out[id] = true end return out end
 
--- A file as the browser uploads it, or as it lies in the library.
+-- A file as the browser uploads it (a reading here is made at 00:16:40, by the clock of the host), or as it lies in the library.
 function M.file(name, more)
   more = more or {}
   local id = more.id or new_id()
-  lib.rows[#lib.rows + 1] = { id = id, entity_type = "resource", name = name, originalName = more.original or name, description = "", meta = more.meta or {}, ownerId = more.owner,
+  lib.rows[#lib.rows + 1] = { id = id, entity_type = "resource", name = name, originalName = more.original or name, createdAt = more.created or "1970-01-01T01:20:00.25+01:00", description = "", meta = more.meta or {}, ownerId = more.owner,
     contentType = more.type or name:find("%.pdf$") and "application/pdf" or "image/jpeg", resourceCategoryId = more.category or RESOURCE.default, tags = set_of(more.tags), linked = { notes = {}, groups = {} } }
   return id
 end

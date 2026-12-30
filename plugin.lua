@@ -64,6 +64,19 @@ FH.dates = FH.dates or {}
 FH.core = FH.core or {}
 
 -- ---------------------------------------------------------------------------
+-- Where a request begins
+-- ---------------------------------------------------------------------------
+
+-- The host stops the code of the plugin wherever it is when a request is cut off: the phone is off, or it took too long. No
+-- line runs after that, so what a module keeps only while it works on a request is not cleared at the end of it but here, at
+-- the beginning of the next one. FORGETS has a function for each. Every function that is given to the host calls this
+-- first (tests/lua/begin_test.lua); the host runs one request at a time.
+FH.FORGETS = {}
+function FH.begin()
+    for _, forget in ipairs(FH.FORGETS) do forget() end
+end
+
+-- ---------------------------------------------------------------------------
 -- Utilities
 -- ---------------------------------------------------------------------------
 
@@ -13363,6 +13376,7 @@ end
 
 function H.guarded(render)
     return function(ctx)
+        FH.begin()
         local ok, result = pcall(render, ctx)
         if ok then return result end
         mah.log("error", "family-hub shortcode failed", { error = tostring(result) })
@@ -13515,6 +13529,8 @@ local S = FH.so_far
 -- `rows` is nil when no transaction is open, and then nothing is noted and nothing copied. Else it maps "group 5" to
 -- { kind, row, set } or to { kind, gone }.
 S.rows = nil
+-- (Left from an op that was cut off, it would be laid over whatever is read from then on.)
+FH.FORGETS[#FH.FORGETS + 1] = function() S.rows = nil end
 
 -- A copy of a meta table without empty tables: Lua cannot tell an empty list
 -- from an empty object, and in a form both mean "nothing entered".
@@ -13928,6 +13944,7 @@ end
 -- Whatever shows a button that asks an AI, or something that was read, sets env.reads: the page then loads
 -- public/family-hub-read.js.
 function U.page(ctx, page)
+    FH.begin()
     local function wrap(html) return css() .. '<div class="fh-hub">' .. html .. "</div>" end
     local ok, status = pcall(FH.setup.status, ctx)
     if not ok then
@@ -17398,6 +17415,7 @@ end
 
 -- Runs one op for the viewer and answers { ok, message, undo, url }.
 function A.run(ctx)
+    FH.begin()
     if not U.can_write(ctx) then
         return answer(ctx, 403, { ok = false, error = "Your account can only read the hub." })
     end
@@ -17505,6 +17523,7 @@ end
 
 -- How the capture box reads a line, before it is saved.
 function A.parse(ctx)
+    FH.begin()
     local query, args = ctx.query or {}, {}
     for _, key in ipairs({ "text", "touched", "kind", "day", "cell", "date", "time", "time_to", "repeats", "until_day", "ends_on", "person_id", "person_ids", "photo_days", "photos", "no_event", "both", "sure", "week", "clock" }) do args[key] = U.first_value(query[key]) end
     local tax = FH.core.taxonomy()
@@ -17565,7 +17584,10 @@ end
 function A.register()
     mah.api("POST", "api/do", A.run)
     mah.api("GET", "api/parse", A.parse)
-    mah.api("GET", "api/version", function(ctx) ctx.json({ version = A.version() }) end)
+    mah.api("GET", "api/version", function(ctx)
+        FH.begin()
+        ctx.json({ version = A.version() })
+    end)
 end
 end
 
@@ -20900,6 +20922,7 @@ local function from_a_day(text, env)
 end
 
 local inside = false
+FH.FORGETS[#FH.FORGETS + 1] = function() inside = false end
 local function this_time(text, env)
     text = FH.util.trim(tostring(text or "")):gsub("[%.!]+$", "")
     if #text > 100 or text:find("[\n%?]") then return nil end
@@ -21391,6 +21414,7 @@ local function ends(text, env)
 end
 
 local inside = false
+FH.FORGETS[#FH.FORGETS + 1] = function() inside = false end
 function K.move(text, env, day, office, this_week)
     local said = tostring(text or "")
     if not (day or office or this_week) and #said <= 100 and said:lower():find("%soff%s+until%s") then
@@ -24618,6 +24642,7 @@ U.PAGES[#U.PAGES + 1] = { key = "upcoming", path = H.UPCOMING_PATH, label = "Upc
 
 -- The compact navigation block for the global sidebar. It reads kv only.
 function H.sidebar_html()
+    FH.begin()
     local tax = FH.core.taxonomy()
     local links = { { H.PATH, "Family hub" } }
     if tax then
@@ -44757,18 +44782,21 @@ function M.register()
     })
     -- GET api/near?photo_days=2026-12-20,2026-12-21: the memories a photo of these days can join.
     mah.api("GET", "api/near", function(ctx)
+        FH.begin()
         local env = { tax = FH.core.taxonomy(), today = mah.util.today() }
         local ok, near = pcall(M.near, env, U.first_value((ctx.query or {}).photo_days))
         ctx.json({ ok = ok, memories = ok and #near > 0 and near or nil })
     end)
     -- GET api/known?hash=...: the day a picture has in the album, when it is there already.
     mah.api("GET", "api/known", function(ctx)
+        FH.begin()
         local env, hash = { tax = FH.core.taxonomy(), today = mah.util.today() }, U.first_value((ctx.query or {}).hash)
         local ok, day = pcall(M.day_by_hash, env, tostring(hash or ""))
         ctx.json({ ok = ok, day = ok and day or nil })
     end)
     -- GET api/undated?n=20: photos of the album whose day nobody has looked for yet.
     mah.api("GET", "api/undated", function(ctx)
+        FH.begin()
         local ok, answer = pcall(M.day_wanted, FH.core.taxonomy(), U.can_write(ctx), U.positive_int(U.first_value((ctx.query or {}).n)))
         if not ok then mah.log("error", "family-hub photos without a day failed", { error = tostring(answer) }) end
         ctx.json(ok and answer or { ok = false })
@@ -49032,6 +49060,29 @@ local function too_old(reading, today)
     return not days or days > N.DAYS
 end
 
+-- When a file came into the library, in seconds, or nil.
+local function added_at(row)
+    local day, h, m, s, zone = tostring(row.createdAt or ""):match("^(%d%d%d%d%-%d%d%-%d%d)T(%d%d):(%d%d):(%d%d)[%.%d]*(.*)$")
+    if not day then return nil end
+    local sign, hours, minutes = zone:match("^([+-])(%d%d):(%d%d)$")
+    local off = sign and (hours * 60 + minutes) * (sign == "-" and -60 or 60) or 0
+    return D.diff("1970-01-01", day) * 86400 + h * 3600 + m * 60 + s - off
+end
+
+-- A save came to nothing, and `ids` are what the browser says it has uploaded for it: those that go again. A file is asked for
+-- itself, whatever the browser says: it is younger than the reading, no entry of that has it, and nobody has put it to use.
+function N.left_behind(env, reading, ids)
+    if A.limited_to then return nil end
+    local out = {}
+    for _, id in ipairs(A.resource_ids(ids)) do
+        local fine, row = pcall(A.entry, "resource", id, nil, env.tax)
+        local at = fine and added_at(row)
+        local album = fine and A.is_a(row, "photo", env.tax) and not mah.get_setting("auto_categorize_photos")
+        if at and at >= math.floor(tonumber(reading.made) or at + 1) and not album and not (reading.put or {})[U.int(row.id)] then out[#out + 1] = row.id end
+    end
+    return FH.memories.only_here(env, out)
+end
+
 -- Whoever looks at readings takes away those whose week is over, of any account: some never come back to theirs.
 local function clean(today)
     for _, key in ipairs(mah.kv.list("reading:") or {}) do
@@ -49654,6 +49705,7 @@ end
 
 -- What both endpoints begin with: the body and the env, or nil once it has answered.
 local function request(ctx)
+    FH.begin()
     if not U.can_write(ctx) then return refuse(ctx, 403, "Your account can only read the hub.") end
     local ok, body = pcall(mah.json.decode, ctx.body or "")
     if not ok or type(body) ~= "table" then return refuse(ctx, 400, "The request could not be read.") end
@@ -49730,7 +49782,8 @@ function R.register()
     if mah.agent then
         for _, id in ipairs({ "read", "recipe", "ingredients", "dinners" }) do
             local t = TASKS[id]
-            mah.agent.task({ id = id, label = t.label, purpose = t.purpose, files = t.files, prepare = t.prepare, done = t.done })
+            local function begun(fn) return function(...) FH.begin() return fn(...) end end
+            mah.agent.task({ id = id, label = t.label, purpose = t.purpose, files = t.files, prepare = begun(t.prepare), done = begun(t.done) })
         end
     end
     mah.api("POST", "api/recipe-page", N.recipe_page)
@@ -50460,8 +50513,7 @@ A.op("read_discard", function(args, env)
     reading.state = "discarded"
     N.save(env, reading)
     -- (`fresh` was uploaded for a save that never got through.)
-    local drop = not A.limited_to and FH.memories.only_here(env, A.resource_ids(args.fresh)) or nil
-    return { message = "Discarded: " .. label_of(reading) .. ".", drop = drop, undo = { op = "read_reopen", id = reading.id } }
+    return { message = "Discarded: " .. label_of(reading) .. ".", drop = N.left_behind(env, reading, args.fresh), undo = { op = "read_reopen", id = reading.id } }
 end)
 
 A.op("read_reopen", function(args, env)
@@ -50925,6 +50977,8 @@ A.op("file_back", function(args, env)
     local drop = args.fresh and M.only_here(env, { row.id }, nil, nil, true) or {}
     if #drop > 0 then return { message = "Undone.", drop = drop } end
     if U.positive_int(args.category) then A.write("resource", row, { resource_category_id = args.category }) end
+    -- (The entry it belonged to may have been taken back before.)
+    if U.positive_int(back.owner_id) and not pcall(A.entry, "group", back.owner_id, nil, env.tax) then back.owner_id = 0 end
     back.kind, back.id = "resource", row.id
     A.OPS.restore(back, env)
     if U.positive_int(args.held) then A.must(mah.db.remove_groups("resource", row.id, { args.held })) end
@@ -51051,6 +51105,8 @@ end
 function BACK.read_unmake(args, env)
     local row = A.entry("group", args.id, args.carrier, env.tax)
     local fresh, files = A.resource_ids(args.fresh), A.resource_ids(args.files)
+    -- (Its second page came later and goes with this Undo, when all of it is written: until then it is there.)
+    for _, id in ipairs(env.dropping or {}) do files[#files + 1] = id end
     if hangs_on(row.id, files) then A.fail("Something else belongs to it by now, so it stays.") end
     local drop = M.only_here(env, fresh, nil, { [row.id] = true })
     A.erase("group", row.id)
@@ -51201,7 +51257,7 @@ do
 --
 -- A reading that is saved has `saved`, in the order of the letter:
 --   { n, title, url, text, notes, offers = { { label, op, text, taken } }, files = { ["1"] = id }, at = { carrier, id }, steps }
--- `put` has the files that were uploaded for it, as Save left them: { ["id"] = as in `was` }.
+-- `put` has the files that were uploaded for it, as the hub left them last: { ["id"] = as in `was` }.
 -- `n` is 0 for what was asked above the entries. `steps` is what Undo needs: { at, offer, ops, was }, `ops` in the order in
 -- which they run, and `was` what each entry it made was saved as. What an Undo had to keep back stands in `stays`, a list
 -- of { title, step }, until the next Save, and `back_as` has the new ids of what was deleted and is back.
@@ -51245,6 +51301,38 @@ local function fresh_of(step)
         for _, id in ipairs(op.op == "file_back" and op.fresh and { op.id } or A.resource_ids(op.fresh)) do out[#out + 1] = id end
     end
     return out
+end
+
+local function same(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+    for k, x in pairs(a) do if not same(x, b[k]) then return false end end
+    for k in pairs(b) do if a[k] == nil then return false end end
+    return true
+end
+
+-- Whether an entry or a file is as it was then.
+local function as_it_was(row, was)
+    return row.name == was.name and (row.description or "") == was.description and (row.ownerId or 0) == was.owner_id and row.resourceCategoryId == was.category and same(row.meta or {}, was.meta or {})
+end
+
+-- The files that were uploaded for a reading and are the family's by now: somebody has changed one, or has kept it when its
+-- entry was deleted. { [id] = true }
+local function touched(reading)
+    local out = {}
+    for id, was in pairs(reading.put or {}) do
+        local row = now_of("resource", tonumber(id))
+        if row and not as_it_was(row, was) then out[tonumber(id)] = true end
+    end
+    return out
+end
+
+-- What the hub does to a file itself, as with a receipt that is added later, is no change of anybody's: `before` is what
+-- `touched` said when it began.
+local function put_again(reading, before)
+    for id in pairs(reading.put or {}) do
+        local n = tonumber(id)
+        if not before[n] then reading.put[id] = snapshot("resource", n) or reading.put[id] end
+    end
 end
 
 local function step_of(out, reading)
@@ -51428,8 +51516,10 @@ end
 local function also(reading, line, i, env)
     local offer = line.offers and line.offers[i]
     if not offer or offer.taken then A.fail("That was done already. Reload the page.") end
+    local before = touched(reading)
     local out = A.OPS[offer.op.op](copy(offer.op), env)
     local step = step_of(out, reading)
+    put_again(reading, before)
     step.offer = i
     line.steps[#line.steps + 1] = step
     offer.taken = true
@@ -51450,6 +51540,7 @@ local function write_all(args, env)
     local drop, count, last = {}, 0, nil
     reading.saved, reading.state, reading.stays = only and reading.saved or {}, "saved", nil
     if not only then reading.back_as, reading.put = nil, nil end
+    local before = touched(reading)
     for _, one in ipairs(seen.todo) do
         local saved = save_entry(one, reading, seen, args.op, env)
         reading.saved[#reading.saved + 1], count, last = saved.line, count + 1, saved.line
@@ -51457,11 +51548,12 @@ local function write_all(args, env)
     end
     if not only then table.sort(reading.saved, function(a, b) return a.n < b.n end) end
     reading.saved[#reading.saved + 1] = not only and save_top(seen.view, reading, env) or nil
+    put_again(reading, before)
     if args.rehearse then error({ rehearsed = true }, 0) end
     return { drop = drop, count = count, last = last }
 end
 
-A.op("read_save", function(args, env)
+local function save(args, env)
     local reading, only = reading_of(args, env), U.positive_int(args.only)
     if reading.kind ~= "letter" then A.fail("That cannot be saved here.") end
     local line = only and line_of(reading, only) or nil
@@ -51496,11 +51588,7 @@ A.op("read_save", function(args, env)
     end
 
     local fine, out = A.atomic(write_all, { reading = reading, seen = seen, only = only, op = args }, env)
-    if not fine then
-        -- What was uploaded for it goes again: nothing of it was saved.
-        if type(out) == "table" and not A.limited_to then out.drop = FH.memories.only_here(env, A.resource_ids(args.fresh)) end
-        error(out, 0)
-    end
+    if not fine then error(out, 0) end
     local drop, count, last = out.drop, out.count, out.last
     N.save(env, reading)
     local left = #reading.entries - #reading.saved + (line_of(reading, 0) and 1 or 0)
@@ -51508,6 +51596,15 @@ A.op("read_save", function(args, env)
         message = count == 1 and last.text .. (left > 0 and not only and " " .. U.int(left) .. " left out." or "") or U.int(count) .. " saved" .. (left > 0 and ", " .. U.int(left) .. " left out" or "") .. ".",
         undo = { op = "read_undo", id = reading.id, only = only }, saved = count, url = count == 1 and last.url or nil, drop = #drop > 0 and drop or nil,
     }
+end
+
+A.op("read_save", function(args, env)
+    local fine, out = pcall(save, args, env)
+    if fine then return out end
+    -- What was uploaded for it goes again: nothing of it was saved. (Or another device was first, with a photo of its own.)
+    local reading = N.get(env, args.id)
+    if type(out) == "table" and reading then out.drop = N.left_behind(env, reading, args.fresh) end
+    error(out, 0)
 end)
 
 -- The photo of a letter lies with one of its entries. When that one is taken back, it goes to the next that was read from
@@ -51539,6 +51636,7 @@ function S.pass_on(reading, line, drop, env)
 end
 
 S.now_of, S.reading_of, S.line_of, S.buttons, S.fresh_of = now_of, reading_of, line_of, buttons, fresh_of
+S.as_it_was, S.touched, S.put_again = as_it_was, touched, put_again
 end
 
 -- ===== src/63-read-undo.lua =====
@@ -51553,30 +51651,7 @@ do
 local S, N = FH.read.saving, FH.readings
 local A, D, U = FH.actions, FH.dates, FH.ui
 local contains, copy = FH.util.contains, FH.util.copy
-local quoted, now_of, line_of, BACK = S.quoted, S.now_of, S.line_of, S.BACK
-
-local function same(a, b)
-    if type(a) ~= "table" or type(b) ~= "table" then return a == b end
-    for k, x in pairs(a) do if not same(x, b[k]) then return false end end
-    for k in pairs(b) do if a[k] == nil then return false end end
-    return true
-end
-
--- Whether an entry or a file is as it was then.
-local function as_it_was(row, was)
-    return row.name == was.name and (row.description or "") == was.description and (row.ownerId or 0) == was.owner_id and row.resourceCategoryId == was.category and same(row.meta or {}, was.meta or {})
-end
-
--- The files that were uploaded for a reading and are the family's by now: somebody has changed one, or has kept it when its
--- entry was deleted. An account that sees only a part of the library cannot know who else has them. These stay.
-local function theirs(reading)
-    local out = {}
-    for id, was in pairs(reading.put or {}) do
-        local row = now_of("resource", tonumber(id))
-        if row and (A.limited_to or not as_it_was(row, was)) then out[tonumber(id)] = true end
-    end
-    return out
-end
+local quoted, now_of, line_of, as_it_was, BACK = S.quoted, S.now_of, S.line_of, S.as_it_was, S.BACK
 
 local function days(text)
     local out = {}
@@ -51638,6 +51713,9 @@ local function take_back(op, anyway, env)
     if op.op == "file_back" then
         -- (A paper is its file, and was asked for by itself where it was changed.)
         if A.limited_to then op.fresh = nil end
+    elseif op.fresh and A.limited_to then
+        -- (An account that sees only a part of the library cannot know who else has them by now.)
+        op.fresh = {}
     elseif op.fresh then
         local fresh = {}
         for _, id in ipairs(A.resource_ids(op.fresh)) do if not env.theirs[id] then fresh[#fresh + 1] = id end end
@@ -51708,8 +51786,9 @@ A.op("read_undo", function(args, env)
     -- What was done last is taken back first, each by itself.
     table.sort(list, function(a, b) return a.step.at > b.step.at end)
     reading.back_as = reading.back_as or {}
-    env.back_as, env.theirs = reading.back_as, theirs(reading)
+    env.back_as, env.theirs = reading.back_as, S.touched(reading)
     local drop, said, stays, left = {}, "", {}, {}
+    env.dropping = drop
     for _, one in ipairs(list) do
         local known = copy(reading.back_as)
         local fine, out = A.atomic(back, { step = one.step, anyway = anyway }, env)
@@ -51723,12 +51802,6 @@ A.op("read_undo", function(args, env)
             one.why = not tostring(out.user):find("changed", 1, true) and quoted(one.title) .. ": " .. out.user or nil
         else error(out, 0) end
     end
-    local files = {}
-    for _, id in ipairs(left) do
-        local row = not contains(drop, id) and now_of("resource", id)
-        if row and not contains(files, quoted(row.name)) then files[#files + 1] = quoted(row.name) end
-    end
-    if #files > 0 then said = said .. " " .. FH.shopping.names(files) .. (#files == 1 and " stays" or " stay") .. " in the library" .. (A.limited_to and "." or ", used or changed since.") end
     -- What was changed since can be taken back all the same; for the rest it is said why not.
     local names, whys = {}, ""
     for _, one in ipairs(stays) do
@@ -51750,6 +51823,25 @@ A.op("read_undo", function(args, env)
         drop, more = S.pass_on(reading, line, drop, env)
         said = said .. more
     end
+    -- What is left of it holds its files still.
+    local all, held, files = not offer and (not only or #reading.saved == 0), {}, {}
+    for _, one in ipairs(all and stays or reading.saved) do
+        for _, id in pairs((one.line or one).files or {}) do held[id] = true end
+    end
+    -- With the last of it goes whatever was uploaded for it, also a photo that has come from one entry to another since.
+    if all then
+        left = {}
+        for id in pairs(reading.put or {}) do left[#left + 1] = tonumber(id) end
+        table.sort(left)
+        for _, id in ipairs(A.limited_to and {} or left) do
+            if not held[id] and not env.theirs[id] and not contains(drop, id) and FH.memories.only_here(env, { id })[1] then drop[#drop + 1] = id end
+        end
+    end
+    for _, id in ipairs(left) do
+        local row = not held[id] and not contains(drop, id) and now_of("resource", id)
+        if row and not contains(files, quoted(row.name)) then files[#files + 1] = quoted(row.name) end
+    end
+    if #files > 0 then said = said .. " " .. FH.shopping.names(files) .. (#files == 1 and " stays" or " stay") .. " in the library" .. (A.limited_to and "." or ", used or changed since.") end
     -- What was changed since is still in the hub: saved again with the others it would be there twice.
     local entries = (reading.side or {}).entries or {}
     for _, one in ipairs(offer and {} or list) do
@@ -51762,6 +51854,7 @@ A.op("read_undo", function(args, env)
             entries[key].stays, entries[key].on = { was.kind, was.id }, nil
         end
     end
+    S.put_again(reading, env.theirs)
     if not only or #reading.saved == 0 then
         reading.state, reading.saved, reading.stays = "open", nil, nil
         for _, one in ipairs(stays) do
@@ -53206,6 +53299,7 @@ function init()
     -- GET api/status: what the hub needs to decide between the setup call to
     -- action, the working hub and the "update the host" notice. Any signed-in user.
     mah.api("GET", "api/status", function(ctx)
+        FH.begin()
         local ok, result = pcall(FH.setup.status, ctx)
         if not ok then
             api_error(ctx, 500, "status failed: " .. tostring(result))
@@ -53216,6 +53310,7 @@ function init()
 
     -- POST api/setup: idempotent provisioning. Administrators only.
     mah.api("POST", "api/setup", function(ctx)
+        FH.begin()
         if not admin_only(ctx) then return end
         respond(ctx, function() return FH.setup.run({ mode = "setup" }) end)
     end, { timeout = 120 })
@@ -53223,6 +53318,7 @@ function init()
     -- POST api/reset: rewrite the bundled templates over operator edits. The body
     -- {"include_schemas": true} also rewrites meta schemas and saved queries.
     mah.api("POST", "api/reset", function(ctx)
+        FH.begin()
         if not admin_only(ctx) then return end
         local include = request_flag(ctx, "include_schemas")
         respond(ctx, function() return FH.setup.reset(include) end)
@@ -53231,6 +53327,7 @@ function init()
     -- GET api/rules?today=YYYY-MM-DD: the MRQL every rule generates for that day.
     -- A diagnostic for administrators; the tests run each query on a real database.
     mah.api("GET", "api/rules", function(ctx)
+        FH.begin()
         if not admin_only(ctx) then return end
         local today = ctx.query and ctx.query.today
         if type(today) == "table" then today = today[1] end

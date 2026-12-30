@@ -2156,18 +2156,21 @@ function M.register()
     })
     -- GET api/near?photo_days=2026-12-20,2026-12-21: the memories a photo of these days can join.
     mah.api("GET", "api/near", function(ctx)
+        FH.begin()
         local env = { tax = FH.core.taxonomy(), today = mah.util.today() }
         local ok, near = pcall(M.near, env, U.first_value((ctx.query or {}).photo_days))
         ctx.json({ ok = ok, memories = ok and #near > 0 and near or nil })
     end)
     -- GET api/known?hash=...: the day a picture has in the album, when it is there already.
     mah.api("GET", "api/known", function(ctx)
+        FH.begin()
         local env, hash = { tax = FH.core.taxonomy(), today = mah.util.today() }, U.first_value((ctx.query or {}).hash)
         local ok, day = pcall(M.day_by_hash, env, tostring(hash or ""))
         ctx.json({ ok = ok, day = ok and day or nil })
     end)
     -- GET api/undated?n=20: photos of the album whose day nobody has looked for yet.
     mah.api("GET", "api/undated", function(ctx)
+        FH.begin()
         local ok, answer = pcall(M.day_wanted, FH.core.taxonomy(), U.can_write(ctx), U.positive_int(U.first_value((ctx.query or {}).n)))
         if not ok then mah.log("error", "family-hub photos without a day failed", { error = tostring(answer) }) end
         ctx.json(ok and answer or { ok = false })

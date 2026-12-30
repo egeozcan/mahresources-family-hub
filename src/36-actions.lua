@@ -3412,6 +3412,7 @@ end
 
 -- Runs one op for the viewer and answers { ok, message, undo, url }.
 function A.run(ctx)
+    FH.begin()
     if not U.can_write(ctx) then
         return answer(ctx, 403, { ok = false, error = "Your account can only read the hub." })
     end
@@ -3519,6 +3520,7 @@ end
 
 -- How the capture box reads a line, before it is saved.
 function A.parse(ctx)
+    FH.begin()
     local query, args = ctx.query or {}, {}
     for _, key in ipairs({ "text", "touched", "kind", "day", "cell", "date", "time", "time_to", "repeats", "until_day", "ends_on", "person_id", "person_ids", "photo_days", "photos", "no_event", "both", "sure", "week", "clock" }) do args[key] = U.first_value(query[key]) end
     local tax = FH.core.taxonomy()
@@ -3579,5 +3581,8 @@ end
 function A.register()
     mah.api("POST", "api/do", A.run)
     mah.api("GET", "api/parse", A.parse)
-    mah.api("GET", "api/version", function(ctx) ctx.json({ version = A.version() }) end)
+    mah.api("GET", "api/version", function(ctx)
+        FH.begin()
+        ctx.json({ version = A.version() })
+    end)
 end

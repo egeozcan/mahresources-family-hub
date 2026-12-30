@@ -8,6 +8,19 @@ FH.dates = FH.dates or {}
 FH.core = FH.core or {}
 
 -- ---------------------------------------------------------------------------
+-- Where a request begins
+-- ---------------------------------------------------------------------------
+
+-- The host stops the code of the plugin wherever it is when a request is cut off: the phone is off, or it took too long. No
+-- line runs after that, so what a module keeps only while it works on a request is not cleared at the end of it but here, at
+-- the beginning of the next one. FORGETS has a function for each. Every function that is given to the host calls this
+-- first (tests/lua/begin_test.lua); the host runs one request at a time.
+FH.FORGETS = {}
+function FH.begin()
+    for _, forget in ipairs(FH.FORGETS) do forget() end
+end
+
+-- ---------------------------------------------------------------------------
 -- Utilities
 -- ---------------------------------------------------------------------------
 

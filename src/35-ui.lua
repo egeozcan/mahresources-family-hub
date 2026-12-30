@@ -316,6 +316,7 @@ end
 -- Whatever shows a button that asks an AI, or something that was read, sets env.reads: the page then loads
 -- public/family-hub-read.js.
 function U.page(ctx, page)
+    FH.begin()
     local function wrap(html) return css() .. '<div class="fh-hub">' .. html .. "</div>" end
     local ok, status = pcall(FH.setup.status, ctx)
     if not ok then

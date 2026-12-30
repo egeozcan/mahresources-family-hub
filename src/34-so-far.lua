@@ -18,6 +18,8 @@ local S = FH.so_far
 -- `rows` is nil when no transaction is open, and then nothing is noted and nothing copied. Else it maps "group 5" to
 -- { kind, row, set } or to { kind, gone }.
 S.rows = nil
+-- (Left from an op that was cut off, it would be laid over whatever is read from then on.)
+FH.FORGETS[#FH.FORGETS + 1] = function() S.rows = nil end
 
 -- A copy of a meta table without empty tables: Lua cannot tell an empty list
 -- from an empty object, and in a form both mean "nothing entered".

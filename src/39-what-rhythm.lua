@@ -368,6 +368,7 @@ local function ends(text, env)
 end
 
 local inside = false
+FH.FORGETS[#FH.FORGETS + 1] = function() inside = false end
 function K.move(text, env, day, office, this_week)
     local said = tostring(text or "")
     if not (day or office or this_week) and #said <= 100 and said:lower():find("%soff%s+until%s") then
