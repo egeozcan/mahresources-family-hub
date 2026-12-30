@@ -234,6 +234,10 @@ function H.fetch(list)
         else
             entry.items = result.items or {}
             entry.truncated = #entry.items >= (q.complete and H.PAGES_MAX or 1) * H.LIMIT
+            -- An op that has written something finds it like that (A.by_now). `fits` lets in what it has made or changed, and
+            -- `raw` is for rows that are kept, since a part of what is written may be taken back.
+            local of = not q.raw and q.query:match("^type = (%a+)")
+            if of then entry.items = FH.actions.by_now(of, entry.items, q.fits) end
         end
         data[q.key] = entry
     end

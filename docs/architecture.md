@@ -35,8 +35,10 @@ notice, so `compat_test.lua` looks for it.
 | 19-whereto | C | Wraps `FH.capture.parse` for short lines about somebody: where a child is ("Theo to Ben's"), who comes, wishes for Christmas, facts (allergy, phone number), two sentences joined by "and"; `C.in_cell` reads a cell of the week as the box reads the name in front |
 | 19-who-when | C | Wraps `FH.capture.parse`, `apart` and `goes_in_turns`: "every school day" (`read.school_days`), "every Saturday in January", "Lena Mon Wed Fri, Theo Tue Thu", "Jonas then Mira", "snow day" |
 | 19-whose | C | The last look at a line, outermost around `FH.capture.parse`: moments with a comma, whom the second half of a line is about, who goes on a visit, what is of the person who types ("yoga"), names that lost a word in the middle |
+| 34-so-far | C | `FH.so_far`: what an op has written so far, which the host's queries do not find before its transaction ends |
 | 35-ui | C | `FH.ui`: the page frame, sections, buttons, panels, form fields, the capture box |
 | 36-actions | C | `FH.actions`: the ops behind the buttons, each with its undo |
+| 36-in-one-save | C | `FH.actions`: several changes of one save with one Undo (`A.join_undo`), and which part of a block of days has a day by now (`A.part_on`) |
 | 37-asks | C | `FH.asks`: what the hub asks about a typed line, and the ops that answer |
 | 38-from-now-on | C | Wraps `K.move`, `cancelled`, `preview` and `saved` of `FH.asks`: "… from now on", "no more … after", whose chore it is, who goes along, and what would begin in the school holidays |
 | 39-same-days | C | Wraps `K.move`, `cancelled`, `untimed` and `bin_day` of `FH.asks`: an event of several days or a trip that is there already, the same to-do typed a second time (`K.there_already`), "delete …", "at 15:00 not 16:00" |
@@ -227,7 +229,7 @@ other forms and buttons of the panel, too. `W.said_once` says what stands above 
 without school. `Y.leave_out` does it when it is added (`Y.free_days` are the holidays and single days of the next 400 days), and
 `Y.no_school` when such a day is added or moved; both write the rounds into `skipped` of the holidays, so `Y.settle` brings them
 back. `Y.no_school_on` knows the words, `Y.frees` whose days they are, and `Y.for_school` what is ticked in the list.
-A row is written once in an action, so `Y.no_school` works on from `env.settled` and `Y.with_undos` joins the undos of one row.
+Holidays and lessons of one letter know of each other in either order, as `Y.free_days` and `Y.repeating` read what was written so far.
 
 `away` (`src/51-away.lua`) skips the rounds of several entries for the days of a trip, or of an event
 of several days (`carrier = "event"`; `Y.sort_of` tells from its name whether it is "school", "away", "ill" or the break of "one" thing, and
@@ -256,9 +258,8 @@ already (`H.leave_away`); Shopping and the ops need one query for it. `put_back`
 
 An entry that stands in for one round has `round_of` (the series), `round` (the day it
 replaces) and `usual` ("Wed 17:00", for the row). `from_now_on` makes it the rule: the
-series goes on from that round like the stand-in, which is deleted. A write cannot be read
-back within one action, so an op that touches a row twice keeps it in memory and merges
-its undos (`one_undo`).
+series goes on from that round like the stand-in, which is deleted. When a series changes for good, `follow` takes
+the stand-ins along that are not before the first changed round (`only`).
 
 One changed round of an event, or a later round of a to-do, becomes an entry of
 its own and the series skips that date. A new rhythm (op `move`) starts the count at
@@ -295,6 +296,13 @@ to a question in the message, or for several next steps. A refusal may carry one
 `A.entry(kind, id, carrier, tax)` reads a row and refuses one of another carrier;
 `A.set_meta(kind, row, changes)` writes one and returns the op that restores it.
 A restore refuses when somebody changed the entry in between.
+
+The host answers a query from before the transaction an op runs in. So `A.write`, `A.erase`, `A.set_meta` and `A.create_note`
+or `A.create_group` note what they write (`src/34-so-far.lua`), and `A.entry`, `A.look_up`, `FH.hub.fetch` (with `fits`) and what
+is built on them hand out the rows as they are by now: changed, made, or left out when deleted. An op never calls
+`mah.db.patch_*` or `delete_*` for an entry itself. The notes last as long as the transaction, and one that is taken back inside
+of another takes its own along. Rows that are kept in `env` are those of the query, and go through `A.by_now` at each use.
+An entry that is changed twice in one save has one undo, back to how it was before the first: `A.join_undo(ops, undo)`.
 
 Every op runs in one transaction. A change sent with a `once` ticket is applied
 once: the last `A.ANSWERS_KEPT` answers are kept in kv, so the page can send a
@@ -491,7 +499,7 @@ in what is saved.
 
 A line with more than one entry carries the others in `read.more`, as lines of their own.
 `capture` saves them in one transaction, the dinners first and together: those of one week stand
-in one note, and a second write would not see the first.
+in one note.
 
 Under a day (`day`) that day counts, unless the line names another: a rhythm with a weekday
 begins on the first such day from there on. With `cell`, the row of a person, the entry is that

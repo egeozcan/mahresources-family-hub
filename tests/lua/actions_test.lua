@@ -6558,6 +6558,180 @@ do
   end
 end
 
+-- What one line wrote, the next one knows --------------------------------------
+-- (The library answers a query from before the transaction, as the host does.)
+do
+  reset()
+  lib.breaks, lib.ask_all = true, true
+  local jonas = add("group", "person", "Jonas Example", { role = "parent", birthday = "1983-08-30" })
+  add("group", "person", "Mira Example", { role = "parent", birthday = "1985-03-14" })
+  local lena = add("group", "person", "Lena Example", { role = "child", birthday = "2015-05-02" })
+  local theo = add("group", "person", "Theo Example", { role = "child", birthday = "2020-05-02" })
+  local ME = { userId = 1, username = "mira", role = "editor" }
+  local function send(op)
+    lib.calendar = {}
+    for id, row in pairs(lib.group) do lib.calendar[id] = row end
+    return post(op, ME)
+  end
+  -- All there is, to compare before and after. (An entry that was deleted comes back under another id.)
+  local function state()
+    local out = {}
+    for _, kind in ipairs({ "note", "group" }) do
+      for _, row in pairs(lib[kind]) do out[#out + 1] = row.name .. "|" .. tostring(row.description) .. "|" .. tostring(row.ownerId) .. "|" .. A.encode_meta(row.meta) end
+    end
+    table.sort(out)
+    return table.concat(out, "\n")
+  end
+  -- Pastes the lines, looks, and takes them back with the one Undo there is.
+  local function pasted(lines, what, check)
+    local before = state()
+    local r = send({ op = "capture", text = table.concat(lines, "\n") })
+    truthy(r.ok, what .. ": " .. tostring(r.message or r.error))
+    check(r)
+    local seen = {}
+    for _, op in ipairs(r.undo.ops) do
+      local key = op.op == "restore" and op.kind .. op.id
+      truthy(not (key and seen[key]), what .. ": one undo for each entry")
+      if key then seen[key] = true end
+    end
+    local back = send(r.undo)
+    eq(tostring(back.message or back.error) .. "\n" .. state(), "Undone.\n" .. before, what .. ": undone")
+  end
+  -- The entries of a name, by day: "2027-01-04>2027-01-08 06:00".
+  local function named(name)
+    local out = {}
+    for _, row in pairs(lib.group) do
+      if row.name == name then out[#out + 1] = row.meta.date .. (row.meta.ends_on and ">" .. row.meta.ends_on or "") .. (row.meta.time and " " .. row.meta.time or "") end
+    end
+    table.sort(out)
+    return table.concat(out, ", ")
+  end
+  local function env() return { tax = tax, today = TODAY, people = FH.ui.people(tax), can_write = true, ctx = {} } end
+  local function one(name) for _, row in pairs(lib.group) do if row.name == name then return row end end end
+
+  local judo = add("group", "event", "Judo", { date = "2026-12-11", time = "15:00", repeats = "weekly", school_days = true }, theo)
+  pasted({ "No school on Friday 8 January", "No school on Friday 15 January", "No school on Friday 22 January" }, "three days without school", function(r)
+    eq(r.message, "3 lines: 3 events. All saved.", "said")
+    eq(lib.group[judo].meta.skips .. " | " .. lib.group[judo].meta.called_off, "2027-01-08, 2027-01-15, 2027-01-22 | 2027-01-08, 2027-01-15, 2027-01-22", "all three are off")
+    local days = {}
+    for _, row in pairs(lib.group) do if row.name == "No school" then days[#days + 1] = row.meta.skipped end end
+    table.sort(days)
+    eq(table.concat(days, "; "), "group:5 2027-01-08; group:5 2027-01-15; group:5 2027-01-22", "each knows its own")
+  end)
+
+  -- A new series and new holidays know of each other, whichever stands first.
+  local choir, holidays = "Theo: Choir every Tuesday, not in the holidays", "School holidays 1 to 12 February"
+  for what, lines in pairs({ ["the choir first"] = { choir, holidays }, ["the holidays first"] = { holidays, choir } }) do
+    pasted(lines, what, function(r)
+      eq(r.message, "2 lines: 2 events. All saved.", "and it is not asked for holidays that are there")
+      local song, off = one("Choir"), one("School holidays")
+      eq(song.meta.date .. " " .. tostring(song.meta.skips) .. " " .. tostring(song.meta.called_off), "2026-12-22 2027-02-02, 2027-02-09 2027-02-02, 2027-02-09", what .. ": not in them")
+      eq(lib.group[judo].meta.skips, "2027-02-05, 2027-02-12", what .. ": and nor is what was there")
+      truthy(off.meta.skipped:find("group:" .. song.id .. " 2027-02-02 2027-02-09", 1, true) and off.meta.skipped:find("group:" .. judo .. " 2027-02-05 2027-02-12", 1, true), what .. ": they know both, " .. off.meta.skipped)
+    end)
+  end
+  local autumn = add("group", "event", "School holidays", { date = "2027-01-04", ends_on = "2027-01-08" })
+  pasted({ holidays, choir }, "with others on the calendar", function()
+    eq(one("Choir").meta.skips, "2027-01-05, 2027-02-02, 2027-02-09", "off in both")
+    eq(lib.group[autumn].meta.skipped, "group:" .. one("Choir").id .. " 2027-01-05", "those it had already")
+  end)
+  lib.group[autumn], lib.group[judo] = nil, nil
+
+  local swim = add("group", "event", "Swimming", { date = "2026-12-22", time = "16:00", repeats = "weekly" }, lena)
+  pasted({ "no swimming on 5 January", "no swimming on 12 January" }, "two times off", function()
+    eq(lib.group[swim].meta.skips .. " | " .. lib.group[swim].meta.called_off, "2027-01-05, 2027-01-12 | 2027-01-05, 2027-01-12", "both")
+  end)
+  -- What was changed for one time before the series changes is about the series as it was.
+  pasted({ "swimming on Tuesday 19 January at 15:00", "from 4 February swimming at 17:00" }, "another hour once, and another for good", function()
+    eq(named("Swimming"), "2026-12-22 16:00, 2027-01-19 15:00, 2027-02-09 17:00", "each at its own")
+    eq(lib.group[swim].meta.time .. " " .. tostring(lib.group[swim].meta.skips), "17:00 nil", "the later part has no gap")
+  end)
+  pasted({ "move swimming on 19 January to 20 January", "swimming is on Thursdays at 17:00 from 4 February" }, "another day once, and another for good", function()
+    eq(named("Swimming"), "2026-12-22 16:00, 2027-01-20 16:00, 2027-02-04 17:00", "the Wednesday stays")
+  end)
+  pasted({ "swimming on 19 January is in the north hall", "swimming is on Thursdays at 17:00 from 4 February" }, "another place once, and another day for good", function()
+    eq(named("Swimming"), "2026-12-22 16:00, 2027-01-19 16:00, 2027-02-04 17:00", "the Tuesday in the hall stays a Tuesday")
+  end)
+  -- The same one after the other, as it was typed until now.
+  local once = send({ op = "move", rule = "event_date", id = swim, only = "2027-01-19", time = "17:30", span = "once" })
+  local good = send({ op = "move", rule = "event_date", id = swim, only = "2027-02-09", date = "2027-02-11", time = "17:00", span = "every" })
+  eq(named("Swimming"), "2026-12-22 16:00, 2027-01-19 17:30, 2027-02-11 17:00", good.message)
+  send(good.undo)
+  good = send({ op = "move", rule = "event_date", id = swim, only = "2027-01-12", date = "2027-01-14", time = "17:00", span = "every" })
+  eq(named("Swimming"), "2026-12-22 16:00, 2027-01-14 17:00, 2027-01-19 17:30", "one after it, at an hour of its own, stays as well: " .. good.message)
+  send(good.undo)
+  send(once.undo)
+  lib.group[swim] = nil
+
+  -- Days taken out of one block of shifts, one line for each: the second is in a part that the first one made.
+  local early = add("group", "event", "Jonas early shift", { date = "2027-01-04", ends_on = "2027-01-08", time = "06:00", time_to = "14:00", kind = "shift" }, jonas)
+  local function off(...)
+    local out = {}
+    for i, day in ipairs({ ... }) do out[i] = "no early shift on " .. day .. " January" end
+    return out
+  end
+  pasted(off(5, 6), "two neighbouring days", function(r)
+    eq(r.message, "2 lines: 2 changes. All saved.", "said")
+    eq(named("Jonas early shift"), "2027-01-04 06:00, 2027-01-07>2027-01-08 06:00", "what is left")
+  end)
+  pasted(off(8, 7, 5), "from the end", function() eq(named("Jonas early shift"), "2027-01-04 06:00, 2027-01-06 06:00", "what is left") end)
+  pasted(off(4, 5, 6, 7, 8), "a whole week", function() eq(named("Jonas early shift"), "", "nothing is left") end)
+  for id, row in pairs(lib.group) do if row.name == "Jonas early shift" then early = id end end
+  local shift = FH.rules.get("event_date")
+  local good_one, moved = H.op("skip", { rule = shift.id, id = early, date = "2027-01-06" }, env())
+  truthy(good_one, "one by itself: " .. tostring(moved.message))
+  eq(named("Jonas early shift"), "2027-01-04>2027-01-05 06:00, 2027-01-07>2027-01-08 06:00", "two and two")
+  post(moved.undo)
+  -- And of a week of them that comes again: it leaves the series with the first line.
+  lib.group[early] = nil
+  early = add("group", "event", "Jonas early shift", { date = "2027-01-11", ends_on = "2027-01-15", time = "06:00", time_to = "14:00", kind = "shift", repeats = "three_weekly" }, jonas)
+  pasted(off(12, 13), "two days of a week that comes again", function()
+    eq(named("Jonas early shift"), "2027-01-11 06:00, 2027-01-11>2027-01-15 06:00, 2027-01-14>2027-01-15 06:00", "the series, and what is left of that week")
+    eq(lib.group[early].meta.skips, "2027-01-11", "which it leaves out")
+  end)
+  pasted(off(11, 12, 13, 14, 15), "all of such a week", function()
+    eq(named("Jonas early shift") .. " " .. lib.group[early].meta.skips, "2027-01-11>2027-01-15 06:00 2027-01-11", "only the series is left")
+  end)
+  lib.group[early] = nil
+
+  -- By itself: what is written, made and deleted, for whoever looks it up in the same save.
+  local first, second = add("group", "event", "Rowing", { date = "2027-01-04" }), add("group", "event", "Rowing", { date = "2027-01-05" })
+  local function rowing(e, from)
+    local out = {}
+    for _, row in ipairs(A.look_up("event", ' AND name = "Rowing"', 20, e, function(row) return row.name == "Rowing" and row.meta.date >= (from or "") end)) do out[#out + 1] = row.meta.date .. (row.meta.time or "") end
+    table.sort(out)
+    return table.concat(out, " ")
+  end
+  local fine, said = A.atomic(function(_, e)
+    eq(rowing(e), "2027-01-04 2027-01-05", "nothing is written yet")
+    eq(FH.so_far.any(), false, "nor noted")
+    local row = A.entry("group", first, "event", e.tax)
+    A.set_meta("group", row, { time = "09:00" })
+    row.meta.time = "10:00"
+    eq(A.entry("group", first, "event", e.tax).meta.time, "09:00", "as it was written, and not what became of the table")
+    eq(#mah.db.mrql_query('type = group AND name = "Rowing"', {}).items > 0 and lib.group[first].meta.time, "09:00", "it is written")
+    A.erase("group", second)
+    local new = A.create_group(e.tax, "event", { name = "Rowing", meta = { date = "2027-02-01" } })
+    eq(rowing(e), "2027-01-0409:00 2027-02-01", "the first changed, the second gone, and a new one")
+    eq(rowing(e, "2027-02-01"), "2027-02-01", "what does not fit any more is left out")
+    eq(pcall(A.entry, "group", second, "event", e.tax), false, "it is gone by its id, too")
+    -- Of one part that is refused nothing is left, and the rest is known as before.
+    local ok = A.atomic(function()
+      A.set_meta("group", A.entry("group", first, "event", e.tax), { time = "12:00" })
+      A.erase("group", new.id)
+      A.create_group(e.tax, "event", { name = "Rowing", meta = { date = "2027-03-01" } })
+      eq(rowing(e), "2027-01-0412:00 2027-03-01", "inside")
+      A.fail("No.")
+    end, {}, e)
+    eq(tostring(ok) .. " " .. rowing(e), "false 2027-01-0409:00 2027-02-01", "put back")
+    return "through"
+  end, {}, env())
+  eq(tostring(fine) .. " " .. tostring(said) .. " " .. rowing(env()), "true through 2027-01-0409:00 2027-02-01", "and the notes end with the save")
+  eq(FH.so_far.any(), false, "all of them")
+  local rows = { { id = first, meta = {} } }
+  eq(A.by_now("group", rows, function() return true end) == rows, true, "outside of one nothing is looked at or copied")
+end
+
 -- Metadata survives a round trip through Lua -------------------------------------------------
 eq(A.encode_meta({ a = {}, b = { c = {} }, d = { "x" } }), '{"d":["x"]}', "empty tables are dropped, lists stay lists")
 eq(A.encode_meta({ a = { {}, "x", false } }), '{"a":[{},"x",false]}', "an empty entry does not break a list")

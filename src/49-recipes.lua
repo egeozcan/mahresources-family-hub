@@ -559,7 +559,7 @@ end
 
 local function write_recipe(note, at, text)
     if not at.id then
-        A.must(mah.db.patch_note(note.id, { description = text }))
+        A.write("note", note, { description = text })
         return
     end
     if not FH.shopping.host_ok() then A.fail("Mahresources has to be updated before this recipe can be changed here. Open it to change it.") end
@@ -576,7 +576,7 @@ A.op("recipe_undo", function(args, env)
     end
     -- With the photos that came with it, unless they are used elsewhere by now.
     local drop = FH.memories.only_here(env, A.resource_ids(args.fresh), note.id)
-    A.must(mah.db.delete_note(note.id))
+    A.erase("note", note.id)
     return { message = "Removed again" .. (#drop > 0 and (#drop == 1 and ", with its photo" or ", with its photos") or "") .. ".", drop = drop }
 end)
 
@@ -792,7 +792,7 @@ A.op("recipe_change", function(args, env)
     end
     if name ~= parts.name then
         W.tie(env, note.id, parts.name)
-        A.must(mah.db.patch_note(note.id, { name = name }))
+        A.write("note", note, { name = name })
         undo.name = { was = parts.name, now = name }
     end
     local items = W.ingredients({ description = text })
@@ -821,7 +821,7 @@ A.op("recipe_back", function(args, env)
     end
     local text, name = back("text", at.text), back("name", note.name or "")
     if text then write_recipe(note, at, text) end
-    if name then A.must(mah.db.patch_note(note.id, { name = name })) end
+    if name then A.write("note", note, { name = name }) end
     if type(args.servings) == "table" then A.OPS.restore({ kind = "note", id = note.id, set = args.servings.set, unset = args.servings.unset, now = args.servings.now }, env) end
     local photos = A.resource_ids(args.photos)
     local drop = FH.memories.only_here(env, A.resource_ids(args.fresh), note.id)

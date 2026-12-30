@@ -546,7 +546,7 @@ A.op("kin_back", function(args, env)
     for i, one in ipairs(type(args.made) == "table" and args.made or {}) do
         local p = i <= 2 * MOST and type(one) == "table" and A.person(one.id, env)
         if p and untouched(env, p, one) then
-            A.must(mah.db.delete_group(p.id))
+            A.erase("group", p.id)
             for k, other in ipairs(env.people) do if other.id == p.id then table.remove(env.people, k) break end end
             N.forget(env)
         elseif p then

@@ -634,6 +634,11 @@ do
       table.sort(items, function(a, b) return a.id < b.id end)
       return { items = items }
     end
+    -- The calendar, where a test asks for it.
+    if lib.calendar and kind == "group" and q:find("category = 5", 1, true) and not q:find("id = ", 1, true) then
+      for _, one in pairs(lib.group) do if one.categoryId == 5 then items[#items + 1] = one end end
+      return { items = items }
+    end
     local hash = q:match('^type = resource AND hash = "(%x+)"$')
     if hash then
       for _, one in pairs(lib.resource) do if one.hash == hash then items[#items + 1] = one end end
@@ -661,7 +666,7 @@ do
       return { id = id }
     end
   end
-  db.patch_note, db.patch_resource = patch("note"), patch("resource")
+  db.patch_note, db.patch_resource, db.patch_group = patch("note"), patch("resource"), patch("group")
   function db.create_note(o)
     ids.next = ids.next + 1
     local groups = {}
@@ -915,6 +920,29 @@ do
   eq(r.message, "Event “Dentist” added, Fri 25 Dec 15:30, with its photo.", "an event owns it")
   eq(lib.group[event].name .. lib.resource[52].resourceCategoryId, "Dentist1", "")
   eq(#run("entry_unsave", r.undo).drop .. tostring(lib.group[event]), "1nil", "and takes it along")
+  -- What else the line changed is undone together with the photo, and the photo is deleted then as well.
+  do
+    lib.calendar = true
+    -- (Every request reads the calendar anew.)
+    local function read_anew() env.free_days, env.away_rows = nil, nil end
+    read_anew()
+    mah.kv = { get = function() end, set = function() end, delete = function() end }
+    lib.group[90] = { id = 90, categoryId = 5, name = "School holidays", meta = { date = "2027-02-01", ends_on = "2027-02-05" }, groups = {} }
+    lib.group[91] = { id = 91, categoryId = 5, name = "Judo", ownerId = 4, meta = { date = "2026-12-25", repeats = "weekly", school_days = true }, groups = {} }
+    photo(57, {}) photo(58, {})
+    r = run("capture", { text = "Theo: Choir 15:00", kind = "event", repeats = FH.actions.SCHOOL_DAYS, touched = "kind repeats", resource_ids = { 57 }, fresh = { 57 } })
+    local choir = lib.resource[57].ownerId
+    eq(tostring(r.message or r.error):match("with its photo") .. " " .. tostring(lib.group[90].meta.skipped), "with its photo group:" .. choir .. " 2027-02-01 2027-02-02 2027-02-03 2027-02-04 2027-02-05", "the holidays remember it")
+    r = run("undo_all", r.undo)
+    eq(tostring(r.message or r.error) .. table.concat(r.drop or {}) .. tostring(lib.group[choir]) .. tostring(lib.group[90].meta.skipped), "Undone.57nilnil", "and forget it, and the new photo goes")
+    read_anew()
+    r = run("capture", { text = "No school on Friday 15 January", resource_ids = { 58 }, fresh = { 58 } })
+    eq(lib.group[91].meta.skips, "2027-01-15", tostring(r.message or r.error))
+    r = run("undo_all", r.undo)
+    eq(tostring(r.message or r.error) .. table.concat(r.drop or {}) .. tostring(lib.group[91].meta.skips), "Undone.58nil", "the lesson is on again")
+    lib.group[90], lib.group[91], lib.calendar, mah.kv = nil, nil, nil, nil
+    read_anew()
+  end
   -- The photo of a page of a cookbook is a recipe, and no memory.
   photo(54, {}) tax.notes.recipe, tax.notes.week_plan = 11, 12
   mah.db.query_notes = function(q) return { lib.note[tonumber((q.mrql:match("id = (%d+)")))] } end

@@ -142,7 +142,7 @@ A.op("call_name", function(args, env)
         end
         if read.with and not entry.meta.with and args.carrier ~= "gift_idea" then undo[#undo + 1] = A.set_meta(kind, entry, { with = read.with }) end
         if read.person_id and (entry.ownerId or A.nobody()) == A.nobody() then
-            A.must(mah.db["patch_" .. kind](entry.id, { owner_id = read.person_id }))
+            A.write(kind, entry, { owner_id = read.person_id })
             undo[#undo + 1] = { op = "restore", kind = kind, id = entry.id, owner_id = 0, owner_now = read.person_id }
         end
     end
@@ -416,9 +416,9 @@ A.op("end_pause", function(args, env)
     local ops = {}
     for i, one in ipairs(by) do ops[i] = A.bring_back(kind, one.row, one.days, env) end
     -- Its other weekday, and what is packed for it, were paused with it.
-    local choices, more = {}, kind == "group" and FH.rules.entity_clause("todo", env.tax)
-    local others = row.name:find('["\\]') and {} or (mah.db.mrql_query(FH.rules.entity_clause(rule.carrier, env.tax) .. ' AND name = "' .. row.name .. '"', { limit = 20, scope = "global" }) or {}).items or {}
-    for _, other in ipairs(more and (mah.db.mrql_query(more .. ' AND meta.called_off != "" AND ' .. FH.rules.TODO_OPEN .. " ORDER BY name ASC", { limit = 100, scope = "global" }) or {}).items or {}) do
+    local choices, more = {}, kind == "group"
+    local others = row.name:find('["\\]') and {} or A.look_up(rule.carrier, ' AND name = "' .. row.name .. '"', 20, env, function(other) return other.name == row.name end)
+    for _, other in ipairs(more and A.look_up("todo", ' AND meta.called_off != "" AND ' .. FH.rules.TODO_OPEN .. " ORDER BY name ASC", 100, env, function(other) return (other.meta.called_off or "") ~= "" and other.meta.status ~= "done" end) or {}) do
         if FH.away.goes_with(other.name, row.name) then others[#others + 1] = other end
     end
     local seen, first = { ["id" .. U.int(row.id)] = true }, #ops
@@ -1418,9 +1418,8 @@ function K.dinner(text, env)
     local recipe = named[text:lower()] or named[bare:lower()]
     if not recipe then return nil end
     local title = recipe.name .. (named[text:lower()] and "" or text:sub(#bare + 1))
-    local monday, taken, free = D.week_start(env.today), {}, {}
-    local query = FH.week.plans_query(env.tax, monday, D.add(monday, 14))
-    if query then taken = FH.week.dinners(FH.hub.fetch({ { key = "plans", query = query, kind = "items" } }).plans.items or {}) end
+    local monday, free = D.week_start(env.today), {}
+    local taken = FH.week.dinners(FH.week.read_plans(env.tax, monday, D.add(monday, 14)).items)
     for i = 0, 13 do
         local iso = D.add(env.today, i)
         if D.diff(monday, iso) < 14 and not taken[iso] then free[#free + 1] = iso end
@@ -1537,8 +1536,7 @@ end
 -- already. This takes its place."
 function K.taken(read, env)
     if read.repeats then return FH.week.kept(env, read) or read.hint end
-    local query = read.date and FH.week.plans_query(env.tax, D.week_start(read.date), D.add(D.week_start(read.date), 7))
-    local dish = query and FH.week.dinners(FH.hub.fetch({ { key = "plans", query = query, kind = "items" } }).plans.items or {})[read.date]
+    local dish = read.date and FH.week.dinners(FH.week.read_plans(env.tax, D.week_start(read.date), D.add(D.week_start(read.date), 7)).items)[read.date]
     if not dish then return read.hint end
     if dish:lower() == read.title:lower() then return "It is planned for " .. D.short(read.date, env.today) .. " already." end
     return D.short(read.date, env.today) .. " has " .. A.brief(dish) .. " already. This takes its place."

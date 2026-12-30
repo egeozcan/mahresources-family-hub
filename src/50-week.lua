@@ -45,9 +45,9 @@ local TODO = "todo_due"
 -- Dinners: reading and writing the plan
 -- ---------------------------------------------------------------------------
 
-local function fetch(key, query)
+local function fetch(key, query, fits)
     if not query then return { items = {} } end
-    return H.fetch({ { key = key, query = query, kind = "items" } })[key]
+    return H.fetch({ { key = key, query = query, kind = "items", fits = fits } })[key]
 end
 
 -- A plan holds the words of a dinner, and beside them which recipes they name: "12 Fried
@@ -92,9 +92,8 @@ end
 -- they follow when it gets another name. `written` is the week that has it already.
 function W.tie(env, id, name, written)
     local now = D.week_start(env.today)
-    local query = W.plans_query(env.tax, now, D.add(now, 371))
     local known = { recipes = { [name:lower()] = { id = id, name = name } } }
-    for _, row in ipairs(query and fetch("plans", query).items or {}) do
+    for _, row in ipairs(W.read_plans(env.tax, now, D.add(now, 371)).items) do
         local line = not W.named_by(row)[id] and type(row.meta) == "table" and row.meta.week_of ~= written and type(row.meta.dinners) == "table" and W.recipes_line(row.meta.dinners, known)
         if line then
             local there = type(row.meta.recipes) == "string" and row.meta.recipes ~= "" and row.meta.recipes .. "\n" or ""
@@ -107,8 +106,7 @@ end
 -- as nothing tells them of it any more.
 function W.untie(env, id, name)
     local now = D.week_start(env.today)
-    local query = W.plans_query(env.tax, D.add(now, -W.LOOK_BACK), D.add(now, 371))
-    for _, row in ipairs(query and fetch("plans", query).items or {}) do
+    for _, row in ipairs(W.read_plans(env.tax, D.add(now, -W.LOOK_BACK), D.add(now, 371)).items) do
         local old = W.named_by(row)[id]
         if old and old ~= name then
             W.follow_names({ row }, { { id = id, name = name } })
@@ -124,6 +122,14 @@ function W.plans_query(tax, from, to)
     if not head then return nil end
     return head .. ' AND meta.week_of != "" AND meta.week_of >= ' .. D.lit(from) .. " AND meta.week_of < " .. D.lit(to)
         .. " ORDER BY meta.week_of ASC"
+end
+
+-- What that finds, as FH.hub.fetch gives it: { items, err }.
+function W.read_plans(tax, from, to)
+    return fetch("plans", W.plans_query(tax, from, to), function(row)
+        local week = A.is_a(row, "week_plan", tax) and tostring(row.meta.week_of or "") or ""
+        return week ~= "" and week >= from and week < to
+    end)
 end
 
 local function by_id(rows)
@@ -183,7 +189,9 @@ function W.recipes_named(tax, dishes, rows)
         end
     end
     if not head or #any == 0 then return {} end
-    return W.by_name(fetch("recipes", head .. " AND (" .. table.concat(any, " OR ") .. ") ORDER BY id ASC").items)
+    return W.by_name(fetch("recipes", head .. " AND (" .. table.concat(any, " OR ") .. ") ORDER BY id ASC", function(row)
+        return A.is_a(row, "recipe", tax) and (seen[row.id] or seen[tostring(row.name):lower()]) and true or false
+    end).items)
 end
 
 function W.by_name(rows)
@@ -283,9 +291,8 @@ end
 -- The plans of one week, the one that counts first, or a refusal. With `stop` those of all weeks
 -- before that day.
 local function plans_of(env, monday, stop)
-    local query = W.plans_query(env.tax, monday, stop or D.add(monday, 7))
-    if not query then A.fail("Setup has to run again before this works. Ask an administrator.") end
-    local plans = H.fetch({ { key = "plans", query = query, kind = "items" } }).plans
+    if not FH.rules.entity_clause("week_plan", env.tax) then A.fail("Setup has to run again before this works. Ask an administrator.") end
+    local plans = W.read_plans(env.tax, monday, stop or D.add(monday, 7))
     if plans.err then A.fail("The dinners could not be read. Reload the page and try again.") end
     return by_id(W.follow_names(plans.items, W.recipes_named(env.tax, {}, plans.items)))
 end
@@ -362,7 +369,7 @@ function W.plan_week(env, args, rows)
             if type(row.meta) ~= "table" then row.meta = {} end
             local changes = { dinners = next(dinners) and dinners or A.NONE, recipes = W.recipes_line(dinners, { recipes = recipes }) or A.NONE }
             if i == 1 then changes.dinners_by = next(by) and by or A.NONE end
-            -- In the same write: a second one would not see this one.
+            -- In the same write.
             local back = i == 1 and type(args.record) == "table" and args.record or {}
             local before, after = type(back.was) == "table" and back.was or {}, type(back.now) == "table" and back.now or {}
             for _, key in ipairs(W.RECORD) do
@@ -801,9 +808,8 @@ local function read_weeks(env, opts)
     local ok, lists = pcall(function() return opts.shown and FH.shopping.all(env) or FH.shopping.lists(env.tax) end)
     all.lists = ok and FH.shopping.active(lists) or {}
     local everyday = FH.shopping.standing(all.lists)
-    local query = W.plans_query(env.tax, opts.shown and D.add(now, -W.LOOK_BACK) or D.add(now, -7), D.add(now, opts.shown and W.FAR or W.PLANS_AHEAD))
     all.before = {}
-    local plans_read = fetch("plans", query)
+    local plans_read = W.read_plans(env.tax, opts.shown and D.add(now, -W.LOOK_BACK) or D.add(now, -7), D.add(now, opts.shown and W.FAR or W.PLANS_AHEAD))
     all.unread = plans_read.err ~= nil
     for _, row in ipairs(by_id(plans_read.items)) do
         local week = week_of(row)
@@ -998,9 +1004,8 @@ end
 -- On the page of a recipe that is planned "for 8" today or in the next days: what it takes then.
 W.COOKS_AHEAD = 21
 function W.planned_for(tax, note, today)
-    local query = W.plans_query(tax, D.week_start(today), D.add(today, W.COOKS_AHEAD))
-    local plans = query and H.fetch({ { key = "plans", query = query, kind = "items" } }).plans
-    local dinners = plans and not plans.err and W.dinners(W.follow_names(plans.items, W.recipes_named(tax, {}, plans.items))) or {}
+    local plans = W.read_plans(tax, D.week_start(today), D.add(today, W.COOKS_AHEAD))
+    local dinners = not plans.err and W.dinners(W.follow_names(plans.items, W.recipes_named(tax, {}, plans.items))) or {}
     for ahead = 0, W.COOKS_AHEAD - 1 do
         local iso = D.add(today, ahead)
         local read = dinners[iso] and W.read_dish(dinners[iso], { recipes = { [tostring(note.name):lower()] = note } })

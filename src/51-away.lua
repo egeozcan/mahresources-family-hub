@@ -201,13 +201,12 @@ end
 
 -- The chore that has nothing to do once `event` is off on `date`, and the day of that chore.
 function Y.left_over(event, date, env)
-    local head = FH.rules.entity_clause("todo", env.tax)
-    local found = head and mah.db.mrql_query(head .. ' AND meta.repeats != "" AND ' .. FH.rules.TODO_OPEN .. " ORDER BY name ASC", { limit = 100, scope = "global" })
+    local found = A.chores(env)
     -- With the one that is off, and those before it, whose kit is another one.
     local lessons = { date }
     if FH.rules.event_repeats(event.meta) and day(event.meta.date) then lessons = D.occurrences(day(event.meta.date), FH.rules.event_repeats(event.meta), D.add(date, -3), date, event.meta.skips) end
     if lessons[#lessons] ~= date then lessons[#lessons + 1] = date end
-    for _, row in ipairs(found and found.items or {}) do
+    for _, row in ipairs(found) do
         row = FH.rules.as_of(row, env.today, env.people)
         for _, iso in ipairs(type(row.meta) == "table" and not Y.daily(row.meta.repeats) and Y.goes_with(row.name, event.name) and Y.rounds("note", row.meta, D.add(date, -3), date, env.today) or {}) do
             if iso >= env.today and Y.lesson_for(iso, lessons) == date then return row, iso end
@@ -330,6 +329,12 @@ end
 
 -- The trips and the events of several days that are not over. A page that has read them leaves
 -- them in env.away_rows, or they are read here.
+local function not_over(env, row)
+    local meta = type(row.meta) == "table" and row.meta or {}
+    return (A.is_a(row, "trip", env.tax) or A.is_a(row, "event", env.tax)) and (day(meta.ends_on) or "") >= env.today
+        or A.is_a(row, "event", env.tax) and (day(meta.date) or "") >= env.today and (meta.skipped or "") ~= ""
+end
+local function away_by_now(env) return A.by_now("group", env.away_rows or {}, function(row) return not_over(env, row) end) end
 local function away_rows(env)
     if not env.away_rows then
         local trip, event = FH.core.carrier_id(env.tax, "trip"), FH.core.carrier_id(env.tax, "event")
@@ -339,7 +344,7 @@ local function away_rows(env)
             .. " ORDER BY meta.ends_on ASC", { limit = 100, scope = "global" })
         env.away_rows = found and found.items or {}
     end
-    return env.away_rows
+    return away_by_now(env)
 end
 
 -- The days on which nobody eats at home, { [iso] = { trip, stays } }: of a trip, or an event such as
@@ -348,8 +353,6 @@ function Y.no_dinner(env)
     local out = {}
     for _, row in ipairs(away_rows(env)) do
         local meta = type(row.meta) == "table" and row.meta or {}
-        -- What an op has just written is not found by a query yet.
-        if env.away_now and env.away_now.id == row.id then meta = env.away_now.meta end
         local first, last = first_day(meta), day(meta.ends_on)
         local off = first and last and (day(meta.starts_on) or Y.absence(row.name, env.people, row.ownerId, meta) == "away")
         if off and everybody(env, { meta = meta, ownerId = row.ownerId }) then
@@ -365,7 +368,7 @@ function Y.eats_out(day_off, dish) return day_off ~= nil and not day_off.stays[p
 -- "Jonas away" or "Mira sick".
 function Y.gone(env, date)
     local gone, whole = {}, false
-    for _, row in ipairs(date and env.away_rows or {}) do
+    for _, row in ipairs(date and env.away_rows and away_by_now(env) or {}) do
         local meta = type(row.meta) == "table" and row.meta or {}
         local first, trip = first_day(meta), day(meta.starts_on)
         local last, sort = day(meta.ends_on) or first, not trip and Y.absence(row.name, env.people, row.ownerId, meta)
@@ -399,9 +402,9 @@ end
 
 -- The dinners planned from day to day, one row for each dish, in the shape of Y.list.
 local function dinners(env, trip, from, to, plans)
-    local query, out, at = W.plans_query(env.tax, D.week_start(from), D.add(to, 1)), {}, {}
-    if not query or not everybody(env, trip) or not day(trip.meta.starts_on) and sort_of(env, trip) == "ill" then return out end
-    local planned = W.dinners(plans or mah.db.mrql_query(query, { limit = 100, scope = "global" }).items or {})
+    local out, at = {}, {}
+    if not everybody(env, trip) or not day(trip.meta.starts_on) and sort_of(env, trip) == "ill" then return out end
+    local planned = W.dinners(plans or W.read_plans(env.tax, D.week_start(from), D.add(to, 1)).items)
     for _, iso in ipairs(FH.util.sorted_keys(planned)) do
         local name = planned[iso]
         if iso >= from and iso <= to and at[name:lower()] then
@@ -468,11 +471,14 @@ end
 Y.who_has = who_has
 
 -- Everything that repeats, and what stands in for a round of it: { events, todos }.
+local function again(meta) return (meta.repeats or "") ~= "" or U.positive_int(meta.round_of) ~= nil end
 function Y.repeating(env)
     local event, todo = FH.rules.entity_clause("event", env.tax), FH.rules.entity_clause("todo", env.tax)
     local data = event and todo and H.fetch({
-        { key = "events", kind = "items", complete = true, query = event .. ' AND (meta.repeats != "" OR meta.yearly = true OR meta.round_of > 0) ORDER BY name ASC' },
-        { key = "todos", kind = "items", complete = true, query = todo .. ' AND (meta.repeats != "" OR meta.round_of > 0) AND ' .. FH.rules.TODO_OPEN .. " ORDER BY name ASC" },
+        { key = "events", kind = "items", complete = true, query = event .. ' AND (meta.repeats != "" OR meta.yearly = true OR meta.round_of > 0) ORDER BY name ASC',
+            fits = function(row) return A.is_a(row, "event", env.tax) and (row.meta.yearly == true or again(row.meta)) end },
+        { key = "todos", kind = "items", complete = true, query = todo .. ' AND (meta.repeats != "" OR meta.round_of > 0) AND ' .. FH.rules.TODO_OPEN .. " ORDER BY name ASC",
+            fits = function(row) return A.is_a(row, "todo", env.tax) and row.meta.status ~= "done" and again(row.meta) end },
     }) or nil
     for i, row in ipairs(data and data.todos.items or {}) do data.todos.items[i] = FH.rules.as_of(row, env.today, env.people) end
     return data
@@ -974,7 +980,6 @@ function Y.settle(env, trip, rest)
             end
         end
     end
-    env.settled = rows
     for _, one in ipairs(days) do ops[#ops + 1] = A.bring_back(one.kind, one.row, one.row.back, env) end
     for _, other in ipairs(others) do
         if #other.more > 0 then
@@ -1126,10 +1131,7 @@ function Y.carry(kind, row, was, from, split, env)
         local name = A.brief(trip.name)
         if #ahead > 0 then said[#said + 1] = stay_skipped(ahead, env) .. ": " .. name .. "."
         elseif not at.given then said[#said + 1] = "Nothing of it is skipped for " .. name .. " any more." end
-        -- Two parts of one series write into the same trip, and have one undo for it.
-        local undo = A.set_meta("group", trip, { skipped = written(list) or A.NONE })
-        env.trip_undo = env.trip_undo or {}
-        if env.trip_undo[trip.id] then A.one_undo(env.trip_undo[trip.id], undo) else ops[#ops + 1], env.trip_undo[trip.id] = undo, undo end
+        ops[#ops + 1] = A.set_meta("group", trip, { skipped = written(list) or A.NONE })
     end
     if #gone > 0 then
         local back = #gone == 1 and gone[1] == begins
@@ -1360,7 +1362,6 @@ A.op("away", function(args, env)
     local offer = #fair > 0 and (#fair == 1 and fair[1] or { choices = { fair[1], fair[2] } }) or nil
     local left = #stay > 0 and table.concat(stay, "; ") or nil
     ops[#ops + 1] = A.set_meta("group", trip, { goes_on = left or A.NONE, skipped = written(out_now), as_usual = same })
-    env.away_now = trip
     local message = #names + #dishes == 0 and "" or "Skipped " .. ((event or list.some) and (list.from == list.to and "on " or "from ") .. D.short(list.from, env.today) .. (list.from ~= list.to and " to " .. D.short(list.to, env.today) or "") or "while you are away") .. ": " .. in_full(#names > 0 and names or dishes) .. "." .. (#names > 0 and #dishes > 0 and " Dinners, too: " .. in_full(dishes) .. "." or "")
     -- Of many the days stand on the Week page, and here only who has what.
     if #given > 3 then

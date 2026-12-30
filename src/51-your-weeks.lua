@@ -138,8 +138,6 @@ end
 -- "Take turns from now on", behind the row of Tuesday's judo, which is on Thursday too
 -- ---------------------------------------------------------------------------
 
-local function join(ops, undo) for _, op in ipairs(undo.op == "undo_all" and undo.ops or { undo }) do ops[#ops + 1] = op end end
-
 -- Each weekday to whoever has it when they go on from one day to the next (A.turn_days).
 A.op("each_turn", function(args, env)
     local ops, name, from = {}, nil, nil
@@ -148,7 +146,7 @@ A.op("each_turn", function(args, env)
         if not from or tostring(one.only) < from then from = A.need_date(one.only) end
         local fine, out = pcall(A.OPS.move, one, env)
         if fine then
-            join(ops, out.undo)
+            A.join_undo(ops, out.undo)
             name = name or out.message:match("^(.-): ")
         elseif type(out) ~= "table" or not tostring(out.user):find("^Nothing to change yet") then error(out, 0) end
     end
