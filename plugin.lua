@@ -49506,7 +49506,7 @@ local function start_html(env)
     local files = ""
     if can.images then
         local what = can.pdf and "Photos or PDF" or "Photos"
-        files = '<div class="fh-file fh-read-pick"><input class="fh-file__input" id="read-files" type="file" accept="image/*' .. (can.pdf and ",application/pdf,.pdf" or "") .. '" multiple data-fh-photos data-read-max="' .. R.FILES .. '" aria-describedby="read-files-hint">'
+        files = '<div class="fh-file fh-read-pick"><input class="fh-file__input" id="read-files" type="file" accept="image/*' .. (can.pdf and ",application/pdf,.pdf" or "") .. '" multiple data-fh-photos data-fh-files data-read-max="' .. R.FILES .. '" aria-describedby="read-files-hint">'
             .. '<label class="fh-btn" for="read-files"><span aria-hidden="true">&#128247;</span> ' .. what .. "</label></div>"
             .. '<p class="fh-muted fh-read-small" id="read-files-hint">' .. R.FILES .. " at most. Several pages of one letter go together.</p>"
             .. '<p class="fh-muted fh-chosen__count" id="read-files-count" role="status"></p><ul class="fh-chosen" id="read-files-chosen" role="list" aria-label="Chosen files"></ul>'
@@ -49601,12 +49601,15 @@ local FIRST = {
 -- What is worth the whole width; the others stand two by two.
 local WIDE = { title = true, location = true, about = true, with = true, whose = true, bring = true, details = true, lines = true, steps = true, not_on = true, address = true, opening_hours = true, website = true, kind = true, no_school = true, away = true, cancelled = true, for_tax = true, auto_renews = true }
 
+-- (`f`, since an entry has a heading and a panel of its own, which are called as fields are.)
+local function field_id(n, name) return "read-" .. int(n) .. "-f-" .. name end
+
 -- Its value as the page sends it back, and what it is called in the page.
 local function group(n, f, control, opts)
     opts = opts or {}
     local by_ai = opts.by_ai
     return '<div class="fh-field' .. (WIDE[f.name] and " fh-read-wide" or "") .. (by_ai and " fh-ai" or "") .. '" data-read-field="' .. f.name .. '" data-read-type="' .. f.type .. '"'
-        .. (opts.group and ' role="group" aria-labelledby="' .. opts.group .. '"' or "") .. ">" .. control .. '<p class="fh-read-wrong" id="read-' .. n .. "-" .. f.name .. '-wrong" hidden></p></div>'
+        .. (opts.group and ' role="group" aria-labelledby="' .. opts.group .. '"' or "") .. ">" .. control .. '<p class="fh-read-wrong" id="' .. field_id(n, f.name) .. '-wrong" hidden></p></div>'
 end
 
 local function label_html(id, f, by_ai, text)
@@ -49629,7 +49632,7 @@ local EXTRA = { number = ' inputmode="decimal"', integer = ' inputmode="numeric"
 
 local function field_html(e, v, f, env)
     local n = int(v.n)
-    local id, value = "read-" .. n .. "-" .. f.name, v[f.name]
+    local id, value = field_id(n, f.name), v[f.name]
     -- (What the hub has worked out, or she has changed, is not the AI's.)
     local by_ai = value ~= nil and not v.hers[f.name] and e[f.name] ~= nil and not f.hub and not (v.worked and v.worked[f.name])
     if f.type == "people" then
@@ -49664,7 +49667,7 @@ local function field_html(e, v, f, env)
 end
 
 local function kind_html(v)
-    local id, options = "read-" .. int(v.n) .. "-kind", {}
+    local id, options = field_id(v.n, "kind"), {}
     for i, k in ipairs(R.KINDS) do options[i] = U.option(k.key, k.label, k.key == v.kind) end
     return group(int(v.n), { name = "kind", type = "enum" }, '<label for="' .. id .. '">This is</label>' .. U.select(id, "kind", table.concat(options)))
 end
@@ -49806,7 +49809,7 @@ local function whose_html(v, env)
     if #home == 0 then home = env.people end
     if v.whose and not contains((function() local ids = {} for i, p in ipairs(home) do ids[i] = p.id end return ids end)(), v.whose) then home[#home + 1] = H.person_in(env, v.whose) end
     if #home == 0 then return "" end
-    local id = "read-" .. int(v.n) .. "-whose"
+    local id = field_id(v.n, "whose")
     return '<fieldset class="fh-kinds fh-read-whose" data-read-field="whose" data-read-type="person"><legend>Whose job?</legend>'
         .. names_html(id, "whose", "radio", home, function(p) return p == v.whose end, { { value = "", label = "Nobody yet", on = v.whose == nil } }) .. "</fieldset>"
 end
