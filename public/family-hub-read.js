@@ -792,7 +792,11 @@
           hub.say('The photo is on the device it was taken with. Choose it again first.', { bad: true });
           return;
         }
-        await hub.keepFiles('fh-capture-photos', pictures);
+        // Without a place for them on this device they would be gone with the reading.
+        if (!await hub.keepFiles('fh-capture-photos', pictures)) {
+          hub.say('This browser has no room to take the photo along. Add it in the box itself.', { bad: true });
+          return;
+        }
         try {
           sessionStorage.setItem('fh-capture-begun', JSON.stringify({ line: page().dataset.hint, hand: { kind: 'memory', touched: 'kind' }, was: 'memory', photos: true, at: Date.now() }));
         } catch { /* a browser that keeps nothing */ }

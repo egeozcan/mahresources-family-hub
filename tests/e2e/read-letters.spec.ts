@@ -347,6 +347,12 @@ test('nothing on it for the hub: once more with a word, or a memory after all', 
   await expect(page.locator('#read-title')).toHaveText('Check what was read');
   expect(ai.text()).toContain('the small print');
   expect(ai.pictures()).toBe(1);
+  // A browser that has no room for the photo: the reading is not thrown away with it.
+  await page.evaluate(() => { IDBObjectStore.prototype.put = () => { throw new DOMException('full', 'QuotaExceededError'); }; });
+  await page.click('#read-memory');
+  await expect(page.locator('#fh-toast')).toContainText('no room to take the photo along');
+  await page.reload();
+  await expect(page.locator('#read-title')).toHaveText('Check what was read');
   await page.click('#read-memory');
   await expect(page).toHaveURL(/family-hub(#fh-capture)?$/);
   await expect(page.locator('#fh-capture-photos-chosen li')).toHaveCount(1);
