@@ -941,7 +941,9 @@ end
 
 -- Words that tell nothing about what it is: "take Helga to", "appointment at".
 local EMPTY = {}
-for word in ("the and for from with take takes drive drives bring brings pick picks collect fetch drop goes going see meet have has get off out this that our her his appt appointment session class lesson early late shift"):gmatch("%a+") do EMPTY[word] = true end
+for word in ("the and for from with take takes drive drives bring brings pick picks collect fetch drop goes going see meet have has get off out this that our her his appt appointment session class lesson early late shift "
+    .. "der die das den dem des ein eine einen einem einer und oder für fuer mit ohne vom von zum zur bei beim nach aus auf vor bis über ins ist sind wird hat haben unser unsere unseren ihr ihre sein seine mein meine dein deine kein keine alle "
+    .. "bringen holen abholen hinbringen fahren gehen kommen treffen termin stunde kurs klasse früh spät dienst schicht uhr"):gmatch("[%a\128-\255]+") do EMPTY[word] = true end
 local function telling(title, people)
     local out = {}
     for word in tostring(title):lower():gmatch("[%w\128-\255]+") do

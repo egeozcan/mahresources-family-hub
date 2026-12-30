@@ -3584,6 +3584,15 @@ do
   eq(there and there.label, "Spät 14:15", "and “Jonas off” finds it")
   lib.group[spaet] = nil
 
+  -- What it is called and when says that it is there already, and "für" and "mit" say nothing.
+  local talk = add("group", "event", "Gespräch mit der Schule für Lena", { date = "2026-12-29", time = "16:00" })
+  for title, want in pairs({ ["Kuchen für das Fest mit Oma"] = false, ["Termin bei der Bank"] = false, ["Schule: Gespräch"] = talk }) do
+    lib.calendar = lib.group
+    local item = FH.asks.double({ kind = "event", title = title, date = "2026-12-29", time = "16:00" }, env)
+    eq(item and item.id or false, want, title)
+  end
+  lib.group[talk] = nil
+
   -- The row of a person: a shift, as behind the name.
   for text, want in pairs({ early = "event early shift", Late = "event Late shift", night = "event night shift", free = "event off", work = "event work shift", ["early every weekday"] = "event early shift",
     ["late for school"] = "todo late for school", ["work on the shelf"] = "todo work on the shelf", ["early 6-14"] = "event early shift" }) do
