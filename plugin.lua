@@ -49761,13 +49761,14 @@ end)
 
 -- (The undos in BACK are no ops: only a reading runs them, and nobody who sends a request. They delete people and contracts.)
 
--- What hangs on a group beside the files given: jobs of the new person, a second paper of the contract.
+-- Whether something hangs on a group beside the files given: a job of the new person, a second paper of the contract, a tie
+-- to somebody.
 local function hangs_on(id, but)
-    for _, query in ipairs({ "type = note AND (owner = %s OR groups = %s)", "type = group AND owner = %s", "type = resource AND (owner = %s OR groups = %s)" }) do
+    for _, query in ipairs({ "type = note AND (owner = %s OR groups = %s)", "type = group AND parent = %s", "type = resource AND (owner = %s OR groups = %s)" }) do
         local found = A.must(mah.db.mrql_query((query:gsub("%%s", U.int(id))) .. " ORDER BY id ASC", { limit = 100, scope = "global" }))
         for _, row in ipairs(found.items or {}) do if not (query:find("resource", 1, true) and contains(but, row.id)) then return true end end
     end
-    return false
+    return FH.kin.can_read() and #A.must(mah.db.list_group_relations({ group_id = id, limit = 1 })) > 0
 end
 
 -- Takes back a contact or a contract that was made from a card or a letter, with the files that came with it.
