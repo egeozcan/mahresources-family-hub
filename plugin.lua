@@ -28088,6 +28088,29 @@ local function need_servings(v)
     error({ user = "For how many is it? Write a number, like 4.", field = "servings" }, 0)
 end
 
+-- How long it takes, as she typed it, "20", "20 min" or "1 h 30": the minutes, or nil for an empty field.
+local function need_minutes(v, field)
+    local text = A.text(v, 40):lower():gsub("%.%s*$", "")
+    if text == "" then return nil end
+    local hours, rest = text:match("^(%d%d?)%s*[hs]%a*%.?%s*(.*)$")
+    if not hours then hours, rest = text:match("^(%d%d?):(%d%d)$") end
+    local n = (rest or text):match("^(%d%d?%d?%d?)$") or (rest or text):match("^(%d%d?%d?%d?)%s*m[%a%.]*$")
+    if n or hours and rest == "" then return (tonumber(hours) or 0) * 60 + (tonumber(n) or 0) end
+    error({ user = "How long does that take? Write the minutes, like 20.", field = field }, 0)
+end
+W.MINUTES = { "prep_minutes", "cook_minutes" }
+
+-- What a recipe is, as its form says it: "dinner", "other" for no dinner, or one of the courses. The course to
+-- store, or nil for a new dinner, which goes without. What it was, `was`, changes only when it is said to be another.
+local function course_of(meal, was)
+    if was and meal == "main" then meal = "dinner" end
+    if type(meal) ~= "string" or meal == was then return nil end
+    if meal == "dinner" then return was and "main" or nil end
+    if meal == "other" then return not W.NO_DINNER[was] and "baking" or nil end
+    for _, kind in ipairs(W.WHAT_IT_IS) do if kind[1] == meal then return meal end end
+    return meal == "main" and meal or nil
+end
+
 -- Takes the lines that are only an address out of the ingredients: "https://...", "Source: www...".
 -- Returns the others, and that address. `link` is the one she gave already.
 local function take_link(typed, link)
@@ -28149,7 +28172,8 @@ A.op("recipe_add", function(args, env)
     if link then how = from_link(link) .. (how ~= "" and "\n\n" .. how or "") end
     -- A recipe that is a link says nothing else.
     if how ~= "" then text = (text ~= "" and text .. "\n\n" or "") .. (link and #items == 0 and A.text(args.how, 15000) == "" and not steps and "" or W.HOW .. "\n\n") .. how end
-    local meta = { servings = servings, course = args.meal == "other" and "baking" or nil }
+    local meta = { servings = servings, course = course_of(args.meal) }
+    for _, key in ipairs(W.MINUTES) do meta[key] = need_minutes(args[key], key) end
     local note = A.create_note(env.tax, "recipe", { name = name, description = text, meta = next(meta) and meta or nil })
     env.written = { id = note.id, name = name, meta = meta }
     local with = FH.memories.keep_with(env, args, "recipe", { note.id })
@@ -28184,7 +28208,7 @@ A.op("recipe_add", function(args, env)
         planned = planned .. " “" .. stand_in.label .. "” is off the shopping list, for its ingredients can go there now."
     end
     -- A cake is not planned for a dinner, but its ingredients are bought.
-    if #items > 0 and args.meal == "other" and offer and not shops then offer = { label = "Put its ingredients on the list", op = { op = "recipe_shop", id = note.id } } end
+    if #items > 0 and W.NO_DINNER[meta.course] and offer and not shops then offer = { label = "Put its ingredients on the list", op = { op = "recipe_shop", id = note.id } } end
     -- There is nothing to put on the list yet.
     if #items == 0 and shops then offer = nil end
     return {
@@ -28246,7 +28270,8 @@ end)
 -- Changing a recipe
 -- ---------------------------------------------------------------------------
 
--- A recipe in the fields of the form that writes one, { name, link, servings, ingredients, how }. The link
+-- A recipe in the fields of the form that writes one, { name, link, servings, prep_minutes, cook_minutes, meal,
+-- ingredients, how }. The link
 -- is the line that says where it is from, and stands with `how`; `said` has both. A field
 -- is nil where the words do not stand in one piece of its own text: they are changed on the page
 -- of the recipe. `place` has the lines of each, `raw` all lines of the text as they are written, and
@@ -28254,7 +28279,10 @@ end)
 function W.recipe_parts(note)
     local at, found, _, lines = own_text(note), W.ingredients(note)
     local from = at.id or "description"
-    local out = { name = note.name or "", servings = tostring(W.servings(note) or ""), meal = W.is_sweet(note) and "other" or "dinner", at = at, raw = {}, read = {}, place = {} }
+    local out = { name = note.name or "", servings = tostring(W.servings(note) or ""), at = at, raw = {}, read = {}, place = {} }
+    local meta = FH.shopping.meta_of(note)
+    out.meal = meta.course ~= "main" and course_of(meta.course) or W.is_sweet(note) and "other" or "dinner"
+    for _, key in ipairs(W.MINUTES) do out[key] = tonumber(meta[key]) and U.int(meta[key]) or "" end
     local all, whole = at.text:gsub("\r\n?", "\n") .. "\n", true
     for line in all:gmatch("(.-)\n") do out.raw[#out.raw + 1] = line end
     for _, line in ipairs(lines) do
@@ -28382,7 +28410,7 @@ end
 -- the form was opened with. The browser keeps what she typed.
 local function not_over_newer(parts, args)
     local newer, any = { form = A.text(args.form) }, false
-    for _, key in ipairs({ "name", "link", "servings", "meal", "ingredients", "how" }) do
+    for _, key in ipairs({ "name", "link", "servings", "prep_minutes", "cook_minutes", "meal", "ingredients", "how" }) do
         local now, was, mine = FH.util.trim(parts[key] or ""), args["was_" .. key], args[key]
         if mine ~= nil and type(was) == "string" and long_text(was) ~= now and long_text(mine) ~= now then newer[key], any = now, true end
     end
@@ -28431,15 +28459,18 @@ A.op("recipe_change", function(args, env)
     local many = steps and steps.many
     local servings = args.servings ~= nil and (need_servings(args.servings) or A.NONE) or many and (parts.servings or "") == "" and need_servings(many) or nil
     if servings == (tonumber(parts.servings) or A.NONE) then servings = nil end
-    -- "No dinner" is any course that is none; which one it is stays as it was chosen on its page.
-    local course = (args.meal == "other" or args.meal == "dinner") and args.meal ~= parts.meal and (args.meal == "other" and "baking" or "main") or nil
+    local facts = { servings = servings, course = course_of(args.meal, parts.meal) }
+    for _, key in ipairs(W.MINUTES) do
+        local minutes = args[key] ~= nil and (need_minutes(args[key], key) or A.NONE) or nil
+        if minutes ~= (tonumber(parts[key]) or A.NONE) then facts[key] = minutes end
+    end
     local photos, there = A.resource_ids(args.resource_ids), {}
     local known = name:lower() ~= parts.name:lower() and W.recipes_named(env.tax, { name })[name:lower()]
     if known and known.id ~= note.id then
         error({ user = "There is a recipe called " .. known.name .. " already. Choose another name.", url = FH.core.entity_url("note", U.int(known.id)) }, 0)
     end
     local text = (typed or how) and rewritten(parts, typed, how) or at.text
-    if name == parts.name and text == at.text and not servings and not course and #photos == 0 then return { message = "Nothing to change." } end
+    if name == parts.name and text == at.text and next(facts) == nil and #photos == 0 then return { message = "Nothing to change." } end
     local undo = { op = "recipe_back", id = note.id }
     for _, row in ipairs(#photos > 0 and FH.memories.held("note", note.id) or {}) do there[row.id] = true end
     local with = FH.memories.keep_with(env, args, "recipe", { note.id })
@@ -28447,7 +28478,7 @@ A.op("recipe_change", function(args, env)
         undo.photos, undo.fresh = {}, with.undo.fresh
         for _, id in ipairs(photos) do if not there[id] then undo.photos[#undo.photos + 1] = id end end
     end
-    if servings or course then undo.servings = A.set_meta("note", note, { servings = servings, course = course }) end
+    if next(facts) then undo.facts = A.set_meta("note", note, facts) end
     if text ~= at.text then
         write_recipe(note, at, text)
         undo.text = { was = at.text, now = text }
@@ -28484,7 +28515,7 @@ A.op("recipe_back", function(args, env)
     local text, name = back("text", at.text), back("name", note.name or "")
     if text then write_recipe(note, at, text) end
     if name then A.write("note", note, { name = name }) end
-    if type(args.servings) == "table" then A.OPS.restore({ kind = "note", id = note.id, set = args.servings.set, unset = args.servings.unset, now = args.servings.now }, env) end
+    if type(args.facts) == "table" then A.OPS.restore({ kind = "note", id = note.id, set = args.facts.set, unset = args.facts.unset, now = args.facts.now }, env) end
     local photos = A.resource_ids(args.photos)
     local drop = FH.memories.only_here(env, A.resource_ids(args.fresh), note.id)
     if #photos > 0 then A.must(mah.db.remove_resources_from_note(note.id, photos)) end
@@ -31749,14 +31780,28 @@ local function text_area(id, name, extra, value)
     return '<textarea class="fh-input" id="' .. id .. '" name="' .. name .. '" ' .. extra .. ">" .. esc(value or "") .. "</textarea>"
 end
 
--- The fields besides the name and the texts, which a new recipe and a changed one share.
-function W.recipe_fields(id, link, servings, meal, part)
+-- The courses of a recipe in words; "dinner" is the main one, or none that was chosen.
+W.WHAT_IT_IS = { { "dinner", "A dinner" }, { "starter", "A starter" }, { "side", "A side dish" }, { "dessert", "A dessert" }, { "baking", "A cake or other baking" },
+    { "breakfast", "A breakfast" }, { "drink", "A drink" }, { "snack", "A snack" } }
+
+-- The fields besides the name and the texts, which a new recipe and a changed one share. `parts` are those of
+-- W.recipe_parts, or what is known of a new one.
+function W.recipe_fields(id, parts, part)
+    local link, servings, meal = parts.link, parts.servings, parts.meal or "dinner"
     local link_field = link and U.field(id .. "-link", "Link (optional)", U.input(id .. "-link", "link", "text", link, 'inputmode="url" maxlength="2000" autocapitalize="off" spellcheck="false" placeholder="https://"')) or ""
     if part == "link" then return link_field end
     local many = U.field(id .. "-servings", "For how many (optional)", U.input(id .. "-servings", "servings", "text", servings, 'inputmode="numeric" maxlength="20"'))
     if part == "many" then return many end
-    return (part and "" or link_field) .. (part == "meal" and "" or many)
-        .. U.field(id .. "-meal", "What it is", U.select(id .. "-meal", "meal", U.option("dinner", "A dinner", meal ~= "other") .. U.option("other", "No dinner: a cake, breakfast, a drink", meal == "other")))
+    local function minutes(name, label)
+        return U.field(id .. "-" .. name, label, U.input(id .. "-" .. name, name .. "_minutes", "text", parts[name .. "_minutes"], 'inputmode="numeric" maxlength="20"'))
+    end
+    local kinds = {}
+    for i, kind in ipairs(W.WHAT_IT_IS) do kinds[i] = U.option(kind[1], kind[2], meal == kind[1]) end
+    -- Its name says so, and nobody has yet.
+    if meal == "other" then table.insert(kinds, 1, U.option("other", "No dinner", true)) end
+    return (part == "meal" and "" or many)
+        .. minutes("prep", "Minutes to prepare it (optional)") .. minutes("cook", "Minutes to cook it (optional)")
+        .. U.field(id .. "-meal", "What it is", U.select(id .. "-meal", "meal", table.concat(kinds)))
 end
 
 -- A new recipe with just what the shopping list needs. The dinners of the week that are
@@ -31788,16 +31833,16 @@ local function recipe_form(view, other)
             .. table.concat(dishes) .. "</div>") or "")
         .. U.field("recipe-name", "Name of the dish", U.input("recipe-name", "name", "text", name, 'required maxlength="200"' .. (day and ' aria-describedby="recipe-day"' or "")))
         .. (day and '<p class="fh-muted" id="recipe-day">It becomes the dinner on ' .. esc(D.short(day, view.today)) .. ".</p>" or "")
-        .. (link and W.recipe_fields("recipe", link, nil, nil, "link") or "")
+        .. (link and W.recipe_fields("recipe", { link = link }, "link") or "")
         .. (link and '<p class="fh-muted">Copy the ingredients from that page and paste them here, all at once.</p>' or "")
         .. U.field("recipe-ingredients", "Ingredients, one per line (now or later)", text_area("recipe-ingredients", "ingredients", (INGREDIENTS_HINT:gsub(" required", ""))))
-        .. W.recipe_fields("recipe", nil, guess and U.int(guess) or nil, nil, "many")
+        .. W.recipe_fields("recipe", { servings = guess and U.int(guess) }, "many")
         -- What can wait is folded: on a phone the button stands right below.
         .. '<details class="fh-fold" id="recipe-more"><summary id="recipe-more-open">' .. (link and "More: steps, photos, or a cake" or "More: steps, link, photos, or a cake") .. "</summary>"
         .. U.field("recipe-how", "How to make it (optional)", text_area("recipe-how", "how", 'rows="3" maxlength="15000"'))
-        .. (link and "" or W.recipe_fields("recipe", "", nil, nil, "link"))
+        .. (link and "" or W.recipe_fields("recipe", { link = "" }, "link"))
         .. '<div class="fh-field">' .. U.photos_input("recipe-photos", "") .. "</div>"
-        .. W.recipe_fields("recipe", nil, nil, nil, "meal") .. "</details>"
+        .. W.recipe_fields("recipe", {}, "meal") .. "</details>"
         .. '<button type="submit" class="fh-btn fh-btn--main" id="recipe-save">Save the recipe</button></form></details>'
 end
 
@@ -31912,9 +31957,9 @@ local function change_form(recipe, open)
         .. U.field(id .. "-name", "Name of the dish", U.input(id .. "-name", "name", "text", recipe.name, 'required maxlength="200"'))
         .. (parts.ingredients == "" and W.recipe_photos(recipe.id, recipe.name) or "")
         .. (parts.ingredients and U.field(id .. "-text", "Ingredients, one per line", text_area(id .. "-text", "ingredients", parts.ingredients ~= "" and INGREDIENTS_HINT or INGREDIENTS_HINT:gsub(" required", ""), parts.ingredients)) or "")
-        .. W.recipe_fields(id, nil, parts.servings, parts.meal, "rest")
+        .. W.recipe_fields(id, parts, "rest")
         .. (parts.how and U.field(id .. "-how", "How to make it (optional)", text_area(id .. "-how", "how", 'rows="' .. (open and 8 or 3) .. '" maxlength="15000"', parts.how)) or "")
-        .. W.recipe_fields(id, parts.link, nil, nil, "link")
+        .. W.recipe_fields(id, parts, "link")
         .. '<div class="fh-field">' .. U.photos_input(id .. "-photos", "") .. "</div>"
         .. (#own > 0 and ('<p class="fh-muted">Its ' .. table.concat(own, " and ") .. " stand in several places: " .. U.link(FH.core.entity_url("note", U.int(recipe.id)), "change them on the page of the recipe") .. ".</p>") or "")
         .. '<button type="submit" class="fh-btn fh-btn--main">Save the recipe</button></form></details>'
@@ -32292,7 +32337,7 @@ FH.css.add([[
 .fh-need:has(.fh-actions){flex-wrap:wrap;row-gap:.35rem}.fh-need:has(.fh-actions) p{flex:1 1 100%}.fh-need .fh-actions{margin:0}
 .fh-need .fh-btn{flex:none}
 .fh-need__look[open]{flex:1 0 100%}.fh-need .fh-need__look{margin:0}.fh-need__look form p{flex:none;margin:.5rem 0}.fh-need__look[open]+*{display:none}
-.fh-hub input[name=servings]{max-width:7rem}
+.fh-hub input[name=servings],.fh-hub input[name$=_minutes]{max-width:7rem}
 .fh-correct{display:flex;flex-wrap:wrap;gap:0 .35rem;margin:.75rem 0 0}
 .fh-unsized{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .5rem;margin:.5rem 0}
 .fh-unsized p{flex:1 0 100%;margin:0}

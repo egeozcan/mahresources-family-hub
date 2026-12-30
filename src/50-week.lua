@@ -2948,14 +2948,28 @@ local function text_area(id, name, extra, value)
     return '<textarea class="fh-input" id="' .. id .. '" name="' .. name .. '" ' .. extra .. ">" .. esc(value or "") .. "</textarea>"
 end
 
--- The fields besides the name and the texts, which a new recipe and a changed one share.
-function W.recipe_fields(id, link, servings, meal, part)
+-- The courses of a recipe in words; "dinner" is the main one, or none that was chosen.
+W.WHAT_IT_IS = { { "dinner", "A dinner" }, { "starter", "A starter" }, { "side", "A side dish" }, { "dessert", "A dessert" }, { "baking", "A cake or other baking" },
+    { "breakfast", "A breakfast" }, { "drink", "A drink" }, { "snack", "A snack" } }
+
+-- The fields besides the name and the texts, which a new recipe and a changed one share. `parts` are those of
+-- W.recipe_parts, or what is known of a new one.
+function W.recipe_fields(id, parts, part)
+    local link, servings, meal = parts.link, parts.servings, parts.meal or "dinner"
     local link_field = link and U.field(id .. "-link", "Link (optional)", U.input(id .. "-link", "link", "text", link, 'inputmode="url" maxlength="2000" autocapitalize="off" spellcheck="false" placeholder="https://"')) or ""
     if part == "link" then return link_field end
     local many = U.field(id .. "-servings", "For how many (optional)", U.input(id .. "-servings", "servings", "text", servings, 'inputmode="numeric" maxlength="20"'))
     if part == "many" then return many end
-    return (part and "" or link_field) .. (part == "meal" and "" or many)
-        .. U.field(id .. "-meal", "What it is", U.select(id .. "-meal", "meal", U.option("dinner", "A dinner", meal ~= "other") .. U.option("other", "No dinner: a cake, breakfast, a drink", meal == "other")))
+    local function minutes(name, label)
+        return U.field(id .. "-" .. name, label, U.input(id .. "-" .. name, name .. "_minutes", "text", parts[name .. "_minutes"], 'inputmode="numeric" maxlength="20"'))
+    end
+    local kinds = {}
+    for i, kind in ipairs(W.WHAT_IT_IS) do kinds[i] = U.option(kind[1], kind[2], meal == kind[1]) end
+    -- Its name says so, and nobody has yet.
+    if meal == "other" then table.insert(kinds, 1, U.option("other", "No dinner", true)) end
+    return (part == "meal" and "" or many)
+        .. minutes("prep", "Minutes to prepare it (optional)") .. minutes("cook", "Minutes to cook it (optional)")
+        .. U.field(id .. "-meal", "What it is", U.select(id .. "-meal", "meal", table.concat(kinds)))
 end
 
 -- A new recipe with just what the shopping list needs. The dinners of the week that are
@@ -2987,16 +3001,16 @@ local function recipe_form(view, other)
             .. table.concat(dishes) .. "</div>") or "")
         .. U.field("recipe-name", "Name of the dish", U.input("recipe-name", "name", "text", name, 'required maxlength="200"' .. (day and ' aria-describedby="recipe-day"' or "")))
         .. (day and '<p class="fh-muted" id="recipe-day">It becomes the dinner on ' .. esc(D.short(day, view.today)) .. ".</p>" or "")
-        .. (link and W.recipe_fields("recipe", link, nil, nil, "link") or "")
+        .. (link and W.recipe_fields("recipe", { link = link }, "link") or "")
         .. (link and '<p class="fh-muted">Copy the ingredients from that page and paste them here, all at once.</p>' or "")
         .. U.field("recipe-ingredients", "Ingredients, one per line (now or later)", text_area("recipe-ingredients", "ingredients", (INGREDIENTS_HINT:gsub(" required", ""))))
-        .. W.recipe_fields("recipe", nil, guess and U.int(guess) or nil, nil, "many")
+        .. W.recipe_fields("recipe", { servings = guess and U.int(guess) }, "many")
         -- What can wait is folded: on a phone the button stands right below.
         .. '<details class="fh-fold" id="recipe-more"><summary id="recipe-more-open">' .. (link and "More: steps, photos, or a cake" or "More: steps, link, photos, or a cake") .. "</summary>"
         .. U.field("recipe-how", "How to make it (optional)", text_area("recipe-how", "how", 'rows="3" maxlength="15000"'))
-        .. (link and "" or W.recipe_fields("recipe", "", nil, nil, "link"))
+        .. (link and "" or W.recipe_fields("recipe", { link = "" }, "link"))
         .. '<div class="fh-field">' .. U.photos_input("recipe-photos", "") .. "</div>"
-        .. W.recipe_fields("recipe", nil, nil, nil, "meal") .. "</details>"
+        .. W.recipe_fields("recipe", {}, "meal") .. "</details>"
         .. '<button type="submit" class="fh-btn fh-btn--main" id="recipe-save">Save the recipe</button></form></details>'
 end
 
@@ -3111,9 +3125,9 @@ local function change_form(recipe, open)
         .. U.field(id .. "-name", "Name of the dish", U.input(id .. "-name", "name", "text", recipe.name, 'required maxlength="200"'))
         .. (parts.ingredients == "" and W.recipe_photos(recipe.id, recipe.name) or "")
         .. (parts.ingredients and U.field(id .. "-text", "Ingredients, one per line", text_area(id .. "-text", "ingredients", parts.ingredients ~= "" and INGREDIENTS_HINT or INGREDIENTS_HINT:gsub(" required", ""), parts.ingredients)) or "")
-        .. W.recipe_fields(id, nil, parts.servings, parts.meal, "rest")
+        .. W.recipe_fields(id, parts, "rest")
         .. (parts.how and U.field(id .. "-how", "How to make it (optional)", text_area(id .. "-how", "how", 'rows="' .. (open and 8 or 3) .. '" maxlength="15000"', parts.how)) or "")
-        .. W.recipe_fields(id, parts.link, nil, nil, "link")
+        .. W.recipe_fields(id, parts, "link")
         .. '<div class="fh-field">' .. U.photos_input(id .. "-photos", "") .. "</div>"
         .. (#own > 0 and ('<p class="fh-muted">Its ' .. table.concat(own, " and ") .. " stand in several places: " .. U.link(FH.core.entity_url("note", U.int(recipe.id)), "change them on the page of the recipe") .. ".</p>") or "")
         .. '<button type="submit" class="fh-btn fh-btn--main">Save the recipe</button></form></details>'
@@ -3491,7 +3505,7 @@ FH.css.add([[
 .fh-need:has(.fh-actions){flex-wrap:wrap;row-gap:.35rem}.fh-need:has(.fh-actions) p{flex:1 1 100%}.fh-need .fh-actions{margin:0}
 .fh-need .fh-btn{flex:none}
 .fh-need__look[open]{flex:1 0 100%}.fh-need .fh-need__look{margin:0}.fh-need__look form p{flex:none;margin:.5rem 0}.fh-need__look[open]+*{display:none}
-.fh-hub input[name=servings]{max-width:7rem}
+.fh-hub input[name=servings],.fh-hub input[name$=_minutes]{max-width:7rem}
 .fh-correct{display:flex;flex-wrap:wrap;gap:0 .35rem;margin:.75rem 0 0}
 .fh-unsized{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .5rem;margin:.5rem 0}
 .fh-unsized p{flex:1 0 100%;margin:0}

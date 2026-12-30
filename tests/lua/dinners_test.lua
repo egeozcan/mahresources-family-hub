@@ -1150,11 +1150,57 @@ do
   -- What is no dinner.
   out = run("recipe_change", { id = id, meal = "other", was_meal = "dinner" })
   eq(out.message .. meta().course, "Curry saved.baking", "no dinner")
-  eq(W.recipe_parts(host.stores.note[id]).meal, "other", "so the form says")
+  eq(W.recipe_parts(host.stores.note[id]).meal, "baking", "so the form says")
+  eq(run("recipe_change", { id = id, meal = "other" }).message, "Nothing to change.", "which is none already")
   take(out.undo)
   eq(meta().course, nil, "and back")
+  eq(run("recipe_change", { id = id, meal = "main" }).message, "Nothing to change.", "a dinner is one")
   run("recipe_change", { id = id, course = "x", meal = "nonsense" })
   eq(meta().course, nil, "nothing else")
+  -- How long it takes.
+  out = run("recipe_change", { id = id, prep_minutes = "10 min", was_prep_minutes = "", cook_minutes = "1 h 20", was_cook_minutes = "", meal = "side", was_meal = "dinner", servings = "2", was_servings = "4" })
+  eq(out.message, "Curry saved. It is for 2.", "minutes, course and number in one")
+  parts = W.recipe_parts(host.stores.note[id])
+  eq(table.concat({ meta().prep_minutes, meta().cook_minutes, meta().course, parts.prep_minutes, parts.cook_minutes, parts.meal }, " "), "10 80 side 10 80 side", "each in its field")
+  eq(run("recipe_change", { id = id, prep_minutes = "10", cook_minutes = "80 minutes", meal = "side" }).message, "Nothing to change.", "the same in other words")
+  local _, newer = run("recipe_change", { id = id, prep_minutes = "15", was_prep_minutes = "" })
+  truthy(newer and newer:find("was changed since you opened it", 1, true), "nothing newer is overwritten")
+  local cleared = run("recipe_change", { id = id, cook_minutes = "", was_cook_minutes = "80" })
+  eq(meta().cook_minutes, nil, "emptied")
+  take(cleared.undo)
+  eq(meta().cook_minutes, 80, "and back")
+  take(out.undo)
+  eq(tostring(meta().prep_minutes) .. tostring(meta().cook_minutes) .. tostring(meta().course) .. meta().servings, "nilnilnil4", "one Undo for all of them")
+  for typed, want in pairs({ ["20"] = 20, ["0"] = 0, ["45 Min."] = 45, ["1 hour"] = 60, ["2 hours 5 minutes"] = 125, ["1:30"] = 90, ["1 Std. 15 Min."] = 75, ["1h30"] = 90 }) do
+    run("recipe_change", { id = id, prep_minutes = typed })
+    eq(meta().prep_minutes, want, typed)
+  end
+  for _, bad in ipairs({ "long", "-5", "20 onions", "123456", "1.5" }) do
+    eq(select(2, run("recipe_change", { id = id, cook_minutes = bad })), "How long does that take? Write the minutes, like 20.", bad)
+    eq(select(2, run("recipe_add", { name = "Stew " .. bad, prep_minutes = bad, week = NEXT })), "How long does that take? Write the minutes, like 20.", bad)
+  end
+  -- The form has a field for each, with what is known in it, and every course of the carrier.
+  start()
+  local tart = run("recipe_add", { name = "Onion tart", meal = "starter", prep_minutes = "25", cook_minutes = "40", servings = "4", link = "example.org/tart", ingredients = "4 onions", how = "Bake it.", week = NEXT })
+  id = next(host.stores.note)
+  eq(table.concat({ meta().course, meta().prep_minutes, meta().cook_minutes, meta().servings }, " "), "starter 25 40 4", "a new one has them all")
+  local form = W.body(env(TODAY, { change = tostring(id) }))
+  truthy(form:find('name="prep_minutes" type="text" value="25"', 1, true) and form:find('name="cook_minutes" type="text" value="40"', 1, true), "the minutes in the form")
+  truthy(form:find('<option value="starter" selected>', 1, true), "and what it is")
+  form = W.body(env(TODAY, { recipes = "1" }))
+  truthy(form:find('id="recipe-prep" name="prep_minutes" type="text" value=""', 1, true) and form:find('id="recipe-cook" name="cook_minutes"', 1, true), "the form of a new one has them, too")
+  truthy(form:find('<option value="dinner" selected>', 1, true), "a dinner unless she says otherwise")
+  for _, field in ipairs(FH.carrier.recipe.fields) do
+    for _, course in ipairs(field.key == "course" and field.options or {}) do
+      truthy(course.value == "main" or form:find('<option value="' .. course.value .. '"', 1, true), course.value)
+    end
+  end
+  take(tart.undo)
+  eq(next(host.stores.note), nil, "gone with one Undo")
+  recipe("Banana bread", "- 3 bananas")
+  id = next(host.stores.note)
+  truthy(W.body(env(TODAY, { change = tostring(id) })):find('<option value="other" selected>No dinner</option>', 1, true), "what only its name says stays unsaid")
+  eq(run("recipe_change", { id = id, meal = "breakfast", was_meal = "other" }).message .. P.decode(host.stores.note[id].meta).course, "Banana bread saved.breakfast", "until she says it")
   start()
   run("recipe_add", { name = "Porridge", meal = "other", ingredients = "100 g oats", week = NEXT })
   eq(meta and P.decode(host.stores.note[next(host.stores.note)].meta).course, "baking", "a new one, too")
@@ -1705,7 +1751,7 @@ do -- Who cooks, and what a recipe needs without a day
   out = run("shop_add", { text = "ingredients for lentl soup" })
   truthy(out.message:find("Nothing was added", 1, true) and out.offer.choices[1].label == "Lentil soup", "a slip is asked about: " .. out.message)
 
-  out = run("recipe_add", { name = "Nut roll", meal = "other", ingredients = "200 g walnuts", week = THIS })
+  out = run("recipe_add", { name = "Nut roll", meal = "snack", ingredients = "200 g walnuts", week = THIS })
   eq(out.offer and out.offer.label, "Put its ingredients on the list", "a cake is not planned")
   local page = W.body(env(nil, { recipes = "1" }))
   truthy(page:find("Onto the list: the ingredients of Nut roll", 1, true), "on the page of all recipes")
