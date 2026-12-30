@@ -608,7 +608,7 @@ end
 function CREATE.note(read, _, env)
     read.date, read.also, read.with = nil, nil, nil
     local name, text = A.name_of(read.title)
-    return "note", A.create_note(env.tax, nil, { name = name, description = text, owner_id = read.person_id }), "Note saved"
+    return "note", A.create_note(env.tax, nil, { name = name, description = in_full(read, text), owner_id = read.person_id }), "Note saved"
 end
 
 function CREATE.todo(read, _, env)
@@ -1531,7 +1531,7 @@ A.op("recreate", function(args, env)
     if kind == "group" and type(args.memories) == "table" then FH.memories.stand_with(env, row.id, args.memories) end
     -- The dinners that meant this recipe mean it again.
     if args.carrier == "recipe" then FH.week.tie(env, row.id, args.name) end
-    return { message = "Back again." }
+    return { message = "Back again.", back_as = row.id }
 end)
 
 local function put_back(row, args)
@@ -3439,6 +3439,11 @@ function A.run(ctx)
     A.limited_to = type(p) == "table" and U.positive_int(p.scopeGroupId) or nil
     local good, result = atomic(fn, args, env)
     drop_files(result)
+    -- It has only looked, and has something to ask first: no page has to be drawn again, and the ticket is still good.
+    if good and result.unwritten then
+        result.unwritten, result.ok = nil, true
+        return answer(ctx, 200, result)
+    end
     if good then
         mah.kv.set(A.CHANGES, (tonumber(mah.kv.get(A.CHANGES)) or 0) + 1)
         result.ok = true

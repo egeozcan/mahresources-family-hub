@@ -14585,7 +14585,7 @@ end
 function CREATE.note(read, _, env)
     read.date, read.also, read.with = nil, nil, nil
     local name, text = A.name_of(read.title)
-    return "note", A.create_note(env.tax, nil, { name = name, description = text, owner_id = read.person_id }), "Note saved"
+    return "note", A.create_note(env.tax, nil, { name = name, description = in_full(read, text), owner_id = read.person_id }), "Note saved"
 end
 
 function CREATE.todo(read, _, env)
@@ -15508,7 +15508,7 @@ A.op("recreate", function(args, env)
     if kind == "group" and type(args.memories) == "table" then FH.memories.stand_with(env, row.id, args.memories) end
     -- The dinners that meant this recipe mean it again.
     if args.carrier == "recipe" then FH.week.tie(env, row.id, args.name) end
-    return { message = "Back again." }
+    return { message = "Back again.", back_as = row.id }
 end)
 
 local function put_back(row, args)
@@ -17416,6 +17416,11 @@ function A.run(ctx)
     A.limited_to = type(p) == "table" and U.positive_int(p.scopeGroupId) or nil
     local good, result = atomic(fn, args, env)
     drop_files(result)
+    -- It has only looked, and has something to ask first: no page has to be drawn again, and the ticket is still good.
+    if good and result.unwritten then
+        result.unwritten, result.ok = nil, true
+        return answer(ctx, 200, result)
+    end
     if good then
         mah.kv.set(A.CHANGES, (tonumber(mah.kv.get(A.CHANGES)) or 0) + 1)
         result.ok = true
@@ -50123,6 +50128,1074 @@ function R.register_pages()
         mah.action({ id = "read", label = "Read into the Family hub with AI", entity = "resource", agent = "read", filters = { content_types = types } })
     end
 end
+end
+
+-- ===== src/63-read-entries.lua =====
+do
+-- Save for what an AI has read, first part: what the box can save goes through the box's own ops, so that an entry from a
+-- letter and the same one typed end the same; and what is there already is changed by the ops that change it by hand.
+--
+--   FH.read.saving.NEW[kind](v, does, files, env)     writes a new one and answers like an op: { message, undo, offer, url,
+--                                                     drop }, and `notes`, sentences of what else there is to say
+--   FH.read.saving.DO[what](v, does, files, env)      does the same to one that is there
+--   FH.read.saving.BACK[op](args, env)                undos that only a reading can run (src/63-read-papers.lua)
+--
+-- `v` is the entry and `does` what it does, as FH.read.view has them; `files` are those to be kept with it, a list of
+-- { n, id, fresh, image }. `env` is that of the op, for all entries of a letter: env.taken_off are the days that an entry
+-- before this one has taken off, env.rounds the single rounds that one has made an entry of its own.
+
+FH.read.saving = { NEW = {}, DO = {}, BACK = {} }
+local S, R, N = FH.read.saving, FH.read, FH.readings
+local A, M, D, U, H, C = FH.actions, FH.memories, FH.dates, FH.ui, FH.hub, FH.capture
+local contains, copy = FH.util.contains, FH.util.copy
+
+local function quoted(name) return "\226\128\156" .. A.brief(name) .. "\226\128\157" end
+local function url_of(kind, id) return FH.core.entity_url(kind, U.int(id)) end
+local function again(item) return (item.repeats or "") ~= "" end
+local function ops_of(undo, into)
+    into = into or {}
+    for _, op in ipairs(undo and undo.op == "undo_all" and undo.ops or {}) do ops_of(op, into) end
+    if undo and undo.op ~= "undo_all" then into[#into + 1] = undo end
+    return into
+end
+
+-- Adds what a second op has done for the same entry: its undo goes in front, its message behind.
+local function join(out, more)
+    if not more then return out end
+    if more.undo then out.undo = out.undo and A.undo_with(out.undo, ops_of(more.undo)) or more.undo end
+    if (more.message or "") ~= "" then out.message = (out.message and out.message .. " " or "") .. more.message end
+    for _, id in ipairs(more.drop or {}) do
+        out.drop = out.drop or {}
+        table.insert(out.drop, id)
+    end
+    for _, one in ipairs(more.notes or {}) do
+        out.notes = out.notes or {}
+        table.insert(out.notes, one)
+    end
+    out.offer, out.url = out.offer or more.offer, out.url or more.url
+    return out
+end
+
+-- ---------------------------------------------------------------------------
+-- What the box can save
+-- ---------------------------------------------------------------------------
+
+local function names_of(ids, env, but)
+    local out = {}
+    for _, id in ipairs(type(ids) == "table" and ids or {}) do
+        local p = id ~= but and H.person_in(env, id) or nil
+        if p and not contains(out, p.short) then out[#out + 1] = p.short end
+    end
+    return out
+end
+local function bring_of(list) return list and #list > 0 and { "Please bring:", unpack(list) } or nil end
+local function below(...)
+    local out = {}
+    for _, text in ipairs({ ... }) do if text ~= "" then out[#out + 1] = text end end
+    return #out > 0 and table.concat(out, "\n\n") or nil
+end
+
+-- An entry as the box's reader would have it (`read` in src/36-actions.lua).
+local function as_typed(v, env)
+    local about, title = type(v.about) == "table" and v.about or {}, M.cut(v.title, A.TITLE_MAX)
+    if v.kind == "shopping" then return { kind = "shopping", title = title, items = v.lines or {} } end
+    -- Two children: nobody can be the owner for both, so the text says whom it is about.
+    local both = #about > 1 and "About " .. FH.shopping.names(names_of(about, env)) .. "." or ""
+    if v.kind == "note" then
+        return { kind = "note", title = title, note = below(v.details or "", both), person_id = #about == 1 and about[1] or nil, hint = C.secret(title .. " " .. (v.details or "")) and C.READ_BY_ALL or nil }
+    end
+    local read = { kind = v.kind, title = title, date = v.date, time = v.time, repeats = v.repeats, until_day = v.repeats and v.repeats_until or nil, skips = v.repeats and v.not_on or nil, note = v.details, bring = bring_of(v.bring) }
+    if v.kind == "todo" then
+        for _, id in ipairs(about) do if #C.all_mentioned(title, env.people) > 0 and contains(names_of(about, env), (H.person_in(env, id) or {}).short) and title:find((H.person_in(env, id) or {}).short, 1, true) then both = "" end end
+        read.person_id, read.note = v.whose, below(v.details or "", both)
+        return read
+    end
+    read.ends_on, read.time_to, read.location, read.event_kind = v.ends_on, v.time_to, v.location, v.event_kind
+    if v.all then read.with = FH.rules.ALL_OF_US return read end
+    read.person_id = about[1]
+    local with = names_of({ unpack(about, 2) }, env)
+    for _, name in ipairs(names_of(v.with, env, about[1])) do if not contains(with, name) then with[#with + 1] = name end end
+    read.with = #with > 0 and table.concat(with, ", ") or nil
+    return read
+end
+
+-- The photos and the PDFs of an entry, { n, id, fresh, image }, as the ops of the box take the first and FH.memories the
+-- second.
+local function ids_of(files, want)
+    local ids, fresh = {}, {}
+    for _, f in ipairs(files or {}) do
+        if want == nil or f.image == want then
+            ids[#ids + 1] = f.id
+            if f.fresh then fresh[#fresh + 1] = f.id end
+        end
+    end
+    return ids, fresh
+end
+
+-- Puts the PDFs with an entry that was made just now, so that its undo takes them along.
+local function with_pdfs(out, carrier, id, files, env)
+    local ids, fresh = ids_of(files, false)
+    if #ids == 0 then return out end
+    local kind = A.stored_as(carrier)
+    M.hold_again(env, kind, id, ids)
+    for _, op in ipairs(ops_of(out.undo)) do
+        if op.op == "remove" and op.id == id then op.op, op.id, op.kind, op.ids, op.fresh = "entry_unsave", nil, nil, { id }, fresh
+        elseif op.op == "entry_unsave" and contains(op.ids, id) or op.op == "recipe_undo" and op.id == id then
+            op.fresh = op.fresh or {}
+            for _, one in ipairs(fresh) do table.insert(op.fresh, one) end
+        end
+    end
+    return join(out, { message = #ids == 1 and "The PDF is kept with it." or "The PDFs are kept with it." })
+end
+
+-- Puts files with an entry that was there before.
+local function with_files(out, carrier, id, files, env)
+    local ids, fresh = ids_of(files)
+    local undo = #ids > 0 and M.put_with(env, carrier, id, ids, fresh) or nil
+    return undo and join(out, { undo = undo, message = #ids == 1 and (files[1].image and "The photo is kept with it." or "The PDF is kept with it.") or "The files are kept with it." }) or out
+end
+
+-- One day of something is off: a round of what repeats, a day of several, or all of it.
+local function take_off(item, day, env)
+    local key = item.carrier .. " " .. U.int(item.id) .. " " .. (day or "")
+    env.taken_off = env.taken_off or {}
+    if env.taken_off[key] then return {} end
+    env.taken_off[key] = true
+    if again(item) and item.last and item.first and item.last > item.first then return A.OPS.block_day({ rule = item.rule, id = item.id, only = item.first, day = day, to = "skip" }, env) end
+    if day and (again(item) or item.only or item.last and item.first and item.last > item.first) then return A.OPS.skip({ rule = item.rule, id = item.id, date = day }, env) end
+    return A.OPS.delete({ carrier = item.carrier, id = item.id, dated = item.carrier == "event" }, env)
+end
+
+local function shift_words(items, env, dated)
+    local out = {}
+    for i, one in ipairs(items) do out[i] = A.brief(one.name) .. (one.time and " " .. one.time or "") .. ((dated or #items > 1) and ", " .. D.short(one.day, env.today) or "") end
+    return table.concat(out, "; ")
+end
+
+local NEW = S.NEW
+local function by_box(v, does, files, env)
+    local out = nil
+    if v.repeats and v.date and v.repeats_until and v.repeats_until < v.date then error({ user = "It would end before it begins. Check the days.", field = "repeats_until" }, 0) end
+    local ids, fresh = ids_of(files, true)
+    for i, part in ipairs(does.parts or { false }) do
+        local read = as_typed(v, env)
+        if part then read.date, read.ends_on = part.from, part.to ~= part.from and part.to or nil end
+        if i == 1 and does.instead then read.hint = "In place of " .. shift_words(does.instead, env) .. "." end
+        local one = A.save(read, { touched = "kind", resource_ids = i == 1 and ids or nil, fresh = i == 1 and fresh or nil }, env, false)
+        if i == 1 and read.saved_as then one = with_pdfs(one, v.kind, read.saved_as, files, env) end
+        out = out and join(out, one) or one
+    end
+    -- (The shift that goes is about another entry, and its undo stands behind.)
+    for _, item in ipairs(does.instead or {}) do
+        local gone = take_off(item, item.day, env)
+        if gone.undo then out.undo = A.undo_with(out.undo, ops_of(gone.undo), true) end
+    end
+    return out
+end
+NEW.event, NEW.todo, NEW.shopping, NEW.note = by_box, by_box, by_box, by_box
+
+local function recipe_args(v, files, env)
+    local form = N.recipe_form(v)
+    local ids, fresh = ids_of(files, true)
+    local function said(n) return n and U.int(n) or nil end
+    return { name = form.name, ingredients = form.ingredients, how = form.how, link = form.link, servings = said(form.servings), prep_minutes = said(form.prep_minutes), cook_minutes = said(form.cook_minutes), meal = form.course,
+        week = env.today, resource_ids = ids, fresh = fresh }
+end
+function NEW.recipe(v, _, files, env)
+    local out = A.OPS.recipe_add(recipe_args(v, files, env), env)
+    return with_pdfs(out, "recipe", env.written.id, files, env)
+end
+
+-- ---------------------------------------------------------------------------
+-- What is there already: added to, changed, moved, called off
+-- ---------------------------------------------------------------------------
+
+local DO = S.DO
+
+-- The one round of a series that an entry before this one has made: it is an entry of its own by now.
+local function round_of(does, env)
+    local item, key = does.item, does.only and does.item.carrier .. " " .. U.int(does.item.id) .. " " .. does.only or ""
+    local made = env.rounds and env.rounds[key]
+    if not made then return item, does.only, key end
+    item = copy(item)
+    item.id, item.repeats = made, nil
+    return item, nil, key
+end
+local function went_to(out, item, only, key, env)
+    local first = only and ops_of(out.undo)[1] or nil
+    local id = first and first.op == "remove" and first.id or item.id
+    if id ~= item.id then
+        env.rounds = env.rounds or {}
+        env.rounds[key] = id
+    end
+    return id
+end
+
+local function add(item, only, f, env)
+    return A.OPS.entry_add({ carrier = item.carrier, id = item.id, only = only, time = f.time, time_to = f.time_to, ends_on = f.ends_on, location = f.location, text = f.details, bring = bring_of(f.bring) }, env)
+end
+local function has(fields) return next(fields or {}) ~= nil end
+
+function DO.add(_, does, files, env)
+    local item, only, key = round_of(does, env)
+    local out = add(item, only, does.fields or {}, env)
+    return with_files(out, item.carrier, went_to(out, item, only, key, env), files, env)
+end
+
+-- Another time, place or day. Of one round only that one changes, and what else the letter says stands with it.
+function DO.change(_, does, files, env)
+    local item, only, key = round_of(does, env)
+    local set, f = does.set or {}, does.fields or {}
+    local args = { rule = item.rule, id = item.id, date = does.to, time = set.time, time_to = set.time_to }
+    local out
+    if only then
+        args.only, args.span, args.time, args.time_to = only, "once", set.time or f.time, set.time_to or f.time_to
+        out = A.this_time(args, { place = set.location or f.location, text = A.in_full({ note = f.details, bring = bring_of(f.bring) }) }, env)
+    else
+        args.location, args.ends_on, args.span = set.location, set.ends_on or does.ends_on, again(item) and "every" or nil
+        out = A.OPS.move(args, env)
+        if has(f) then out = join(out, add(item, nil, f, env)) end
+    end
+    return with_files(out, item.carrier, went_to(out, item, only, key, env), files, env)
+end
+DO.move = DO.change
+
+function DO.series(v, does, files, env)
+    local item, set = does.item, does.set or {}
+    local out = A.OPS.move({ rule = item.rule, id = item.id, only = does.first, date = does.from, span = "every", repeats = does.repeats ~= item.repeats and does.repeats or nil, repeats_until = does.on,
+        time = set.time, time_to = set.time_to, location = item.carrier == "event" and set.location or nil }, env)
+    if v.details or v.bring then out = join(out, add(item, nil, { details = v.details, bring = v.bring }, env)) end
+    return with_files(out, item.carrier, item.id, files, env)
+end
+function DO.ends(_, does, files, env)
+    local item = does.item
+    return with_files(A.OPS.move({ rule = item.rule, id = item.id, span = "every", repeats_until = does.on }, env), item.carrier, item.id, files, env)
+end
+
+-- Called off, on one day or on all from one to another.
+function DO.off(v, does, _, env)
+    local item, from = does.item, does.only or does.date
+    local to, last = does.to or from, item.last or item.first
+    local several = item.first and last and last > item.first
+    local all = {}
+    if again(item) and not several then
+        local row = A.entry((A.stored_as(item.carrier)), item.id, item.carrier, env.tax)
+        all[1] = from
+        for _, iso in ipairs(to > from and D.occurrences(from, item.repeats, D.add(from, 1), D.add(to, 1), row.meta.skips, row.meta.repeats_until) or {}) do all[#all + 1] = iso end
+    elseif several and (does.to or v.shift or R.shift_of(item.name, nil, env.people) or from > item.first) and (from > item.first or to < last) then
+        for i = 0, D.diff(from, to < last and to or last) do all[#all + 1] = D.add(from, i) end
+    elseif several and again(item) then
+        return A.OPS.skip({ rule = item.rule, id = item.id, date = item.first }, env)
+    end
+    if #all == 0 then return A.OPS.delete({ carrier = item.carrier, id = item.id, dated = item.carrier == "event" }, env) end
+    local out, offers = nil, {}
+    for _, day in ipairs(all) do
+        local one = take_off(item, day, env)
+        -- The bag of each of these days is a button of its own.
+        for _, button in ipairs(#all > 1 and S.buttons(one.offer) or {}) do
+            button.label = button.label .. ", " .. D.short(day, env.today)
+            offers[#offers + 1] = button
+        end
+        out = out and join(out, one) or one
+    end
+    if #offers > 0 then out.offer = { choices = offers } end
+    return out
+end
+
+for name, fn in pairs({ quoted = quoted, url_of = url_of, ops_of = ops_of, join = join, below = below, has = has, as_typed = as_typed, ids_of = ids_of, with_pdfs = with_pdfs, take_off = take_off, shift_words = shift_words, recipe_args = recipe_args }) do
+    S[name] = fn
+end
+end
+
+-- ===== src/63-read-papers.lua =====
+do
+-- Save for what an AI has read, second part: what the box cannot save. A paper is the file itself, with its category, its
+-- fields and its owner; a contact is an institution or a person, and a contract has its paper beside it.
+--
+--   op file_paper { id, kind, fields, name, fresh }   files a file of the library as a receipt, an ID, a record or a manual
+--   op file_back                                      its undo
+--
+-- `fresh` says that the file was uploaded for this: it gets a name that says what it is, and goes again with the undo. One
+-- of the library keeps the name she gave it, and goes back to where it was.
+
+local S, R = FH.read.saving, FH.read
+local A, M, U, H = FH.actions, FH.memories, FH.ui, FH.hub
+local P, NEW, DO, BACK = R.parts, S.NEW, S.DO, S.BACK
+local contains, copy = FH.util.contains, FH.util.copy
+local quoted, url_of, below, has, join, ids_of = S.quoted, S.url_of, S.below, S.has, S.join, S.ids_of
+
+-- ---------------------------------------------------------------------------
+-- Papers: the file itself is the entry
+-- ---------------------------------------------------------------------------
+
+-- What a file is by now, and what of it changes: { carrier, name, owner_id, description, set, tags = { ids to have } }. The
+-- "to-file" tag goes. Returns its undo.
+local function file_as(file, to, env)
+    local row = A.entry("resource", file.id, nil, env.tax)
+    local category = FH.core.carrier_id(env.tax, to.carrier)
+    if not category then A.fail("Setup has to run again before this works. Ask an administrator.") end
+    local undo = { op = "file_back", id = row.id, fresh = file.fresh or nil }
+    if row.resourceCategoryId ~= category then
+        undo.category, undo.category_now = row.resourceCategoryId or env.tax.default_resource_category, category
+        A.write("resource", row, { resource_category_id = category })
+    end
+    undo.back = A.set_meta("resource", row, to.set or {})
+    if to.name and to.name ~= row.name then
+        undo.back.name, undo.back.name_now = row.name, to.name
+        A.write("resource", row, { name = to.name })
+    end
+    if to.description and to.description ~= (row.description or "") then
+        undo.back.description, undo.back.description_now = row.description or "", to.description
+        A.write("resource", row, { description = to.description })
+    end
+    if to.owner_id and to.owner_id ~= row.ownerId then
+        -- An event that has it keeps it, as one of its files.
+        local held = row.ownerId and pcall(A.entry, "group", row.ownerId, "event", env.tax)
+        if held then
+            A.must(mah.db.add_groups("resource", row.id, { row.ownerId }))
+            undo.held = row.ownerId
+        end
+        undo.back.owner_id, undo.back.owner_now = row.ownerId or 0, to.owner_id
+        A.write("resource", row, { owner_id = to.owner_id })
+    end
+    local tags, there = env.tax.tags or {}, {}
+    for _, tag in ipairs(A.must(mah.db.get_resource(row.id)).tags or {}) do there[tag.id] = true end
+    if tags.to_file and there[tags.to_file] then
+        A.must(mah.db.remove_tags("resource", row.id, { tags.to_file }))
+        undo.back.tags = { tags.to_file }
+    end
+    if to.tax and tags.tax and not there[tags.tax] then
+        A.must(mah.db.add_tags("resource", row.id, { tags.tax }))
+        undo.untag = { tags.tax }
+    end
+    return undo
+end
+
+-- Puts a file back to what it was before it was filed, or takes it out of the library when it was uploaded for this and
+-- nobody has done more with it.
+A.op("file_back", function(args, env)
+    local row, back = A.entry("resource", args.id, nil, env.tax), type(args.back) == "table" and copy(args.back) or {}
+    if not A.unchanged(row, back) or args.category_now and args.category_now ~= row.resourceCategoryId then A.fail("That was changed again in the meantime, so it was not undone.") end
+    if type(args.untag) == "table" then A.must(mah.db.remove_tags("resource", row.id, args.untag)) end
+    local drop = args.fresh and M.only_here(env, { row.id }) or {}
+    if #drop > 0 then return { message = "Undone.", drop = drop } end
+    if U.positive_int(args.category) then A.write("resource", row, { resource_category_id = args.category }) end
+    back.kind, back.id = "resource", row.id
+    A.OPS.restore(back, env)
+    if U.positive_int(args.held) then A.must(mah.db.remove_groups("resource", row.id, { args.held })) end
+    return { message = "Undone." }
+end)
+
+local function all_of(carrier, env)
+    return A.look_up(carrier, " ORDER BY id ASC", 100, env, function() return true end)
+end
+
+-- The home of the family: the one they moved into last, and a holiday home only where there is no other.
+local function home(env)
+    local best, points = nil, nil
+    for _, row in ipairs(all_of("residence", env)) do
+        local at = (row.meta.kind == "holiday_home" and "0" or "1") .. (P.day_of(row.meta.moved_in) or "")
+        if not best or at > points then best, points = row, at end
+    end
+    return best
+end
+
+-- Whose a receipt is: the home, unless she says a car or a contract; and what there is to say about it.
+local function belongs(v, env)
+    local rows, words = v.belongs_to == "vehicle" and all_of("vehicle", env) or v.belongs_to == "contract" and all_of("contract", env) or {}, v.title .. " " .. (v.store or "")
+    local found = nil
+    for _, row in ipairs(rows) do
+        local name = row.name .. " " .. tostring(row.meta.provider or row.meta.make_model or "")
+        if v.store and P.low(row.meta.provider) == P.low(v.store) then return row end
+        if R.shares(words, name, env.people) then found = found or row end
+    end
+    if found or v.belongs_to == "vehicle" and #rows == 1 then return found or rows[1] end
+    local at = home(env)
+    if #(v.belongs_to or "") == 0 or v.belongs_to == "home" then return at end
+    local what = v.belongs_to == "vehicle" and "vehicle" or "contract"
+    return at, (#rows == 0 and "There is no " .. what .. " in the hub yet" or "The hub does not know which " .. what .. " it is for") .. (at and ", so it is filed under " .. at.name or "") .. ". Open it to choose another owner."
+end
+
+-- What the fields of an entry are for a carrier, and in words what the carrier has no field for.
+local function split(v, carrier)
+    local takes, set, words = {}, {}, {}
+    for _, f in ipairs(FH.carrier[carrier].fields) do takes[f.key] = true end
+    for _, f in ipairs(R.KIND[v.kind].fields) do
+        local value = v[f.name]
+        if value ~= nil and type(value) ~= "table" and not (f.hub or f.name == "title" or f.name == "details" or f.name == "belongs_to" or f.name == "for_tax") then
+            if f.of and takes[f.of] then set[f.of] = value else words[f.name] = value end
+        end
+    end
+    return set, words
+end
+
+local function no_file()
+    error({ user = "It has no photo or PDF to file. Choose the file again, or leave this one out.", field = "file" }, 0)
+end
+
+-- Files the first of them with the fields and the others as its further pages. `name` nil leaves the names alone.
+local function file_all(files, to, env, first_page)
+    local ops = {}
+    for i, file in ipairs(files) do
+        local page = i - 1 + (first_page or 1)
+        local row, one = A.entry("resource", file.id, nil, env.tax), copy(to)
+        -- A name that she gave a file of the library stays.
+        local hers = not file.fresh and row.name ~= (A.must(mah.db.get_resource(file.id)).original_filename or row.name)
+        one.name = not hers and (page > 1 and M.cut(to.name, A.TITLE_MAX - 12) .. ", page " .. U.int(page) or to.name) or nil
+        if page > 1 then one.set, one.tax, one.description = {}, nil, nil end
+        table.insert(ops, 1, file_as(file, one, env))
+    end
+    return #ops == 1 and ops[1] or { op = "undo_all", ops = ops }
+end
+
+local FILED = { receipt = "Receipt", id_document = "ID", medical_record = "Medical record", manual = "Manual" }
+local function paper(v, does, files, env)
+    if #files == 0 then no_file() end
+    local carrier = R.KIND[v.kind].carrier
+    local set, words = split(v, carrier)
+    local owner, says
+    if v.kind == "receipt" then owner, says = belongs(v, env)
+    elseif v.kind == "manual" then owner = home(env)
+    else owner = type(v.about) == "table" and H.person_in(env, v.about[1]) or nil end
+    local out = { undo = file_all(files, { carrier = carrier, name = M.cut(v.title, A.TITLE_MAX), set = set, owner_id = owner and owner.id or A.nobody(), tax = v.for_tax, description = words.next_due_for and "Next due: " .. words.next_due_for or nil }, env),
+        url = url_of("resource", files[1].id), notes = says and { says } or nil }
+    local name = A.entry("resource", files[1].id, nil, env.tax).name
+    out.message = FILED[v.kind] .. " filed: " .. quoted(name) .. (owner and ", under " .. (owner.short or owner.name) or "") .. (#files > 1 and ", " .. U.int(#files) .. " pages" or "") .. "."
+    -- The passport it takes the place of is not asked for any more.
+    if does.replaces then
+        local old = A.entry("resource", does.replaces.id, does.replaces.carrier, env.tax)
+        join(out, { undo = A.set_meta("resource", old, { expires_on = A.NONE }), message = "The hub does not ask for the old one any more." })
+    end
+    return out
+end
+NEW.receipt, NEW.id_document, NEW.medical_record, NEW.manual = paper, paper, paper, paper
+
+A.op("file_paper", function(args, env)
+    local k, v = R.PAPERS[args.kind] and args.kind ~= "contract" and R.KIND[args.kind], { kind = args.kind }
+    if not k then A.fail("That cannot be filed here.") end
+    for _, f in ipairs(k.fields) do
+        local given = type(args.fields) == "table" and args.fields[f.name]
+        if given ~= nil and given ~= "" then
+            v[f.name] = R.value(f, given, env.people)
+            if v[f.name] == nil and given ~= false and given ~= "false" then error({ user = f.label .. ": that could not be read.", field = f.name }, 0) end
+        end
+    end
+    if (v.kind == "id_document" or v.kind == "medical_record") and type(v.about) ~= "table" then error({ user = "Whose is it?", field = "about" }, 0) end
+    local name = A.text(args.name)
+    v.title = name ~= "" and name or P.paper_title(v, env)
+    return paper(v, {}, { { id = A.entry("resource", args.id, nil, env.tax).id, fresh = args.fresh == true } }, env)
+end)
+
+-- ---------------------------------------------------------------------------
+-- Contacts and contracts
+-- ---------------------------------------------------------------------------
+
+-- (The undos in BACK are no ops: only a reading runs them, and nobody who sends a request. They delete people and contracts.)
+
+-- What hangs on a group beside the files given: jobs of the new person, a second paper of the contract.
+local function hangs_on(id, but)
+    for _, query in ipairs({ "type = note AND (owner = %s OR groups = %s)", "type = group AND owner = %s", "type = resource AND (owner = %s OR groups = %s)" }) do
+        local found = A.must(mah.db.mrql_query((query:gsub("%%s", U.int(id))) .. " ORDER BY id ASC", { limit = 100, scope = "global" }))
+        for _, row in ipairs(found.items or {}) do if not (query:find("resource", 1, true) and contains(but, row.id)) then return true end end
+    end
+    return false
+end
+
+-- Takes back a contact or a contract that was made from a card or a letter, with the files that came with it.
+function BACK.read_unmake(args, env)
+    local row = A.entry("group", args.id, args.carrier, env.tax)
+    local fresh, files = A.resource_ids(args.fresh), A.resource_ids(args.files)
+    if hangs_on(row.id, files) then A.fail("Something else belongs to it by now, so it stays.") end
+    local drop = M.only_here(env, fresh, nil, { [row.id] = true })
+    A.erase("group", row.id)
+    return { message = "Removed again.", drop = drop }
+end
+
+-- "Notice period: 3 months. It goes on for 12 months each time."
+local function terms(v)
+    local out, unit = {}, v.notice_unit or "months"
+    if v.notice then out[1] = "Notice period: " .. U.int(v.notice) .. " " .. (v.notice == 1 and unit:gsub("s$", "") or unit) .. "." end
+    if v.renews_for then out[#out + 1] = "It goes on for " .. U.int(v.renews_for) .. (v.renews_for == 1 and " month" or " months") .. " each time." end
+    return table.concat(out, " ")
+end
+
+-- What a card says and no field holds, a line for each. `name` is what the contact is called: nothing is said twice.
+local WORDS = { { "trade" }, { "company" }, { "person", "Contact: " }, { "address" }, { "website" }, { "opening_hours", "Open: " }, { "customer_number", "Customer number: " } }
+local function card_lines(words, name)
+    local out = {}
+    for _, one in ipairs(WORDS) do
+        local value = words[one[1]]
+        if value and not P.low(name):find(P.low(value), 1, true) then out[#out + 1] = (one[2] or "") .. tostring(value) end
+    end
+    return table.concat(out, "\n")
+end
+
+local LABEL = { institution = "Contact", person = "Person", contract = "Contract" }
+
+-- The signed paper lies with its contract.
+local function contract_papers(v, row_id, files, env, first_page)
+    return file_all(files, { carrier = "contract_document", name = M.cut("Contract " .. v.title, A.TITLE_MAX), set = { provider = v.provider }, owner_id = row_id }, env, first_page)
+end
+
+local function make(v, _, files, env)
+    local carrier = v.kind == "contact" and v.save_as or v.kind
+    local set, words = split(v, carrier)
+    if carrier == "person" then set.role = "other" end
+    if carrier == "contract" then set.status = "active" end
+    local name = M.cut(carrier == "person" and not v.hers.title and v.person or v.title, A.TITLE_MAX)
+    local row = A.create_group(env.tax, carrier, { name = name, description = below(carrier == "contract" and terms(v) or card_lines(words, name), v.details or ""), meta = set })
+    local ids, fresh = ids_of(files)
+    local out = { message = LABEL[carrier] .. " saved: " .. quoted(name) .. ".", url = url_of("group", row.id) }
+    local filed = nil
+    if #files > 0 and carrier == "contract" then filed = contract_papers(v, row.id, files, env)
+    elseif #files > 0 then M.hold_again(env, "group", row.id, ids) end
+    -- (The papers first: what is put back into the library does not belong to a contract that is gone.)
+    out.undo = { op = "read_unmake", carrier = carrier, id = row.id, fresh = not filed and #fresh > 0 and fresh or nil, files = #ids > 0 and ids or nil }
+    if filed then out.undo = { op = "undo_all", ops = { filed, out.undo } } end
+    if #files > 0 then out.message = out.message .. (#files == 1 and (files[1].image and " Its photo is kept with it." or " The PDF is kept with it.") or " The files are kept with it.") end
+    if carrier == "person" then out.message = out.message .. " The number stands on the People page." end
+    return out
+end
+NEW.contact, NEW.contract = make, make
+
+-- Writes into what is empty there. A field that says something else was asked about: `take` is what she said.
+function DO.fill(v, does, files, env)
+    local kind = FH.carrier[does.carrier].kind
+    if does.carrier == "recipe" then return DO.fill_recipe(v, does, files, env) end
+    local row = A.entry(kind, does.id, does.carrier, env.tax)
+    local set, said, notes = {}, {}, {}
+    for _, f in ipairs(R.KIND[v.kind].fields) do
+        if f.of and does.fields[f.of] ~= nil then
+            set[f.of] = does.fields[f.of]
+            said[#said + 1] = f.label:gsub("^%u%l", string.lower)
+        end
+    end
+    for _, d in ipairs(does.differs or {}) do if not d.take then notes[#notes + 1] = d.text .. " It stays as it is." end end
+    local out = { undo = has(set) and A.set_meta(kind, row, set) or nil, url = url_of(kind, row.id), notes = #notes > 0 and notes or nil }
+    local _, words = split(v, does.carrier)
+    local was, more = row.description or "", {}
+    for _, text in ipairs({ kind == "group" and (v.kind == "contract" and terms(v) or card_lines(words, row.name)) or "", does.fields.details or "" }) do
+        if text ~= "" and not was:find(text, 1, true) then more[#more + 1] = text end
+    end
+    if #more > 0 then
+        local now = below(was, unpack(more))
+        A.write(kind, row, { description = now })
+        join(out, { undo = { op = "restore", kind = kind, id = row.id, description = was, description_now = now } })
+        said[#said + 1] = "the details"
+    end
+    if #files > 0 and v.kind == "contract" then
+        local there = 0
+        for _, file in ipairs(M.held("group", row.id)) do if A.is_a(file, "contract_document", env.tax) then there = there + 1 end end
+        v.title = row.name
+        join(out, { undo = contract_papers(v, row.id, files, env, there > 0 and there + 1 or 1) })
+        said[#said + 1] = "the paper"
+    elseif #files > 0 and kind == "group" then
+        local ids, fresh = ids_of(files)
+        for _, file in ipairs(M.held("group", row.id)) do for i = #ids, 1, -1 do if ids[i] == file.id then table.remove(ids, i) end end end
+        if #ids > 0 then
+            M.hold_again(env, "group", row.id, ids)
+            join(out, { undo = { op = "files_back", id = row.id, ids = ids, fresh = fresh } })
+            said[#said + 1] = "the photo"
+        end
+    elseif #files > 0 then
+        -- Scanned once more: a further page of the one that is there, unless it is that very file.
+        local pages = {}
+        for _, file in ipairs(files) do if file.id ~= row.id then pages[#pages + 1] = file end end
+        if #pages > 0 then join(out, { undo = file_all(pages, { carrier = does.carrier, name = row.name, owner_id = row.ownerId }, env, 2) }) end
+        said[#said + 1] = #pages > 0 and "the photo" or nil
+    end
+    out.message = #said > 0 and "Added to " .. quoted(row.name) .. ": " .. FH.shopping.names(said) .. "." or quoted(row.name) .. " has all of that already."
+    return out
+end
+
+-- They go from a contact again that was there before.
+function BACK.files_back(args, env)
+    local id = A.entry("group", args.id, nil, env.tax).id
+    local drop = M.only_here(env, A.resource_ids(args.fresh), nil, { [id] = true })
+    for _, file in ipairs(A.resource_ids(args.ids)) do
+        local fine, row = pcall(A.entry, "resource", file, nil, env.tax)
+        if fine and not contains(drop, file) then
+            if row.ownerId == id then A.write("resource", row, { owner_id = A.nobody() or 0 }) else A.must(mah.db.remove_groups("resource", file, { id })) end
+        end
+    end
+    return { message = "Undone.", drop = drop }
+end
+
+-- A recipe that was only a name, a photo or a link gets what the page says. What stands under "How to make it" stays there.
+function DO.fill_recipe(v, does, files, env)
+    local note = A.must(mah.db.query_notes({ mrql = "id = " .. U.int(does.id), limit = 1, include_blocks = true }))[1] or A.fail("That recipe is gone. Reload the page.")
+    note.meta = FH.shopping.meta_of(note)
+    local parts, args = FH.week.recipe_parts(note), S.recipe_args(v, files, env)
+    args.op, args.id, args.name, args.week = nil, note.id, nil, nil
+    for _, key in ipairs({ "servings", "prep_minutes", "cook_minutes" }) do if (parts[key] or "") ~= "" then args[key] = nil end end
+    if (parts.link or "") ~= "" then args.link = nil end
+    if does.fields.course == nil then args.meal = nil end
+    if (args.how or "") == "" then args.how = nil elseif (parts.how or "") ~= "" then args.how = parts.how .. "\n\n" .. args.how end
+    if (args.ingredients or "") == "" then args.ingredients = nil end
+    local out = A.OPS.recipe_change(args, env)
+    local ids, fresh = ids_of(files, false)
+    if #ids > 0 and out.undo then
+        M.hold_again(env, "note", note.id, ids)
+        out.undo.photos, out.undo.fresh = out.undo.photos or {}, out.undo.fresh or {}
+        for _, id in ipairs(ids) do table.insert(out.undo.photos, id) end
+        for _, id in ipairs(fresh) do table.insert(out.undo.fresh, id) end
+        out.message = out.message .. " The PDF is kept with it."
+    end
+    return out
+end
+
+S.no_file = no_file
+end
+
+-- ===== src/63-read-save.lua =====
+do
+-- Save for what an AI has read: every ticked entry of a reading in one transaction, with one Undo that stands as long as
+-- the reading does.
+--
+--   op read_save { id, check, photos, fresh, smaller }   `check` writes nothing: { open, keep, category }
+--                { ..., only = n }                       one that was left out, later; { ..., only = n, also = i } an offer beside it
+--   op read_undo { id, only, also, anyway }              src/63-read-undo.lua
+--
+-- A reading that is saved has `saved`, in the order of saving:
+--   { n, title, url, text, notes, offers = { { label, op, text, taken } }, files = { ["1"] = id }, steps }
+-- `n` is 0 for what was asked above the entries. `steps` is what Undo needs: { at, offer, ops, was }, `ops` in the order in
+-- which they run, and `was` what each entry it made was saved as. What an Undo had to keep back stands in `stays`, a list
+-- of { title, step }, until the next Save, and `back_as` has the new ids of what was deleted and is back.
+
+local S, R, N = FH.read.saving, FH.read, FH.readings
+local A, U, H = FH.actions, FH.ui, FH.hub
+local contains, copy = FH.util.contains, FH.util.copy
+local quoted, ops_of, join = S.quoted, S.ops_of, S.join
+
+-- ---------------------------------------------------------------------------
+-- What an entry was saved as
+-- ---------------------------------------------------------------------------
+
+-- An entry as it is by now, for as long as this transaction knows it; nil when it is gone.
+local function now_of(kind, id)
+    local found = A.must(mah.db.mrql_query("type = " .. kind .. " AND id = " .. U.int(id), { limit = 1, scope = "global" }))
+    return A.by_now(kind, found.items or {}, function(row) return row.id == id end)[1]
+end
+local function snapshot(kind, id)
+    local row = now_of(kind, id)
+    return row and { kind = kind, id = id, name = row.name, description = row.description or "", meta = row.meta or {}, owner_id = row.ownerId or 0, category = row.resourceCategoryId } or nil
+end
+
+-- What an undo op takes away, { { kind, id } }, or puts back, as the third.
+local function about(op)
+    if op.op == "remove" then return { { (A.stored_as(op.carrier)), op.id } }
+    elseif op.op == "entry_unsave" then
+        local out = {}
+        for i, id in ipairs(op.ids or {}) do out[i] = { (A.stored_as(op.carrier)), id } end
+        return out
+    elseif op.op == "recipe_undo" then return { { "note", op.id } }
+    elseif op.op == "read_unmake" then return { { "group", op.id } }
+    elseif op.op == "file_back" and op.fresh then return { { "resource", op.id } } end
+    return {}
+end
+
+local function step_of(out, reading)
+    local step = { at = (reading.steps or 0) + 1, ops = ops_of(out.undo), was = {} }
+    reading.steps = step.at
+    for _, op in ipairs(step.ops) do
+        for _, one in ipairs(about(op)) do step.was[#step.was + 1] = snapshot(one[1], one[2]) end
+    end
+    return step
+end
+
+-- Every button by itself: { label, op, text }.
+local function buttons(offer, out)
+    out = out or {}
+    if type(offer) ~= "table" then return out end
+    if type(offer.op) == "table" and type(offer.op.op) == "string" and A.OPS[offer.op.op] and offer.label then out[#out + 1] = { label = offer.label, op = offer.op, text = offer.text } end
+    for _, one in ipairs(offer.choices or {}) do buttons(one, out) end
+    return out
+end
+
+-- ---------------------------------------------------------------------------
+-- The op
+-- ---------------------------------------------------------------------------
+
+local function reading_of(args, env)
+    return N.get(env, args.id) or error({ user = "This reading is no longer kept. Read it once more.", none = true }, 0)
+end
+
+-- The reading as if she had just ticked entry `n`, which was left out when the others were saved.
+local function ticked(reading, n)
+    local out, side = copy(reading), copy(reading.side)
+    side.entries = copy(side.entries)
+    local mine = copy(side.entries[tostring(n)] or {})
+    mine.on, mine.answers = true, copy(mine.answers or {})
+    for key, value in pairs(mine.answers) do if value == "out" then mine.answers[key] = nil end end
+    side.entries[tostring(n)] = mine
+    out.side = side
+    return out
+end
+
+local function line_of(reading, n)
+    for i, one in ipairs(reading.saved or {}) do if one.n == n then return one, i end end
+    return nil
+end
+
+-- The files that are in the library already: those of a reading from there, those kept with an earlier entry, and those of
+-- the first part of a long letter.
+local function kept_before(reading, env)
+    local out, first = {}, reading.rest_of and N.get(env, reading.rest_of) or nil
+    for _, from in ipairs({ first or false, reading }) do
+        for _, one in ipairs(from and from.saved or {}) do
+            for n, id in pairs(one.files or {}) do
+                local mine, theirs = reading.files[tonumber(n)], from.files[tonumber(n)]
+                if mine and theirs and mine.name == theirs.name and now_of("resource", id) then out[tonumber(n)] = { id = id, here = from == reading } end
+            end
+        end
+    end
+    return out
+end
+
+-- Everything there is to know before the first write: { view, open, todo = the entries, files = for each file its entry }.
+local function look(reading, only, env)
+    local seen = only and ticked(reading, only) or reading
+    local view = R.view(seen, env)
+    local out = { view = view, open = {}, todo = {}, files = {}, before = kept_before(reading, env) }
+    for _, note in ipairs(only and {} or view.top) do if note.question then out.open[#out.open + 1] = { key = note.key } end end
+    for _, one in ipairs(view.entries) do
+        local n = one.entry.n
+        if only and n ~= only then one.ticked = false else
+            if one.open then out.open[#out.open + 1] = { n = n, key = one.open } end
+            if one.ticked and (S.DO[one.does.what] or one.does.what == "new") then out.todo[#out.todo + 1] = one end
+        end
+    end
+    for _, f in ipairs(R.files_to(seen, view)) do
+        local before = out.before[f.n]
+        -- (What stands with another entry of this letter is there for good, but for a paper, which is the file.)
+        if f.to and not (before and before.here and not f.paper) then
+            f.resource = f.resource or before and before.id or nil
+            out.files[#out.files + 1] = f
+        end
+    end
+    return out
+end
+
+-- Runs `fn` for an entry. What it refuses says which entry it was, and which field.
+local FIELD = { name = "title", meal = "course", ingredients = "lines", link = "website", how = "steps" }
+local function for_entry(v, fn)
+    local fine, out = pcall(fn)
+    if fine then return out end
+    if type(out) ~= "table" or not out.user then error(out, 0) end
+    local name = FIELD[out.field] or out.field or ""
+    if v.kind == "recipe" and tostring(out.user):find("^There is a recipe called") then name = "title" end
+    error({ user = quoted(v.title) .. ": " .. out.user, field = U.int(v.n) .. "." .. ((R.KIND[v.kind].field[name] or name == "file") and name or ""), url = out.url }, 0)
+end
+
+-- The files that go with an entry, { n, id, fresh, image }, and the notes about those that did not come along.
+local function files_for(v, seen, args, env)
+    local files, notes, missing = {}, {}, 0
+    local photos, fresh, smaller = type(args.photos) == "table" and args.photos or {}, A.resource_ids(args.fresh), type(args.smaller) == "table" and args.smaller or {}
+    for _, f in ipairs(seen.files) do
+        if f.to == v.n then
+            local id = f.resource or U.positive_int(photos[tostring(f.n)])
+            if id then
+                local row = A.entry("resource", id, nil, env.tax)
+                files[#files + 1] = { n = f.n, id = row.id, fresh = not f.resource and contains(fresh, row.id) or false, image = tostring(row.contentType):find("^image/") ~= nil }
+                if contains(smaller, f.n) then notes[#notes + 1] = "Saved as a smaller copy. The photo itself is on the device it was taken with." end
+            else missing = missing + 1 end
+        end
+    end
+    if missing > 0 and not (R.PAPERS[v.kind] and v.kind ~= "contract" and #files == 0) then
+        notes[#notes + 1] = missing == 1 and "Its photo was not found on this device, so it is saved without it." or "Not all of its photos were found on this device, so it is saved without them."
+    end
+    return files, notes
+end
+
+local function save_entry(one, reading, seen, args, env)
+    local v, does = one.entry, one.does
+    return for_entry(v, function()
+        local files, notes = files_for(v, seen, args, env)
+        local out = does.what == "new" and S.NEW[v.kind](v, does, files, env) or S.DO[does.what](v, does, files, env)
+        if one.also then
+            local more = S.as_typed({ kind = "todo", title = one.also.title, date = one.also.date }, env)
+            local child = type(one.also.about) == "table" and H.person_in(env, one.also.about[1])
+            if child and child.role == "child" then more.title = more.title .. " for " .. child.short end
+            local also = A.save(more, { touched = "kind" }, env, false)
+            out.undo = A.undo_with(out.undo, ops_of(also.undo), true)
+            out.message = out.message .. " " .. also.message
+        end
+        for _, text in ipairs(notes) do
+            out.notes = out.notes or {}
+            table.insert(out.notes, text)
+        end
+        local gone = false
+        for _, op in ipairs(ops_of(out.undo)) do if does.item and op.op == "recreate" and op.was == does.item.id then gone = true end end
+        local line = { n = v.n, title = does.item and does.item.name or does.what == "fill" and does.name or v.title, url = out.url or does.item and not gone and does.item.url or nil, text = out.message, notes = out.notes, offers = buttons(out.offer), steps = { step_of(out, reading) } }
+        for _, f in ipairs(files) do
+            line.files = line.files or {}
+            line.files[tostring(f.n)] = f.id
+        end
+        return { line = line, drop = out.drop }
+    end)
+end
+
+-- "Take them off": the shifts that are on his calendar and not on the roster any more.
+local function save_top(view, reading, env)
+    for _, note in ipairs(view.top) do
+        for _, c in ipairs(note.choices or {}) do
+            if note.answer == c.value and c.does and c.does.what == "off_all" then
+                local out = {}
+                for _, item in ipairs(c.does.items) do join(out, S.take_off(item, item.day, env)) end
+                if out.undo then
+                    return { n = 0, title = #c.does.items == 1 and c.does.items[1].name or U.int(#c.does.items) .. " shifts", text = "Not on the roster, and taken off: " .. S.shift_words(c.does.items, env, true) .. ".", offers = {}, steps = { step_of(out, reading) } }
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function also(reading, line, i, env)
+    local offer = line.offers and line.offers[i]
+    if not offer or offer.taken then A.fail("That was done already. Reload the page.") end
+    local out = A.OPS[offer.op.op](copy(offer.op), env)
+    local step = step_of(out, reading)
+    step.offer = i
+    line.steps[#line.steps + 1] = step
+    offer.taken = true
+    for _, more in ipairs(buttons(out.offer)) do line.offers[#line.offers + 1] = more end
+    N.save(env, reading)
+    return { message = out.message, url = out.url, goto_url = out.goto_url, drop = out.drop, undo = #step.ops > 0 and { op = "read_undo", id = reading.id, only = line.n, also = i } or nil }
+end
+
+A.op("read_save", function(args, env)
+    local reading, only = reading_of(args, env), U.positive_int(args.only)
+    if reading.kind ~= "letter" then A.fail("That cannot be saved here.") end
+    local line = only and line_of(reading, only) or nil
+    if args.also ~= nil then return also(reading, line or A.fail("That entry was taken back. Reload the page."), U.positive_int(args.also) or 0, env) end
+    if reading.state == "discarded" then A.fail("This one is put away. Bring it back first.") end
+    if only and reading.state ~= "saved" then A.fail("This one is open again. Reload the page.") end
+    if only and line then A.fail("That one is saved already. Reload the page.") end
+    if not only and reading.state ~= "open" then A.fail("This one is saved already. Reload the page.") end
+
+    local seen = look(reading, only, env)
+    if #seen.open > 0 then return { open = seen.open, unwritten = true } end
+    if #seen.todo == 0 then A.fail(only and "There is nothing to save there." or "Nothing is ticked.") end
+    -- A paper without a file is asked for before anything is uploaded for the others.
+    for _, one in ipairs(seen.todo) do
+        local v, there = one.entry, false
+        for _, f in ipairs(seen.files) do there = there or f.to == v.n end
+        if not there and one.does.what == "new" and R.PAPERS[v.kind] and v.kind ~= "contract" then for_entry(v, S.no_file) end
+    end
+    if args.check then
+        local keep, category = {}, {}
+        for _, f in ipairs(seen.files) do if not f.resource then keep[#keep + 1], category[tostring(f.n)] = f.n, false end end
+        return { open = {}, keep = keep, category = category, unwritten = true }
+    end
+
+    local drop, count, last = {}, 0, nil
+    reading.saved, reading.state, reading.stays = only and reading.saved or {}, "saved", nil
+    if not only then reading.back_as = nil end
+    for _, one in ipairs(seen.todo) do
+        local saved = save_entry(one, reading, seen, args, env)
+        reading.saved[#reading.saved + 1], count, last = saved.line, count + 1, saved.line
+        for _, id in ipairs(saved.drop or {}) do drop[#drop + 1] = id end
+    end
+    reading.saved[#reading.saved + 1] = not only and save_top(seen.view, reading, env) or nil
+    N.save(env, reading)
+    local left = #reading.entries - #reading.saved + (line_of(reading, 0) and 1 or 0)
+    return {
+        message = count == 1 and last.text .. (left > 0 and not only and " " .. U.int(left) .. " left out." or "") or U.int(count) .. " saved" .. (left > 0 and ", " .. U.int(left) .. " left out" or "") .. ".",
+        undo = { op = "read_undo", id = reading.id, only = only }, saved = count, url = count == 1 and last.url or nil, drop = #drop > 0 and drop or nil,
+    }
+end)
+
+S.now_of, S.reading_of, S.line_of, S.buttons = now_of, reading_of, line_of, buttons
+end
+
+-- ===== src/63-read-undo.lua =====
+do
+-- The Undo of a letter that was saved. It stands as long as the reading, so by then others may have changed something: that
+-- stays, and is named. What is gone counts as undone.
+--
+--   op read_undo { id, only, also, anyway }   all of it, one entry, or one offer that was taken; `anyway` also what was changed
+--
+-- What is kept in a reading for it is explained in src/63-read-save.lua.
+
+local S, N = FH.read.saving, FH.readings
+local A, M, D, U = FH.actions, FH.memories, FH.dates, FH.ui
+local contains, copy = FH.util.contains, FH.util.copy
+local quoted, now_of, line_of, BACK = S.quoted, S.now_of, S.line_of, S.BACK
+
+local function same(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+    for k, x in pairs(a) do if not same(x, b[k]) then return false end end
+    for k in pairs(b) do if a[k] == nil then return false end end
+    return true
+end
+
+local function days(text)
+    local out = {}
+    for iso in tostring(text or ""):gmatch("%d%d%d%d%-%d%d%-%d%d") do out[#out + 1] = iso end
+    return out
+end
+
+-- Homework that was left out for this letter's holiday and since then for another one: only the days of this one are taken
+-- out again. Returns the op as it fits what is there by now, or the op itself.
+local LISTS = { "skips", "called_off" }
+local function only_ours(op, row)
+    if op.op ~= "restore" or type(op.now) ~= "table" or A.unchanged(row, op) then return op end
+    local out = copy(op)
+    out.set, out.unset, out.now = copy(op.set or {}), {}, copy(op.now)
+    for _, key in ipairs(op.unset or {}) do out.unset[#out.unset + 1] = key end
+    local touched = false
+    for _, key in ipairs(LISTS) do
+        local was = op.set and op.set[key]
+        if op.now[key] and row.meta[key] and row.meta[key] ~= op.now[key] then
+            local before, ours, left = days(was), {}, {}
+            for _, iso in ipairs(days(op.now[key])) do if not contains(before, iso) then ours[iso] = true end end
+            for _, iso in ipairs(days(row.meta[key])) do if not ours[iso] then left[#left + 1] = iso end end
+            -- One of its own days is there no more: that was put back by hand.
+            for iso in pairs(ours) do if not contains(days(row.meta[key]), iso) then return op end end
+            out.now[key], out.set[key], touched = row.meta[key], #left > 0 and table.concat(left, ", ") or nil, true
+            for i = #out.unset, 1, -1 do if out.unset[i] == key then table.remove(out.unset, i) end end
+            if #left == 0 then out.unset[#out.unset + 1] = key end
+        end
+    end
+    -- The round that waits has moved on with it, and not because somebody ticked it.
+    if touched and op.now.due and row.meta.due ~= op.now.due then
+        local series = FH.rules.todo_series(row.meta)
+        if series and D.next_round(series, row.meta.repeats, op.now.due, row.meta.skips, row.meta.repeats_until) == row.meta.due then out.now.due = row.meta.due end
+    end
+    return out
+end
+
+-- As if nobody had changed it since: what it was before is written over whatever is there.
+local function by_force(op, row)
+    if op.op == "file_back" then
+        local out = copy(op)
+        out.back, out.category_now = by_force(op.back and copy(op.back) or {}, row), op.category_now and row.resourceCategoryId
+        return out
+    end
+    local out = copy(op)
+    out.now, out.name_now, out.description_now, out.owner_now = {}, row.name, row.description or "", op.owner_now and (row.ownerId or 0) or nil
+    for _, key in ipairs(op.unset or {}) do out.now[key] = row.meta[key] end
+    for key in pairs(op.set or {}) do out.now[key] = row.meta[key] end
+    return out
+end
+
+-- Runs an undo op on what is there by now. What is gone counts as undone.
+local TARGET = { restore = function(op) return op.kind end, file_back = function() return "resource" end, recipe_undo = function() return "note" end, recipe_back = function() return "note" end, read_unmake = function() return "group" end,
+    files_back = function() return "group" end, remove = function(op) return (A.stored_as(op.carrier)) end, entry_unhold = function(op) return (A.stored_as(op.carrier)) end, shop_take_back = function() return "note" end }
+local function take_back(op, anyway, env)
+    local run = type(op) == "table" and op.op ~= "undo_all" and op.op ~= "read_undo" and (BACK[op.op] or A.OPS[op.op])
+    if not run then A.fail("That cannot be undone.") end
+    op = copy(op)
+    if op.op == "recreate" then
+        local out = A.OPS.recreate(op, env)
+        if op.was then env.back_as[(A.stored_as(op.carrier)) .. " " .. U.int(op.was)] = out.back_as end
+        return out
+    end
+    if op.op == "entry_unsave" then
+        local left = {}
+        for _, id in ipairs(op.ids or {}) do if now_of((A.stored_as(op.carrier)), id) then left[#left + 1] = id end end
+        op.ids = left
+    elseif TARGET[op.op] then
+        -- (It was deleted by a later entry of the letter, and is back under another id.)
+        if op.id then op.id = env.back_as[TARGET[op.op](op) .. " " .. U.int(op.id)] or op.id end
+        local id = op.id or op.list
+        local row = id and now_of(TARGET[op.op](op), id)
+        if not row then return op.fresh and op.op ~= "file_back" and { drop = M.only_here(env, A.resource_ids(op.fresh)) } or {} end
+        op = only_ours(op, row)
+        if anyway and (op.op == "restore" or op.op == "file_back") then op = by_force(op, row) end
+        if anyway and op.op == "recipe_undo" then op.now = FH.week.recipe_parts(A.must(mah.db.query_notes({ mrql = "id = " .. U.int(op.id), limit = 1, include_blocks = true }))[1]).at.text end
+        -- A line that has grown since goes as well when she says so.
+        if anyway and op.op == "shop_take_back" then
+            local labels, lines = {}, {}
+            for _, list in ipairs(FH.shopping.lists(env.tax, op.list)) do for _, block in ipairs(list.blocks) do for _, item in ipairs(block.items) do labels[item.id] = item.label end end end
+            for i, line in ipairs(op.lines or {}) do lines[i] = { id = line.id, was = line.was, now = labels[line.id] or line.now } end
+            op.lines = lines
+        end
+    end
+    return run(op, env)
+end
+
+-- One step back, all of it or nothing: whoever has changed an entry since then keeps it.
+local function back(args, env)
+    local step, drop, stays = args.step, {}, {}
+    for _, was in ipairs(args.anyway and {} or step.was or {}) do
+        local row = now_of(was.kind, was.id)
+        -- (What a holiday has left out is the hub's own list, and no change of anybody's.)
+        if row and row.meta and was.meta then row.meta.skipped = was.meta.skipped end
+        if row and not (row.name == was.name and (row.description or "") == was.description and (row.ownerId or 0) == was.owner_id and row.resourceCategoryId == was.category and same(row.meta or {}, was.meta or {})) then A.fail("changed") end
+    end
+    for _, op in ipairs(step.ops or {}) do
+        local out = take_back(op, args.anyway, env)
+        for _, id in ipairs(out.drop or {}) do drop[#drop + 1] = id end
+        if out.stays then stays[#stays + 1] = out.stays end
+    end
+    return { drop = drop, stays = stays }
+end
+
+A.op("read_undo", function(args, env)
+    local reading, only, offer = S.reading_of(args, env), args.only ~= nil and (tonumber(args.only) or -1) or nil, U.positive_int(args.also)
+    local anyway, list = args.anyway == true, {}
+    if reading.state == "discarded" or reading.state ~= "saved" and not (anyway and reading.stays) then A.fail("This one is open already. Reload the page.") end
+    if reading.state == "saved" then
+        for _, line in ipairs(reading.saved or {}) do
+            for _, step in ipairs(line.steps or {}) do
+                if (only == nil or line.n == only) and (offer == nil or step.offer == offer) then list[#list + 1] = { title = line.title, line = line, step = step } end
+            end
+        end
+        if #list == 0 and only then A.fail("That was taken back already. Reload the page.") end
+    else
+        for i, one in ipairs(reading.stays) do list[i] = { title = one.title, step = one.step } end
+    end
+    -- What was done last is taken back first, each by itself.
+    table.sort(list, function(a, b) return a.step.at > b.step.at end)
+    reading.back_as = reading.back_as or {}
+    env.back_as = reading.back_as
+    local drop, said, stays = {}, "", {}
+    for _, one in ipairs(list) do
+        local known = copy(reading.back_as)
+        local fine, out = A.atomic(back, { step = one.step, anyway = anyway }, env)
+        if not fine then reading.back_as, env.back_as = known, known end
+        if fine then
+            for _, id in ipairs(out.drop) do drop[#drop + 1] = id end
+            said = said .. table.concat(out.stays)
+        elseif type(out) == "table" and out.user then
+            stays[#stays + 1] = one
+            one.why = not tostring(out.user):find("changed", 1, true) and quoted(one.title) .. ": " .. out.user or nil
+        else error(out, 0) end
+    end
+    -- What was changed since can be taken back all the same; for the rest it is said why not.
+    local names, whys = {}, ""
+    for _, one in ipairs(stays) do
+        if one.why then whys = whys .. " " .. one.why
+        elseif not contains(names, quoted(one.title)) then names[#names + 1] = quoted(one.title) end
+    end
+    if only and #stays > 0 then
+        if #names == 0 then A.fail(FH.util.trim(whys)) end
+        error({ user = FH.shopping.names(names) .. " was changed since then, so it stays.", offer = not anyway and { label = "Take it back too", op = { op = "read_undo", id = reading.id, only = only, also = offer, anyway = true } } or nil }, 0)
+    end
+    if offer then
+        for _, one in ipairs(list) do
+            for i, step in ipairs(one.line.steps) do if step == one.step then table.remove(one.line.steps, i) break end end
+            one.line.offers[offer].taken = nil
+        end
+    elseif only then
+        table.remove(reading.saved, select(2, line_of(reading, only)))
+    end
+    if not only or #reading.saved == 0 then
+        reading.state, reading.saved, reading.stays = "open", nil, nil
+        for _, one in ipairs(stays) do
+            reading.stays = reading.stays or {}
+            table.insert(reading.stays, { title = one.title, step = one.step })
+        end
+    end
+    N.save(env, reading)
+    return {
+        message = (#names > 0 and "Undone, but for " .. FH.shopping.names(names) .. ", which " .. (#names == 1 and "was" or "were") .. " changed since." or "Undone.") .. whys .. said,
+        offer = #names > 0 and not anyway and { label = #names == 1 and "Take it back too" or "Take them back too", op = { op = "read_undo", id = reading.id, anyway = true } } or nil,
+        drop = #drop > 0 and drop or nil,
+    }
+end)
 end
 
 -- ===== src/64-recipe-page.lua =====
