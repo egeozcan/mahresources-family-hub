@@ -277,6 +277,10 @@
     asked = id;
     // The message about the one before would lie over this one.
     document.getElementById('fh-toast').hidden = true;
+    if (formId === NEEDS) {
+      await showFound(id);
+      return;
+    }
     if (!document.getElementById(formId)) {
       location.assign(`${location.pathname}?recipes=1&read=${id}#week-recipe`);
       return;
@@ -332,14 +336,18 @@
     }
   }
   // A page the hub cannot read: she copies the ingredients herself, as ever. The link stays with the recipe.
-  function unread(at, { message, link, ai }) {
+  function unread(at, { id, message, link, ai }) {
     const form = formAt(at);
-    if (link && form && !form.elements.link.value) put(form, { link });
-    tell(at, message, [
+    // Of several recipes: the page names those of which nothing could be read.
+    if (form?.id === NEEDS) {
+      if (id) showFound(id);
+      ai = false;
+    } else if (link && form && !form.elements.link.value) put(form, { link });
+    tell(at, message ?? 'Nothing could be read this time.', [
       ...ai ? [way('Read it with AI', () => read(at, () => ask('recipe', { params: { link } })))] : [],
       ...link ? [element('a', { className: 'fh-btn', href: link, target: '_blank', rel: 'noopener noreferrer', textContent: 'Open the page' })] : [],
     ]);
-    if (link && form && !ai) form.elements.ingredients.focus();
+    if (link && !ai) form?.elements.ingredients?.focus();
   }
 
   const newKey = () => [...crypto.getRandomValues(new Uint8Array(12))].map((n) => n.toString(16).padStart(2, '0')).join('');
@@ -481,6 +489,77 @@
     box.hidden = !Object.values(offered).some(Boolean);
   }
 
+  // What several recipes need (src/65-from-recipes.lua). Her ticks for the recipes stand in the address, and so do the
+  // readings with ingredients for some of them. What she has unticked waits on this device while she is away on the page of
+  // a recipe.
+  const NEEDS = 'recipe-needs-form';
+  const needs = () => document.getElementById(NEEDS);
+  const unticked = () => `family-hub-needs:${needs().elements.needs.value}`;
+  let there = false;
+  async function showFound(id) {
+    const got = new URL(location.href).searchParams.get('got');
+    inAddress('got', [got, id].filter(Boolean).join('.'));
+    await hub.refresh();
+    const line = document.getElementById('recipe-needs-found');
+    line?.focus({ preventScroll: true });
+    line?.scrollIntoView({ block: 'center' });
+  }
+  function showNeeds() {
+    const form = needs();
+    if (form && !there) {
+      for (const [id, on] of Object.entries(JSON.parse(sessionStorage.getItem(unticked()) ?? '{}'))) {
+        const box = document.getElementById(id);
+        if (!box || box.checked === on) continue;
+        box.checked = on;
+        form.dataset.dirty = '1';
+      }
+    }
+    // They are on the list: on to that.
+    if (there && !form) {
+      const list = document.getElementById('to-buy-h');
+      list?.setAttribute('tabindex', '-1');
+      list?.focus({ preventScroll: true });
+      list?.scrollIntoView({ block: 'center' });
+    }
+    there = Boolean(form);
+    root.querySelectorAll('[data-fh-count]').forEach(({ form: one }) => count(one));
+  }
+  // A button that says how many are ticked above it.
+  function count(form) {
+    for (const button of form.querySelectorAll('[data-fh-count]')) {
+      const { name, none, one, many } = JSON.parse(button.dataset.fhCount);
+      const n = form.querySelectorAll(`[name="${name}"]:checked`).length;
+      button.textContent = [none, one][n] ?? many.replace('#', n);
+    }
+  }
+  root.addEventListener('change', ({ target }) => {
+    const { form } = target;
+    if (!form) return;
+    count(form);
+    if (form.id !== NEEDS) return;
+    if (target.name === 'keys[]') {
+      const other = [...form.querySelectorAll('[name="keys[]"]')].filter((box) => box.checked !== box.defaultChecked);
+      sessionStorage.setItem(unticked(), JSON.stringify(Object.fromEntries(other.map((box) => [box.id, box.checked]))));
+    }
+    // Whether the plan has what was found, or the list alone, changes what is missing.
+    if (target.name === 'write[]') {
+      const flipped = new Set((new URL(location.href).searchParams.get('flip') ?? '').split('.').filter(Boolean));
+      if (!flipped.delete(target.value)) flipped.add(target.value);
+      inAddress('flip', [...flipped].join('.'));
+      hub.refresh();
+    }
+  });
+  root.addEventListener('click', ({ target }) => {
+    const button = target.closest('[data-fh-need-read], [data-fh-need-link]');
+    if (!button) return;
+    const at = places().indexOf(button.closest('[data-fh-from]'));
+    if (button.dataset.fhNeedLink) read(at, () => post('recipe-page', JSON.parse(button.dataset.fhNeedLink)), { doing: 'Reading the page…' });
+    else {
+      const { recipes, eat, resources } = JSON.parse(button.dataset.fhNeedRead);
+      read(at, () => ask('ingredients', { params: { recipes, eat }, ...resources.length && { resources } }));
+    }
+  });
+
   // The address she is to write down may stand in the form already.
   root.addEventListener('toggle', ({ target }) => {
     if (!target.matches('.fh-from__link') || !target.open) return;
@@ -492,7 +571,9 @@
 
   document.addEventListener('fh:refreshed', () => {
     showRead();
+    showNeeds();
     drawTold({ again: true });
   });
   showRead();
+  showNeeds();
 })();

@@ -348,6 +348,9 @@ local function bullets(typed)
     return #items > 0 and table.concat(out, "\n") or nil, items
 end
 
+-- Ingredients that were read, as the text of a recipe that has nothing else. Pure.
+function W.list_of(lines) return "## Ingredients\n\n" .. (bullets(table.concat(lines, "\n")) or "") end
+
 local function need_bullets(v)
     local text, items = bullets(long_text(v))
     if not text then A.fail("Write at least one ingredient, each on a line of its own.") end
@@ -834,8 +837,11 @@ A.op("recipe_change", function(args, env)
     -- What is planned with it may lack something now, which the page finds once this is saved.
     local on, monday = nil, nil
     if typed or servings then on, monday = W.planned_on(env, note.id) end
+    local offer = on and { label = "Check what is missing", op = { op = "dinner_page", week = monday, shop = true } } or nil
+    -- She came from the list of what several recipes need, and her ticks are there still.
+    if args.needs then offer = { label = "Back to the shopping list", op = { op = "recipes_need", needs = args.needs, got = args.got } } end
     return {
-        offer = on and { label = "Check what is missing", op = { op = "dinner_page", week = monday, shop = true } } or nil,
+        offer = offer,
         message = (undo.name and parts.name .. " is called " .. name .. " now" or name .. " saved") .. (with and with.text or "") .. (papers and (with and with.text ~= "" and " and " or ", with ") .. papers or "") .. "."
             .. (servings and servings ~= A.NONE and " It is for " .. servings .. "." or "") .. (with and with.after or "") .. (typed and " " .. counted(items) or "") .. ((typed or undo.name or args.how) and warned(env, name, items, args.how and A.text(args.how, 15000) or nil) or "")
             .. (on and " It is planned for " .. on .. "." or ""),

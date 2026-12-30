@@ -705,6 +705,7 @@ local function read_recipes(rows)
     end
     return out
 end
+W.read_recipes = read_recipes
 
 local function week_of(row)
     return type(row.meta) == "table" and D.week_start(row.meta.week_of) or nil
@@ -847,6 +848,11 @@ local function read_weeks(env, opts)
         for _, recipe in ipairs(read.rows) do ids[recipe.id] = true end
     end
     local notes, at_home = read_recipes(ids), W.household(env)
+    -- Ingredients that were found for a recipe without any, and are not written into it yet.
+    all.filled = {}
+    for id, e in pairs(opts.with or {}) do
+        if notes[id] and #W.ingredients(notes[id]) == 0 then all.filled[id], notes[id] = notes[id], FH.from_recipes.with_lines(notes[id], e) end
+    end
     for key, read in pairs(all.dishes) do
         local items = {}
         read.empty, read.unsized, read.sized = {}, nil, nil
@@ -888,6 +894,7 @@ local function read_weeks(env, opts)
     for _, name in ipairs(everyday and everyday.home or {}) do all.home[Q.read(name).key] = true end
     return all
 end
+W.read_weeks = read_weeks
 
 -- One of these weeks with all the lists have. Besides the fields of one_week and
 -- read_weeks:
@@ -939,6 +946,7 @@ local function week_among(all, monday)
     end
     return f
 end
+W.week_among = week_among
 
 -- The food of one week, as an op or the Week page sees it: see one_week, read_weeks and
 -- week_among for what it holds. `rows` are its plans as they are now, because a query
@@ -957,12 +965,14 @@ local function weeks_shown(env)
     end
     return env.week_food
 end
+W.weeks_shown = weeks_shown
 local function food_shown(env, monday)
     local all = weeks_shown(env)
     all.seen = all.seen or {}
     all.seen[monday] = all.seen[monday] or all.weeks[monday] and week_among(all, monday)
     return all.seen[monday]
 end
+W.food_shown = food_shown
 
 -- What there is of an ingredient for the days still to come: bought and not used up by
 -- the days gone by, and with that what is on the list or in the basket, or was put there. The second
@@ -974,6 +984,7 @@ local function supply(f, line)
     local have = Q.sum(bought, Q.max(f.free[key], waits))
     return have, Q.whole(Q.missing(Q.read(line.text), Q.sum(have, f.left[key])))
 end
+W.supply = supply
 
 -- "2 carrots" twice are "4 carrots". Salt is salt.
 function W.multiplied(item, times)
@@ -1134,6 +1145,7 @@ local function keep_record(row, f)
     if type(row.meta) ~= "table" then row.meta = {} end
     return A.set_meta("note", row, { on_list = record(f.put), on_list_stays = record(f.stays), on_list_bought = record(f.got), left_out = record(f.left) })
 end
+W.keep_record = keep_record
 
 -- What was put on the list, or bought, for a dinner that is not planned any more goes to
 -- the weeks that lack it, and what she left out for one is at home: nobody shops twice for a postponed dinner. Those in the set
@@ -2941,6 +2953,7 @@ local function standing(f, line, have, missing, home)
     end
     return "for " .. whom .. besides
 end
+W.standing = standing
 
 local INGREDIENTS_HINT = 'rows="6" required maxlength="8000" placeholder="250 g red lentils&#10;2 carrots&#10;1 onion"'
 
@@ -3130,7 +3143,7 @@ local function change_form(recipe, open, env)
     local ways = bare and W.read_ways(env, { id = id, link = parts.link, note = recipe }) or ""
     return ways .. '<details class="fh-reveal" id="' .. id .. '"' .. (open and " open" or "") .. '><summary id="' .. id .. '-open" class="fh-btn">' .. (open and "Change " or "") .. esc(recipe.name) .. "</summary>"
         .. '<form id="' .. form .. '" aria-label="Change ' .. esc(recipe.name) .. '" data-fh-form="recipe_change" autocomplete="off" data-fh-args="' .. esc(FH.json.encode({ id = recipe.id, form = form })) .. '" data-fh-partial data-fh-guard data-fh-closes' .. (open and " data-fh-draft>" or ">")
-        .. (open and '<div class="fh-draft" id="' .. id .. '-draft" hidden><p role="status">Your changes are not saved yet.</p><button type="button" class="fh-btn" data-fh-discard>Discard them</button></div>' or "") .. (bare and W.read_line(env) or "")
+        .. (open and '<div class="fh-draft" id="' .. id .. '-draft" hidden><p role="status">Your changes are not saved yet.</p><button type="button" class="fh-btn" data-fh-discard>Discard them</button></div>' .. FH.from_recipes.back_fields(env) or "") .. (bare and W.read_line(env) or "")
         .. U.field(id .. "-name", "Name of the dish", U.input(id .. "-name", "name", "text", recipe.name, 'required maxlength="200"'))
         .. (parts.ingredients == "" and W.recipe_photos(recipe.id, recipe.name) or "") .. W.read_seen(ways)
         .. (parts.ingredients and U.field(id .. "-text", "Ingredients, one per line", text_area(id .. "-text", "ingredients", parts.ingredients ~= "" and INGREDIENTS_HINT or INGREDIENTS_HINT:gsub(" required", ""), parts.ingredients)) or "") .. (bare and W.read_more(id, env, parts.link == "" and #FH.memories.held("note", recipe.id) == 0) or "")
@@ -3149,8 +3162,9 @@ function W.change_html(env, id)
     local head = FH.rules.entity_clause("recipe", env.tax)
     local note = head and fetch("recipes", head .. " AND id = " .. U.int(id)).items[1] and read_recipes({ [id] = true })[id] or nil
     local week = D.parse(env.query.week) and D.week_start(env.query.week) or nil
+    local list = FH.from_recipes.way_back(env)
     local back = note and U.link(FH.core.entity_url("note", U.int(id)), "Back to the recipe", "fh-btn") or ""
-    local ways = (week and "" or back) .. U.link(W.url(week or env.today, "dinners"), week and week ~= D.week_start(env.today) and "Back to the dinners of " .. W.span(week, env.today) or "Dinners of the week", week and "fh-btn fh-btn--main" or "fh-btn")
+    local ways = (list and U.link(list, "Back to the shopping list", "fh-btn fh-btn--main") or "") .. (week and "" or back) .. U.link(W.url(week or env.today, "dinners"), week and week ~= D.week_start(env.today) and "Back to the dinners of " .. W.span(week, env.today) or "Dinners of the week", week and "fh-btn fh-btn--main" or "fh-btn")
         .. (week and back or "") .. U.link(W.PATH .. "?recipes=1", "All recipes", "fh-btn")
         .. (note and U.action("Delete this recipe", { op = "delete", carrier = "recipe", id = note.id }, { name = note.name }) or "")
     return '<div data-fh-watch data-fh-version="' .. version .. '">' .. U.section("change", "Change a recipe",
