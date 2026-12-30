@@ -363,9 +363,12 @@ do
   eq(got.fields.how, "Suggested by an AI, not tried yet\n\nCook it.", "it says that nobody has tried it")
   eq(got.fields.name .. tostring(got.suggested), "Satay noodlestrue", "under the name she gave")
   sent = select(2, run("recipe", { params = { name = "Pie" } }, SOUP))
+  eq(run("recipe", { params = { name = "Pie" } }, { lines = { "3 apples" } }).fields.how, "Suggested by an AI, not tried yet", "also where it has no steps")
   truthy(sent.text:find("For 4 people.", 1, true), "for as many as live here")
   local _, _, why = run("recipe", { params = {} }, SOUP)
   eq(why, "Write the name of the dish first, or choose a photo.", "")
+  local _, _, long = run("recipe", { params = { text = ("egg "):rep(6000) } }, SOUP)
+  eq(long, "That text is too long. 20000 characters can be read at once.", "nothing is cut off without a word")
   _, sent = run("recipe", { params = { text = "Take 3 eggs" } }, SOUP)
   eq(sent.material[1].text, "Take 3 eggs", "a pasted text is material")
 end
@@ -429,6 +432,26 @@ do
   truthy(sent.text:find("not eaten here: peanuts.", 1, true), "")
   keeps_private(sent, "ingredients")
   local r = N.get(env(), got.id)
+  -- Its page comes before its photo, and the photo where the page is gone. Three pages at once, and no fourth.
+  host.pages["https://example.org/stew"] = { body = '<script type="application/ld+json">{"@type":"Recipe","name":"Stew","recipeIngredient":["2 onions"],"recipeYield":8}</script>' }
+  row("recipe", 96, "Stew", { source_url = "https://example.org/stew" })
+  row("photo", 72, "stew-2.jpg", {}, { content_type = "image/jpeg", notes = 96 })
+  row("recipe", 97, "Pancakes", { source_url = "https://example.org/gone-2" })
+  row("photo", 73, "pancakes.jpg", {}, { content_type = "image/jpeg", notes = 97 })
+  local both = { { id = 72, name = "stew-2.jpg", content_type = "image/jpeg" }, { id = 73, name = "pancakes.jpg", content_type = "image/jpeg" } }
+  local _, second = run("ingredients", { params = { ["recipes[]"] = { "96", "97" } }, resources = both }, { recipes = {} })
+  truthy(second.text:find("Recipe 1: Stew. Its page:\nStew\nFor 8 people\n2 onions", 1, true), "the page of one that has both, with for how many it is")
+  truthy(second.text:find("Recipe 2: Pancakes. Its photo:", 1, true), "the photo of one whose page is gone")
+  eq(table.concat(second.files, ","), "pancakes.jpg", "and no photo that is not needed")
+  local ids = {}
+  for i = 1, 4 do
+    host.pages["https://example.org/p" .. i] = { body = "<p>Take " .. i .. " eggs.</p>" }
+    row("recipe", 200 + i, "Pie " .. i, { source_url = "https://example.org/p" .. i })
+    ids[i] = tostring(200 + i)
+  end
+  local many, third = run("ingredients", { params = { recipes = ids } }, { recipes = { { n = 1, lines = { "1 egg" } }, { n = 2, lines = { "2 eggs" } }, { n = 3, lines = { "3 eggs" } } } })
+  falsy(third.text:find("Pie 4", 1, true), "a fourth page")
+  eq(table.concat(N.get(env(), many.id).missed, ","), "Pie 4", "waits for the next press")
   eq(r.entries[1].recipe_id .. table.concat(r.entries[1].lines, ",") .. r.entries[1].from .. r.entries[1].servings, "901 kg beef,(x)suggested4", "a suggestion is marked, and is for as many as was asked")
   eq(r.entries[2].title .. r.entries[2].from .. r.entries[2].servings .. r.entries[2].eat, "Helga's stewphoto86", "what was read says for how many it is")
   eq(table.concat(r.missed, ", "), "Dumplings, Waffles, Pie", "one with a photo or a page that did not go is never made up, and neither is one without an answer")
@@ -460,7 +483,7 @@ do
   eq(#r.entries .. r.entries[1].day .. r.entries[1].dish .. r.entries[2].dish .. r.entries[2].reason .. r.entries[2].minutes, "22026-12-31(Goulash)Pumpkin risottouses up the pumpkin40", "one idea for each day that was asked, in their order")
   call("api/reading", { op = "change", id = got.id, changes = { { n = 1, on = false }, { n = 2, on = true } } })
   -- Another one for that day.
-  local again, more = run("dinners", { params = { days = "2026-12-31", reading = got.id } }, { ideas = { { day = "2026-12-31", dish = "Omelette" } } })
+  local again, more = run("dinners", { params = { ["days[]"] = { "2026-12-31" }, reading = got.id } }, { ideas = { { day = "2026-12-31", dish = "Omelette" } } })
   truthy(more.text:find("so something else: (Goulash), Pumpkin risotto.", 1, true), "")
   r = N.get(env(), again.id)
   eq(again.id == got.id and r.entries[1].dish .. r.entries[2].dish, "OmelettePumpkin risotto", "takes the place of the first in the same list")

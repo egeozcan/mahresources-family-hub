@@ -47950,10 +47950,18 @@ do
 --
 -- A reading, kept under "reading:<account>:<id>":
 --   { id, kind, state = "open" | "saved" | "discarded", quiet, made, made_on, used_on, key, files, conversation, entries, side,
---     letter, letter_date, more, more_after, bins, hint, rest_of,  also, suggested (recipe),  missed (ingredients),  wish (ideas) }
+--     letter, letter_date, more, more_after, bins, hint, pasted, rest_of (letter),  also, suggested, from_page (recipe),
+--     missed (ingredients),  wish (ideas) }
 -- `quiet` is one with nothing to do: nothing was found, or all of it is in the hub. `files` are { name, kind, resource },
 -- in the order of their numbers. `key` is what the device keeps the photos under. `saved` belongs to whoever saves: a list
 -- of { n = number of the entry, ... }. What is in the hub is never in it, it is looked up each time.
+--
+-- What a page passes in `params`, all of it words or lists of them:
+--   read         text, note, key; after and rest_of for the rest of a long one, first for its first part;
+--                reading and fix for a correction, also after the host has forgotten the conversation
+--   recipe       name and eat, or link, or text, or files; which for another one on the page; key
+--   ingredients  recipes (ids) and eat (for how many, in the same order); their photos as resources
+--   dinners      days, eat, wish; reading when an idea in it is to be replaced
 
 FH.readings = {}
 local N, R = FH.readings, FH.read
@@ -48172,9 +48180,17 @@ local function said(v, max)
     if type(v) == "table" then v = v[1] end
     return R.parts.cut(trim(type(v) == "string" and v or type(v) == "number" and tostring(v) or ""), max or 1000)
 end
-local function several(v)
+-- A list. A form gives one value as a string, and the host leaves the brackets on a name that has them.
+local function several(params, name)
+    local v = params[name] or params[name .. "[]"]
     if type(v) == "table" then return v end
     return v ~= nil and v ~= "" and { v } or {}
+end
+-- What was pasted. It is sent whole or not at all: a part that is missing without a word would be missed later.
+local function pasted(params)
+    local text = said(params.text, N.TYPED * 2)
+    if FH.util.ulen(text) > N.TYPED then mah.abort("That text is too long. " .. N.TYPED .. " characters can be read at once.") end
+    return text
 end
 local function device_key(v) return type(v) == "string" and #v <= 64 and v:find("^[%w%-]+$") and v or nil end
 
@@ -48213,17 +48229,13 @@ local function eaters(v, env)
     return n and n < 100 and n or math.max(W.household(env), 1)
 end
 
--- One page of a recipe for the AI, as material and not as the hub's word.
-local function page_part(link)
-    local got = mah.http and FH.recipe_page.fetch({ link })[link] or { error = "The hub may not open web pages here." }
-    if got.error then return nil, got.error end
+-- The words of a page that was fetched, or "": the recipe alone where the page says which that is.
+local function page_text(got, link)
+    if not got or not got.html then return "" end
     local page = FH.recipe_page.read(got.html, link)
-    if page.recipe then
-        local form = N.recipe_form(page.recipe)
-        return { text = (form.name or "") .. "\n" .. form.ingredients .. "\n\n" .. (form.how or ""), name = "The page of the recipe" }
-    end
-    if page.text == "" then return nil, "There are no words on that page." end
-    return { text = page.text, name = "The page of the recipe" }
+    local e = page.recipe
+    if not e then return page.text or "" end
+    return table.concat({ e.title or "", e.servings and "For " .. e.servings .. " people" or "", table.concat(e.lines or {}, "\n"), e.steps or "" }, "\n")
 end
 
 local RECIPE_ASK = [[
@@ -48290,9 +48302,8 @@ TASKS.read = {
 }
 function TASKS.read.prepare(ctx)
     local env, p = need_env(ctx), ctx.params
-    local content, files, text = {}, files_of(ctx), said(p.text, N.TYPED + 1)
+    local content, files, text = {}, files_of(ctx), pasted(p)
     local function add(part) content[#content + 1] = part end
-    if FH.util.ulen(said(p.text, N.TYPED * 2)) > N.TYPED then mah.abort("That text is too long. " .. N.TYPED .. " characters can be read at once.") end
     if #files > 0 then add({ attached = true }) end
     if text ~= "" then add({ text = text, name = "The pasted text" }) end
     -- A correction: the list as it stands goes along, with her changes. When the host has forgotten the conversation, the
@@ -48361,13 +48372,14 @@ TASKS.recipe = {
 }
 function TASKS.recipe.prepare(ctx)
     local env, p, content = need_env(ctx), ctx.params, {}
-    local name, link, text, which = said(p.name, 200), R.link(said(p.link, 2000)), said(p.text, N.TYPED), said(p.which, 200)
+    local name, link, text, which = said(p.name, 200), R.link(said(p.link, 2000)), pasted(p), said(p.which, 200)
     if #files_of(ctx) > 0 then content[1] = { attached = true }
     elseif text ~= "" then content[1] = { text = text, name = "The pasted recipe" }
     elseif link then
-        local part, why = page_part(link)
-        if not part then mah.abort(why .. " Copy the ingredients from there and paste them into the form.") end
-        content[1] = part
+        local got = mah.http and FH.recipe_page.fetch({ link })[link] or { error = "The hub may not open web pages here." }
+        local words = page_text(got, link)
+        if words == "" then mah.abort((got.error or "There are no words on that page.") .. " Copy the ingredients from there and paste them into the form.") end
+        content[1] = { text = words, name = "The page of the recipe" }
     end
     local reply = { type = "object", properties = recipe_fields() }
     if #content == 0 then
@@ -48384,7 +48396,7 @@ function TASKS.recipe.done(ctx)
     if not e.lines and not e.steps then return { ok = true, found = false, message = "No recipe could be read there." } end
     if state.suggested then
         e.title = state.name
-        e.steps = AI_TRIED .. "\n\n" .. (e.steps or "")
+        e.steps = trim(AI_TRIED .. "\n\n" .. (e.steps or ""))
     end
     e.website = state.link
     for _, name in ipairs(type(ctx.reply.also) == "table" and ctx.reply.also or {}) do
@@ -48415,41 +48427,37 @@ You find the ingredients of recipes for a shopping list. Each recipe has a numbe
 -- `recipes` are ids, `eat` how many each is for in the same order; the photos come along as resources of the page.
 function TASKS.ingredients.prepare(ctx)
     local env, p, content = need_env(ctx), ctx.params, {}
-    local eat, list, missed, links, sent = several(p.eat), {}, {}, {}, {}
+    local eat, list, missed, links, sent = several(p, "eat"), {}, {}, {}, {}
     for _, r in ipairs(ctx.resources) do sent[U.int(r.id)] = true end
-    for i, id in ipairs(several(p.recipes)) do
+    for i, id in ipairs(several(p, "recipes")) do
         id = U.positive_int(id)
         local row = id and #list < 20 and (mah.db.mrql_query(FH.rules.entity_clause("recipe", env.tax) .. " AND id = " .. U.int(id), { limit = 1, scope = "global" }) or {}).items or {}
         row = row[1]
         if row and #W.ingredients(row) == 0 then
-            local parts, photos = W.recipe_parts(row), {}
-            for _, photo in ipairs(FH.memories.held("note", id)) do if tostring(photo.contentType):find("^image/") then photos[#photos + 1] = photo.id end end
+            local parts = W.recipe_parts(row)
             local one = { id = id, name = R.tame(row.name, 200), eat = eaters(eat[i], env), link = parts.link ~= "" and parts.link or type(row.meta) == "table" and R.link(row.meta.source_url or "") or nil, photos = {} }
-            for _, photo in ipairs(photos) do if sent[U.int(photo)] then one.photos[#one.photos + 1] = photo end end
-            one.from = #photos > 0 and "photo" or one.link and "page" or "suggested"
-            -- One that has a photo is never made up from its name because the photo did not fit.
-            if one.from == "photo" and #one.photos == 0 then
-                one.from = one.link and "page" or nil
+            for _, photo in ipairs(FH.memories.held("note", id)) do
+                if tostring(photo.contentType):find("^image/") then
+                    one.has_photo = true
+                    if sent[U.int(photo.id)] then one.photos[#one.photos + 1] = photo.id end
+                end
             end
-            if one.from == "page" then links[#links + 1] = one.link end
-            if one.from then list[#list + 1] = one else missed[#missed + 1] = one.name end
+            if one.link then links[#links + 1] = one.link end
+            list[#list + 1] = one
         end
     end
     local pages = #links > 0 and mah.http and FH.recipe_page.fetch(links) or {}
     local asked = {}
     for _, one in ipairs(list) do
-        local head, part = "Recipe " .. #asked + 1 .. ": " .. one.name .. ". ", nil
-        if one.from == "page" then
-            local page = pages[one.link] and pages[one.link].html and FH.recipe_page.read(pages[one.link].html, one.link) or nil
-            if page and page.recipe then
-                part = { text = table.concat(page.recipe.lines, "\n"), name = "The page of recipe " .. #asked + 1 }
-            elseif page and page.text ~= "" then part = { text = page.text, name = "The page of recipe " .. #asked + 1 } end
-        end
-        if one.from == "page" and not part then missed[#missed + 1] = one.name else
-            asked[#asked + 1] = { id = one.id, name = one.name, eat = one.eat, from = one.from }
-            content[#content + 1] = head .. (one.from == "photo" and "Its photo:" or part and "Its page:" or "Only the name, for " .. one.eat .. " people.")
-            for _, photo in ipairs(one.photos) do if one.from == "photo" then content[#content + 1] = { resource = photo } end end
-            if part then content[#content + 1] = part end
+        -- Its page, else its photos, else its name. One that has a page or a photo which cannot go along this time is
+        -- never made up from its name: she would take that for what the page says.
+        local words = one.link and page_text(pages[one.link], one.link) or ""
+        local from = words ~= "" and "page" or #one.photos > 0 and "photo" or not one.link and not one.has_photo and "suggested" or nil
+        if not from then missed[#missed + 1] = one.name else
+            asked[#asked + 1] = { id = one.id, name = one.name, eat = one.eat, from = from }
+            content[#content + 1] = "Recipe " .. #asked .. ": " .. one.name .. ". " .. (from == "photo" and "Its photo:" or from == "page" and "Its page:" or "Only the name, for " .. one.eat .. " people.")
+            if from == "page" then content[#content + 1] = { text = words, name = "The page of recipe " .. #asked } end
+            for _, photo in ipairs(from == "photo" and one.photos or {}) do content[#content + 1] = { resource = photo } end
         end
     end
     if #asked == 0 then mah.abort(#missed > 0 and "Not read this time: " .. FH.shopping.names(missed) .. ". Open the recipe and paste the ingredients there." or "These recipes have their ingredients already.") end
@@ -48499,7 +48507,7 @@ You suggest dinners for a family's week. A person ticks what goes on the plan.
 -- `days` are the empty days that are ticked, `wish` a line of hers, `reading` one whose ideas for these days are replaced.
 function TASKS.dinners.prepare(ctx)
     local env, p, days = need_env(ctx), ctx.params, {}
-    for _, day in ipairs(several(p.days)) do
+    for _, day in ipairs(several(p, "days")) do
         if type(day) == "string" and #day == 10 and D.parse(day) and day >= env.today and D.diff(env.today, day) < 60 and #days < 14 and not contains(days, day) then days[#days + 1] = day end
     end
     if #days == 0 then mah.abort("Tick a day first.") end
