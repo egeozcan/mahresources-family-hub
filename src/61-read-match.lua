@@ -1,0 +1,405 @@
+-- What of a letter is in the hub already: one rule for an addition, a change, a move and a "called off" alike. It is looked
+-- up whenever a reading is shown or saved, and never kept in one. No writes here.
+--
+--   FH.read.known(env, entries)              what is in the hub around these entries, with few queries for all of them
+--   FH.read.match(entry, day, known, env)    what on that day is the same: { sure, likely, others, done }
+--   FH.read.match_paper(entry, known, env)   the same for a contact, a contract, an ID and a recipe: { sure, likely }, rows
+--   FH.read.shift_on(entry, day, known, env) the shift somebody has on that day: { item, same }
+
+local R = FH.read
+local D, U, H, A, C, K, W = FH.dates, FH.ui, FH.hub, FH.actions, FH.capture, FH.asks, FH.week
+local trim, contains = FH.util.trim, FH.util.contains
+
+-- ---------------------------------------------------------------------------
+-- Names, words and kinds of places
+-- ---------------------------------------------------------------------------
+
+-- Small letters, also of the umlauts, which the host's Lua leaves as they are.
+local function low(text)
+    return (tostring(text or ""):lower():gsub("\195([\128-\158])", function(c) return c ~= "\151" and "\195" .. string.char(c:byte() + 32) or nil end))
+end
+
+-- Words that tell nothing about what it is, in the languages the letters and the hub are in.
+local EMPTY = {}
+for word in ([[the and for from with take takes drive drives bring brings pick picks collect fetch drop goes going see meet have has get off out this that our her his appt appointment
+    session class lesson new date day time early late shift school trip away not are was will please all about
+    der die das den dem des ein eine einen einem einer und oder f]] .. "\195\188" .. [[r mit von vom zum zur bei beim nach bis auf aus ihr ihre ihren ihrer unser unsere unseren sein seine mein meine kein keine nicht noch auch
+    bitte neu neue neuer neues neuen termin tag uhr zeit klasse stunde wird werden sind ist findet statt alle wir sie abgeben mitbringen dienst schicht
+    monday tuesday wednesday thursday friday saturday sunday montag dienstag mittwoch donnerstag freitag samstag sonntag
+    january february march april may june july august september october november december januar februar mai juni juli oktober dezember]]):gmatch("%S+") do EMPTY[word] = true end
+
+-- { word = "thing" or "name" } of a title: what says what it is, and whose name stands in it.
+function R.telling(text, people)
+    local out = {}
+    for word in low(text):gmatch("[%w\128-\255]+") do
+        if #word > 2 and not EMPTY[word] and not word:find("^%d+$") then out[word] = C.mentioned(word, people) and "name" or "thing" end
+    end
+    return out
+end
+
+-- Whether two titles have a word in common that says something, also at either end of a longer one: "Museumsausflug" and
+-- "Trip to the museum".
+local function within(short, long)
+    return #short >= 4 and #long > #short and (long:sub(1, #short) == short or long:sub(-#short) == short)
+end
+function R.shares(a, b, people)
+    local of_b = R.telling(b, people)
+    for word, what in pairs(R.telling(a, people)) do
+        for other, is in pairs(what == "thing" and of_b or {}) do
+            if is == "thing" and (word == other or within(word, other) or within(other, word)) then return true end
+        end
+    end
+    return false
+end
+
+-- "Zahnarzt" and "Dentist" have no word in common and are one kind of place. The first that fits is meant: an orthodontist
+-- before a doctor.
+local PLACES = {
+    { "dentist", "dentist", "dental", "zahn", "orthodont", "kieferorth" }, { "vet", "tierarzt", "veterinar", "tierklinik" }, { "hairdresser", "hairdress", "haircut", "barber", "fris", "haarschnitt" },
+    { "optician", "optic", "optik", "brille", "augenarzt", "eye clinic", "eye doctor" }, { "hospital", "hospital", "krankenhaus", "spital" },
+    { "doctor", "doctor", "arzt", "\195\164rzt", "praxis", "paediatric", "pediatric", "clinic", "klinik", "checkup", "check-up", "vaccination", "impf" },
+    { "kindergarten", "kindergarten", "kita", "nursery", "daycare" }, { "parents", "elternabend", "parents' evening", "parents evening", "parents\226\128\153 evening", "elternsprechtag", "parent teacher", "parent-teacher" },
+    { "garage", "garage", "werkstatt", "inspection", "t\195\188v" }, { "authority", "b\195\188rgeramt", "rathaus", "town hall", "city hall", "standesamt" },
+}
+function R.place_kind(text)
+    text = low(text)
+    for _, one in ipairs(PLACES) do
+        for i = 2, #one do if text:find(one[i], 1, true) then return one[1] end end
+    end
+    return nil
+end
+
+-- Which shift a title is about: "early", "late", "night", or "other" for one that does not say; nil when it is none.
+local SHIFTS = { { "early", "early", "fr\195\188h" }, { "late", "late", "sp\195\164t" }, { "night", "night", "nacht" } }
+function R.shift_of(title, is_shift, people)
+    local text = low(title)
+    local short = K.shift_kind(tostring(title or ""), people)
+    for _, one in ipairs(SHIFTS) do
+        if short and one[1]:sub(1, 4) == short:sub(1, 4) or text:find(one[3] .. "%s*dienst") or text:find(one[3] .. "%s*schicht") or text:find(one[2] .. "%s+shift") then return one[1] end
+    end
+    for _, one in ipairs(is_shift and SHIFTS or {}) do if text:find(one[2], 1, true) or text:find(one[3], 1, true) then return one[1] end end
+    return is_shift and "other" or nil
+end
+
+local function meta(row) return type(row.meta) == "table" and row.meta or {} end
+local function day_of(v) return type(v) == "string" and D.parse(v) and v:sub(1, 10) or nil end
+
+local function todo_item(row, people)
+    local m = meta(row)
+    return { id = row.id, carrier = "todo", rule = "todo_due", name = row.name or "", title = row.name or "", row = row, date = day_of(m.due), time = H.event_time(m), owner_id = row.ownerId, repeats = m.repeats ~= "" and m.repeats or nil,
+        company = FH.rules.company(m.with, people), done = m.status == "done", done_on = day_of(m.done_on), until_day = day_of(m.repeats_until) }
+end
+
+-- The days that have to be looked at, as stretches { from, to } that do not reach over weeks with nothing in them.
+local function stretches(entries, today)
+    local days, seen, first, last = {}, {}, nil, nil
+    local function add(day) if day and not seen[day] then seen[day] = true days[#days + 1] = day end end
+    for _, e in ipairs(entries) do
+        if e.kind == "event" then
+            add(e.date)
+            add(e.old_date)
+            local length = e.date and e.ends_on and math.min(D.diff(e.date, e.ends_on), 100) or 0
+            for i = 1, length do add(D.add(e.date, i)) end
+            if e.shift and e.date then
+                first, last = first and first < e.date and first or e.date, last and last > (e.ends_on or e.date) and last or e.ends_on or e.date
+            end
+            -- Moved, and nobody says from where: whatever is coming may be meant.
+            if e.change and not e.old_date then for i = 0, K.AHEAD - 1 do add(D.add(today, i)) end end
+        end
+    end
+    -- Of a roster also the days between its shifts, for what is there and no longer on it.
+    for i = 1, first and math.min(D.diff(first, last), 100) or 0 do add(D.add(first, i)) end
+    table.sort(days)
+    local out = {}
+    for _, day in ipairs(days) do
+        local one = out[#out]
+        if one and D.diff(one.to, day) <= 14 then one.to = D.add(day, 1) else out[#out + 1] = { from = day, to = D.add(day, 1) } end
+    end
+    return out
+end
+
+R.SHIFT_BACK = 60    -- days in which the last shift of a kind says when the next one is
+R.DONE_BACK = 30     -- days for which a to-do that is done is still told of
+
+-- What the hub has around these entries (as FH.read.now gives them), read once for all of them: { on = { [day] = items },
+-- series, todos, shifts, institutions, persons, contracts, id_documents, recipes }.
+function R.known(env, entries)
+    local tax, today, list, want = env.tax, env.today, {}, {}
+    local known = { on = {}, series = {}, todos = {}, shifts = {} }
+    local people = {}
+    for i, p in ipairs(env.people) do people[i] = { id = p.id, name = p.name } end
+    local names = {}
+    for _, e in ipairs(entries) do
+        want[e.kind] = true
+        if e.kind == "contact" and e.save_as == "person" then want.person = true end
+        if e.kind == "event" and e.shift and not e.time then want.hours = true end
+        if e.kind == "recipe" and e.title then names[#names + 1], names[low(e.title)] = "name = " .. W.quoted(e.title), true end
+    end
+    -- `kind` and `fits(row)` are for what the running transaction has written, which a query does not see: whoever saves one
+    -- entry of a letter after the other has to match the second with what the first has made (A.by_now, where there is one).
+    local by_key = {}
+    local function add(key, query, complete, carrier, fits)
+        if query then list[#list + 1] = { key = key, query = query, complete = complete } end
+        by_key[key] = { FH.carrier[carrier].kind, function(row) return (row.noteTypeId or row.categoryId or row.resourceCategoryId) == FH.core.carrier_id(tax, carrier) and (not fits or fits(meta(row), row)) end }
+    end
+    local function of(carrier) return FH.rules.entity_clause(carrier, tax) end
+    local windows = want.event and stretches(entries, today) or {}
+    if want.event then
+        local from = windows[1] and windows[1].from or today
+        local to = windows[1] and windows[#windows].to or D.add(today, 1)
+        local opts = { ahead = 1, grid_from = from, grid_to = to }
+        add("events", H.events_query(tax, from, opts), true, "event")
+        add("trips", #windows > 0 and H.trips_query(tax, from, opts), true, "trip")
+        if want.hours and of("event") then
+            local any = { 'meta.kind = "shift"' }
+            for _, one in ipairs(SHIFTS) do for i = 2, 3 do any[#any + 1] = 'name ~ "' .. one[i] .. '"' end end
+            add("shifts", of("event") .. " AND (" .. table.concat(any, " OR ") .. ') AND meta.time != "" AND meta.date >= ' .. D.lit(D.add(today, -R.SHIFT_BACK)) .. " ORDER BY meta.date DESC", false, "event", function(m, row) return H.event_time(m) and R.shift_of(row.name, m.kind == "shift", env.people) end)
+        end
+    end
+    if want.todo and of("todo") then
+        add("todos", of("todo") .. " AND " .. FH.rules.TODO_OPEN .. " ORDER BY id ASC", true, "todo", function(m) return m.status ~= "done" end)
+        add("done", of("todo") .. ' AND meta.status = "done" AND meta.done_on >= ' .. D.lit(D.add(today, -R.DONE_BACK)) .. " ORDER BY id ASC", true, "todo", function(m) return m.status == "done" and (day_of(m.done_on) or "") >= D.add(today, -R.DONE_BACK) end)
+    end
+    if want.contact and of("institution") then add("institutions", of("institution") .. " ORDER BY name ASC", true, "institution") end
+    if want.person and of("person") then add("persons", of("person") .. " ORDER BY name ASC", true, "person") end
+    if want.contract and of("contract") then add("contracts", of("contract") .. " ORDER BY name ASC", true, "contract") end
+    if want.id_document and of("id_document") then add("id_documents", of("id_document") .. " ORDER BY id ASC", true, "id_document") end
+    if #names > 0 and of("recipe") then add("recipes", of("recipe") .. " AND (" .. table.concat(names, " OR ") .. ") ORDER BY id ASC", false, "recipe", function(_, row) return names[low(row.name)] end) end
+
+    local data = H.fetch(list)
+    local function rows(key)
+        local got = data[key] and data[key].items or {}
+        if data[key] and A.by_now then got = A.by_now(by_key[key][1], got, by_key[key][2]) end
+        if data[key] then data[key].items = got end
+        return got
+    end
+    rows("events")
+    rows("trips")
+    local by_id = {}
+    for _, key in ipairs({ "events", "trips" }) do for _, row in ipairs(data[key] and data[key].items or {}) do by_id[key .. U.int(row.id)] = row end end
+    for _, w in ipairs(windows) do
+        for _, item in ipairs(H.agenda(today, { events = data.events, trips = data.trips, persons = { items = people } }, w.from, w.to)) do
+            item.row = by_id[(item.rule == "trip_start" and "trips" or "events") .. U.int(item.id)]
+            if item.row and not K.is_gone(env, item.id) then
+                item.name = item.row.name or ""
+                known.on[item.date] = known.on[item.date] or {}
+                table.insert(known.on[item.date], item)
+            end
+        end
+    end
+    for _, row in ipairs(data.events and data.events.items or {}) do
+        local m = meta(row)
+        if (m.repeats or "") ~= "" and day_of(m.date) and not K.is_gone(env, row.id) then
+            known.series[#known.series + 1] = { id = row.id, carrier = "event", rule = "event_date", name = row.name or "", title = row.name or "", row = row, date = day_of(m.date), time = H.event_time(m), time_to = H.event_time({ time = m.time_to }),
+                location = m.location, owner_id = row.ownerId, repeats = m.repeats, until_day = day_of(m.repeats_until), company = FH.rules.company(m.with, people), with = m.with }
+        end
+    end
+    for _, key in ipairs({ "todos", "done" }) do
+        for _, row in ipairs(rows(key)) do
+            row = FH.rules.as_of(row, today, env.people)
+            if not K.is_gone(env, row.id) then known.todos[#known.todos + 1] = todo_item(row, people) end
+        end
+    end
+    for _, row in ipairs(rows("shifts")) do
+        local m = meta(row)
+        local which = R.shift_of(row.name, m.kind == "shift", env.people)
+        -- The latest one of each kind and person; the query begins with it.
+        local key = which and which .. ":" .. tostring(row.ownerId or 0)
+        if key and H.event_time(m) and not known.shifts[key] then known.shifts[key] = { time = H.event_time(m), time_to = H.event_time({ time = m.time_to }), id = row.id } end
+    end
+    known.institutions, known.persons = rows("institutions"), rows("persons")
+    known.contracts, known.id_documents, known.recipes = rows("contracts"), rows("id_documents"), rows("recipes")
+    return known
+end
+
+-- Whose something in the hub is, seen from an entry of a letter: "same" for one of those it is about, "other" for another
+-- child's, "grown" for that of somebody grown, or of anybody where the letter names nobody, else "nobody". The owner of an
+-- event is often who goes there and not whom it is about, so a name in the title counts as well.
+local function whose_is(item, e, env)
+    local about, company = type(e.about) == "table" and e.about or {}, item.travellers or item.company or {}
+    local owner, named = H.person_in(env, item.owner_id), C.all_mentioned(item.name, env.people)
+    local ids = { owner and owner.id }
+    for _, id in ipairs(company) do ids[#ids + 1] = id end
+    for _, p in ipairs(named) do ids[#ids + 1] = p.id end
+    for _, id in ipairs(ids) do if contains(about, id) then return "same" end end
+    if #about == 0 then return #ids > 0 and "grown" or "nobody" end
+    if owner and H.is_child(env.people, owner.id) then return "other" end
+    for _, p in ipairs(named) do if p.role == "child" then return "other" end end
+    return #ids > 0 and "grown" or "nobody"
+end
+
+local function plain_name(text, people)
+    text = low(text)
+    local name, rest = text:match("^(%S+):%s+(.+)$")
+    if name and C.mentioned(name, people) then text = rest end
+    return trim(text)
+end
+local function same_name(e, item, people)
+    local name = plain_name(item.name, people)
+    if name == plain_name(e.title, people) or name == plain_name(e.said or e.title, people) then return true end
+    return e.kind == "todo" and A.bare_words(name) == A.bare_words(plain_name(e.title, people))
+end
+
+local function same_place(a, b)
+    a, b = trim(low(a)), trim(low(b))
+    return a == "" or b == "" or a == b or a:find(b, 1, true) ~= nil or b:find(a, 1, true) ~= nil
+end
+-- Whether it is at another time or in another place than what the hub has.
+local function elsewhere(e, item)
+    return e.time and item.time and e.time ~= item.time or not same_place(e.location, item.location) or false
+end
+
+-- The one rule for what is the same: { sure, likely, others } among what stands on `day`, and of a to-do among those of
+-- its name on any day (`done` is one that was ticked off lately). Never another child's.
+function R.match(e, day, known, env)
+    local out, alike_ones, people = { likely = {}, others = {} }, {}, env.people
+    if e.kind == "todo" then
+        local today_ones, near = {}, {}
+        for _, item in ipairs(known.todos) do
+            if whose_is(item, e, env) ~= "other" then
+                local same = same_name(e, item, people)
+                if item.done then
+                    if same and not item.repeats then out.done = item end
+                elseif same then
+                    alike_ones[#alike_ones + 1] = item
+                    if item.date == day then today_ones[#today_ones + 1] = item end
+                elseif day and item.date == day and (R.shares(e.title, item.name, people) or e.time and e.time == item.time) then near[#near + 1] = item end
+            end
+        end
+        -- Who owns a to-do is who does it, so one that Mira has taken is the same one all the same.
+        out.sure = #today_ones == 1 and today_ones[1] or #alike_ones == 1 and alike_ones[1] or nil
+        if not out.sure then for _, item in ipairs(alike_ones) do out.likely[#out.likely + 1] = item end end
+        for _, item in ipairs(near) do out.likely[#out.likely + 1] = item end
+        return out
+    end
+    local shift, sure = e.shift ~= nil, {}
+    for _, item in ipairs(day and known.on[day] or {}) do
+        local whose = whose_is(item, e, env)
+        local which = R.shift_of(item.name, item.shift, people)
+        -- (A shift is no parents' evening, whenever it begins; that it is at the same time is said as such.)
+        local may_be = whose ~= "other" and shift == (which ~= nil)
+        if may_be and (same_name(e, item, people) or shift and which == e.shift and which ~= "other") then
+            alike_ones[#alike_ones + 1] = item
+            if whose == "same" or whose == "nobody" and not elsewhere(e, item) then sure[#sure + 1] = item end
+        elseif may_be and (R.shares(e.title, item.name, people) or e.time and e.time == item.time) then out.likely[#out.likely + 1] = item
+        elseif may_be then out.others[#out.others + 1] = item end
+    end
+    if #sure == 1 and #alike_ones == 1 then out.sure = sure[1] else
+        for i = #alike_ones, 1, -1 do table.insert(out.likely, 1, alike_ones[i]) end
+    end
+    return out
+end
+
+-- The shift the same person has on a day already: { item, same }, `same` for one of that kind at that time.
+function R.shift_on(e, day, known, env)
+    local whose, found = type(e.about) == "table" and e.about[1] or nil, nil
+    for _, item in ipairs(whose and known.on[day] or {}) do
+        local which = item.owner_id == whose and R.shift_of(item.name, item.shift, env.people)
+        if which then
+            local same = which == e.shift and (not e.time or not item.time or e.time == item.time)
+            if same then return { item = item, same = true } end
+            found = found or { item = item, same = false }
+        end
+    end
+    return found
+end
+
+-- What may be moved by a letter that does not say from which day: whatever is coming with a telling word in common, or at
+-- the same kind of place. The first round of each.
+local function coming(e, known, env)
+    local out, seen, days = {}, {}, {}
+    if e.kind == "todo" then
+        for _, item in ipairs(known.todos) do
+            if not item.done and whose_is(item, e, env) ~= "other" and item.date ~= e.date and (same_name(e, item, env.people) or R.shares(e.title, item.name, env.people)) then out[#out + 1] = item end
+        end
+        return out
+    end
+    for day in pairs(known.on) do if day >= env.today and day ~= e.date then days[#days + 1] = day end end
+    table.sort(days)
+    local place = R.place_kind(e.title .. " " .. (e.location or "")) or R.place_kind(e.quote)
+    for _, day in ipairs(days) do
+        for _, item in ipairs(known.on[day]) do
+            if not seen[item.key] and not item.shift and whose_is(item, e, env) ~= "other" and (same_name(e, item, env.people) or R.shares(e.title, item.name, env.people) or place and R.place_kind(item.name .. " " .. (item.location or "")) == place) then
+                seen[item.key] = true
+                out[#out + 1] = item
+            end
+        end
+    end
+    return out
+end
+
+-- What comes again and again under this name, for one of those it is about: that of the same day and time first.
+local function series_of(e, known, env)
+    local out = {}
+    for _, item in ipairs(e.kind == "todo" and known.todos or known.series) do
+        local whose = whose_is(item, e, env)
+        if item.repeats and not item.done and whose ~= "other" and not (item.until_day and item.until_day < (e.date or env.today)) and (same_name(e, item, env.people) or e.change and R.shares(e.title, item.name, env.people)) then
+            item.same_name = same_name(e, item, env.people)
+            table.insert(out, item)
+        end
+    end
+    return out
+end
+
+-- ---------------------------------------------------------------------------
+-- Contacts, contracts, papers and recipes
+-- ---------------------------------------------------------------------------
+
+local function digits(text) return (tostring(text or ""):gsub("%D", ""):gsub("^0+", "")) end
+-- "+49 30 1234567" is "030 1234567".
+local function same_number(a, b)
+    a, b = digits(a), digits(b)
+    if #a > #b then a, b = FH.util.swap(a, b) end
+    return #a >= 6 and b:sub(-#a) == a
+end
+local function code(text) return (low(text):gsub("[^%w]", "")) end
+local function same_code(a, b)
+    a, b = code(a), code(b)
+    return #a >= 4 and a == b
+end
+local function host(url) return low(url):match("^%a+://([^/?#]+)") and (low(url):match("^%a+://([^/?#]+)"):gsub("^www%.", "")) or nil end
+
+-- A contact, a contract, an ID or a recipe that is there already: { sure, likely }, rows of the library, the likeliest
+-- first. A number or the same name is sure; an address, a word of the name and the kind of place are likely.
+function R.match_paper(e, known, env)
+    local rows, scored = {}, {}
+    if e.kind == "contact" then rows = e.save_as == "person" and known.persons or known.institutions
+    elseif e.kind == "contract" then rows = known.contracts
+    elseif e.kind == "id_document" then rows = known.id_documents
+    elseif e.kind == "recipe" then rows = known.recipes end
+    local owner = type(e.about) == "table" and e.about[1] or nil
+    for _, row in ipairs(rows or {}) do
+        local m, points = meta(row), 0
+        if e.kind == "contact" then
+            if same_number(e.phone, m.phone) or same_code(e.customer_number, m.client_number) or e.email and low(e.email) == low(m.email) then points = 100
+            elseif low(row.name) == low(e.title) or e.company and low(row.name) == low(e.company) then points = 90
+            elseif e.address and m.address and code(e.address) == code(m.address) then points = 50
+            elseif e.website and host(e.website) and host(e.website) == host(m.website) then points = 45
+            elseif R.shares(e.title .. " " .. (e.company or ""), row.name .. " " .. tostring(m.contact_person or ""), env.people) then points = 30
+            elseif e.save_as ~= "person" and (e.contact_kind and e.contact_kind ~= "other" and e.contact_kind == m.kind
+                or R.place_kind(e.title .. " " .. (e.trade or "")) and R.place_kind(e.title .. " " .. (e.trade or "")) == R.place_kind(row.name)) then points = 10 end
+        elseif e.kind == "contract" then
+            local other_kind = e.contract_kind and m.kind and e.contract_kind ~= m.kind
+            if same_code(e.customer_number, m.customer_number) then points = 100
+            elseif not other_kind and (low(row.name) == low(e.title) or e.provider and low(m.provider) == low(e.provider)) then points = 90
+            elseif not other_kind and R.shares(e.title, row.name .. " " .. tostring(m.provider or ""), env.people) then points = 30
+            elseif e.contract_kind and e.contract_kind ~= "other" and e.contract_kind == m.kind then points = 10 end
+        elseif e.kind == "id_document" then
+            if same_code(e.number, m.number) then points = 100
+            elseif e.document_kind and e.document_kind == m.kind and e.document_kind ~= "other" and owner and row.ownerId == owner then points = 80 end
+        elseif low(row.name) == low(e.title) then points = 90 end
+        if points > 0 then scored[#scored + 1] = { row = row, points = points } end
+    end
+    table.sort(scored, function(a, b) if a.points ~= b.points then return a.points > b.points end return a.row.id < b.row.id end)
+    local out = { likely = {} }
+    for i, one in ipairs(scored) do
+        -- Two contracts with one company, and no number that says which: she is asked.
+        local alone = not scored[2] or scored[2].points < 80 or one.points == 100 and scored[2].points < 100
+        if i == 1 and one.points >= 80 and alone then out.sure = one.row elseif #out.likely < 4 and not out.sure then out.likely[#out.likely + 1] = one.row end
+    end
+    return out
+end
+
+for name, fn in pairs({ low = low, meta = meta, day_of = day_of, code = code, same_name = same_name, same_place = same_place, elsewhere = elsewhere, same_number = same_number, same_code = same_code, coming = coming, series_of = series_of }) do
+    R.parts[name] = fn
+end
