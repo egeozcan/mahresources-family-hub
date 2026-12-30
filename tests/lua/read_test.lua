@@ -1019,4 +1019,8 @@ do
   eq(#lib.asked, 6, "the people, the events, the trips, two for the to-dos and the places")
 end
 
+-- Over all of the above.
+truthy(#lib.asked > 0, "the queries were seen")
+eq(lib.large[1], nil, "a query asks for a hundred rows at most")
+
 H.finish()

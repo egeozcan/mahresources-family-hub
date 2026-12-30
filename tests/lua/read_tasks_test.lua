@@ -517,4 +517,7 @@ do
   eq(D.parse(lib.today) ~= nil, true, "")
 end
 
+-- Over all of the above: a hundred rows at most, but for the files of one recipe, which FH.memories.held lists for everybody.
+for _, q in ipairs(lib.large) do truthy(q:find("^1000: type = resource AND notes = %d+ ORDER BY id ASC$"), "a query asks for a hundred rows at most: " .. q) end
+
 H.finish()

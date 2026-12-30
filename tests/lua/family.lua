@@ -14,11 +14,12 @@ for _, spec in ipairs(FH.carriers) do
 end
 
 -- Tables, not locals: the host's Lua loses what is assigned to an outer local after an error.
-local lib = { rows = {}, today = "2026-12-30", asked = {} } -- a Wednesday
+local lib = { rows = {}, today = "2026-12-30", asked = {}, large = {} } -- a Wednesday
 M.lib = lib
 M.host = fakehost.new({ mrql = function(q, options)
   lib.asked[#lib.asked + 1] = q
-  if not (options and options.limit and options.limit <= 1000) then error("a query without a limit: " .. q) end
+  -- Kept and not raised, since the hub catches the error of a query. The tests ask at their end that there are none.
+  if not (options and options.limit and options.limit <= 100) then lib.large[#lib.large + 1] = tostring(options and options.limit) .. ": " .. q end
   return { items = mrql.run(q, lib.rows) }
 end })
 _G.mah = M.host.mah
