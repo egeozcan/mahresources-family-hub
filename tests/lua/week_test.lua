@@ -551,6 +551,22 @@ local function week_panel(week, want) return panel(want, week) end
   eq(shown(), "2 carrots | 1 onion | 2 tbsp curry paste", "the button of one day adds what that day lacks")
   run("undo_all", tomorrow.undo)
   eq(shown() .. tostring(plan_rows()[1].meta.on_list), "nil", "with undo")
+  -- Single days of a week, whatever lies between them.
+  run("dinners", { week = monday, saturday = "Curry" })
+  local single = run("week_add", { days = { "2026-12-26", "2026-12-24" } })
+  eq(shown(), "2 cauliflowers | 4 carrots | 800 ml coconut milk | rice", "both curries, and not the soup of the day between")
+  run("undo_all", single.undo)
+  single = run("week_add", { days = { "2026-12-25" } })
+  eq(shown(), "2 carrots | 1 onion | 2 tbsp curry paste", "one day by itself")
+  local others = run("week_add", { days = { "2026-12-24", "2026-12-26" } })
+  eq(shown(), "2 cauliflowers | 6 carrots | 1 onion | 800 ml coconut milk | rice | 2 tbsp curry paste", "and then the others, each once")
+  falsy(run("week_add", adding(planned)), "nothing of the week is missing then")
+  run("undo_all", others.undo)
+  run("undo_all", single.undo)
+  for days, want in pairs({ [{ "2026-12-27", "2026-12-28" }] = "Those days are not in one week.", [{}] = "Choose a date first.", [{ "x" }] = "That date could not be read." }) do
+    eq(select(2, run("week_add", { days = days })), want, want)
+  end
+  run("dinners", { week = monday, saturday = "" })
   run("week_add", adding(planned))
   eq(shown(), "1 cauliflower | 4 carrots | 1 onion | 400 ml coconut milk | rice | 2 tbsp curry paste", "the button of the message adds all of them")
   eq(shop_says("2026-12-24"), "Dinner Curry", "then nothing is said any more")

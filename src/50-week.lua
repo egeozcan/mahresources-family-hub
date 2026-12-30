@@ -1094,19 +1094,21 @@ function W.at_home(f, line)
 end
 
 -- What the dinners of the days from..to still need, as { key, label, q, have }: neither on
--- a list nor bought nor usually at home, and without what the days before `from` lack.
-function W.short(f, from, to)
+-- a list nor bought nor usually at home, and without what the days before `from` lack. With `days`, a set of them, only
+-- these are asked about, and it is without what the others up to the last of them lack.
+function W.short(f, from, to, days)
     local Q, out, before, range, earlier = FH.amounts, {}, {}, {}, {}
+    local function asked(day) return day.iso >= from and (not days or days[day.iso] == true) end
     for _, day in ipairs(f.days) do
         if not day.gone and day.iso <= to then
-            before[#before + 1] = day.iso < from and day or nil
+            before[#before + 1] = not asked(day) and day or nil
             range[#range + 1] = day
         end
     end
     for _, line in ipairs(W.combine(before)) do earlier[line.key] = select(2, supply(f, line)) end
     local needed = {}
     for _, day in ipairs(range) do
-        for _, item in ipairs(day.iso >= from and day.items or {}) do needed[Q.read(item).key] = true end
+        for _, item in ipairs(asked(day) and day.items or {}) do needed[Q.read(item).key] = true end
     end
     for _, line in ipairs(W.combine(range)) do
         local have, missing = supply(f, line)
@@ -1593,10 +1595,10 @@ function W.assumed(f, keys)
 end
 
 -- What the dinners from..to of a week still lack, or of that only the keys of the set `only`, noted as
--- put on the list.
-function W.take_missing(f, from, to, only)
+-- put on the list. `days` as in W.short.
+function W.take_missing(f, from, to, only, days)
     local Q, labels = FH.amounts, {}
-    for _, need in ipairs(W.short(f, from, to)) do
+    for _, need in ipairs(W.short(f, from, to, days)) do
         local key = need.key
         if not only or only[key] then
             labels[#labels + 1] = need.label
@@ -1609,20 +1611,20 @@ end
 
 -- Puts it there. Nil when it is nothing. Looked through, `keys` are what stayed ticked of `shown`:
 -- the others are at home this time, and what was not shown to her stays missing.
-local function add_missing(env, rows, f, from, to, shown, keys)
+local function add_missing(env, rows, f, from, to, shown, keys, days)
     local ticked, at_home, seen = nil, {}, {}
     if type(shown) == "table" then
         ticked = {}
         for _, key in ipairs(type(keys) == "table" and keys or {}) do ticked[tostring(key)] = true end
         for _, key in ipairs(shown) do seen[tostring(key)] = true end
-        for _, need in ipairs(W.short(f, from, to)) do
+        for _, need in ipairs(W.short(f, from, to, days)) do
             if seen[need.key] and not ticked[need.key] then
                 f.left[need.key] = FH.amounts.sum(f.left[need.key], need.q)
                 at_home[#at_home + 1] = FH.amounts.read(need.label).plain
             end
         end
     end
-    local labels = W.take_missing(f, from, to, ticked)
+    local labels = W.take_missing(f, from, to, ticked, days)
     if #labels + #at_home == 0 then return nil end
     local out = #labels > 0 and FH.shopping.add(env, labels, { sum = true }) or { message = "Nothing was added." }
     if #at_home > 0 then
@@ -1633,12 +1635,22 @@ local function add_missing(env, rows, f, from, to, shown, keys)
     return out
 end
 
+-- args.from and args.to, or args.days, single ones of a week.
 A.op("week_add", function(args, env)
-    local from, to = A.need_date(args.from), A.need_date(args.to)
+    local from, to, days = args.from, args.to, nil
+    if type(args.days) == "table" then
+        from, to, days = nil, nil, {}
+        for i, iso in ipairs(args.days) do
+            iso = i <= 7 and A.need_date(iso) or A.fail("Those are too many days.")
+            from, to, days[iso] = not (from and from <= iso) and iso or from, not (to and to >= iso) and iso or to, true
+        end
+    end
+    from, to = A.need_date(from), A.need_date(to)
     local monday = D.week_start(from)
+    if days and D.week_start(to) ~= monday then A.fail("Those days are not in one week.") end
     local rows = plans_of(env, monday)
     if not rows[1] then A.fail("Those dinners are not planned any more. Reload the page.") end
-    return add_missing(env, rows, W.food(env, rows, monday), from, to, args.shown, args.keys) or A.fail("Nothing is missing any more. Somebody was faster.")
+    return add_missing(env, rows, W.food(env, rows, monday), from, to, args.shown, args.keys, days) or A.fail("Nothing is missing any more. Somebody was faster.")
 end)
 
 -- The days of this week and the next on which a recipe is what is for dinner: "Thu 24 Dec and Tue 29 Dec",
