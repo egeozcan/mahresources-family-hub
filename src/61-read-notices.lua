@@ -575,14 +575,33 @@ end
 
 local function several(n) return n == 2 and "Both" or "All of them" end
 
+-- "And not on 9 February": the days on which none of `found` takes place, as { does } to take them off, and in words.
+local function days_not_on(v, found, env)
+    local all, words = {}, {}
+    for _, item in ipairs(found) do
+        for _, part in ipairs(item.parts) do
+            local days = {}
+            for _, day in ipairs(v.not_on or {}) do
+                if day >= env.today and P.takes_place(part, day) then
+                    days[#days + 1] = day
+                    if not contains(words, D.day_month(day)) then words[#words + 1] = D.day_month(day) end
+                end
+            end
+            if #days > 0 then all[#all + 1] = { item = part, does = { what = "off", item = ref(part), date = days[1], only = days[1], days = days } } end
+        end
+    end
+    return all_off(all), #words > 0 and "not on " .. FH.shopping.names(words) or nil
+end
+
 -- What comes again and again ends on a day. `which`: the letter names a weekday or a time, and so means one of them.
 -- `doubt`: it may as well mean that it is like that until then, and something else after it.
-local function it_ends(look, found, ends, which, doubt)
+local function it_ends(look, env, found, ends, which, doubt)
     local v, choices, going_on, others, named_so, alike = look.v, {}, {}, {}, true, true
+    local off, off_words = days_not_on(v, found, env)
     for i, item in ipairs(found) do
         local part, last = item, item.parts[#item.parts]
         for _, one in ipairs(item.parts) do if one.date <= ends then part = one end end
-        choices[i] = { value = value_of("ends", item, found), label = #found == 1 and "End it then" or quoted(item.name) .. ", " .. rhythm(item.repeats, item.date, item.time), chosen = #found == 1 and item.same_name and not doubt or nil, does = { what = "ends", item = ref(part), on = ends } }
+        choices[i] = { value = value_of("ends", item, found), label = #found == 1 and "End it then" or quoted(item.name) .. ", " .. rhythm(item.repeats, item.date, item.time), chosen = #found == 1 and item.same_name and not doubt or nil, does = { what = "ends", item = ref(part), on = ends, off = days_not_on(v, { item }, env), fields = compare({ title = v.title, details = v.details, bring = v.bring }, part, env.today).fields } }
         if P.same_end(last, last.until_day, ends) then others.there = item
         elseif not last.until_day or last.until_day > ends then going_on[#going_on + 1] = choices[i]
         else others[#others + 1] = choices[i] end
@@ -595,6 +614,10 @@ local function it_ends(look, found, ends, which, doubt)
     if #each == 0 then
         look.say("series", #found == 0 and "It ends on " .. D.day_month(ends) .. "; the hub does not have it." or "In the hub already: " .. quoted(others.there.name) .. " ends on " .. D.day_month(ends) .. ".")
         look.nothing()
+        if off then
+            look.ask("old", "New: " .. off_words .. ".", { { value = value_of("off", others.there), label = "Take it off", chosen = true, does = off }, { value = "leave", label = "Leave it", does = { what = "nothing" } } })
+            look.out.ticked = look.out.does.what ~= "nothing"
+        end
         return true
     end
     if #found > 1 and alike and not which then
@@ -606,9 +629,11 @@ local function it_ends(look, found, ends, which, doubt)
             table.insert(choices, 1, { value = "all", label = several(#each), chosen = sure, does = first })
         end
     end
-    choices[#choices + 1] = { value = "leave", label = "Leave it", does = { what = "nothing" } }
+    choices[#choices + 1] = { value = "leave", label = "Leave it", does = off or { what = "nothing" } }
     local name = #found == 1 and quoted(found[1].name) or first_up(v.title)
-    look.ask("series", doubt and name .. " is like that already. Does it end on " .. D.day_month(ends) .. "?" or name .. " ends on " .. D.day_month(ends) .. "." .. (#found > 1 and " Which one is it?" or ""), choices)
+    local text = doubt and name .. " is like that already" .. (off_words and ", but " .. off_words or "") .. ". Does it end on " .. D.day_month(ends) .. "?"
+        or name .. " ends on " .. D.day_month(ends) .. (off_words and ", and is " .. off_words or "") .. "." .. (#found > 1 and " Which one is it?" or "")
+    look.ask("series", text, choices)
     if look.out.does.what == "nothing" then look.out.ticked = false end
     return true
 end
@@ -620,7 +645,7 @@ local function look_for_series(look, known, env, all)
     local ends = v.change == "for_good" and (v.cancelled and D.add(v.date or today, -1) or not v.repeats and (not v.date or v.date == v.repeats_until) and v.repeats_until) or nil
     -- "Football", which is on Tuesdays and Thursdays: a letter that names neither a weekday nor a time is about both.
     local which = v.weekday or v.time
-    if ends then return it_ends(look, found, ends, which) end
+    if ends then return it_ends(look, env, found, ends, which) end
     if not v.date or #found == 0 then return false end
     local unclear = on_a_round(v, found)
     local set = { time = v.time, time_to = v.time_to, location = not v.maybe_there and v.location or nil }
@@ -682,7 +707,7 @@ local function look_for_series(look, known, env, all)
         local parts = P.stretch(item.parts, does)
         local last = parts[#parts] and parts[#parts].item or item
         if v.change == "once" or v.for_a_while or last ~= item.parts[#item.parts] then v.repeats_until = nil end
-        if v.change == "for_good" and v.repeats_until and item.same_name then return it_ends(look, which and { item } or found, v.repeats_until, nil, v.location or v.time) end
+        if v.change == "for_good" and v.repeats_until and item.same_name then return it_ends(look, env, which and { item } or found, v.repeats_until, nil, v.location or v.time) end
         if v.change == "for_good" then v.repeats = v.repeats or part.repeats end
         look_at_same(look, v.repeats_until and last or part, env, item.same_name)
         return true
@@ -732,7 +757,7 @@ local function look_for_series(look, known, env, all)
             table.insert(choices, 1, { value = "all", label = several(#more + 1) .. ", from then on", chosen = sure or nil, does = both })
         end
         for _, one in ipairs({
-            { value = "once", label = "Only this time", does = { what = first == from and "change" or "move", item = ref(item), from = first, to = first ~= from and from or nil, set = set, fields = new.fields, only = first }, set = {} },
+            { value = "once", label = "Only this time", does = { what = first == from and "change" or "move", item = ref(item), from = first, to = first ~= from and from or nil, set = set, fields = new.fields, only = first, off = days_not_on(v, { whole_one }, env) }, set = {} },
             { value = "new", label = "As well" },
         }) do choices[#choices + 1] = one end
         look.ask("series", text, choices)
@@ -1191,21 +1216,33 @@ end
 -- series that a letter begins, as the hub will have them, each with the number of its entry as its id, below zero. (One
 -- that is still a question counts: nothing is saved before it has an answer.)
 local function begun(all, views, env)
-    local out = {}
+    local out, may_be = {}, {}
+    local function add(v)
+        out[#out + 1] = { id = -v.n, name = v.title, description = "", categoryId = FH.core.carrier_id(env.tax, "event"), ownerId = type(v.about) == "table" and v.about[1] or v.whose,
+            meta = { date = v.date, time = v.time, time_to = v.time_to, location = v.location, repeats = v.repeats, repeats_until = v.repeats_until, skips = v.not_on and #v.not_on > 0 and table.concat(v.not_on, ", ") or nil } }
+    end
     for i, v in ipairs(all) do
         local one = views[i]
-        if v.kind == "event" and (one.ticked or one.open) and one.does.what == "new" and not one.does.parts and v.repeats and v.date and not v.change and not v.cancelled then
-            out[#out + 1] = { id = -v.n, name = v.title, description = "", categoryId = FH.core.carrier_id(env.tax, "event"), ownerId = type(v.about) == "table" and v.about[1] or v.whose,
-                meta = { date = v.date, time = v.time, time_to = v.time_to, location = v.location, repeats = v.repeats, repeats_until = v.repeats_until, skips = v.not_on and #v.not_on > 0 and table.concat(v.not_on, ", ") or nil } }
+        if v.kind == "event" and (one.ticked or one.open) and one.does.what == "new" and not one.does.parts and v.repeats and v.date and not v.cancelled then
+            if v.change or v.old_date then may_be[#may_be + 1] = v else add(v) end
         end
+    end
+    -- Both are said to be changes, and the hub knows of neither: the first one begins it.
+    table.sort(may_be, function(a, b) return a.date < b.date or a.date == b.date and a.n < b.n end)
+    for _, v in ipairs(may_be) do
+        local known = false
+        for _, row in ipairs(out) do known = known or (row.meta.repeats_until or v.date) >= v.date and P.same_name(v, row, env.people) end
+        if not known then add(v) end
     end
     return out
 end
 local function changes_one(v, series, env)
+    local out = false
     for _, row in ipairs(series) do
-        if -row.id ~= v.n and v.kind == "event" and v.date and (v.change or v.cancelled or v.old_date or not v.repeats) and P.same_name(v, row, env.people) then return true end
+        if -row.id == v.n then return false end
+        out = out or v.kind == "event" and v.date and (v.change or v.cancelled or v.old_date or not v.repeats) and P.same_name(v, row, env.people)
     end
-    return false
+    return out
 end
 
 -- Everything about a reading, { entries, side, letter_date, more, more_after, bins }, as it stands now and with what is in

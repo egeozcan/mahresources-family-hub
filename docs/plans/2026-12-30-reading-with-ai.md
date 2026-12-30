@@ -806,6 +806,8 @@ After the seventh one:
   it is on the new day already, only the old one goes.
 - A letter that begins a series and changes it ("Tuesdays at 17:00, from February at 18:00") made two. The page shows the second as a
   change of the first, and Save writes them in that order, whichever comes first in the letter.
+- One letter with a series and one or two changes to it was compared with two or three letters, one after the other, some 4,000 of them. One thing came out of
+  that: "in the gym until 15 February, and not on the 8th" lost the 8th without a word when the hub knew the rest.
 - What was taken out of the box after a letter was pasted into it went out all the same. What stands in the field counts, with what it had no room for behind it.
 - An account that is limited to one child could not save a photo with what is nobody's. It belongs to that child's part now, also from the box.
 - Without JavaScript the read page says that it needs it, and a letter that is sent nevertheless does not end up in the address.

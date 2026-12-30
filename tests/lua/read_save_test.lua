@@ -1869,9 +1869,10 @@ do -- A series and what changes in it, in one letter: the second is about the fi
       if day >= m.date and FH.dates.next_round(m.date, m.repeats, day, m.skips, m.repeats_until) == day then out[#out + 1] = day:sub(6) .. " " .. tostring(m.time) .. " " .. tostring(m.location) end
     end
   end end table.sort(out) return table.concat(out, ", ") end
-  local function both(what, more, says, now, from, to)
+  local function both(what, more, says, now, from, to, begins_as)
     for _, first in ipairs({ true, false }) do
       reset()
+      WEEKLY.change = begins_as
       local entries = first and { choir(WEEKLY), choir(more) } or { choir(more), choir(WEEKLY) }
       there_and_back(what .. (first and "" or ", the other way round"), entries, nil, function(_, id)
         eq(days(from, to), now, what .. ": is in the calendar")
@@ -1882,6 +1883,7 @@ do -- A series and what changes in it, in one letter: the second is about the fi
       for i, note in ipairs(view_of(id).entries[first and 2 or 1].notices) do texts[i] = note.text end
       eq(table.concat(texts, " / "), says, what .. ": is said")
     end
+    WEEKLY.change = nil
   end
   both("another hour from February on", { date = "2027-02-02", repeats = "weekly", time = "18:00", change = "for_good" }, q("Choir") .. ", every Tue 17:00: from Tue 2 Feb every Tue 18:00.",
     "01-26 17:00 Hall 1, 02-02 18:00 Hall 1, 02-09 18:00 Hall 1", "2027-01-26", "2027-02-10")
@@ -1896,6 +1898,10 @@ do -- A series and what changes in it, in one letter: the second is about the fi
   there_and_back("twice a week, and a week without", { choir(WEEKLY), choir({ date = "2027-01-07", repeats = "weekly", time = "18:00", location = "Hall 2" }), choir({ date = "2027-02-01", ends_on = "2027-02-05", cancelled = true }) }, nil, function()
     eq(days("2027-01-26", "2027-02-11"), "01-26 17:00 Hall 1, 01-28 18:00 Hall 2, 02-09 17:00 Hall 1, 02-11 18:00 Hall 2", "")
   end)
+
+  -- Each is said to be a change, and the hub knows of neither: the first one begins it.
+  both("a course that is new to the hub", { date = "2027-02-02", repeats = "weekly", time = "18:00", change = "for_good" }, q("Choir") .. ", every Tue 17:00: from Tue 2 Feb every Tue 18:00.",
+    "01-26 17:00 Hall 1, 02-02 18:00 Hall 1, 02-09 18:00 Hall 1", "2027-01-26", "2027-02-10", "for_good")
 
   -- Without the series there is nothing to change.
   local id = letter({ choir(WEEKLY), choir({ date = "2027-02-02", repeats = "weekly", time = "18:00", change = "for_good" }) })
@@ -1992,6 +1998,66 @@ do -- The letter says "Football training", and the hub has "Football" twice a we
   eq(view_of(id).entries[1].notices[1].text, q("Football") .. " is on Tue 23 Feb anyway, at 17:00. What about Tue 16 Feb?", "to the next Tuesday")
   eq(select(2, save(id)), 200, "")
   eq(skips(), "2027-02-16 nil", "")
+  undo(id)
+  eq(dump(), before, "")
+end
+
+do -- "Choir is in the gym until 15 February, and not on the 8th", which the hub knows but for the 8th.
+  local function choir(more)
+    local out = { title = "Choir", about = { "Theo" }, date = "2027-02-01", location = "Gym", repeats = "weekly", change = "for_good", repeats_until = "2027-02-15" }
+    for k, v in pairs(more) do out[k] = v or nil end
+    return out
+  end
+  local OFF = { title = "Choir", about = { "Theo" }, date = "2027-02-08", cancelled = true }
+  local function hub(until_day)
+    reset()
+    event(101, "Choir", "2027-01-04", { repeats = "weekly", repeats_until = until_day, time = "16:00", location = "Gym", owner = THEO })
+    return dump()
+  end
+  local function now() local m = W.find("group", 101).meta return tostring(m.repeats_until) .. ", not on " .. tostring(m.skips) end
+  local function texts(id) local out = {} for i, note in ipairs(view_of(id).entries[1].notices) do out[i] = note.text end return table.concat(out, " / ") end
+
+  local before = hub("2027-02-15")
+  for _, entries in ipairs({ { choir({}), OFF }, { choir({ not_on = { "2027-02-08" } }) } }) do
+    local id = letter(entries)
+    eq(texts(id), "In the hub already: " .. q("Choir") .. " ends on 15 February. / New: not on 8 February.", "the day off is said")
+    eq(save(id).message, "Choir: not on Mon 8 Feb.", "")
+    eq(now(), "2027-02-15, not on 2027-02-08", "and is off")
+    undo(id)
+    eq(dump(), before, "")
+  end
+  before = hub()
+  for _, case in ipairs({ { "End it then", "2027-02-15" }, { "Leave it", "nil" } }) do
+    local id = letter({ choir({}), OFF })
+    eq(texts(id), q("Choir") .. " is like that already, but not on 8 February. Does it end on 15 February?", "")
+    press(id, 1, "series", case[1])
+    eq(select(2, save(id)), 200, "")
+    eq(now(), case[2] .. ", not on 2027-02-08", case[1] .. ": it is off either way")
+    undo(id)
+    eq(dump(), before, "")
+  end
+  -- What else the letter says about its end stands with it.
+  local last = letter({ choir({ repeats_until = "2027-02-15", repeats = false, date = false, location = false, details = "Parents may watch the last one.", bring = { "a cake" } }) })
+  eq(texts(last), q("Choir") .. " ends on 15 February.", "")
+  eq(save(last).message:find("until Mon 15 Feb", 1, true) ~= nil, true, "")
+  local text = W.find("group", 101).description
+  truthy(text:find("Parents may watch the last one.", 1, true) and text:find("a cake", 1, true), "stands with it: " .. text)
+  undo(last)
+  eq(dump(), before, "")
+  -- In another place once, and the day off is another one.
+  local id = letter({ choir({ location = "Pool", repeats_until = false }), OFF })
+  press(id, 1, "series", "Only this time")
+  eq(select(2, save(id)), 200, "")
+  eq(now(), "nil, not on 2027-02-01, 2027-02-08", "only this time")
+  undo(id)
+  eq(dump(), before, "")
+  -- And of a series that the letter itself begins.
+  reset()
+  before = dump()
+  id = letter({ choir({ date = "2027-01-04", time = "16:00", change = false, repeats_until = false }), choir({}), OFF })
+  press(id, 2, "series", "End it then")
+  eq(select(2, save(id)), 200, "")
+  eq(find("Choir").meta.repeats_until .. ", not on " .. find("Choir").meta.skips, "2027-02-15, not on 2027-02-08", "")
   undo(id)
   eq(dump(), before, "")
 end

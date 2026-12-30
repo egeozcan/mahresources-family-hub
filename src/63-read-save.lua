@@ -303,6 +303,14 @@ local function waits_for_file(v, files)
     return false
 end
 
+-- A series that this letter has begun has its id by now.
+local function begun_by_now(does, made)
+    local id = does.item and made[U.int(does.item.id)]
+    if id then does.item.id, does.item.url = id, FH.core.entity_url("group", U.int(id)) end
+    for _, one in ipairs(does.also or {}) do begun_by_now(one, made) end
+    if does.off then begun_by_now(does.off, made) end
+end
+
 -- Writes every entry. Returns the files that go, how many entries there were, and the line of the last one.
 local function write_all(args, env)
     local reading, seen, only = args.reading, args.seen, args.only
@@ -312,11 +320,7 @@ local function write_all(args, env)
     local before = touched(reading, env)
     local made = {}
     for _, one in ipairs(seen.todo) do
-        -- (A series that this letter has begun has its id by now.)
-        for _, does in ipairs({ one.does, unpack(one.does.also or {}) }) do
-            local id = does.item and made[U.int(does.item.id)]
-            if id then does.item.id, does.item.url = id, FH.core.entity_url("group", U.int(id)) end
-        end
+        begun_by_now(one.does, made)
         local saved = save_entry(one, reading, seen, args.op, env)
         if saved.line.at then made[U.int(-one.entry.n)] = saved.line.at[2] end
         reading.saved[#reading.saved + 1], count, last = saved.line, count + 1, saved.line

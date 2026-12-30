@@ -345,15 +345,15 @@ test('a letter that begins a series and changes it from a day on', async ({ brow
 
 test('signs in the name of a series stay signs when it is divided', async ({ browser }) => {
   const { ctx, page } = await own(browser, reading!);
-  const name = String.raw`Chess &\#91;property path=x default="&\#60;img src=x&\#62;" raw=true&\#93;`;
-  const entry = { n: 1, kind: 'event', title: name, day_from: 'full', repeats: 'weekly', about: ['Theo'], quote: 'Chess' };
+  const name = String.raw`Origami &\#91;property path=x default="&\#60;img src=x&\#62;" raw=true&\#93;`;
+  const entry = { n: 1, kind: 'event', title: name, day_from: 'full', repeats: 'weekly', about: ['Theo'], quote: 'Origami' };
   for (const more of [{ time: '17:00' }, { time: '18:00', change: 'for_good' }]) {
     const on = day(more.change ? 21 : 7);
-    await toCheck(page, reading!.ai, { letter: 'Club', entries: [{ ...entry, ...more, date: on, weekday: weekdayOf(on) }] }, { text: `Chess at ${more.time}.` });
+    await toCheck(page, reading!.ai, { letter: 'Club', entries: [{ ...entry, ...more, date: on, weekday: weekdayOf(on) }] }, { text: `Origami at ${more.time}.` });
     await page.click('#read-save');
     await expect(title(page)).toHaveText('1 entry is saved');
   }
-  const all = (await (await reading!.hub.admin.get('/v1/groups', { Name: 'Chess' })).json()) as Array<{ ID: number; Description: string }>;
+  const all = (await (await reading!.hub.admin.get('/v1/groups', { Name: 'Origami' })).json()) as Array<{ ID: number; Description: string }>;
   expect(all).toHaveLength(2);
   for (const { ID, Description } of all) {
     expect(Description ?? '').not.toMatch(/&\\?[#a-z]/i);

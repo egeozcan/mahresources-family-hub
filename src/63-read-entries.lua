@@ -234,7 +234,7 @@ function DO.add(_, does, files, env)
 end
 
 -- Another time, place or day. Of one round only that one changes, and what else the letter says stands with it.
-function DO.change(_, does, files, env)
+function DO.change(v, does, files, env)
     local item, only, key = round_of(does, env)
     local set, f = does.set or {}, does.fields or {}
     local args = { rule = item.rule, id = item.id, date = does.to, time = set.time, time_to = set.time_to }
@@ -248,6 +248,7 @@ function DO.change(_, does, files, env)
         out = A.OPS.move(args, env)
         out = not_on(join(out, add(item, nil, f, env)), item, f.not_on, env)
     end
+    if does.off then out = join(out, DO.off(v, does.off, nil, env)) end
     return with_files(out, item.carrier, went_to(out, item, only, key, env), files, env)
 end
 DO.move = DO.change
@@ -367,9 +368,12 @@ function DO.series(v, does, files, env)
 end
 function DO.ends(v, does, files, env)
     local item = does.item
+    local off = does.off and DO.off(v, does.off, nil, env) or nil
     -- (`split`: the one that has this day may end then as it is, and only those after it go.)
     local out = A.OPS.move({ rule = item.rule, id = item.id, span = "every", repeats_until = does.on, split = true, among = does.also ~= nil or does.among }, env)
     if out.message == "" then out.message = A.brief(item.name) .. ": until " .. D.short(does.on, env.today) .. "." end
+    if off then out = join(off, out) end
+    out = join(out, add(item, nil, does.fields, env))
     out = with_files(out, item.carrier, item.id, files, env)
     for _, one in ipairs(each_other(does)) do out = join(out, DO.ends(v, one, nil, env)) end
     return out
