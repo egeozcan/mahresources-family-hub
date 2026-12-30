@@ -287,7 +287,7 @@ end
 
 -- The status line of a page, and the script. The line is outside #fh-live, so a
 -- message survives the render that follows an action.
-local function foot(photo_category, principal)
+local function foot(photo_category, principal, reads)
     local user = principal and U.positive_int(principal.userId)
     return '<div class="fh-toast" id="fh-toast" hidden><p id="fh-status" role="status" aria-live="polite"></p>'
         .. '<span id="fh-choices" class="fh-choices" hidden></span><button type="button" class="fh-btn" id="fh-offer" hidden></button>'
@@ -297,6 +297,7 @@ local function foot(photo_category, principal)
         .. '<script src="' .. U.ROOT .. "/public/family-hub.js?v=" .. FH.VERSION .. '" data-api="' .. U.API .. '"'
         .. (photo_category and (' data-photo-category="' .. U.int(photo_category) .. '"') or "") .. (principal and U.positive_int(principal.scopeGroupId) and " data-limited" or "")
         .. (user and (' data-user="' .. U.int(user) .. '"') or "") .. " defer></script>"
+        .. (reads and '<script src="' .. U.ROOT .. "/public/family-hub-read.js?v=" .. FH.VERSION .. '" defer></script>' or "")
 end
 
 -- Renders one page. page:
@@ -306,6 +307,8 @@ end
 --   body      function(env) -> html of the live part
 --   after     function(env) -> html after the live part, rendered once
 -- env: { ctx, tax, today, query, people, can_write, is_admin, status }
+-- Whatever shows a button that asks an AI, or something that was read, sets env.reads: the page then loads
+-- public/family-hub-read.js.
 function U.page(ctx, page)
     local function wrap(html) return css() .. '<div class="fh-hub">' .. html .. "</div>" end
     local ok, status = pcall(FH.setup.status, ctx)
@@ -338,7 +341,7 @@ function U.page(ctx, page)
         .. head
         .. '<div id="fh-live">' .. html .. "</div>"
         .. (page.after and page.after(env) or "")
-        .. foot(FH.core.carrier_id(tax, "photo"), ctx and type(ctx.principal) == "table" and ctx.principal or nil))
+        .. foot(FH.core.carrier_id(tax, "photo"), ctx and type(ctx.principal) == "table" and ctx.principal or nil, env.reads))
 end
 
 -- A positive whole number from a query parameter or a form value, or nil.

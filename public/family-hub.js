@@ -370,10 +370,11 @@
   const held = new WeakMap();
 
   // They are kept on the device until they are saved or taken out again: a call in between, or
-  // the way to another page, loses none. For the account that chose them, and for a day.
+  // the way to another page, loses none. For the account that chose them, and for a day; what a
+  // reading was made from is kept under a key of its own (`reading-…`), as long as the reading.
   const SHELF_MOST = 150 * 1024 * 1024;
-  const onShelf = (input) => `${script.dataset.user ?? 0}:${input.id}${input.form?.dataset.fhThen ? input.form.dataset.fhArgs : ''}`;
-  const shelves = (input) => ['memory-photos', 'fh-capture-photos'].includes(input.id);
+  const onShelf = (at) => `${script.dataset.user ?? 0}:${typeof at === 'string' ? at : `${at.id}${at.form?.dataset.fhThen ? at.form.dataset.fhArgs : ''}`}`;
+  const shelves = (at) => typeof at === 'string' || ['memory-photos', 'fh-capture-photos'].includes(at.id);
   async function shelf(work) {
     const db = await new Promise((resolve, reject) => {
       const opened = indexedDB.open('family-hub', 1);
@@ -399,16 +400,18 @@
     shelving = shelving.then(() => shelf(work)).catch(() => undefined);
     return shelving;
   }
-  function keepFiles(input, files) {
-    if (!shelves(input)) return;
-    const room = files.reduce((sum, file) => sum + file.size, 0) <= SHELF_MOST;
-    inTurn((store) => (files.length && room ? store.put({ at: Date.now(), files }, onShelf(input)) : store.delete(onShelf(input))));
+  // `at` is the field, or the key of a reading. Answers whether they are kept.
+  async function keepFiles(at, files) {
+    if (!shelves(at)) return false;
+    const kept = files.length > 0 && files.reduce((sum, file) => sum + file.size, 0) <= SHELF_MOST;
+    const done = await inTurn((store) => (kept ? store.put({ at: Date.now(), files }, onShelf(at)) : store.delete(onShelf(at))));
+    return kept && done !== undefined;
   }
-  const keptFiles = async (input) => (await inTurn((store) => store.get(onShelf(input))))?.files ?? [];
+  const keptFiles = async (at) => (await inTurn((store) => store.get(onShelf(at))))?.files ?? [];
   inTurn((store) => {
     store.openCursor().onsuccess = ({ target: { result: at } }) => {
       if (!at) return;
-      if (Date.now() - at.value.at > 864e5) at.delete();
+      if (Date.now() - at.value.at > (/^\d+:reading-/.test(at.key) ? 7 : 1) * 864e5) at.delete();
       at.continue();
     };
   });
@@ -597,12 +600,12 @@
   // save is undone, or when the server finds that they are no pictures.
   const uploaded = new Set();
 
-  async function upload(file, { owner }) {
+  // `category` is the photos' one unless another is named, or none (null).
+  async function upload(file, { owner, category = script.dataset.photoCategory }) {
     const taken = await dayOf(file);
     const form = new FormData();
     form.append('resource', file);
     form.append('Name', file.name);
-    const category = script.dataset.photoCategory;
     if (category) form.append('ResourceCategoryId', category);
     // Whose it is, is written with the memory. A picture that is there already would be
     // linked to this owner and look like a new one, so only an account that may not
@@ -2967,6 +2970,8 @@
 
   // ---- The capture box -------------------------------------------------------
   const capture = document.getElementById('fh-capture');
+  // Empties it: line, photos and what is kept of them on this device.
+  let clearCapture = () => {};
   if (capture) {
     const text = document.getElementById('fh-capture-text');
     const more = document.getElementById('fh-capture-more');
@@ -3252,7 +3257,7 @@
       if (event.target.closest('[type=submit]') && text.required && !text.value.trim() && Date.now() - cleared < 1500) event.preventDefault();
     });
 
-    function clear() {
+    clearCapture = () => {
       forget();
       try { localStorage.setItem(LINES, String(Math.min(linesSent() + 1, 5))); } catch { /* a browser that keeps nothing */ }
       clearTimeout(wait);
@@ -3270,7 +3275,7 @@
       openFields(false);
       more.hidden = true;
       text.focus();
-    }
+    };
 
     // Saved behind her back, so that the next line can be typed at once. With photos or a
     // video it goes the slow way, which tells how the upload is going.
@@ -3279,7 +3284,7 @@
       const line = lineNow();
       if (!line) return true;
       const hand = byHand();
-      clear();
+      clearCapture();
       say('Saving…', { stay: true });
       // Puts the line back, unless she is typing the next one.
       const again = () => capture.putBack({ line, hand });
@@ -3347,8 +3352,8 @@
     capture.addEventListener('formdata', (event) => {
       for (const [name, value] of Object.entries(byHand())) if (name !== 'person_ids') event.formData.set(name, value);
     });
-    capture.addEventListener('fh:saved', clear);
-    document.getElementById('fh-capture-discard').addEventListener('click', clear);
+    capture.addEventListener('fh:saved', () => clearCapture());
+    document.getElementById('fh-capture-discard').addEventListener('click', () => clearCapture());
     hideExamples();
     const left = begun();
     if (left?.line !== undefined && !text.value) {
@@ -3368,6 +3373,9 @@
       })();
     } else if (!left) keepFiles(photos, []);
   }
+
+  // For the page's other script, public/family-hub-read.js, which comes after this one.
+  window.FamilyHub = { act, say, refresh, upload, keepFiles, keptFiles, setPhotos, clearCapture: () => clearCapture() };
 
   sendEarlier();
 })();
