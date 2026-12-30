@@ -38,7 +38,7 @@ N.SOON = 5                    -- from this day on Today says until when
 N.TYPED = 20000               -- characters of a pasted letter
 N.PHOTO = 700 * 1024          -- bytes of a copy
 N.PAGE = "/plugins/family-hub/read?id="
-local AI_TRIED = "Suggested by an AI, not tried yet"
+N.TRIED = "Suggested by an AI, not tried yet"
 
 -- ---------------------------------------------------------------------------
 -- What is possible here
@@ -461,7 +461,7 @@ function TASKS.recipe.done(ctx)
     if not e.lines and not e.steps then return { ok = true, found = false, message = "No recipe could be read there." } end
     if state.suggested then
         e.title = state.name
-        e.steps = trim(AI_TRIED .. "\n\n" .. (e.steps or ""))
+        e.steps = trim(N.TRIED .. "\n\n" .. (e.steps or ""))
     end
     e.website = state.link
     for _, name in ipairs(type(ctx.reply.also) == "table" and ctx.reply.also or {}) do
@@ -502,6 +502,8 @@ function TASKS.ingredients.prepare(ctx)
             local parts = W.recipe_parts(row)
             local one = { id = id, name = R.tame(row.name, 200), eat = eaters(eat[i], env), link = parts.link ~= "" and parts.link or type(row.meta) == "table" and R.link(row.meta.source_url or "") or nil, photos = {} }
             for _, photo in ipairs(FH.memories.held("note", id)) do
+                -- (A PDF cannot go along here: it is read on the page that changes the recipe.)
+                if tostring(photo.contentType):find("^application/pdf") then one.has_photo = true end
                 if tostring(photo.contentType):find("^image/") then
                     one.has_photo = true
                     if sent[U.int(photo.id)] then one.photos[#one.photos + 1] = photo.id end
@@ -658,21 +660,32 @@ local function request(ctx)
     return body, env
 end
 
-local PASTE = " Copy the ingredients from there and paste them here."
+local PASTE, PASTE_THERE = " Copy the ingredients from there and paste them here.", " Copy them from there: \226\128\156Add them\226\128\157 leads to where they go."
 
--- POST api/recipe-page { link, key }: a recipe from its link, without an AI. Answers the fields of the form and the id of
--- the reading, or `found = false` with a sentence; `ai` then says whether the task "recipe" can be offered for the link.
+-- POST api/recipe-page { link, key, which }: a recipe from its link, without an AI; `which` is its name, of several. Answers
+-- the fields of the form and the id of the reading, or `found = false` with a sentence; `ai` then says whether the task
+-- "recipe" can be offered for the link. With `recipe`, the id of one that has no ingredients yet, what the page says becomes a
+-- reading with the ingredients of that one, for the list of what several recipes need. With { text } it says only whether the hub finds its way in what was pasted.
 function N.recipe_page(ctx)
     local body, env = request(ctx)
     if not body then return end
-    local link = R.link(said(body.link, 2000))
+    if body.text ~= nil then return ctx.json({ ok = true, found = W.paste_reads(said(body.text, N.TYPED)) }) end
+    local link, paste = R.link(said(body.link, 2000)), body.recipe and PASTE_THERE or PASTE
     if not link then return refuse(ctx, 400, "That is no web address: those begin with https://.", { field = "link" }) end
-    if not mah.http then return refuse(ctx, 409, "The hub may not open web pages here." .. PASTE) end
+    if not mah.http then return refuse(ctx, 409, "The hub may not open web pages here." .. paste) end
     local got = FH.recipe_page.fetch({ link })[link]
-    if got.error then return ctx.json({ ok = true, found = false, ai = false, link = link, message = got.error .. PASTE }) end
-    local page = FH.recipe_page.read(got.html, link)
+    if got.error then return ctx.json({ ok = true, found = false, ai = false, link = link, message = got.error .. paste }) end
+    local page = FH.recipe_page.read(got.html, link, said(body.which, 200) ~= "" and said(body.which, 200) or nil)
     if not page.recipe then
-        return ctx.json({ ok = true, found = false, ai = page.text ~= "" and R.status().available, link = link, message = "This page does not say its ingredients in a way the hub can read." .. PASTE })
+        return ctx.json({ ok = true, found = false, ai = page.text ~= "" and R.status().available, link = link, message = "This page does not say its ingredients in a way the hub can read." .. paste })
+    end
+    if body.recipe ~= nil then
+        local fine, row = pcall(A.entry, "note", body.recipe, "recipe", env.tax)
+        if not fine then return refuse(ctx, 404, "That recipe is gone. Reload the page.") end
+        local e = page.recipe
+        if not e.lines then return ctx.json({ ok = true, found = false, link = link, message = "This page does not say its ingredients in a way the hub can read." .. paste }) end
+        local reading = N.create(env, { kind = "ingredients", entries = { { n = 1, recipe_id = row.id, title = row.name, from = "page", by_hub = true, lines = e.lines, servings = e.servings } } })
+        return ctx.json({ ok = true, found = true, id = reading.id })
     end
     local reading = N.create(env, { kind = "recipe", entries = { page.recipe }, also = #page.also > 0 and page.also or nil, from_page = true, key = device_key(body.key) })
     ctx.json(recipe_answer(env, reading))

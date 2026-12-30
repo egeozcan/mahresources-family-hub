@@ -321,12 +321,15 @@ local function lines_of(node)
     return out
 end
 
-function P.read(html, link)
+-- `which` is the name of the one she wants, of several.
+function P.read(html, link, which)
     local out, names, best, best_lines = { also = {} }, {}, nil, {}
     local found = recipes_in(html)
     for _, node in ipairs(found) do
         local lines = lines_of(node)
-        if #best_lines == 0 and #lines > 0 then best, best_lines = node, lines end
+        local wanted = which and name_of(node):lower() == which:lower()
+        if #lines > 0 and (#best_lines == 0 or wanted) then best, best_lines = node, lines end
+        if wanted and best == node then break end
     end
     if best then
         local fields, many, makes = R.KIND.recipe.field, yield(best.recipeYield or best.yield)

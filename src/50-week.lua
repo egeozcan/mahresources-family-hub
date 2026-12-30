@@ -705,6 +705,7 @@ local function read_recipes(rows)
     end
     return out
 end
+W.read_recipes = read_recipes
 
 local function week_of(row)
     return type(row.meta) == "table" and D.week_start(row.meta.week_of) or nil
@@ -847,6 +848,11 @@ local function read_weeks(env, opts)
         for _, recipe in ipairs(read.rows) do ids[recipe.id] = true end
     end
     local notes, at_home = read_recipes(ids), W.household(env)
+    -- Ingredients that were found for a recipe without any, and are not written into it yet.
+    all.filled = {}
+    for id, e in pairs(opts.with or {}) do
+        if notes[id] and #W.ingredients(notes[id]) == 0 then all.filled[id], notes[id] = notes[id], FH.from_recipes.with_lines(notes[id], e) end
+    end
     for key, read in pairs(all.dishes) do
         local items = {}
         read.empty, read.unsized, read.sized = {}, nil, nil
@@ -888,6 +894,7 @@ local function read_weeks(env, opts)
     for _, name in ipairs(everyday and everyday.home or {}) do all.home[Q.read(name).key] = true end
     return all
 end
+W.read_weeks = read_weeks
 
 -- One of these weeks with all the lists have. Besides the fields of one_week and
 -- read_weeks:
@@ -939,6 +946,7 @@ local function week_among(all, monday)
     end
     return f
 end
+W.week_among = week_among
 
 -- The food of one week, as an op or the Week page sees it: see one_week, read_weeks and
 -- week_among for what it holds. `rows` are its plans as they are now, because a query
@@ -957,12 +965,14 @@ local function weeks_shown(env)
     end
     return env.week_food
 end
+W.weeks_shown = weeks_shown
 local function food_shown(env, monday)
     local all = weeks_shown(env)
     all.seen = all.seen or {}
     all.seen[monday] = all.seen[monday] or all.weeks[monday] and week_among(all, monday)
     return all.seen[monday]
 end
+W.food_shown = food_shown
 
 -- What there is of an ingredient for the days still to come: bought and not used up by
 -- the days gone by, and with that what is on the list or in the basket, or was put there. The second
@@ -974,6 +984,7 @@ local function supply(f, line)
     local have = Q.sum(bought, Q.max(f.free[key], waits))
     return have, Q.whole(Q.missing(Q.read(line.text), Q.sum(have, f.left[key])))
 end
+W.supply = supply
 
 -- "2 carrots" twice are "4 carrots". Salt is salt.
 function W.multiplied(item, times)
@@ -1134,6 +1145,7 @@ local function keep_record(row, f)
     if type(row.meta) ~= "table" then row.meta = {} end
     return A.set_meta("note", row, { on_list = record(f.put), on_list_stays = record(f.stays), on_list_bought = record(f.got), left_out = record(f.left) })
 end
+W.keep_record = keep_record
 
 -- What was put on the list, or bought, for a dinner that is not planned any more goes to
 -- the weeks that lack it, and what she left out for one is at home: nobody shops twice for a postponed dinner. Those in the set
@@ -2941,6 +2953,7 @@ local function standing(f, line, have, missing, home)
     end
     return "for " .. whom .. besides
 end
+W.standing = standing
 
 local INGREDIENTS_HINT = 'rows="6" required maxlength="8000" placeholder="250 g red lentils&#10;2 carrots&#10;1 onion"'
 
@@ -2988,22 +3001,28 @@ local function recipe_form(view, other)
     local day = link and D.parse(view.env.query.day) and U.first_value(view.env.query.day) or nil
     local write = (day or FH.util.contains(other, wanted)) and wanted
     if not write then link = nil end
-    if link and words == "" then words = W.name_in_link(link) end
+    local guessed = link and words == ""
+    if guessed then words = W.name_in_link(link) end
     local name, many = link and words or "", nil
     if write and not link then name, many = W.for_people(write) end
     -- "Goulash for 6" is written down for six, and any other for those at home. What a pasted recipe
     -- says about itself goes before a number nobody chose.
     local guess = many or write and not link and W.household(view.env) > 1 and W.household(view.env) or nil
-    return '<details class="fh-reveal" id="week-recipe"' .. (write and " open" or "") .. '><summary id="week-recipe-open" class="fh-btn">Write down a recipe</summary>'
+    local line = W.read_line(view.env)
+    local ways = W.read_ways(view.env, { id = "recipe", link = link })
+    return '<details class="fh-reveal" id="week-recipe"' .. ((write or line ~= "") and " open" or "") .. '><summary id="week-recipe-open" class="fh-btn">Write down a recipe</summary>' .. ways
         .. '<form id="recipe-form" data-fh-form="recipe_add" autocomplete="off"' .. (write and " data-fh-start" or "") .. " data-fh-closes data-fh-draft>" .. hidden("week", view.monday) .. (day and hidden("day", day) or link and hidden("dinner", write) or "") .. (guess and hidden("guess", guess) or "")
-        .. '<div class="fh-draft" id="recipe-draft" hidden><p role="status">You had begun this one. It is not saved yet.</p><button type="button" class="fh-btn" data-fh-discard>Discard it</button></div>'
+        .. '<div class="fh-draft" id="recipe-draft" hidden><p role="status">You had begun this one. It is not saved yet.</p><button type="button" class="fh-btn" data-fh-discard>Discard it</button></div>' .. line
         .. (#dishes > 0 and ('<div class="fh-ideas" role="group" aria-label="Take the name of a dinner"><p class="fh-muted">Dinners without a recipe:</p>'
             .. table.concat(dishes) .. "</div>") or "")
-        .. U.field("recipe-name", "Name of the dish", U.input("recipe-name", "name", "text", name, 'required maxlength="200"' .. (day and ' aria-describedby="recipe-day"' or "")))
+        .. U.field("recipe-name", "Name of the dish", U.input("recipe-name", "name", "text", name, 'required maxlength="200"' .. (guessed and " data-fh-guessed" or "") .. (day and ' aria-describedby="recipe-day"' or "")))
         .. (day and '<p class="fh-muted" id="recipe-day">It becomes the dinner on ' .. esc(D.short(day, view.today)) .. ".</p>" or "")
         .. (link and W.recipe_fields("recipe", { link = link }, "link") or "")
-        .. (link and '<p class="fh-muted">Copy the ingredients from that page and paste them here, all at once.</p>' or "")
+        -- Where the hub may open the page itself, it says so when that did not work.
+        .. (link and not ways:find("data-fh-read-link", 1, true) and '<p class="fh-muted">Copy the ingredients from that page and paste them here, all at once.</p>' or "")
+        .. W.read_seen(ways)
         .. U.field("recipe-ingredients", "Ingredients, one per line (now or later)", text_area("recipe-ingredients", "ingredients", (INGREDIENTS_HINT:gsub(" required", ""))))
+        .. W.read_more("recipe", view.env, true)
         .. W.recipe_fields("recipe", { servings = guess and U.int(guess) }, "many")
         -- What can wait is folded: on a phone the button stands right below.
         .. '<details class="fh-fold" id="recipe-more"><summary id="recipe-more-open">' .. (link and "More: steps, photos, or a cake" or "More: steps, link, photos, or a cake") .. "</summary>"
@@ -3011,7 +3030,7 @@ local function recipe_form(view, other)
         .. (link and "" or W.recipe_fields("recipe", { link = "" }, "link"))
         .. '<div class="fh-field">' .. U.photos_input("recipe-photos", "") .. "</div>"
         .. W.recipe_fields("recipe", {}, "meal") .. "</details>"
-        .. '<button type="submit" class="fh-btn fh-btn--main" id="recipe-save">Save the recipe</button></form></details>'
+        .. '<button type="submit" class="fh-btn fh-btn--main" id="recipe-save">Save the recipe</button></form></details>' .. W.read_next(view.env)
 end
 
 -- With 2 tins on the list for the pasta and a chili that takes one more, the one is for the chili,
@@ -3114,17 +3133,20 @@ end
 
 -- A recipe in the form that writes one, to be put right. What stands in several places of
 -- it is changed on its own page. `open` is for somebody who came to do just that.
-local function change_form(recipe, open)
+local function change_form(recipe, open, env)
     local id = (open and "recipe-" or "ing-") .. U.int(recipe.id)
     local parts, form, own = W.recipe_parts(recipe), id .. "-form", {}
     if not parts.ingredients then own[1] = "ingredients" end
     if not parts.how then own[#own + 1] = "steps" end
-    return '<details class="fh-reveal" id="' .. id .. '"' .. (open and " open" or "") .. '><summary id="' .. id .. '-open" class="fh-btn">' .. (open and "Change " or "") .. esc(recipe.name) .. "</summary>"
+    -- One that has no ingredients yet can be read, on the page that is there to change it.
+    local bare = open and parts.ingredients == ""
+    local ways = bare and W.read_ways(env, { id = id, link = parts.link, note = recipe }) or ""
+    return ways .. '<details class="fh-reveal" id="' .. id .. '"' .. (open and " open" or "") .. '><summary id="' .. id .. '-open" class="fh-btn">' .. (open and "Change " or "") .. esc(recipe.name) .. "</summary>"
         .. '<form id="' .. form .. '" aria-label="Change ' .. esc(recipe.name) .. '" data-fh-form="recipe_change" autocomplete="off" data-fh-args="' .. esc(FH.json.encode({ id = recipe.id, form = form })) .. '" data-fh-partial data-fh-guard data-fh-closes' .. (open and " data-fh-draft>" or ">")
-        .. (open and '<div class="fh-draft" id="' .. id .. '-draft" hidden><p role="status">Your changes are not saved yet.</p><button type="button" class="fh-btn" data-fh-discard>Discard them</button></div>' or "")
+        .. (open and '<div class="fh-draft" id="' .. id .. '-draft" hidden><p role="status">Your changes are not saved yet.</p><button type="button" class="fh-btn" data-fh-discard>Discard them</button></div>' .. FH.from_recipes.back_fields(env) or "") .. (bare and W.read_line(env) or "")
         .. U.field(id .. "-name", "Name of the dish", U.input(id .. "-name", "name", "text", recipe.name, 'required maxlength="200"'))
-        .. (parts.ingredients == "" and W.recipe_photos(recipe.id, recipe.name) or "")
-        .. (parts.ingredients and U.field(id .. "-text", "Ingredients, one per line", text_area(id .. "-text", "ingredients", parts.ingredients ~= "" and INGREDIENTS_HINT or INGREDIENTS_HINT:gsub(" required", ""), parts.ingredients)) or "")
+        .. (parts.ingredients == "" and W.recipe_photos(recipe.id, recipe.name) or "") .. W.read_seen(ways)
+        .. (parts.ingredients and U.field(id .. "-text", "Ingredients, one per line", text_area(id .. "-text", "ingredients", parts.ingredients ~= "" and INGREDIENTS_HINT or INGREDIENTS_HINT:gsub(" required", ""), parts.ingredients)) or "") .. (bare and W.read_more(id, env, parts.link == "" and #FH.memories.held("note", recipe.id) == 0) or "")
         .. W.recipe_fields(id, parts, "rest")
         .. (parts.how and U.field(id .. "-how", "How to make it (optional)", text_area(id .. "-how", "how", 'rows="' .. (open and 8 or 3) .. '" maxlength="15000"', parts.how)) or "")
         .. W.recipe_fields(id, parts, "link")
@@ -3140,12 +3162,13 @@ function W.change_html(env, id)
     local head = FH.rules.entity_clause("recipe", env.tax)
     local note = head and fetch("recipes", head .. " AND id = " .. U.int(id)).items[1] and read_recipes({ [id] = true })[id] or nil
     local week = D.parse(env.query.week) and D.week_start(env.query.week) or nil
+    local list = FH.from_recipes.way_back(env)
     local back = note and U.link(FH.core.entity_url("note", U.int(id)), "Back to the recipe", "fh-btn") or ""
-    local ways = (week and "" or back) .. U.link(W.url(week or env.today, "dinners"), week and week ~= D.week_start(env.today) and "Back to the dinners of " .. W.span(week, env.today) or "Dinners of the week", week and "fh-btn fh-btn--main" or "fh-btn")
+    local ways = (list and U.link(list, "Back to the shopping list", "fh-btn fh-btn--main") or "") .. (week and "" or back) .. U.link(W.url(week or env.today, "dinners"), week and week ~= D.week_start(env.today) and "Back to the dinners of " .. W.span(week, env.today) or "Dinners of the week", week and "fh-btn fh-btn--main" or "fh-btn")
         .. (week and back or "") .. U.link(W.PATH .. "?recipes=1", "All recipes", "fh-btn")
         .. (note and U.action("Delete this recipe", { op = "delete", carrier = "recipe", id = note.id }, { name = note.name }) or "")
     return '<div data-fh-watch data-fh-version="' .. version .. '">' .. U.section("change", "Change a recipe",
-        (note and change_form(note, true) or '<p class="fh-muted">That recipe is gone.</p>') .. '<div class="fh-actions">' .. ways .. "</div>") .. "</div>"
+        W.read_next(env) .. (note and change_form(note, true, env) or '<p class="fh-muted">That recipe is gone.</p>') .. '<div class="fh-actions">' .. ways .. "</div>") .. "</div>"
 end
 
 local function corrections_html(f)
@@ -3306,7 +3329,7 @@ local function dinners_html(view)
     -- of several fields only knows with one.
     return U.section("dinners", view.is_now and "Dinners" or "Dinners, " .. W.span(view.monday, view.today), '<p class="fh-muted fh-plan__hint">' .. (#view.all == 0
             and "Any words will do, and each day is saved as you go. A dish with a recipe can put its ingredients on the shopping list."
-            or "Each day is saved as you go. “Pizza every Friday” and “Lentil soup for 8” work, too.") .. "</p>" .. (#view.all > 0 and '<p class="fh-plan__all">' .. U.link(W.PATH .. "?recipes=1", "All recipes (" .. #view.all .. ")", "fh-btn") .. "</p>" or "") .. (view.monday >= D.week_start(view.today) and W.ending_html(view.env, view.series, nil, view.monday) or "") .. ideas
+            or "Each day is saved as you go. “Pizza every Friday” and “Lentil soup for 8” work, too.") .. "</p>" .. (#view.all > 0 and '<p class="fh-plan__all">' .. U.link(W.PATH .. "?recipes=1", "All recipes (" .. #view.all .. ")", "fh-btn") .. "</p>" or "") .. (view.monday >= D.week_start(view.today) and W.ending_html(view.env, view.series, nil, view.monday) or "") .. ideas .. W.ask_ideas_html(view)
         .. '<form class="fh-plan" id="plan-form" data-fh-form="dinners" data-fh-autosave data-fh-args="'
         .. esc(FH.json.encode({ week = view.monday })) .. '">' .. table.concat(rows) .. '<button type="submit" hidden>Save</button></form>'
         .. '<p class="fh-plan__next">' .. U.link(W.url(D.add(view.monday, 7), "dinners"), (view.is_now and "Dinners of next week" or "Dinners of " .. W.span(D.add(view.monday, 7), view.today))):gsub("^<a", '<a id="plan-next"') .. "</p>"

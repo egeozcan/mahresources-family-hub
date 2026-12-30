@@ -348,6 +348,9 @@ local function bullets(typed)
     return #items > 0 and table.concat(out, "\n") or nil, items
 end
 
+-- Ingredients that were read, as the text of a recipe that has nothing else. Pure.
+function W.list_of(lines) return "## Ingredients\n\n" .. (bullets(table.concat(lines, "\n")) or "") end
+
 local function need_bullets(v)
     local text, items = bullets(long_text(v))
     if not text then A.fail("Write at least one ingredient, each on a line of its own.") end
@@ -515,6 +518,7 @@ A.op("recipe_add", function(args, env)
     local note = A.create_note(env.tax, "recipe", { name = name, description = text, meta = next(meta) and meta or nil })
     env.written = { id = note.id, name = name, meta = meta }
     local with = FH.memories.keep_with(env, args, "recipe", { note.id })
+    local papers, papers_back = W.keep_papers(env, args, note.id)
     local undo, offer = { op = "recipe_undo", id = note.id, now = text, fresh = with and with.undo and with.undo.fresh or nil }, nil
     local written = nil
     local planned = ""
@@ -549,8 +553,9 @@ A.op("recipe_add", function(args, env)
     if #items > 0 and W.NO_DINNER[meta.course] and offer and not shops then offer = { label = "Put its ingredients on the list", op = { op = "recipe_shop", id = note.id } } end
     -- There is nothing to put on the list yet.
     if #items == 0 and shops then offer = nil end
+    undo = W.undo_beside(undo, papers_back, W.read_used(env, args.read))
     return {
-        message = "Recipe saved: " .. name .. (with and with.text or "") .. ". " .. (#items > 0 and counted(items) or "No ingredients yet.") .. ((range or many) and servings and " It is for " .. servings .. "." or "") .. (steps and " The steps are under “How to make it”." or "") .. (with and with.after or "") .. planned .. warned(env, name, items, how),
+        message = "Recipe saved: " .. name .. (with and with.text or "") .. (papers and (with and with.text ~= "" and " and " or ", with ") .. papers or "") .. ". " .. (#items > 0 and counted(items) or "No ingredients yet.") .. ((range or many) and servings and " It is for " .. servings .. "." or "") .. (steps and " The steps are under “How to make it”." or "") .. (with and with.after or "") .. planned .. warned(env, name, items, how),
         url = FH.core.entity_url("note", U.int(note.id)), undo = undo, offer = offer, drop = with and with.drop,
     }
 end)
@@ -802,13 +807,13 @@ A.op("recipe_change", function(args, env)
         local minutes = args[key] ~= nil and (need_minutes(args[key], key) or A.NONE) or nil
         if minutes ~= (tonumber(parts[key]) or A.NONE) then facts[key] = minutes end
     end
-    local photos, there = A.resource_ids(args.resource_ids), {}
+    local photos, there, files = A.resource_ids(args.resource_ids), {}, A.resource_ids(args.file_ids)
     local known = name:lower() ~= parts.name:lower() and W.recipes_named(env.tax, { name })[name:lower()]
     if known and known.id ~= note.id then
         error({ user = "There is a recipe called " .. known.name .. " already. Choose another name.", url = FH.core.entity_url("note", U.int(known.id)) }, 0)
     end
     local text = (typed or how) and rewritten(parts, typed, how) or at.text
-    if name == parts.name and text == at.text and next(facts) == nil and #photos == 0 then return { message = "Nothing to change." } end
+    if name == parts.name and text == at.text and next(facts) == nil and #photos + #files == 0 then return { message = "Nothing to change." } end
     local undo = { op = "recipe_back", id = note.id }
     for _, row in ipairs(#photos > 0 and FH.memories.held("note", note.id) or {}) do there[row.id] = true end
     local with = FH.memories.keep_with(env, args, "recipe", { note.id })
@@ -826,16 +831,21 @@ A.op("recipe_change", function(args, env)
         A.write("note", note, { name = name })
         undo.name = { was = parts.name, now = name }
     end
+    local papers, papers_back = W.keep_papers(env, args, note.id)
+    local back = W.undo_beside(undo, papers_back, W.read_used(env, args.read))
     local items = W.ingredients({ description = text })
     -- What is planned with it may lack something now, which the page finds once this is saved.
     local on, monday = nil, nil
     if typed or servings then on, monday = W.planned_on(env, note.id) end
+    local offer = on and { label = "Check what is missing", op = { op = "dinner_page", week = monday, shop = true } } or nil
+    -- She came from the list of what several recipes need, and her ticks are there still.
+    if args.needs then offer = { label = "Back to the shopping list", op = { op = "recipes_need", needs = args.needs, got = args.got } } end
     return {
-        offer = on and { label = "Check what is missing", op = { op = "dinner_page", week = monday, shop = true } } or nil,
-        message = (undo.name and parts.name .. " is called " .. name .. " now" or name .. " saved") .. (with and with.text or "") .. "."
+        offer = offer,
+        message = (undo.name and parts.name .. " is called " .. name .. " now" or name .. " saved") .. (with and with.text or "") .. (papers and (with and with.text ~= "" and " and " or ", with ") .. papers or "") .. "."
             .. (servings and servings ~= A.NONE and " It is for " .. servings .. "." or "") .. (with and with.after or "") .. (typed and " " .. counted(items) or "") .. ((typed or undo.name or args.how) and warned(env, name, items, args.how and A.text(args.how, 15000) or nil) or "")
             .. (on and " It is planned for " .. on .. "." or ""),
-        url = FH.core.entity_url("note", U.int(note.id)), undo = undo, drop = with and with.drop,
+        url = FH.core.entity_url("note", U.int(note.id)), undo = back, drop = with and with.drop,
         -- She came from its page to change it.
         url_text = tostring(args.form):find("^recipe%-") and "Back to the recipe" or nil,
     }

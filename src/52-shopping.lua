@@ -1177,7 +1177,9 @@ function S.head_html(env)
             several and ("Add to " .. S.title(v.list)) or "What do you need?",
             { main = true, hint = several and ("Add to " .. S.title(v.list)) or "Milk, eggs, bread",
             -- Enter before the script had loaded sends the form to this page: keep what was typed.
-            value = FH.util.trim(tostring(U.first_value(env.query.text) or "")) }) .. "</div>"
+            value = FH.util.trim(tostring(U.first_value(env.query.text) or "")) })
+            -- What recipes need goes on the everyday list, as that of the dinners.
+            .. (several and v.list ~= v.standing and "" or FH.from_recipes.link_html(env)) .. "</div>"
     end
     return table.concat(out)
 end
@@ -1233,6 +1235,7 @@ function S.body_html(env)
     local list, may_write = v.list, v.may_write
     local out = {}
     if v.gone then out[#out + 1] = U.notice("That list is gone. This is the everyday one.", true) end
+    out[#out + 1] = FH.from_recipes.html(env)
     if v.away then
         out[#out + 1] = U.notice("<p>" .. esc(S.title(v.away)) .. " is put away. Its things are kept.</p>"
             .. (may_write and U.action("Bring it back", { op = "shop_list_away", list = v.away.id }, { name = S.title(v.away) }) or ""))
