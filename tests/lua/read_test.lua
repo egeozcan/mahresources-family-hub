@@ -2,53 +2,12 @@
 -- would give them, and as nobody should.
 local H = dofile("tests/lua/harness.lua")
 H.load_plugin()
-local fakehost = dofile("tests/lua/fakehost.lua")
-local mrql = dofile("tests/lua/mrql.lua")
+local family = dofile("tests/lua/family.lua")
 
 local eq, truthy, falsy = H.eq, H.truthy, H.falsy
 local R, D = FH.read, FH.dates
-
-local tax = { groups = {}, notes = {}, resources = {}, tags = { to_file = 7 } }
-do
-  local id = 100
-  for _, spec in ipairs(FH.carriers) do
-    tax[FH.core.KIND_BUCKET[spec.kind]][spec.key] = id
-    id = id + 1
-  end
-end
-
--- Tables, not locals: the host's Lua loses what is assigned to an outer local after an error.
-local lib = { rows = {}, today = "2026-12-30", asked = {} } -- a Wednesday
-local host = fakehost.new({ mrql = function(q, options)
-  lib.asked[#lib.asked + 1] = q
-  truthy(options and options.limit and options.limit <= 100, "a query asks for a hundred rows at most")
-  return { items = mrql.run(q, lib.rows) }
-end })
-_G.mah = host.mah
-host.mah.util.today = function() return lib.today end
-host.kv[FH.KV_TAXONOMY] = tax
-
-local MIRA, JONAS, THEO, LENA, HELGA = 1, 2, 3, 4, 5
-local function row(carrier, id, name, meta, more)
-  local kind = FH.carrier[carrier].kind
-  local out = { id = id, entity_type = kind, name = name, meta = meta or {}, description = more and more.description or "", ownerId = more and more.owner or nil, resources = {} }
-  out[kind == "group" and "categoryId" or kind == "note" and "noteTypeId" or "resourceCategoryId"] = tax[FH.core.KIND_BUCKET[kind]][carrier]
-  lib.rows[#lib.rows + 1] = out
-  return out
-end
-local function reset(today)
-  lib.rows, lib.asked, lib.today = {}, {}, today or "2026-12-30"
-  row("person", MIRA, "Mira Example", { role = "parent", birthday = "1988-04-02" })
-  row("person", JONAS, "Jonas Example", { role = "partner", birthday = "1986-08-19" })
-  row("person", THEO, "Theo Example", { role = "child", birthday = "2019-05-11", health = { allergies = "peanuts" } })
-  row("person", LENA, "Lena Example", { role = "child", birthday = "2014-09-30" })
-  row("person", HELGA, "Helga Example", { role = "grandparent", birthday = "1954-02-03", phone = "030 5550199" })
-end
-local function environment()
-  local env = { tax = tax, today = lib.today, people = FH.ui.people(tax) }
-  env.me = env.people[1]
-  return env
-end
+local lib, host, row, reset, environment = family.lib, family.host, family.row, family.reset, family.env
+local MIRA, JONAS, THEO, LENA = family.MIRA, family.JONAS, family.THEO, family.LENA
 
 -- What the hub says about an answer: its view, and the reading behind it.
 local function letter(entries, more)
@@ -150,6 +109,7 @@ eq(R.tame("&#91;meta path&#93; &lbrack;x&rbrack;; &lt;b&gt;"), "&#91meta path&#9
 falsy(R.tame("&#91;;meta"):find("&#91;", 1, true), "however many semicolons there are")
 eq(R.tame("![x](https://example.org/a.png)"), "!(x)(https://example.org/a.png)", "no picture from elsewhere")
 eq(R.tame("one\0\7\27 two\226\128\174\226\128\139 three"), "one two three", "nothing that cannot be seen")
+eq(R.tame("one\194\133\194\155 two"), "one two", "in either set of control characters")
 eq(R.tame("one\r\ntwo\n\n\n\nthree", 100, true), "one\ntwo\n\nthree", "lines are kept where they are wanted")
 eq(R.tame("one\ntwo"), "one two", "and else are one")
 eq(R.tame(12), "", "what is no text is none")
@@ -551,6 +511,10 @@ do -- the days of a Trip: filled, and never moved by the hub
   eq(says(moved, "trip"), "\226\128\156Baltic Sea\226\128\157, 1 February to 5 February, moves to Mon 8 Feb.", "")
   eq(moved.does.what .. tostring(moved.ticked), "yoursfalse", "that is hers to do")
   eq(note(moved, "trip").link.url, "/group?id=70", "with the way there")
+  local likely, reading, env = one({ title = "Ostsee, Baltic camp", old_date = "2027-02-01", date = "2027-02-08", change = "once" })
+  eq(buttons(likely, "old"), "Move it | No, a new one | Leave it out", "one that may be it is asked about")
+  likely = answered(reading, env, 1, "old", likely, "Move it").entries[1]
+  eq(likely.does.what .. tostring(likely.ticked) .. tostring(note(likely, "trip") ~= nil), "yoursfalsetrue", "and is hers to move as well")
   local event_of_days = one({ title = "Baltic Sea", date = "2027-02-03", details = "The ferry leaves at noon." })
   eq(event_of_days.does.what, "add", "a day in the middle belongs to it")
 end
@@ -561,8 +525,84 @@ do -- at the same time, and what is in it
   local busy = one({ title = "Birthday party", date = "2027-01-15", time = "17:30" })
   eq(says(busy, "clash"), "At the same time: Climbing 17:00, Theo.", "")
   eq(busy.open, nil, "which asks nothing")
+  eq(says(one({ title = "Climbing", date = "2027-01-15", time = "17:15" }), "clash"), nil, "nothing is at the same time as itself")
   local cake = letter({ { kind = "recipe", title = "Satay", lines = { "200 g peanuts", "1 onion" } } }).entries[1]
   eq(says(cake, "allergy"), "Contains peanuts: Theo.", "an allergy at home is named")
+end
+
+do -- two rounds of one series in one letter, and one that is skipped already
+  reset()
+  event(50, "Swimming", "2026-12-01", { time = "16:00", repeats = "weekly", owner = THEO, skips = "2027-01-26" })
+  local function off(day) return { kind = "event", title = "Swimming", date = day, day_from = "full", cancelled = true, about = { "Theo" } } end
+  local view = letter({ off("2027-01-12"), off("2027-01-19"), off("2027-01-26") })
+  eq(view.entries[1].does.only .. view.entries[2].does.only, "2027-01-122027-01-19", "each takes off its own round")
+  eq(says(view.entries[3], "nothing_there"), "Called off; the hub has nothing on that day.", "one that is off already")
+  eq(view.ticked, 2, "")
+end
+
+do -- whatever comes together: nothing raises, and every question can be answered
+  reset()
+  event(50, "Swimming", "2026-12-01", { time = "16:00", repeats = "weekly", owner = THEO })
+  event(51, "Parents' evening", "2027-01-19", { time = "19:00", owner = MIRA })
+  event(52, "Swimming badge", "2027-01-19")
+  event(53, "Early shift", "2027-01-18", { ends_on = "2027-01-20", time = "06:00", owner = JONAS, kind = "shift" })
+  row("trip", 70, "Swimming camp", { starts_on = "2027-01-19", ends_on = "2027-01-21", with = "Theo" })
+  todo(60, "Theo: swimming things", "2027-01-19")
+  todo(61, "Theo: lunch money", "2027-01-05", { repeats = "monthly" })
+  local env, count, longest, tried = environment(), 0, 0, 0
+  local function settles(entry)
+    count = count + 1
+    local reading = { entries = R.check({ entries = { entry } }, env, { files = 1 }).entries, side = { entries = {} } }
+    local what = FH.json.encode(entry)
+    if #reading.entries == 0 then return end
+    local ok, view = pcall(R.view, reading, env)
+    if not ok then return eq(tostring(view), nil, "raises: " .. what) end
+    local steps = 0
+    while view.open and steps < 8 do
+      steps = steps + 1
+      local open = view.open
+      local n = open.n and note(view.entries[1], open.key) or note({ notices = view.top }, open.key)
+      if not n or #n.choices == 0 then return eq(open.key, nil, "a question without an answer: " .. what) end
+      if open.n and view.entries[1].ticked then return eq("ticked", nil, "a question is not ticked: " .. what) end
+      -- Each answer closes the question it was given to.
+      for i, c in ipairs(n.choices) do
+        if open.n then side_of(reading, 1).answers[open.key] = c.value elseif c.about then reading.side.about = c.about else reading.side.answers = { [open.key] = c.value } end
+        local fine, after = pcall(R.view, reading, env)
+        if not fine then return eq(tostring(after), nil, "raises after " .. c.label .. ": " .. what) end
+        if after.open and after.open.key == open.key then return eq(c.label, nil, "is no answer to " .. n.text .. " " .. what) end
+        if i == 1 + steps % #n.choices or i == #n.choices and not view.next then view.next = after end
+        if c.value == "out" and after.entries[1].ticked then return eq("ticked", nil, "left out: " .. what) end
+        if i == 1 + steps % #n.choices then break end
+      end
+      view = view.next
+    end
+    longest = math.max(longest, steps)
+    if view.open then return eq(view.open.key, nil, "asks on and on: " .. what) end
+    local does = view.entries[1].does
+    if view.entries[1].ticked and does.what == "nothing" then eq("ticked", nil, "nothing to do and ticked: " .. what) end
+    if (does.what == "move" or does.what == "off") and not does.item then eq(does.what, nil, "of nothing: " .. what) end
+  end
+  for _, kind in ipairs({ "event", "todo" }) do
+    for _, title in ipairs({ "Swimming", "Elternabend", "Swimming camp", "Lunch money", "Fr\195\188hdienst" }) do
+      for _, date in ipairs({ "", "2027-01-19", "2027-01-21", "2026-12-28", "2026-11-01" }) do
+        for _, old in ipairs({ "", "2027-01-19", "2027-01-12" }) do
+          for _, change in ipairs({ "", "once", "for_good" }) do
+            for _, repeats in ipairs({ "", "weekly" }) do
+              for _, more in ipairs({ {}, { cancelled = true }, { shift = "early", about = { "Jonas" } }, { repeats_until = "2027-03-23", time = "17:00" }, { ends_on = "2027-01-22", weekday = "friday", about = {} } }) do
+                local entry = { kind = kind, title = title, date = date, old_date = old, change = change, repeats = repeats, day_from = "full", about = { "Theo" } }
+                for k, v in pairs(more) do entry[k] = v end
+                -- Every seventh of them: that is all of them two by two, and the host's Lua takes a while.
+                tried = tried + 1
+                if tried % 7 == 0 then settles(entry) end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  eq(count, 642, "so many were tried")
+  truthy(longest >= 2 and longest < 6, "with a few questions each at most: " .. longest)
 end
 
 -- ---------------------------------------------------------------------------
@@ -612,10 +652,12 @@ do -- what the hub has on these days already
   eq(says({ notices = view.top }, "gone"), "The roster has nothing on 15 January, the hub has a shift there.", "a day less than the hub")
   eq(buttons({ notices = view.top }, "gone"), "Take it off | Leave it", "")
   eq(view.open.key, "gone", "is a question")
-  reading.side.answers = { gone = "off" }
+  reading.side.answers = { gone = value({ notices = view.top }, "gone", "Take it off") }
   view = R.view(reading, env)
   eq(view.open, nil, "answered")
-  eq(note({ notices = view.top }, "gone").answer, "off", "")
+  eq(note({ notices = view.top }, "gone").choices[1].does.items[1].id, 82, "")
+  table.remove(reading.entries, 2)
+  eq(R.view(reading, env).open.key, "gone", "where another day is gone as well she is asked again")
 
   -- Joined before anybody knew: the days are told apart all the same.
   local whole, _, _ = letter({ { kind = "event", title = "Early shift", shift = "early", date = "2027-01-11", ends_on = "2027-01-14", day_from = "full", time = "06:00", about = { "Jonas" } } })
@@ -714,6 +756,20 @@ do -- a contract that is there: a new price
   local take = {}
   for _, d in ipairs(new.does.differs) do take[#take + 1] = d.of .. "=" .. tostring(d.take) end
   eq(table.concat(take, " "), "provider=true cost=false", "and what was not taken over is known")
+end
+
+do -- two with one company, and one that is only likely
+  reset()
+  row("contract", 90, "Phone Mira", { kind = "internet_phone", provider = "Example Phone", cost = 20, customer_number = "A-1000" })
+  row("contract", 91, "Phone Jonas", { kind = "internet_phone", provider = "Example Phone", cost = 25, customer_number = "A-2000" })
+  local which, reading, env = paper({ kind = "contract", provider = "Example Phone", contract_kind = "internet_phone", amount = 30 })
+  eq(says(which, "there"), "Is it one of these?", "two contracts with one company")
+  eq(#note(which, "there").choices, 4, "both, a new one, and leaving it out")
+  which = answered(reading, env, 1, "there", which, "\226\128\156Phone Jonas\226\128\157").entries[1]
+  eq(which.does.id .. tostring(which.does.differs[1].take) .. tostring(which.does.fields.cost), "91falsenil", "hers stays where it was only likely")
+  side_of(reading, 1).answers["field:amount"] = "printed"
+  eq(R.view(reading, env).entries[1].does.fields.cost, 30, "unless she takes the new one")
+  eq(paper({ kind = "contract", provider = "Example Phone", customer_number = "A 2000" }).does.id, 91, "the number says which")
 end
 
 do -- contacts: by number, by word, by kind of place
@@ -859,7 +915,7 @@ do
   falsy(lines:find("[{}]"), "and no JSON")
 
   local answer = R.check({ entries = {
-    { n = 3, kind = "event", date = "2027-01-22", day_from = "full" },
+    { n = 3, kind = "event", date = "2027-01-22", day_from = "full", quote = "now on the 22nd" },
     { n = 6, kind = "event", time_to = "" },
     { kind = "event", title = "Lesson for Lena", date = "2027-01-22", day_from = "full", about = { "Lena" } },
   }, taken_out = { 5, 77 } }, env, { files = 1, correction = true })
@@ -869,6 +925,7 @@ do
   local view = R.view(reading, env)
   local third = view.entries[3].entry
   eq(third.date, "2027-01-22", "a field she had changed and the answer names is the answer's")
+  eq(third.quote, "now on the 22nd", "with the words it was read from")
   eq(third.had.date .. tostring(third.changed.date), "2027-01-21true", "hers is remembered, and it is marked")
   eq(third.location, "North hall", "one that it does not name stays hers")
   eq(third.title .. third.time, "Lesson 310:00", "and what nobody named stays")
@@ -935,6 +992,19 @@ do -- what is typed under Change is checked like an answer
   eq(R.value(amount, "12.50", people), 12.5, "")
   eq(R.value(amount, "-1", people), nil, "")
   eq(R.value(store, "[x]", people), "(x)", "")
+end
+
+-- A query that fails is no empty library.
+do
+  reset()
+  local held = host.mah.db.mrql_query
+  local env = environment()
+  local answer = R.check({ entries = { { kind = "event", title = "Judo", date = "2027-01-15", day_from = "full", about = { "Theo" } } } }, env, {})
+  host.mah.db.mrql_query = function() return nil, "database is locked" end
+  local view = R.view({ entries = answer.entries, side = {} }, env)
+  host.mah.db.mrql_query = held
+  eq(view.partial, true, "that not everything could be looked up is said")
+  eq(R.view({ entries = answer.entries, side = {} }, env).partial, nil, "")
 end
 
 -- Few queries, however much there is on a letter.

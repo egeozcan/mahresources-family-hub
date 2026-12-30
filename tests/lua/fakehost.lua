@@ -11,6 +11,7 @@ local function deep_copy(v)
 end
 
 local M = {}
+local BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
 -- opts: without_saved_queries (an old host), without_blocks (one that cannot write
 -- note blocks), fail_patch_for (carrier name),
@@ -48,6 +49,32 @@ function M.new(opts)
   function mah.util.now() return state.clock or 1000 end
   function mah.util.now_iso() return "2026-12-20T10:00:00Z" end
   function mah.util.today() return "2026-12-20" end
+  mah.util.base64 = {
+    encode = function(s)
+      local out = {}
+      for i = 1, #s, 3 do
+        local a, b, c = s:byte(i, i + 2)
+        local n = a * 65536 + (b or 0) * 256 + (c or 0)
+        for k = 3, 0, -1 do
+          local at = math.floor(n / 64 ^ k) % 64 + 1
+          out[#out + 1] = (k == 1 and not b or k == 0 and not c) and "=" or BASE64:sub(at, at)
+        end
+      end
+      return table.concat(out)
+    end,
+    decode = function(s)
+      if #s % 4 ~= 0 or s:find("[^%w%+/=]") then return nil, "illegal base64 data" end
+      local out = {}
+      for i = 1, #s, 4 do
+        local n = 0
+        for k = 0, 3 do n = n * 64 + (BASE64:find(s:sub(i + k, i + k), 1, true) or 1) - 1 end
+        out[#out + 1] = string.char(math.floor(n / 65536), math.floor(n / 256) % 256, n % 256)
+      end
+      local pad = #s:match("=*$")
+      local all = table.concat(out)
+      return all:sub(1, #all - pad)
+    end,
+  }
   function mah.html_escape(s) return s end
   function mah.log() end
   function mah.get_setting(name) return state.settings and state.settings[name] end

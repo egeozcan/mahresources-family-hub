@@ -167,6 +167,7 @@ function R.known(env, entries)
     if #names > 0 and of("recipe") then add("recipes", of("recipe") .. " AND (" .. table.concat(names, " OR ") .. ") ORDER BY id ASC", false, "recipe", function(_, row) return names[low(row.name)] end) end
 
     local data = H.fetch(list)
+    for _, q in ipairs(list) do if data[q.key].err or q.complete and data[q.key].truncated then known.partial = true end end
     local function rows(key)
         local got = data[key] and data[key].items or {}
         if data[key] and A.by_now then got = A.by_now(by_key[key][1], got, by_key[key][2]) end

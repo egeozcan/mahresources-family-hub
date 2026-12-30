@@ -730,11 +730,14 @@ local function top(reading, views, known, env)
         end
     end
     if #gone > 0 then
-        local words = {}
-        for i, one in ipairs(gone) do words[i] = D.day_month(one.day) end
-        local answer = answers.gone
-        out[#out + 1] = { key = "gone", text = "The roster has nothing on " .. FH.shopping.names(words) .. ", the hub has " .. (#gone == 1 and "a shift" or "shifts") .. " there.", question = answer == nil or nil, answer = answer,
-            choices = { { value = "off", label = #gone == 1 and "Take it off" or "Take them off", does = { what = "off_all", items = gone } }, { value = "leave", label = #gone == 1 and "Leave it" or "Leave them" } } }
+        -- The answer is about these days: after a correction there may be others, and then she is asked again.
+        local words, on_days = {}, {}
+        for i, one in ipairs(gone) do words[i], on_days[i] = D.day_month(one.day), one.day end
+        on_days = table.concat(on_days, ",")
+        local choices = { { value = "off:" .. on_days, label = #gone == 1 and "Take it off" or "Take them off", does = { what = "off_all", items = gone } }, { value = "leave:" .. on_days, label = #gone == 1 and "Leave it" or "Leave them" } }
+        local answer = nil
+        for _, c in ipairs(choices) do if c.value == answers.gone then answer = c.value end end
+        out[#out + 1] = { key = "gone", text = "The roster has nothing on " .. FH.shopping.names(words) .. ", the hub has " .. (#gone == 1 and "a shift" or "shifts") .. " there.", question = answer == nil or nil, answer = answer, choices = choices }
     end
     if reading.more then out[#out + 1] = { key = "more", text = "There is more on it" .. (reading.more_after and ", after " .. reading.more_after or "") .. ".", after = reading.more_after } end
     if reading.bins then out[#out + 1] = { key = "bins", text = "Bin days are not entered one by one. Type \226\128\156bins every other Wednesday\226\128\157 in the box." } end
@@ -742,8 +745,8 @@ local function top(reading, views, known, env)
 end
 
 -- Everything about a reading, { entries, side, letter_date, more, more_after, bins }, as it stands now and with what is in
--- the hub now: { entries = { what FH.read.notices gives for each }, top, open = { n, key }, ticked = how many, there }.
--- `there` is true when all of it is in the hub already. Pages draw this, and Save asks it again before it writes.
+-- the hub now: { entries = { what FH.read.notices gives for each }, top, open = { n, key }, ticked = how many, there, partial }.
+-- `there` is true when all of it is in the hub already, `partial` when not all of the hub could be looked through. Pages draw this, and Save asks it again before it writes.
 function R.view(reading, env)
     local all, out = {}, { entries = {}, ticked = 0 }
     for i, e in ipairs(reading.entries or {}) do all[i] = R.now(e, reading.side, env) end
@@ -759,7 +762,8 @@ function R.view(reading, env)
     out.top = top(reading, out.entries, out.known, env)
     for _, note in ipairs(out.top) do if note.question and not out.open then out.open = { key = note.key } end end
     for _, one in ipairs(out.entries) do if one.open and not out.open then out.open = { n = one.entry.n, key = one.open } end end
-    out.there = there and not out.open or nil
+    out.there = there and not out.open and not out.known.partial or nil
+    out.partial = out.known.partial
     return out
 end
 

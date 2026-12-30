@@ -89,4 +89,5 @@ function init()
     FH.shopping.register()
     FH.memories.register()
     FH.kin.register()
+    FH.read.register()
 end

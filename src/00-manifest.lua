@@ -14,6 +14,9 @@ plugin = {
     description = "Household taxonomy, templates and an overview hub for family notes, documents and plans",
     api_version = 1,
     capabilities = { "db:read", "db:write", "kv", "api", "pages", "render", "inject" },
+    -- What the hub can do without: reading with an AI, a recipe from its link, and "Read into the Family hub" at a file.
+    -- Each is asked for before it is used, since it is nil until an administrator has allowed it. Older hosts ignore this.
+    optional_capabilities = { "agent", "http", "actions" },
     settings = {
         {
             name = "auto_categorize_photos",
