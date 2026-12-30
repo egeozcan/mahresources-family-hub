@@ -130,6 +130,16 @@ and Upcoming read the ties for the words beside a birthday, and for the question
 The capture box reads them only for a line that has the form of such a sentence, or a word such as
 "Mum" that nobody is known by yet.
 
+## Reading with AI
+
+A page asks the host once whether an AI is there; no provider is called for that. The check page and each change on it
+look up what is in the hub around the entries: at most two queries for events and trips, a third for a shift without its times, two for to-dos, and one
+for each other kind of entry in the letter. With 30 entries that is 0.2 seconds. Save does the same once more, in its transaction.
+
+A recipe from a link is read by the hub's own VM, and everybody waits meanwhile: 0.5 seconds for a page of 2 MB, 1.7 for one
+that was made to be slow. A page over 2 MB is not looked into, and all links of one request have 8 seconds together. Each new reading looks
+through the readings that are kept, to delete those of more than a week ago.
+
 ## The capture box
 
 The preview (`api/parse`) reads the people for every line. A short line without a day or a

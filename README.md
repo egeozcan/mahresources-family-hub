@@ -125,6 +125,10 @@ This part is off until an administrator allows it, and the rest of the hub does 
 | Three recipes | One shopping list of what they need. No AI in that |
 | An empty week | Ideas for the open days, to tick |
 
+![The window that shows what is sent to the AI, and to whom, before Send](docs/screenshots/read_send.jpg)
+
+![The page to check what was read: the photo of the letter beside the entries, and one open question](docs/screenshots/read_check.jpg)
+
 - **Nothing goes out by itself.** Each time, a window of mahresources shows all that is sent and to whom, and only its Send button sends it. The plugin cannot press it.
 - **Nothing is saved by itself.** What was read stands on a page with the words it was read from. You tick, change and save, and one Undo takes back all of it.
 - **As little as it takes.** Along with a letter go the first names of the family and their roles. No birthdays, numbers, addresses or health details go along; what a suggested recipe has to leave out goes as the food alone.

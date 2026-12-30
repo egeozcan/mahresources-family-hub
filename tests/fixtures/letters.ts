@@ -34,7 +34,7 @@ export function letter(asks = true) {
 /** A photo of a page of paper, as large as asked for. */
 export async function photoOf(browser: Browser, title: string, { name = 'IMG_1.jpg', width = 600, height = 800 } = {}) {
   const page = await browser.newPage({ viewport: { width, height } });
-  await page.setContent(`<body style="margin:0;background:#b9a58a"><div style="background:#fdfcf7;margin:${width / 20}px;padding:${width / 15}px;height:80vh;font:${width / 30}px/1.5 serif"><p style="text-align:right">Example Primary School</p><h2>${title}</h2><p>We go to the museum. We meet at 8.</p><p>Please bring: rain jacket, lunch box.</p></div></body>`);
+  await page.setContent(`<body style="margin:0;background:#b9a58a"><div style="background:#fdfcf7;margin:${width / 20}px;padding:${width / 15}px;height:80vh;font:${width / 30}px/1.5 serif"><p style="text-align:right">Example Primary School</p><h2>${title}</h2><p>We go to the museum. We meet at 8.</p><p>Please bring: rain jacket, lunch box.</p><p>Please return the form.</p><p>Sports day in the stadium, 9 am.</p></div></body>`);
   const buffer = await page.screenshot({ type: 'jpeg', quality: 80 });
   await page.close();
   return { name, mimeType: 'image/jpeg', buffer };

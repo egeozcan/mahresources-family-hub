@@ -78,6 +78,12 @@ notice, so `compat_test.lua` looks for it.
 | 54-memories | C | `FH.memories`: the Memories page, On this day |
 | 55-memories-save | C | saving, changing and deleting memories and photos |
 | 56-memories-library | C | photos that came into the library another way: their days, and into the album |
+| 60-read | C | `FH.read`: what an AI has read, before anybody has looked at it: the kinds and their fields, the form of an answer (`R.schema`), what the AI is told (`R.instructions`), how its text is tamed (`R.tame`) and checked (`R.check`) |
+| 61-read-match, 61-read-notices, 61-read-files | C | What of a letter is in the hub already (`R.known`, `R.match`), what is said and asked about each entry (`R.view`), and which file goes with which entry. No writes, no HTML |
+| 61-read-tasks | C | The four tasks for the host's agent, and `FH.readings`: what is kept of an answer |
+| 62-read-page | C | The page `read`: the start, the check page, what was saved, and the ways to it from the box, the inbox and Shopping |
+| 63-read-entries, 63-read-papers, 63-read-save, 63-read-undo | C | The ops `read_save` and `read_undo`, and `file_paper` for a file that is the entry itself |
+| 64-recipe-page | C | `FH.recipe_page`: a recipe out of a web page (`application/ld+json`), without an AI, or the page's plain text |
 | 64-recipe-form | C | `FH.week`: the form of a recipe filled in from its page, a photo, a PDF, a name or a pasted text: the ways in, what was read, "What is on the photo?" on the page of a recipe |
 | 65-from-recipes | C | `FH.from_recipes`: "From recipes" on Shopping, the op `recipes_need` (which ones, for how many) and `recipes_shop` (one list of what they need, onto the shopping list) |
 | 66-ideas | C | `FH.week`: "Ask an AI for ideas" on the Week page, and the op `ideas_plan` |
@@ -126,6 +132,10 @@ recipe, checklist, itinerary, house_manual, memory.
   `parents:<id>`, `alone:<id>`, `calls:<id>:<id>`, `couple:<id>-<id>` (`N.asked`, op `kin_skip`).
 - `kin_today:<user id>`: the day from which Today may ask this account such a question again. The next day after an
   answer, a week after "Not now".
+
+- `reading:<account>:<id>`: what an AI has read, for a week after it was last changed; its shape is in `src/61-read-tasks.lua`.
+  `reading-photo:<account>:<id>:<n>`: a small copy of its photo `n` in base64, to compare with on another device. Both go when a
+  later reading of anybody is made and they are too old. Nobody but that account gets them from the hub.
 
 ### Slots (lane B)
 
@@ -671,6 +681,31 @@ of German compounds. The page of a recipe has the marks from the shortcode
 `recipe-allergies`, inside a `[conditional mrql]` that a share page does not run. The same call shows the
 photos of a recipe that has no text (`W.recipe_photos`), before the host says that there is no content.
 
+### Reading with AI
+
+The hub has no connection to an AI. It registers four tasks with the host (`mah.agent.task`): `read`, `recipe`, `ingredients` and
+`dinners`. A button calls `mahAgent.ask({ task, params, files, resources })` in the browser. The host runs `prepare` of the task,
+shows in a window of its own what would go out and to whom, and sends it when somebody presses Send there. The answer comes to
+`done`, which checks it and keeps it as a *reading*. On a host without `mah.agent`, or with it switched off, no button is drawn
+(`FH.read.status`); an administrator reads why under Administration on Today.
+
+An answer is text of a stranger, read by a machine that can be wrong. So:
+
+- `R.tame` takes out everything that a page would run or follow, and what looks like a shortcode of the host; `R.check` puts each value
+  into the type and the bounds of its field, or drops it. What the AI says about a person is a name, and the hub looks up who that is.
+- Nothing is written when an answer comes. `R.view` draws it from the reading each time, with what is in the hub at that
+  moment: what is there already starts without a tick, and what is not clear is a question that keeps Save shut.
+- `read_save` asks `R.view` again inside its transaction. Each entry goes through the op that would have saved it by hand (`A.save`, `move`, `skip`, ...),
+  so an entry of a letter and the same one typed end the same. `read_undo` runs their undos in reverse for as long as the reading is
+  kept, leaves alone what somebody has changed since, and names it.
+- Her side of a reading (`side`) is kept apart from the answer: ticks, changed fields and answers to questions. A correction by the AI
+  (`R.merge`) changes only what she has not touched.
+- What goes out besides the photo or the text: today, the first names and roles at home, and for recipes the allergies that
+  the hub knows as a food. No surnames, no dates of birth, no other notes about health.
+
+The photos stay on the device (IndexedDB, under the reading's `key`) until Save uploads them. `api/reading` takes the
+changes on the page as they are made.
+
 What an AI, or the page behind a link, has given for a recipe, a list or a week is a *reading*
 (`src/61-read-tasks.lua`) and stands in the address by its id, so that a redraw, a reload and Back find it:
 
@@ -708,6 +743,10 @@ refused with "this mahresources is too old; update it first".
 - `POST api/setup`, `POST api/reset` (body `{include_schemas:true}` optional):
   administrators only.
 - `POST api/do` (body `{op, ...}`): anyone who may write. Runs one op.
+- `POST api/reading` (body `{op, id, ...}`): the account whose reading it is. `change` (ticks, fields and answers), `own_photo`,
+  `keep_photo` and `photo` (the small copies). 404 with `gone` once it is no longer kept.
+- `POST api/recipe-page` (body `{link}`, or `{link, recipe}` for the ingredients of one that is there, or `{text}`): anyone who may write. Opens the
+  link from the server and answers with the id of a reading, or says that an AI would be needed.
 - `GET api/parse?text=...`: any user. How the capture box reads a line.
 - `GET api/near?photo_days=...`: any user. The memories a photo of these days can join
   (op `photos_join`).
@@ -730,6 +769,8 @@ refused with "this mahresources is too old; update it first".
   hole that `table.sort` cannot pass; `table.concat(t, sep, i, j)` with `i` behind the end gives the last
   element and not `""`; and in a very large function
   `for a in f():gmatch(...)` loops over the wrong string (put `f()` in a local first).
+- `tests/fixtures/ai.ts` is an AI for the specs `read-*.spec.ts`: a server that speaks the protocol of OpenAI, remembers what it was sent and answers
+  what the test says. No test needs a key or a network.
 - `npx playwright test`: end-to-end against an ephemeral server. Specs that
   need the saved-query and relation-type APIs skip themselves on an older host;
   `old-host.spec.ts` runs only on one.

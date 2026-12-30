@@ -692,17 +692,34 @@ Then README, `docs/using-the-hub.md`, `docs/architecture.md`, `docs/costs.md`, s
 
 ## Steps
 
-- [ ] 0. Two changes of one entry in one transaction: the fake host, then the fix; exceptions before a change of the series
-- [ ] 1. `60-read`: kinds, schema, checks, matches; tests
-- [ ] 2. Tasks, readings, availability, manifest; fakehost
-- [ ] 3. Read page, check page, `read_save`, filing; the box, Today, the inbox, the action
-- [ ] 4. Recipe form: link, photo, name, photo-only recipe
-- [ ] 5. From recipes
-- [ ] 6. Ideas for the empty days
-- [ ] 7. Places and practices
-- [ ] 8. Playwright, a11y, screenshots
-- [ ] 9. Docs, version
+- [x] 0. Two changes of one entry in one transaction: the fake host, then the fix; exceptions before a change of the series
+- [x] 1. `60-read`: kinds, schema, checks, matches; tests
+- [x] 2. Tasks, readings, availability, manifest; fakehost
+- [x] 3. Read page, check page, `read_save`, filing; the box, Today, the inbox, the action
+- [x] 4. Recipe form: link, photo, name, photo-only recipe
+- [x] 5. From recipes
+- [x] 6. Ideas for the empty days
+- [x] 7. Places and practices
+- [x] 8. Playwright, a11y, screenshots
+- [x] 9. Docs, version
 
 ## Review
 
-(to be filled in)
+Built as planned, in 0.4.0. What turned out otherwise, or was found on the way:
+
+- **Allergies.** The plan sends what a suggested dish has to leave out. Only an allergy that the hub knows as a food goes to the AI,
+  as that word alone. Another one ("cats", a word with a typing error) stays here, and the hub marks the dish itself as it always did.
+- **An older fault in the box.** Of several no-school lines in one paste only the last was kept, and Undo refused; an
+  exception before a change of the series moved along with it. Both came from two changes of one entry in one transaction, and
+  are mended for the box as well (`src/34-so-far.lua`, `src/36-in-one-save.lua`, step 0).
+- **Two more.** `save` lost the undos of what it did along with a photo, and `undo_all` forgot which rows go from the page.
+- **A few words.** An expired conversation says "Let the AI read it again with this"; an entry that is there says "nothing to add", with
+  "Add it anyway" once the rest is saved.
+- **The action on a file** is in the sidebar of the file's page, which the host folds away on a phone. There the buttons in the inbox and under "To file" do the same.
+- **`family-hub-read.js` is strict.** Its two halves have functions of the same name. Without `'use strict'` the one inside a block
+  took the place of the other, which only the whole browser suite showed.
+
+Seen, and left as it is: a business card with the family's own surname asks about every member of the family; a later round of a weekly to-do than
+the one now due cannot be called off from a letter; "no early shift on 5 and 6 January" typed in one line adds an event.
+
+Not tested against a provider in the network, for want of a key: the specs use an AI of their own that speaks the same protocol (`tests/fixtures/ai.ts`).
