@@ -3,7 +3,7 @@
 -- finds nothing here either. Rows are those of mah.db.mrql_query.
 local M = {}
 
-local FIELDS = { noteType = "noteTypeId", owner = "ownerId", type = "entity_type", created = "createdAt" }
+local FIELDS = { noteType = "noteTypeId", owner = "ownerId", parent = "ownerId", type = "entity_type", created = "createdAt" }
 
 local function tokens(text)
   local out, i = {}, 1
@@ -63,6 +63,8 @@ function M.run(query, rows)
       return fn
     end
     local name = t[at] and t[at].word or error("no field in " .. query)
+    -- As on the host: what a note or a file calls its owner is the parent of a group.
+    if (name == "owner") == (query:find("^type = group") ~= nil) and (name == "owner" or name == "parent") then error("no field " .. name .. " in " .. query) end
     at = at + 1
     if word("IS") then
       local no = word("NOT")

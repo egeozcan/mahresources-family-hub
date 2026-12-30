@@ -84,7 +84,12 @@ local function reset(role)
       for _, row in pairs(q:find("type = note", 1, true) and lib.note or q:find("type = group", 1, true) and lib.group or {}) do if row.ownerId == owner then items[#items + 1] = row end end
       return { items = items }
     end
-    if q:find("category = " .. tax.groups.person .. " ", 1, true) then for _, row in pairs(lib.group) do if row.categoryId == tax.groups.person then items[#items + 1] = row end end end
+    for _, carrier in ipairs({ "person", "institution" }) do
+      if q:find("category = " .. tostring(tax.groups[carrier]) .. " ", 1, true) then
+        if lib.broken == carrier then return nil, "disk I/O error" end
+        for _, row in pairs(lib.group) do if row.categoryId == tax.groups[carrier] then items[#items + 1] = row end end
+      end
+    end
     table.sort(items, function(a, b) return a.name < b.name end)
     return { items = items }
   end
@@ -1196,6 +1201,32 @@ do
   truthy(html:find('<option value="parent" selected', 1, true) and html:find("data-fh-first", 1, true), "the kind of the link is chosen")
   falsy(page({ person = U.int(theo), tie = '"><script>' }):find("<script>", 1, true), "whatever the link says")
   falsy(page({ person = "x", tie = "parent" }):find("data-fh-first", 1, true), "for nobody")
+  -- Places and practices: by name, each with its number to tap.
+  local function place(name, meta) return mah.db.create_group({ name = name, category_id = tax.groups.institution, meta = A.encode_meta(meta) }).id end
+  falsy(page():find("Places and practices", 1, true), "no heading over nothing")
+  local school = place("School <b>", {})
+  place("Paediatrician", { phone = "+49 (0)30 555-0123, Mon to Thu" })
+  place("Dentist", { phone = "ask Helga" })
+  local places = page():match('<section class="fh%-section" id="places".-</section>')
+  truthy(places:find(">Dentist<.->Paediatrician<.->School &lt;b&gt;<"), "by their names")
+  truthy(places:find('<a class="fh-btn fh-btn--tap" href="tel:+49305550123" aria-label="Call Paediatrician, +49 (0)30 555-0123, Mon to Thu">', 1, true), "the phone dials the number and nothing else")
+  eq(count(places, "tel:"), 1, "and what is no number is only text")
+  place("Plumber", { phone = "030/5550123 / 0170 5550124" })
+  truthy(page():find('href="tel:0305550123"', 1, true), "of two numbers the first, and not both in one")
+  truthy(places:find('<span class="fh-item__meta">ask Helga</span>', 1, true), "")
+  truthy(places:find('href="/group?id=' .. U.int(school) .. '"', 1, true), "each leads to its page")
+  lib.broken = "institution"
+  truthy(page():find("The places and practices could not be read: disk I/O error.", 1, true), "a failure is said, and is not an empty list")
+  lib.broken = nil
+  local people = lib.group
+  lib.group = { [school] = people[school] }
+  truthy(page():find("Places and practices", 1, true), "also where nobody is entered yet")
+  lib.group = people
+  local id_was = tax.groups.institution
+  tax.groups.institution = nil
+  falsy(page():find("Places and practices", 1, true), "and not before setup has made the category")
+  tax.groups.institution = id_was
+
   -- Somebody who may read only.
   lib.role = "user"
   html = page()
