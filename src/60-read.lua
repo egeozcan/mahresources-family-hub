@@ -728,7 +728,10 @@ function R.now(entry, side, env)
     if not R.KIND[v.kind] then v.kind = entry.kind end
     if v.kind == "shopping" and not v.lines then v.lines = v.bring or { v.title } end
     if (v.kind == "event" or v.kind == "todo") and v.ends_on and v.date and v.ends_on <= v.date then v.ends_on = nil end
-    if R.KIND[v.kind].field.about and v.about == nil and not v.hers.about and (v.kind == "event" or v.kind == "todo") and side then v.about = side.about end
+    if R.KIND[v.kind].field.about and v.about == nil and not v.hers.about and (v.kind == "event" or v.kind == "todo") and side then
+        -- (Said once for all of the letter: the question at the top stays, so that it can be said otherwise.)
+        v.about, v.by_letter = side.about, side.about ~= nil or nil
+    end
     if v.about == "all" then v.about, v.all = nil, true end
     if v.kind == "contract" then settle_term(v, env.today) end
     if v.kind == "contact" and not v.save_as then v.save_as = (v.company or v.trade or not v.person) and "institution" or "person" end

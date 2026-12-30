@@ -236,7 +236,7 @@ end
 -- The capture box: one line, and under it what the line was understood as. The
 -- script asks api/parse while she types and fills the fields; without an answer
 -- yet, the server reads the line itself when it is added.
-function U.capture_box(people)
+function U.capture_box(people, read)
     local kinds, repeats = {}, { U.option("", "No", true) }
     for _, k in ipairs(FH.capture.KINDS) do
         kinds[#kinds + 1] = '<label class="fh-kind"><input type="radio" name="kind" value="' .. k.key .. '"> <span>'
@@ -254,7 +254,7 @@ function U.capture_box(people)
         .. '<button type="submit" class="fh-btn fh-btn--main">Add</button></div>'
         .. '<p class="fh-muted fh-capture__hint" id="fh-capture-hint">For example <em>dentist Friday 15:30</em> or '
         .. '<em>bins every other Thursday</em><span class="fh-wide">, <em>buy milk and eggs</em>, <em>water the plants every week</em>, <em>Theo: why is the moon following us?</em></span></p>'
-        .. '<div class="fh-capture__photos">' .. U.photos_input("fh-capture-photos", "fh-capture-date", { unseen = true }) .. "</div>"
+        .. '<div class="fh-capture__photos">' .. U.photos_input("fh-capture-photos", "fh-capture-date", { unseen = true }) .. "</div>" .. (read or "")
         .. '<div class="fh-draft" id="fh-capture-draft" hidden><p role="status"></p><button type="button" class="fh-btn" id="fh-capture-discard">Discard</button></div>'
         .. '<div class="fh-capture__more" id="fh-capture-more" hidden>'
         .. '<div class="fh-capture__read"><p class="fh-capture__says" id="fh-capture-says" role="status"></p></div>' .. FH.memories.event_field("fh-capture-event")
@@ -337,7 +337,7 @@ function U.page(ctx, page)
     end
     return wrap(FH.hub.problems_html(status, is_admin) .. FH.hub.outdated_html(status, is_admin)
         .. U.strip(page.key)
-        .. (page.capture and env.can_write and U.capture_box(env.people) or "")
+        .. (page.capture and env.can_write and U.capture_box(env.people, FH.read.box_html(env)) .. (page.key == "hub" and FH.read.way_in_html(env) or "") or "")
         .. head
         .. '<div id="fh-live">' .. html .. "</div>"
         .. (page.after and page.after(env) or "")

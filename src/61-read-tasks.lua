@@ -10,6 +10,9 @@
 --   FH.readings.change(env, reading, changes)  puts what she changed into it; returns the fields that could not be used
 --   FH.readings.list(env)                those of this account, the newest first, each with what a line about it needs
 --   FH.readings.photo(env, reading, n)   the copy of its photo number n in base64, or nil
+--   FH.readings.copies(env, reading)     { [number of a photo] = true } for those there is a copy of
+--   FH.readings.own_photo(reading, n, name)  gives entry n a photo of its own; returns the number of the new file
+--   FH.readings.left_out(reading, changes)  whether changes are only about what was left out of one that is saved
 --   FH.readings.keep_photo(env, reading, n, jpeg)  keeps one; returns nil and a sentence where it cannot
 --   FH.readings.recipe_form(entry)       a recipe that was read as the fields of the recipe form
 --
@@ -143,18 +146,26 @@ function N.drop(env, reading)
     mah.kv.delete(key_of(env, reading.id))
 end
 
--- { id, kind, label, day, state, quiet, count, saved, left, until_day, last }: "School letter", made on `day`, with `count`
+-- How many entries of a saved one are saved. What was done beside them has the number 0.
+function N.saved_of(reading)
+    local n = 0
+    for _, one in ipairs(type(reading.saved) == "table" and reading.saved or {}) do if (one.n or 0) > 0 then n = n + 1 end end
+    return n
+end
+
+-- { id, kind, label, day, state, quiet, count, saved, left, rest_of, until_day, last }: "School letter", made on `day`, with `count`
 -- entries of which `saved` are saved and `left` were left out. `until_day` is the last day it is kept, `last` that it is
 -- time to say so.
-function N.list(env)
-    clean(env.today)
+-- `day` is for the page of the day, which is drawn all the time: it looks at no other account's.
+function N.list(env, day)
+    if not day then clean(env.today) end
     local out = {}
     for _, key in ipairs(account(env) and mah.kv.list("reading:" .. account(env) .. ":") or {}) do
         local r = mah.kv.get(key)
-        if type(r) == "table" and r.id then
-            local count, saved = #(r.entries or {}), r.state == "saved" and #(r.saved or {}) or 0
+        if type(r) == "table" and r.id and not too_old(r, env.today) then
+            local count, saved = #(r.entries or {}), r.state == "saved" and N.saved_of(r) or 0
             out[#out + 1] = { id = r.id, kind = r.kind, label = (r.letter or "") ~= "" and r.letter or "Letter", day = r.made_on, made = r.made, state = r.state, quiet = r.quiet, count = count, saved = saved, left = r.state == "saved" and count - saved or nil,
-                until_day = D.add(r.used_on, N.DAYS), last = D.diff(r.used_on, env.today) >= N.SOON - 1 or nil }
+                rest_of = r.rest_of, until_day = D.add(r.used_on, N.DAYS), last = D.diff(r.used_on, env.today) >= N.SOON - 1 or nil }
         end
     end
     table.sort(out, function(a, b) if a.made ~= b.made then return (a.made or 0) > (b.made or 0) end return a.id < b.id end)
@@ -188,6 +199,11 @@ function N.change(env, reading, changes)
             local mine = reading.side.entries[key] or {}
             if type(change.on) == "boolean" then mine.on = change.on end
             mine.answers = keep_answers(mine.answers, change.answers)
+            -- Ticked after "Leave it out", or answered after the tick was taken away: the later word counts.
+            for key_of_it, value in pairs(FH.util.copy(mine.answers)) do
+                if change.on == true and value == "out" then mine.answers[key_of_it] = nil end
+                if mine.on == false and change.on == nil and value ~= "out" and type(change.answers) == "table" and change.answers[key_of_it] == value then mine.on = nil end
+            end
             mine.fields = mine.fields or {}
             local fields = type(change.fields) == "table" and reading.kind == "letter" and change.fields or {}
             -- The kind first: it says which fields there are.
@@ -209,6 +225,36 @@ function N.change(env, reading, changes)
     return refused
 end
 
+-- Whether changes are only about entries that were left out when the others were saved: these can still be added, and what is
+-- asked about one of them can still be answered.
+function N.left_out(reading, changes)
+    if reading.state ~= "saved" or type(changes) ~= "table" or #changes == 0 then return false end
+    local saved = {}
+    for _, one in ipairs(reading.saved or {}) do saved[one.n or 0] = true end
+    for _, change in ipairs(changes) do
+        if type(change) ~= "table" or not tonumber(change.n) or saved[tonumber(change.n)] then return false end
+    end
+    return true
+end
+
+-- Two receipts on one photo: one of them gets a photo of its own, which lies on the device like the others. Returns the
+-- number of the new file.
+N.FILES = 20
+function N.own_photo(reading, n, name)
+    if reading.state == "discarded" then return nil, "This one is put away. Bring it back first." end
+    if #reading.files >= N.FILES then return nil, "There are too many photos already." end
+    for _, e in ipairs(reading.entries) do
+        if e.n == U.positive_int(n) then
+            reading.files[#reading.files + 1] = { name = R.tame(name, 200), kind = "image" }
+            e.files = { #reading.files }
+            local mine = reading.side.entries[tostring(e.n)]
+            if mine and mine.answers then mine.answers.file = nil end
+            return #reading.files
+        end
+    end
+    return nil, "There is no such entry."
+end
+
 -- A copy of a photo to compare with, where the photo itself is not: JPEG, as base64.
 function N.keep_photo(env, reading, n, jpeg)
     n = U.positive_int(n)
@@ -224,6 +270,13 @@ function N.photo(env, reading, n)
     n = U.positive_int(n)
     local kept = n and mah.kv.get(photo_key(env, reading.id, n))
     return type(kept) == "table" and kept.jpeg or nil
+end
+
+-- The numbers of the photos there is a copy of, without reading one.
+function N.copies(env, reading)
+    local out, first = {}, #photo_key(env, reading.id) + 1
+    for _, key in ipairs(mah.kv.list(photo_key(env, reading.id)) or {}) do out[tonumber(key:sub(first)) or 0] = true end
+    return out
 end
 
 function N.recipe_form(e)
@@ -701,11 +754,16 @@ function N.endpoint(ctx)
     local reading = N.get(env, body.id)
     if not reading then return refuse(ctx, 404, "This reading is no longer kept.", { gone = true }) end
     if body.op == "change" then
-        if reading.state ~= "open" then return refuse(ctx, 409, "This one is saved or put away already. Reload the page.", { state = reading.state }) end
+        if reading.state ~= "open" and not N.left_out(reading, body.changes) then return refuse(ctx, 409, "This one is saved or put away already. Reload the page.", { state = reading.state }) end
         local refused = N.change(env, reading, body.changes)
         N.save(env, reading)
         local view = reading.kind == "letter" and R.view(reading, env) or {}
         return ctx.json({ ok = true, refused = #refused > 0 and refused or nil, open = view.open, ticked = view.ticked, there = view.there })
+    elseif body.op == "own_photo" then
+        local n, why = N.own_photo(reading, body.n, body.name)
+        if not n then return refuse(ctx, 400, why) end
+        N.save(env, reading)
+        return ctx.json({ ok = true, file = n })
     elseif body.op == "keep_photo" then
         local ok, why = N.keep_photo(env, reading, body.n, body.jpeg)
         if not ok then return refuse(ctx, 400, why) end

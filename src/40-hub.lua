@@ -2602,7 +2602,7 @@ function H.today_html(m, data, env)
         names[#names + 1] = U.action("None of them", { op = "me" })
         ask = '<div class="fh-actions fh-ask" role="group" aria-label="Who are you?"><p>Who are you? Your own day then comes first.</p>' .. table.concat(names) .. "</div>"
     end
-    return section("today", "Today", err .. ask .. '<div class="fh-days" data-fh-watch="60">' .. table.concat(cols) .. "</div>" .. H.removed_html(env))
+    return section("today", "Today", err .. (m.person and "" or FH.read.waiting_html(env)) .. ask .. '<div class="fh-days" data-fh-watch="60">' .. table.concat(cols) .. "</div>" .. H.removed_html(env))
 end
 
 -- Open to-dos nobody has put on a day yet.
@@ -2735,7 +2735,7 @@ function H.sections(tax, m, data, opts, env)
         for i, row in ipairs(m.to_file) do
             if i > H.LIST_SHOWN then break end
             files[#files + 1] = row_li(row, chip_of(m, row), env.can_write
-                and U.action("Filed", { op = "filed", kind = row.entity_type, id = row.id }, { name = row.name }) or nil)
+                and FH.read.file_button(env, row) .. U.action("Filed", { op = "filed", kind = row.entity_type, id = row.id }, { name = row.name }) or nil)
         end
         if #files > 0 then
             local more = #m.to_file > H.LIST_SHOWN and ('<p class="fh-muted">Showing the first ' .. H.LIST_SHOWN
@@ -2775,7 +2775,8 @@ function H.sections(tax, m, data, opts, env)
         local items = {}
         for i, row in ipairs(m.inbox) do
             if i > H.LIST_SHOWN then break end
-            items[#items + 1] = row_li(row, row.ownerId and "Uncategorized" or "No owner")
+            local read = FH.read.file_button(env, row)
+            items[#items + 1] = row_li(row, row.ownerId and "Uncategorized" or "No owner", read ~= "" and read or nil)
         end
         local body = err3 or ""
         if #items == 0 and not err3 then
@@ -3045,7 +3046,7 @@ end
 -- Administrators only: a collapsed footer with the Reset templates control.
 function H.admin_footer(is_admin)
     if not is_admin then return "" end
-    return '<details class="fh-admin" id="fh-admin"><summary>Administration</summary>'
+    return '<details class="fh-admin" id="fh-admin"><summary>Administration</summary>' .. FH.read.admin_html()
         .. '<p class="fh-muted">Reset rewrites the bundled templates, styles and section layouts over any edits you made to them.</p>'
         .. '<p><label><input type="checkbox" id="fh-reset-schemas"> also reset field schemas (and saved queries)</label></p>'
         .. '<p><button type="button" class="fh-btn" id="fh-reset" data-url="/v1/plugins/' .. FH.NAME .. '/api/reset">'

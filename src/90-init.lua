@@ -90,4 +90,5 @@ function init()
     FH.memories.register()
     FH.kin.register()
     FH.read.register()
+    FH.read.register_pages()
 end

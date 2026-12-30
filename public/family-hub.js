@@ -459,7 +459,8 @@
     items.filter(({ file }) => !files.includes(file)).forEach((item) => item.remove());
     list.append(...files.filter((file) => !items.some((item) => item.file === file)).map(smallPhoto));
     // The camera of the capture box has no "No videos" beside it: it says so to who needs it.
-    const told = [files.length && `${files.length === 1 ? '1 photo' : `${files.length} photos`} chosen.`, input.hidden && filmsOf(input).files.length && 'No videos.'];
+    const word = files.every(isPicture) ? 'photo' : 'file';
+    const told = [files.length && `${files.length === 1 ? `1 ${word}` : `${files.length} ${word}s`} chosen.`, input.hidden && filmsOf(input).files.length && 'No videos.'];
     document.getElementById(`${input.id}-count`).textContent = told.filter(Boolean).join(' ');
   }
 
@@ -2089,7 +2090,8 @@
     const input = event.target;
     const own = input.form?.id === 'fh-capture';
     if (input.matches('[type=date]') && !own) root.querySelectorAll(`[data-fh-when="${input.id}"]`).forEach((photos) => readDay(photos));
-    if (!input.matches('[data-fh-photos]')) return;
+    // (With `data-fh-files` it takes a PDF as well, and the page's other script looks at what was chosen.)
+    if (!input.matches('[data-fh-photos]:not([data-fh-files])')) return;
     const wrong = sift(input);
     // The day is there at once; whether 45 photos can be read takes a moment.
     if (!own) await readDay(input);
