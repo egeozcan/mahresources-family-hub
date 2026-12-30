@@ -13,6 +13,7 @@ local WRITES = { new = true, add = true, change = true, move = true, series = tr
 
 -- Without a word from the AI, an entry stands on all of them.
 local function stands_on(v, n) return not (v.files and v.files[1]) or contains(v.files, n) end
+R.stands_on = stands_on
 
 function R.files_to(reading, view)
     local out, answers = {}, (reading.side or {}).answers or {}

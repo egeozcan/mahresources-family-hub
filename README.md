@@ -131,7 +131,7 @@ This part is off until an administrator allows it, and the rest of the hub does 
 
 - **Nothing goes out by itself.** Each time, a window of mahresources shows all that is sent and to whom, and only its Send button sends it. The plugin cannot press it.
 - **Nothing is saved by itself.** What was read stands on a page with the words it was read from. You tick, change and save, and one Undo takes back all of it.
-- **As little as it takes.** Along with a letter go the first names of the family and their roles. No birthdays, numbers, addresses or health details go along; what a suggested recipe has to leave out goes as the food alone.
+- **As little as it takes.** Along with a letter go the first names of the family and their roles; where two share a first name, their full names. No birthdays, numbers, addresses or health details go along; what a suggested recipe has to leave out goes as the food alone.
 
 [docs/using-the-hub.md](docs/using-the-hub.md) describes each page in detail.
 

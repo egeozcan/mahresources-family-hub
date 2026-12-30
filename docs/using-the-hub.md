@@ -365,7 +365,7 @@ Each day on the Week page is saved as you type it, from your recipes or in any w
 - "Suggest a recipe with AI" appears once the form has a name and no ingredients. What it writes is marked "Suggested by an AI, not tried yet" until you take the mark away, and is made without what somebody at home may not eat.
 - A text pasted into "Ingredients" that is not a list of them, such as a message with a recipe in it, gets "Read it with AI".
 - What was read is marked until you change it. What you had typed yourself is never overwritten without a word: "Put back what I had" stands beside it until you save. When there is another recipe on the page, the form names it and offers it after the save.
-- A recipe that is only a photo or a link has "Read it from its photo with AI" or "Read it from its link" on "Change this recipe".
+- A recipe that is only a photo or a link has "Read it from its photo with AI" or "Read it from its link" on "Change this recipe". When you save one that is only a link, the message offers that at once.
 - The form asks for "Minutes to prepare" and "Minutes to cook" as well.
 
 **Ideas from an AI**
@@ -412,7 +412,7 @@ One list for the household. Type `milk, bread, eggs` to add three items, tick th
 
 - "From recipes" beside the field shows your recipes, the planned ones first with their day. Tick some, say for how many each is, and "Show what they need" adds it all up into one list: carrots of three dishes are one line that names all three.
 - What is on the list already is said on its line, and what is usually at home is not ticked. "Put 14 things on the list" adds the rest, with one Undo.
-- A recipe without ingredients can be read from its link, or read or suggested by the AI, without leaving the list. What was read can be written into the recipe at the same time.
+- A recipe without ingredients can be read from its link, or read or suggested by the AI, without leaving the list. What the AI suggests and somebody at home must not eat is not ticked. What was read can be written into the recipe at the same time.
 
 What you bought before is one tap away, first what you bought more than once. The list is an ordinary Shopping List note with a Todos block, so it also opens and ticks as a note.
 
@@ -457,15 +457,17 @@ A letter from school, an appointment card, a receipt, a page of a cookbook: phot
 **What it needs**
 
 - An administrator chooses a provider and a model for "Requests from plugins" in the settings of mahresources, and allows the plugin its permission "Prepare requests to the AI provider". The provider bills your key. A model that runs at home works too.
-- The page has to be opened over https (or on localhost), unless the administrator allows it without.
+- The page has to be opened over https (or on localhost), unless the administrator ticks "Also over plain HTTP" in the same settings.
+- Photos and PDFs need a model that can read them. With one that reads only text, letters can be pasted.
+- When we tried it, a small model read single letters, cards, receipts, contracts and shopping lists well. For the roster of a whole month take a larger one: the small one mixed up rows and days. A letter is about 4,000 tokens to send and a few hundred to answer, a year planner about 2,000 to answer.
 - Without all of that no button of it is to be seen, and the rest of the hub works as before. Administrators find the reason at the foot of the hub, under Administration.
 
-**Nothing goes out by itself.** Each time, a window of mahresources shows what is sent and to whom: the pictures, the texts, the instructions of the plugin, the names of the people at home. Only Send in that window sends it. Along with a letter go the day, the first names of the family with their roles and what the hub calls its kinds, so that "the form of Theo" finds Theo. No addresses, birthdays, numbers or health details go along; what to leave out of a suggested recipe goes as the food ("peanuts"), never with a name.
+**Nothing goes out by itself.** Each time, a window of mahresources shows what is sent and to whom: the pictures, the texts, the instructions of the plugin, the names of the people at home. Only Send in that window sends it. Along with a letter go the day, the first names of the family with their roles (their full names where two have the same first name) and what the hub calls its kinds, so that "the form of Theo" finds Theo. No addresses, birthdays, numbers or health details go along; what to leave out of a suggested recipe goes as the food ("peanuts"), never with a name.
 
 **Ways in**
 
 - Choose photos in the box, and "Read what is on it with AI" appears below them. What stands in the box goes along as a hint ("this is for Theo").
-- "Read a letter, a card or a PDF with AI" below the box leads to a page for up to six photos or PDFs, or for a pasted text of up to 20,000 characters. When you paste something long into the box, it offers that too.
+- "Read a letter, a card or a PDF with AI" below the box leads to a page for up to six photos or PDFs, or for a pasted text of up to 20,000 characters. When you paste something long into the box, it offers that too. An address alone cannot be read there: the AI opens no pages. The hub does, for a recipe.
 - "From a photo, with AI" below the field on Shopping reads a list on paper.
 - A picture or PDF that is in the library already has "Read into the Family hub with AI" among its actions; so do the rows of "To file" and of the Inbox.
 
@@ -473,7 +475,7 @@ A letter from school, an appointment card, a receipt, a page of a cookbook: phot
 
 - Each entry says what it becomes, its facts in one line and the words it was read from. "Change" unfolds its fields, and the kind can be another one. Untick what you do not want.
 - An entry that says "Question" waits for one answer: which day, whose it is, whether it is the one that the hub has already. Instead of Save there is "Go to the next question" until all of them are answered, and "Leave it out" is always one of the answers.
-- The hub checks the AI where it can: a Friday that is no Friday, a date without a year, a day that has passed, somebody's allergy.
+- The hub checks the AI where it can: a Friday that is no Friday, a date without a year, a day that has passed. A recipe that names something somebody is allergic to is marked as everywhere else.
 - What is there already is found again. A trip that you typed yesterday gets what the letter adds: the time, the place, what to bring. A letter that moves or calls off something changes the entry that is there, of a series one time or from then on, as the letter says. Another child's evening is never taken for it.
 - A roster of shifts becomes his shifts; equal ones on days in a row become one entry. A shift without hours takes those of the last one of its kind.
 - "Something wrong or missing? Tell the AI" sends one more message, through the same window. Only what the answer names changes, and what you changed by hand stays where it names nothing else.
@@ -483,7 +485,7 @@ A letter from school, an appointment card, a receipt, a page of a cookbook: phot
 
 - A paper is filed: it gets its category, a name that says what it is ("Passport Theo"), its fields and its owner. A new passport takes the place of the old one, whose expiry date goes. For a contract the last day to cancel is worked out from its end and the notice.
 - A practice, a company or a school becomes an Institution. They are listed under "Places and practices" on the People page, each with its number to tap. A business card becomes a person only when you say so.
-- After Save the page lists what was saved, with a link to each, and what was left out, with "Add it". One Undo takes back all of it, also days later; what somebody changed since stays, and is named.
+- After Save the page lists what was saved, with a link to each, and what was left out, with "Add it". One Undo takes back all of it, also days later; what somebody changed since stays, and is named. When you save the letter again, that one is not made a second time. A photo that belongs to several entries stays with the others when you undo one of them.
 
 ## Memories
 

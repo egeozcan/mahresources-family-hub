@@ -471,12 +471,16 @@ local function needs_html(env)
     end
     local again = '<div class="fh-actions">' .. U.link(back_to_ticks(picks, got), "Choose others", "fh-btn") .. U.link(S.PATH, "Never mind", "fh-btn") .. "</div>"
     if #dishes == 0 then return U.section("recipe-needs", "What they need", "<p>These are not planned any more, or the recipes are gone.</p>" .. again) end
+    local ticked = 0
     for _, r in ipairs(sum.rows) do
         local id = box_id(r.key)
+        -- What somebody here must not eat, and an AI has thought of: hers to tick.
+        local ticks = r.want and not (r.mark and r.mark.from == "suggested" and W.contains(env, { r.label }))
+        ticked = ticked + (ticks and 1 or 0)
         local into = r.want and rows or rest
-        into[#into + 1] = '<li' .. (r.mark and not r.mark.by_hub and ' class="fh-ai"' or "") .. '><label class="fh-check"><input type="checkbox" id="' .. id .. '" name="keys[]" value="' .. esc(r.key) .. '"' .. (r.want and " checked" or "") .. "> <span><strong>" .. esc(r.label) .. "</strong>"
+        into[#into + 1] = '<li' .. (r.mark and not r.mark.by_hub and ' class="fh-ai"' or "") .. '><label class="fh-check"><input type="checkbox" id="' .. id .. '" name="keys[]" value="' .. esc(r.key) .. '"' .. (ticks and " checked" or "") .. "> <span><strong>" .. esc(r.label) .. "</strong>"
             .. (r.mark and (r.mark.by_hub and ' <span class="fh-muted">' .. mark_text(r.mark) .. "</span>" or ' <span class="fh-ai__says">' .. mark_text(r.mark) .. "</span>") or "")
-            .. ' <span class="fh-muted">' .. esc(r.says) .. "</span>" .. W.allergy_html(env, { r.label }) .. "</span></label>" .. (r.want and hidden("shown[]", r.key) or "") .. "</li>"
+            .. ' <span class="fh-muted">' .. esc(r.says) .. "</span>" .. W.allergy_html(env, { r.label }) .. "</span></label>" .. (ticks and hidden("shown[]", r.key) or "") .. "</li>"
     end
     local settled = '<ul class="fh-list" role="list">' .. table.concat(rows) .. "</ul>"
     if #rest > 0 then
@@ -489,7 +493,7 @@ local function needs_html(env)
         .. found_line(sum) .. (#rows > 0 and "<p>Untick what you have at home.</p>" or #rest > 0 and "<p>Nothing is missing. Tick what you need once more.</p>" or "")
         .. (#rows + #rest > 0 and W.no_guarantee(env) .. settled or "")
         .. bare_html(sum, { needs = F.text(picks), got = got }) .. found_html(sum)
-        .. (#rows + #rest > 0 and count_button("recipe-needs-go", counted(LISTED, #rows), LISTED) or "") .. "</form>")
+        .. (#rows + #rest > 0 and count_button("recipe-needs-go", counted(LISTED, ticked), LISTED) or "") .. "</form>")
 end
 
 function F.html(env)

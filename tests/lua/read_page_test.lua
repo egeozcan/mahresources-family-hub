@@ -57,6 +57,7 @@ local function reading(entries, more)
   return N.create(env(), out)
 end
 local function page(id, more) return R.page_body(env({ id = id }, more)) end
+local function names(ids) return type(ids) == "table" and tostring(table.concat(ids, ",")) or tostring(ids) end
 
 local function trip() return { kind = "event", title = "Trip to the museum", date = "2027-01-15", day_from = "full", time = "08:00", about = { THEO }, bring = { "lunch box" }, quote = "Friday, 15 January", files = { 1 } } end
 local function form() return { kind = "todo", title = "Hand in the form", date = "2027-01-13", day_from = "full", about = { THEO }, files = { 1 } } end
@@ -126,17 +127,17 @@ do
   local r = reading({ trip(), form() })
   local html = page(r.id)
   local text = words(html)
-  has(text, "School letter, 1 photo. The AI can be wrong: compare.", "what it is")
+  has(text, "School letter, 1 photo. Read by AI, which can be wrong: compare.", "what it is")
   has(html, 'data-read-id="' .. r.id .. '" data-state="open" data-device="reading-k1" data-conversation="conv7"', "what the script has to know")
   has(text, "Fri 15 Jan, 08:00 · Theo", "when and who")
   has(text, "To bring: lunch box")
   has(text, "“Friday, 15 January”", "the words it was read from")
-  has(text, "by Wed 13 Jan · Theo", "a to-do is due by a day")
+  has(text, "by Wed 13 Jan · for Theo", "a to-do is due by a day")
   has(text, "Whose job? Nobody yet Jonas Lena Mira Theo", "one tap says whose job it is, among those who live here")
   has(html, 'id="read-save">Save 2 entries</button>', "how many are saved")
   has(html, 'id="read-1-on" data-read-on checked', "what is sure is ticked")
   has(text, "Keep the photo with “Trip to the museum” with “Theo: Hand in the form” do not keep it", "and the photo goes with one of them")
-  eq(select(2, html:gsub("read by AI", "")) >= 2, true, "the mark is on each")
+  eq(select(2, html:gsub("read by AI", "")) >= 2, true, "the mark is on each of its fields")
   has(html, "Something wrong or missing? Tell the AI")
   has(html, 'id="read-memory"')
   -- Everything that is asked for is asked for by name, and no id comes twice.
@@ -250,7 +251,7 @@ do -- what is there already, asked about and sure
   local note = R.view(N.get(env(), r.id), env()).entries[1].notices[1]
   call({ op = "change", id = r.id, changes = { { n = 1, answers = { [note.key] = note.choices[1].value } } } })
   html = page(r.id)
-  has(words(html), "Event nothing to add read by AI", "she sees why it has no tick")
+  has(words(html), "Event nothing to add", "she sees why it has no tick")
   r = N.get(env(), r.id)
   r.state, r.saved = "saved", {}
   N.save(env(), r)
@@ -436,6 +437,44 @@ do
   has(words(page(r.id, { principal = JONASES })), "This reading is no longer kept", "and so is the page")
   has(words(page("x' OR 1")), "This reading is no longer kept")
   has(words(page(N.create(env(), { kind = "recipe" }).id)), "This reading is no longer kept", "a recipe has a page of its own")
+end
+
+-- Whose it is: the button of the page is what the hub takes for an answer.
+do
+  fresh()
+  local r = reading({ { kind = "event", title = "Trip to the museum", date = "2027-01-15", day_from = "full" }, { kind = "id_document", document_kind = "passport", number = "X1", expires_on = "2030-01-01" } })
+  -- As public/family-hub-read.js sends it.
+  local function press(label, from)
+    local html = page(r.id)
+    for which, args, text in html:sub((html:find(from, 1, true))):gmatch('<button[^>]-data%-read%-(a[bn]%l+)="([^"]*)"[^>]*>(.-)</button>') do
+      if words(text):find(label, 1, true) then
+        args = mah.json.decode((args:gsub("&quot;", '"'):gsub("&#91;", "["):gsub("&#93;", "]")))
+        return call({ op = "change", id = r.id, changes = { which == "about" and { about = args } or { n = args.n, answers = { [args.key] = args.value } } } })
+      end
+    end
+    error("no button " .. label .. ": " .. words(html))
+  end
+  eq(press("Theo", "<div"), 200, "of the whole letter")
+  eq(names(N.get(env(), r.id).side.about), tostring(THEO), "Theo's")
+  local whose = R.view(N.get(env(), r.id), env()).entries[2].notices[1]
+  truthy(whose and whose.question, "the passport is asked about by itself")
+  eq(press("Mira", 'id="read-2"'), 200, "")
+  eq(names(R.view(N.get(env(), r.id), env()).entries[2].entry.about), "1", "it is Mira's")
+  eq(names(N.get(env(), r.id).side.about), tostring(THEO), "and the letter is still Theo's")
+  eq(press("Helga", 'id="read-2"'), 200, "or of somebody who does not live here")
+  eq(names(R.view(N.get(env(), r.id), env()).entries[2].entry.about), tostring(family.HELGA), "")
+end
+
+-- Two of one name have their days beside them where the photo is given to one, and what is there already has a way back.
+do
+  fresh()
+  local r = reading({ { kind = "event", title = "Vaccination", date = "2027-01-15", day_from = "full", about = { THEO }, files = { 1 } }, { kind = "event", title = "Vaccination", date = "2027-02-15", day_from = "full", about = { THEO }, files = { 1 } } })
+  has(words(page(r.id)), "with “Vaccination, Fri 15 Jan” with “Vaccination, Mon 15 Feb”")
+  fresh()
+  row("event", 50, "Trip to the museum", { date = "2027-01-15", time = "08:00" }, { owner = THEO, description = "lunch box" })
+  r = reading({ trip() })
+  has(words(page(r.id)), "Everything here is in the hub already")
+  has(page(r.id), '>Back to Today</a>')
 end
 
 eq(lib.large[1], nil, "no query for more than a hundred rows")

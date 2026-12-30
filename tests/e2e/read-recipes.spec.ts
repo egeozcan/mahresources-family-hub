@@ -348,6 +348,31 @@ test('a recipe that is only a photo, or only a link, is read into its own form',
   await close();
 });
 
+test('a link that is saved as a recipe on Today is read with one tap, and an address alone is sent to where it can be', async ({ browser }) => {
+  site.pages['/pea-soup'] = recipePage({ name: 'Pea soup', recipeIngredient: ['400 g peas'] });
+  const { page, close } = await form(browser, '/plugins/family-hub/');
+  await page.fill('#fh-capture-text', `recipe Pea soup ${site.url}/pea-soup`);
+  await page.locator('#fh-capture-text').press('Enter');
+  await expect(toast(page)).toContainText('Recipe saved: Pea soup');
+  await page.getByRole('button', { name: 'Read it from its link' }).click();
+  await page.waitForURL(/\/week\?change=/);
+  await expect(line(page)).toContainText('Filled in from the page.');
+  await expect(page.getByLabel(/Ingredients, one per line/)).toHaveValue('400 g peas');
+  // Once: a reload does not fetch the page again.
+  expect(page.url()).not.toContain('from=link');
+
+  await page.goto('/plugins/family-hub/read');
+  await page.fill('#read-text', `${site.url}/pea-soup`);
+  await page.locator('#read-form').getByRole('button', { name: /^Read/ }).first().click();
+  await expect(page.locator('#read-form-says')).toContainText('That is only an address, and the AI cannot open it.');
+  expect(reading!.ai.requests).toHaveLength(0);
+  await page.getByRole('link', { name: 'Is it a recipe? Read it from its link' }).click();
+  await expect(page.getByLabel('Address of the page')).toHaveValue(`${site.url}/pea-soup`);
+  await page.getByRole('button', { name: 'Read the page' }).click();
+  await expect(line(page)).toContainText('Filled in from the page.');
+  await close();
+});
+
 test('with the AI off only the link is there, over plain HTTP too, and without both nothing', async ({ browser }) => {
   const { ai, hub } = reading!;
   site.pages['/curry2'] = recipePage({ name: 'Second curry', recipeIngredient: ['2 carrots'] });

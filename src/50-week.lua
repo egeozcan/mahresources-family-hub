@@ -1837,11 +1837,12 @@ end
 
 -- Leads to the dinners of a week, with `write` to the form for the recipe of that dish, with
 -- `recipe` to the days to choose from for that one, with `change` to the form that changes it, and
--- with `day` to the field of that day, and with `shop` to the ingredients to look through.
+-- with `day` to the field of that day, and with `shop` to the ingredients to look through. `read` beside `change` has the
+-- recipe read from its link there.
 A.op("dinner_page", function(args)
     local week, dish, recipe = D.week_start(A.need_date(args.week)), A.text(args.write), U.positive_int(args.recipe)
     if recipe then return { goto_url = W.url(week, "pick", recipe) } end
-    if U.positive_int(args.change) then return { goto_url = W.change_url(args.change, week) } end
+    if U.positive_int(args.change) then return { goto_url = args.read and W.PATH .. "?change=" .. U.int(args.change) .. "&from=link#change" or W.change_url(args.change, week) } end
     if args.shop then return { goto_url = W.url(week, "week-shop") } end
     if args.day then return { goto_url = W.url(week, "plan-" .. W.day_key(A.need_date(args.day))) } end
     return { goto_url = dish ~= "" and W.write_url(week, dish) or W.PATH .. "?week=" .. week .. "#dinners" }
@@ -3009,7 +3010,8 @@ local function recipe_form(view, other)
     -- says about itself goes before a number nobody chose.
     local guess = many or write and not link and W.household(view.env) > 1 and W.household(view.env) or nil
     local line = W.read_line(view.env)
-    local ways = W.read_ways(view.env, { id = "recipe", link = link })
+    -- Its address was pasted where an AI reads, which cannot open one.
+    local ways = W.read_ways(view.env, { id = "recipe", link = link or (W.link_of(U.first_value(view.env.query.link) or "")) })
     return '<details class="fh-reveal" id="week-recipe"' .. ((write or line ~= "") and " open" or "") .. '><summary id="week-recipe-open" class="fh-btn">Write down a recipe</summary>' .. ways
         .. '<form id="recipe-form" data-fh-form="recipe_add" autocomplete="off"' .. (write and " data-fh-start" or "") .. " data-fh-closes data-fh-draft>" .. hidden("week", view.monday) .. (day and hidden("day", day) or link and hidden("dinner", write) or "") .. (guess and hidden("guess", guess) or "")
         .. '<div class="fh-draft" id="recipe-draft" hidden><p role="status">You had begun this one. It is not saved yet.</p><button type="button" class="fh-btn" data-fh-discard>Discard it</button></div>' .. line

@@ -132,7 +132,7 @@ A.op("read_undo", function(args, env)
         end
         if #list == 0 and only then A.fail("That was taken back already. Reload the page.") end
     else
-        for i, one in ipairs(reading.stays) do list[i] = { title = one.title, step = one.step } end
+        for i, one in ipairs(reading.stays) do list[i] = { title = one.title, n = one.n, step = one.step } end
     end
     -- What was done last is taken back first, each by itself.
     table.sort(list, function(a, b) return a.step.at > b.step.at end)
@@ -167,13 +167,28 @@ A.op("read_undo", function(args, env)
             one.line.offers[offer].taken = nil
         end
     elseif only then
-        table.remove(reading.saved, select(2, line_of(reading, only)))
+        local line = table.remove(reading.saved, select(2, line_of(reading, only)))
+        local more
+        drop, more = S.pass_on(reading, line, drop, env)
+        said = said .. more
+    end
+    -- What was changed since is still in the hub: saved again with the others it would be there twice.
+    local entries = (reading.side or {}).entries or {}
+    for _, one in ipairs(offer and {} or list) do
+        local mine, was = entries[tostring(one.line and one.line.n or one.n or 0)], one.step.was and one.step.was[1]
+        local stayed = contains(stays, one) and not one.step.offer and was
+        if mine then mine.stays = nil end
+        if stayed then
+            local key = tostring(one.line and one.line.n or one.n)
+            entries[key] = entries[key] or {}
+            entries[key].stays, entries[key].on = { was.kind, was.id }, nil
+        end
     end
     if not only or #reading.saved == 0 then
         reading.state, reading.saved, reading.stays = "open", nil, nil
         for _, one in ipairs(stays) do
             reading.stays = reading.stays or {}
-            table.insert(reading.stays, { title = one.title, step = one.step })
+            table.insert(reading.stays, { title = one.title, n = one.line and one.line.n or one.n, step = one.step })
         end
     end
     N.save(env, reading)

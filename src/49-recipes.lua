@@ -553,6 +553,10 @@ A.op("recipe_add", function(args, env)
     if #items > 0 and W.NO_DINNER[meta.course] and offer and not shops then offer = { label = "Put its ingredients on the list", op = { op = "recipe_shop", id = note.id } } end
     -- There is nothing to put on the list yet.
     if #items == 0 and shops then offer = nil end
+    if #items == 0 and link and FH.read.status().link then
+        local read = { label = "Read it from its link", op = { op = "dinner_page", week = FH.dates.week_start(env.today), change = note.id, read = "link" } }
+        offer = offer and { choices = { read, unpack(offer.choices or { offer }) } } or read
+    end
     undo = W.undo_beside(undo, papers_back, W.read_used(env, args.read))
     return {
         message = "Recipe saved: " .. name .. (with and with.text or "") .. (papers and (with and with.text ~= "" and " and " or ", with ") .. papers or "") .. ". " .. (#items > 0 and counted(items) or "No ingredients yet.") .. ((range or many) and servings and " It is for " .. servings .. "." or "") .. (steps and " The steps are under “How to make it”." or "") .. (with and with.after or "") .. planned .. warned(env, name, items, how),

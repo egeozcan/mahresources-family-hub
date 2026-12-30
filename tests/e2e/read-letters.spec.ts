@@ -108,6 +108,17 @@ test('a question holds Save, and its answer is a button', async ({ browser }) =>
   await ctx.close();
 });
 
+test('whose a paper is, is asked and answered at the paper', async ({ browser }) => {
+  const { ctx, page } = await own(browser, reading!);
+  await toCheck(page, reading!.ai, { letter: 'Passport', entries: [{ n: 1, kind: 'id_document', document_kind: 'passport', number: 'X1', expires_on: `${new Date().getFullYear() + 5}-01-01`, files: [1] }] }, { files: photo });
+  const question = entry(page, 1).locator('[data-read-open]');
+  await expect(question).toContainText('Whose is it?');
+  await Promise.all([change(page), question.getByRole('button', { name: 'Theo' }).click()]);
+  await expect(page.locator('#read-save')).toHaveText('Save 1 entry');
+  await expect(page.locator('#read-1-title')).toContainText('Theo');
+  await ctx.close();
+});
+
 test('what she changes is in the reading at once, here and on another device', async ({ browser }) => {
   const { ctx, page, client } = await own(browser, reading!);
   const url = await toCheck(page, reading!.ai, letter(false), { files: photo });

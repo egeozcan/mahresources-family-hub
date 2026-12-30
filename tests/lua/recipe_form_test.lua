@@ -31,6 +31,22 @@ end
 -- ---------------------------------------------------------------------------
 -- Which ways there are
 -- ---------------------------------------------------------------------------
+do -- "Read it from its link" in the message that a recipe is saved leads to the form, which reads at once.
+  K.start()
+  local function saved(name) return FH.actions.OPS.recipe_add({ name = name, link = "https://example.org/" .. name, ingredients = "" }, K.env()) end
+  local out = saved("satay")
+  eq(out.offer.choices[1].label, "Read it from its link", "")
+  local id = FH.actions.OPS.dinner_page(out.offer.choices[1].op, K.env()).goto_url:match("[?]change=(%d+)&from=link#change$")
+  truthy(form({ change = id, from = "link" }):find('>Read it from its link', 1, true), "")
+  truthy(form({ change = id, from = "link" }):find("data-fh-read-now", 1, true), "it is pressed for her")
+  falsy(form({ change = id }):find("data-fh-read-now", 1, true), "but not when she only comes to change it")
+  mah.http = nil
+  eq(saved("rice").offer.label, "Plan it", "nothing of it where no page can be read")
+  -- An address that was pasted where an AI reads.
+  K.start()
+  truthy(form({ recipes = "1", link = "https://example.org/satay" }):find('value="https://example.org/satay"', 1, true), "stands in the field for a link")
+  falsy(form({ recipes = "1", link = "javascript:alert(1)" }):find("javascript", 1, true), "if it is an address")
+end
 do
   K.start({ Pancakes = "2 eggs\n1 onion" })
   local html, env = form()

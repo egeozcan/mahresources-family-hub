@@ -122,6 +122,63 @@ eq(R.link("http://example.org/a?b=1"), "http://example.org/a?b=1", "and one that
 eq(R.link("no address"), nil, "words are no address")
 
 -- ---------------------------------------------------------------------------
+-- Answers of small models, as they came
+-- ---------------------------------------------------------------------------
+
+do -- last year, for a planner without years
+  reset()
+  local function read(raw)
+    raw.kind, raw.title = "event", "Sports day"
+    return R.check({ entries = { raw } }, environment(), {}).entries[1].date
+  end
+  eq(read({ date = "2026-05-09", weekday = "sunday", day_from = "full" }), "2027-05-09", "9 May 2027 is the Sunday")
+  eq(read({ date = "2026-05-09", weekday = "tuesday", day_from = "full" }), "2026-05-09", "a weekday that fits in neither year is asked about")
+  eq(read({ date = "2026-05-09", weekday = "saturday", day_from = "full" }), "2026-05-09", "and what fits is over")
+  eq(read({ date = "2027-01-09", weekday = "sunday", day_from = "full" }), "2027-01-09", "a day to come keeps its year")
+end
+
+do -- without a title
+  reset()
+  local function read(raw)
+    local reading = R.check({ entries = { raw } }, environment(), {})
+    return reading.entries[1] or {}
+  end
+  local slip = read({ about = { "Theo" }, kind = "todo", date = "2027-01-12", day_from = "full", details = "Abschnitt unten wieder abgeben." })
+  eq(tostring(slip.title) .. "|" .. tostring(slip.details), "Abschnitt unten wieder abgeben|nil", "a to-do is named after its details")
+  local off = read({ about = { "Theo" }, kind = "event", event_kind = "holiday", date = "2027-02-08", no_school = true, details = "beweglicher Ferientag, die Schule bleibt geschlossen." })
+  eq(tostring(off.title) .. tostring(off.no_school), "Beweglicher Ferientag, die Schule bleibt geschlossentrue", "so is a day without school")
+  local two = read({ kind = "todo", date = "2027-01-12", details = "Bitte bis 12. Januar bei Dr. Muster abgeben. Der Zettel liegt bei." })
+  eq(tostring(two.title) .. "|" .. tostring(two.details), "Bitte bis 12. Januar bei Dr. Muster abgeben|Bitte bis 12. Januar bei Dr. Muster abgeben. Der Zettel liegt bei.", "after the first sentence, and the rest is kept")
+  local long = read({ kind = "todo", date = "2027-01-12", details = ("word "):rep(40) })
+  truthy(#(long.title or "") < 90 and long.details, "a long one is cut in the name and not in the details")
+  local card = { kind = "event", event_kind = "appointment", date = "2027-01-25", time = "14:15", company = "Zahnarztpraxis M\195\188ller", address = "Hauptstr. 5, 12345 Beispielstadt", about = { "Theo" } }
+  local dentist = read(card)
+  eq(tostring(dentist.title) .. "|" .. tostring(dentist.location), "Zahnarztpraxis M\195\188ller|Hauptstr. 5, 12345 Beispielstadt", "an appointment is named after the practice")
+  card.title = "Zahnarzttermin"
+  eq(read(card).location, "Zahnarztpraxis M\195\188ller, Hauptstr. 5, 12345 Beispielstadt", "or is there, when it has a name")
+  card.location = "Raum 3"
+  eq(read(card).location, "Raum 3", "a place on the paper stays")
+  eq(read({ kind = "event", date = "2027-02-08", no_school = true }).title, "No school", "nothing with a day is dropped")
+  eq(read({ kind = "event", date = "2027-02-08", event_kind = "appointment" }).title, "Appointment", "")
+  eq(read({ kind = "event", date = "2027-02-08", event_kind = "shift", shift = "night", quote = "N", about = { "Jonas" } }).title, "Night shift", "a cell of a roster has no words")
+  eq(read({ kind = "event", quote = "Fest am 8.2.", date = "2027-02-08" }).title, "Fest am 8.2.", "")
+  eq(read({ kind = "event" }).kind, nil, "but what says nothing is")
+end
+
+do -- the firm in a field of another kind, and a day off in a roster
+  reset()
+  local function read(raw) return R.check({ entries = { raw } }, environment(), {}).entries[1] or {} end
+  eq(read({ kind = "contract", company = "Example Power", amount = 89 }).provider, "Example Power", "who a contract is with")
+  eq(read({ kind = "receipt", company = "Example Store", amount = 9 }).store, "Example Store", "where it was bought")
+  eq(read({ kind = "contact", provider = "Example Practice" }).company, "Example Practice", "whose card it is")
+  eq(read({ kind = "contract", company = "Shop", provider = "Example Power" }).provider, "Example Power", "its own field counts first")
+  local fixed = R.check({ entries = { { n = 1, kind = "contract", provider = "", company = "Example Power" } } }, environment(), { correction = true }).entries[1]
+  eq(fixed.provider, nil, "also when a correction empties it")
+  eq(read({ kind = "event", event_kind = "shift", title = "frei", date = "2027-01-06", about = { "Jonas" } }).kind, nil, "a day off is no shift")
+  eq(read({ kind = "event", event_kind = "shift", title = "On call", date = "2027-01-06", about = { "Jonas" } }).shift, "other", "any other is")
+end
+
+-- ---------------------------------------------------------------------------
 -- Days
 -- ---------------------------------------------------------------------------
 
@@ -172,7 +229,7 @@ do
   eq(#trip.notices, 0, "nothing to say about it")
   eq(form.entry.title, "Theo: Theos Formular abgeben", "the hub finds the child in the title by its name")
   eq(form.entry.said, "Theos Formular abgeben", "what the letter calls it is kept")
-  eq(says(form, "taken"), "\226\128\156bis Mittwoch\226\128\157: 13 January is taken.", "a day that was worked out is told")
+  eq(says(form, "taken"), "\226\128\156bis Mittwoch\226\128\157, read as 13 January.", "a day that was worked out is told")
   eq(#form.entry.files, 1, "a file that was not sent is dropped")
   eq(view.ticked, 2, "both can be saved")
   eq(view.open, nil, "nothing is asked")
@@ -213,7 +270,7 @@ do
     { kind = "todo", title = "Lena: Geld abgeben", date = "2026-12-29", day_from = "full", about = { "Lena" } },
     { kind = "todo", title = "Lena: Zettel abgeben", date = "2026-11-02", day_from = "full", about = { "Lena" } },
   })
-  eq(says(view.entries[1], "taken"), "No year on it: 15 January 2027 is taken.", "the year that was taken is told")
+  eq(says(view.entries[1], "taken"), "No year on it, read as 15 January 2027.", "the year it was read as is told")
   eq(says(view.entries[2], "day"), "No day on it. When is it?", "an event needs a day")
   eq(view.open.n, 2, "the first question")
   eq(says(view.entries[3], "past"), "That was last week.", "what is over")
@@ -442,8 +499,22 @@ do -- a new date without the old one
   local taken = answered(reading, env, 1, "old", new, "Move it").entries[1]
   eq(taken.does.from .. taken.does.to .. taken.does.set.time, "2027-01-152027-01-2210:30", "")
   eq(answered(reading, env, 1, "old", new, "No, a new one").entries[1].does.what, "new", "")
-  eq(says(one({ title = "Haircut", date = "2027-01-22", change = "once" }), "nothing_there"), "A new date; the hub does not know the old one.", "")
-  eq(says(one({ title = "Dentist", date = "2027-01-22", change = "once", about = { "Lena" } }), "nothing_there"), "A new date; the hub does not know the old one.", "never another child's")
+  eq(says(one({ title = "Haircut", date = "2027-01-22", change = "once" }), "nothing_there"), "This changes something, and the hub does not know what.", "")
+  eq(says(one({ title = "Dentist", date = "2027-01-22", change = "once", about = { "Lena" } }), "nothing_there"), "This changes something, and the hub does not know what.", "never another child's")
+end
+
+do -- another time on the same day, under a name of another language
+  reset()
+  event(50, "Parents' evening 1b", "2027-01-19", { time = "19:00", owner = THEO })
+  for _, old in ipairs({ "", "2027-01-19" }) do
+    local new, reading, env = one({ title = "Elternabend", date = "2027-01-19", time = "19:30", change = "once", old_date = old ~= "" and old or nil, about = { "Theo" } })
+    eq(says(new, "there"), "This changes something. On that day there is \226\128\156Parents' evening 1b\226\128\157 19:00. Is it this one?", "what is there that day is asked about")
+    eq(buttons(new, "there"), "It is this one | No, a new one | Leave it out", "")
+    falsy(says(new, "also") or says(new, "nothing_there") or says(new, "old"), "and nothing else is said about it")
+    local taken = answered(reading, env, 1, "there", new, "It is this one").entries[1]
+    eq(taken.does.what .. taken.does.item.id .. taken.does.set.time, "change5019:30", "it has the new time then")
+    eq(answered(reading, env, 1, "there", new, "No, a new one").entries[1].does.what, "new", "or is one of its own")
+  end
 end
 
 do -- details for one round of a series
@@ -847,9 +918,14 @@ do
   local all = {}
   for i = 1, 10000 do all[i] = { kind = "event", title = "Day " .. i, date = D.add("2027-01-10", i % 60), day_from = "full", about = { "Theo" } } end
   local view, reading = letter(all)
-  eq(#reading.entries, 30, "of 10,000 entries thirty are taken")
+  eq(#reading.entries, 60, "of 10,000 entries sixty are taken")
   eq(reading.more, true, "that there is more is said")
-  eq(says({ notices = view.top }, "more"), "There is more on it, after 9 February.", "and after what")
+  eq(says({ notices = view.top }, "more"), "There is more on it, after Day 60, 10 January.", "and after what")
+  local some = {}
+  for i = 1, 31 do some[i] = all[i] end
+  view, reading = letter(some, { more = true, more_after = "2026-02-11" })
+  eq(#reading.entries, 31, "one more than was asked for is not lost")
+  eq(says({ notices = view.top }, "more"), "There is more on it, after Day 31, 10 February.", "and a day as an AI writes it is on no paper")
   view = letter({ { kind = "event", title = "Sports day", date = "2027-03-14", day_from = "full", about = { "Theo" } } }, { more = true, more_after = "14 March", waste_dates = true })
   eq(note({ notices = view.top }, "more").after, "14 March", "")
   truthy(says({ notices = view.top }, "bins"):find("^Bin days are not entered one by one"), "bins are told of")
@@ -1007,6 +1083,118 @@ do
   host.mah.db.mrql_query = held
   eq(view.partial, true, "that not everything could be looked up is said")
   eq(R.view({ entries = answer.entries, side = {} }, env).partial, nil, "")
+end
+
+-- A time as papers print it.
+do
+  local time = R.KIND.event.field.time
+  local function read(v) return tostring(R.value(time, v, {})) end
+  for said, want in pairs({ ["19.30"] = "19:30", ["19:30 Uhr"] = "19:30", ["8 Uhr 15"] = "08:15", ["21 Uhr"] = "21:00", ["7 pm"] = "19:00", ["7:30 p.m."] = "19:30", ["12 am"] = "00:00", ["1930"] = "19:30",
+    ["19:30:00"] = "19:30", ["8h30"] = "08:30", ["8"] = "08:00", ["24:00"] = "nil", ["25.10"] = "nil", ["13 pm"] = "nil", ["ca. 8"] = "nil", ["9-10"] = "nil" }) do eq(read(said), want, said) end
+end
+
+-- What was bought or done lies behind us; a letter is about what comes.
+do
+  reset()
+  local function day(e) e.day_from = "no_year" return letter({ e }, { letter_date = "2026-12-20", letter_day_from = "full" }).entries[1].entry.date end
+  eq(day({ kind = "receipt", store = "Example Market", date = "2026-10-12", amount = 12 }), "2026-10-12", "a receipt of October is this year's")
+  eq(day({ kind = "receipt", store = "Example Market", date = "2027-10-12", weekday = "friday" }), "2026-10-12", "however the AI has it, and whatever its weekday")
+  eq(day({ kind = "medical_record", record_kind = "vaccination", date = "2027-09-01", about = { "Theo" } }), "2026-09-01", "and so is a record")
+  eq(day({ kind = "event", title = "Harvest festival", date = "2026-10-12" }), "2027-10-12", "an event is the next one")
+end
+
+-- The same twice in one answer, and a round that the series of the same answer leaves out.
+do
+  reset()
+  local evening = { kind = "event", title = "Parents' evening", date = "2027-02-08", time = "19:00", day_from = "full", about = { "Theo" }, files = { 1 } }
+  local again = FH.util.copy(evening)
+  again.files, again.quote = { 2 }, "8 February, 7 pm"
+  local view = letter({ evening, again }, { files = 2 })
+  eq(#view.entries, 1, "said on both pages, it is one entry")
+  eq(table.concat(view.entries[1].entry.files, ","), "1,2", "of both")
+  local ticket = { kind = "receipt", store = "Example Baths", date = "2026-12-28", amount = 4.5, day_from = "full" }
+  eq(#letter({ ticket, FH.util.copy(ticket) }).entries, 2, "but two tickets at one price are two")
+  view = letter({ { kind = "event", title = "Swimming", date = "2027-01-12", time = "14:00", repeats = "weekly", about = { "Theo" } },
+    { kind = "event", title = "Swimming", date = "2027-02-09", cancelled = true }, { kind = "event", title = "Swimming", date = "2027-02-10", cancelled = true } })
+  eq(#view.entries .. view.entries[1].entry.not_on[1] .. #view.entries[1].entry.not_on, "22027-02-091", "a round that is called off is a day the series leaves out, and another day is not")
+  eq(view.entries[2].entry.n .. view.entries[2].entry.date, "22027-02-10", "")
+end
+
+-- To-dos that come again: the round of the day is meant, and one without a day breaks nothing.
+do
+  reset()
+  todo(20, "Theo: Pack the gym bag", "2027-01-05", { repeats = "weekly" })
+  local first = letter({ { kind = "todo", title = "Pack the gym bag", date = "2027-01-19", about = { "Theo" }, day_from = "full" } }).entries[1]
+  eq(first.does.what, "nothing", "the round of that day is in the hub")
+  first = letter({ { kind = "todo", title = "Pack the gym bag", date = "2027-01-20", cancelled = true, about = { "Theo" }, day_from = "full" } }).entries[1]
+  eq(first.does.what, "nothing", "a day that is no round cannot be called off")
+  reset()
+  row("todo", 21, "Theo: Homework", { status = "open", repeats = "weekly" })
+  first = letter({ { kind = "todo", title = "Homework", date = "2027-01-22", cancelled = true, about = { "Theo" }, day_from = "full" } }).entries[1]
+  eq(first.does.what .. says(first, "nothing_there"), "nothingCalled off; the hub has nothing on that day.", "a series without a day has no rounds")
+  letter({ { kind = "todo", title = "Homework", date = "2027-01-12", change = "for_good", repeats = "weekly", about = { "Theo" }, day_from = "full" } })
+end
+
+-- "No training from 5 to 20 January."
+do
+  reset()
+  event(20, "Theo training", "2026-11-03", { time = "16:00", repeats = "weekly", owner = THEO })
+  local first = letter({ { kind = "event", title = "Training", date = "2027-01-04", ends_on = "2027-01-20", cancelled = true, about = { "Theo" }, day_from = "full" } }).entries[1]
+  truthy(first.does.what ~= "nothing" or first.open, "the rounds in between are found, though none is on the first day")
+end
+
+-- A whole series on paper, of which the hub has the first day only.
+do
+  reset()
+  event(20, "Swimming", "2027-01-12", { time = "14:00", owner = THEO })
+  local first = letter({ { kind = "event", title = "Swimming", date = "2027-01-12", time = "14:00", repeats = "weekly", repeats_until = "2027-03-30", not_on = { "2027-02-09" }, about = { "Theo" }, day_from = "full" } }).entries[1]
+  eq(first.does.what .. first.does.set.repeats .. first.does.set.repeats_until, "changeweekly2027-03-30", "it comes again from now on")
+  eq(table.concat(first.does.fields.not_on, ","), "2027-02-09", "but not on that day")
+end
+
+-- One that begins later ends later.
+do
+  reset()
+  event(20, "Choir concert", "2027-01-23", { time = "17:00", owner = LENA })
+  lib.rows[#lib.rows].meta.time_to = "18:30"
+  local first = letter({ { kind = "event", title = "Choir concert", date = "2027-01-23", time = "18:00", about = { "Lena" }, day_from = "full" } }).entries[1]
+  local all = {}
+  for i, n in ipairs(first.notices) do all[i] = n.text end
+  truthy(table.concat(all, "\n"):find("until 19:30", 1, true), "until when is said: " .. table.concat(all, "\n"))
+end
+
+-- A contract whose last day to cancel has passed goes on, and its next one is told.
+do
+  reset()
+  local first = letter({ { kind = "contract", provider = "Example Power", ends_on = "2027-02-28", auto_renews = true, renews_for = 12, notice = 3, notice_unit = "months" } }).entries[1]
+  local all = {}
+  for i, n in ipairs(first.notices) do all[i] = n.text end
+  truthy(table.concat(all, "\n"):find("It is too late to cancel for 28 February 2027 (3 months' notice), so it goes on. Next time cancel by 30 November 2027.", 1, true), table.concat(all, "\n"))
+end
+
+-- What an Undo has left in the hub is not made again, unless she ticks it.
+do
+  reset()
+  event(20, "Choir concert", "2027-01-23", { time = "18:00", owner = LENA })
+  local entry = { kind = "event", title = "Trip to the museum", date = "2027-01-15", day_from = "full" }
+  local view, reading, env = letter({ entry })
+  eq(tostring(view.entries[1].ticked), "true", "")
+  side_of(reading, 1).stays = { "group", 20 }
+  local first = R.view(reading, env).entries[1]
+  eq(says(first, "stays"), "It is still in the hub, where it was changed after it was saved: \226\128\156Choir concert\226\128\157, Sat 23 Jan.", "that is said")
+  eq(first.does.what .. tostring(first.ticked), "nothingfalse", "and not ticked")
+  side_of(reading, 1).stays = { "group", 4711 }
+  first = R.view(reading, env).entries[1]
+  eq(tostring(says(first, "stays")) .. first.does.what .. tostring(first.ticked), "nilnewtrue", "deleted since, it is as new")
+end
+
+-- Whose a paper is may also be Helga's, who does not live here.
+do
+  reset()
+  local first = letter({ { kind = "id_document", document_kind = "passport", number = "X1", expires_on = "2030-01-01" } }).entries[1]
+  local found = nil
+  for _, n in ipairs(first.notices) do for _, c in ipairs(n.choices or {}) do if c.label == "Helga" then found = c.set.about[1] end end end
+  eq(found, family.HELGA, "")
 end
 
 -- Few queries, however much there is on a letter.

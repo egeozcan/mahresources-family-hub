@@ -136,7 +136,7 @@ A page asks the host once whether an AI is there; no provider is called for that
 look up what is in the hub around the entries: at most two queries for events and trips, a third for a shift without its times, two for to-dos, and one
 for each other kind of entry in the letter. With 30 entries that is 0.2 seconds. Save does the same once more, in its transaction.
 
-A recipe from a link is read by the hub's own VM, and everybody waits meanwhile: 0.5 seconds for a page of 2 MB, 1.7 for one
+A recipe from a link is read by the hub's own VM, and everybody waits meanwhile: 0.5 seconds for a page of 2 MB, 2 for one
 that was made to be slow. A page over 2 MB is not looked into, and all links of one request have 8 seconds together. Each new reading looks
 through the readings that are kept, to delete those of more than a week ago.
 

@@ -684,7 +684,7 @@ photos of a recipe that has no text (`W.recipe_photos`), before the host says th
 ### Reading with AI
 
 The hub has no connection to an AI. It registers four tasks with the host (`mah.agent.task`): `read`, `recipe`, `ingredients` and
-`dinners`. A button calls `mahAgent.ask({ task, params, files, resources })` in the browser. The host runs `prepare` of the task,
+`dinners`. A button calls `mahAgent.run(task, { params, files, resources })` in the browser. The host runs `prepare` of the task,
 shows in a window of its own what would go out and to whom, and sends it when somebody presses Send there. The answer comes to
 `done`, which checks it and keeps it as a *reading*. On a host without `mah.agent`, or with it switched off, no button is drawn
 (`FH.read.status`); an administrator reads why under Administration on Today.
@@ -701,7 +701,7 @@ An answer is text of a stranger, read by a machine that can be wrong. So:
 - Her side of a reading (`side`) is kept apart from the answer: ticks, changed fields and answers to questions. A correction by the AI
   (`R.merge`) changes only what she has not touched.
 - What goes out besides the photo or the text: today, the first names and roles at home, and for recipes the allergies that
-  the hub knows as a food. No surnames, no dates of birth, no other notes about health.
+  the hub knows as a food. No surnames, unless two have the same first name, no dates of birth, no other notes about health.
 
 The photos stay on the device (IndexedDB, under the reading's `key`) until Save uploads them. `api/reading` takes the
 changes on the page as they are made.

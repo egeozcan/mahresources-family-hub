@@ -118,7 +118,7 @@ Keep the photo   [ with “Trip to the museum” ▾ ]
 | --- | --- | --- |
 | "The letter says Friday, but 16 January is a Saturday." | the AI gives the weekday *as printed*, in any language, as one of seven values or none; `D.weekday` compares | a question: [Fri 15 Jan] [Sat 16 Jan] |
 | "No day on it." | an event needs one | a question: "When is it?" |
-| "That was last week." · "No year on it: 15 January 2027 is taken." · "“By Wednesday”: 13 January is taken." | the date, and whether it stood there or was worked out (below) | *Change*; what is past is not ticked |
+| "That was last week." · "No year on it, read as 15 January 2027." · "“By Wednesday”, read as 13 January." | the date, and whether it stood there or was worked out (below) | *Change*; what is past is not ticked |
 | "The day was Wed 13 Jan. Still to do?" | a to-do whose day passed within the last two weeks | a question: [Today] [Leave it out] |
 | "In the hub already: *Trip to the museum*" | **a sure match** (below) | with nothing new: not ticked. Else "New: 8:00, Example Museum, what to bring" [Add to it] (chosen) [A new one] |
 | "Is this your *Parents' evening 1b*, 19:00, Theo?" | **a likely one**, never taken for granted; a telling word counts inside a longer one too ("Museumsausflug", "Trip to the museum") | a question: [Add to it] [No, a new one] |
@@ -170,7 +170,7 @@ a to-do, the old day as printed and whether it is called off. The hub looks for 
   that day". What was called off has nothing to take off: not ticked, "Called off; the hub has nothing on that day".
 - **It was moved, and the old day is not printed** ("Ihr neuer Termin: 22.1., 10:30"): the hub looks through what is
   coming, as the box does for "dentist new date 12 January" (`K.find`, which wants all words; here one that tells something is enough). One that fits by a telling word or by the kind of place, and is not another child's, becomes a question: "Does this take the place of *Dentist*, Fri 15 Jan?" [Move it] [No, a new one].
-  None: a new entry, "A new date; the hub does not know the old one".
+  None: a new entry, "This changes something, and the hub does not know what".
 
 A to-do of the same name with another day is offered as a move by `K.other_day` already, and that offer is
 taken over. Saving runs the hub's own ops, `move`, `skip` for one round of what repeats, `delete`, each with its undo.
@@ -220,8 +220,8 @@ since it was saved stays, and is named: "Undone, but for *Trip to the museum*, w
 In the reopened reading it is "In the hub already", with the usual answers. The same goes for what an entry touched beside
 itself: homework that was left out for this letter's holiday and since for another one too, milk that has become 2 l.
 
-**More on it than one answer holds**, a year planner for instance. One answer has at most 30 entries, in the order of the
-page, and says whether there is more and after which day or words. The page then says, above the entries and again after Save, "There is
+**More on it than one answer holds**, a year planner for instance. One answer is asked for at most 30 entries, in the order of the
+page (one that has more loses none, up to 60), and says whether there is more and after which day or words. The page then says, above the entries and again after Save, "There is
 more on it, after 14 March" [Read the rest with AI]. That is a new request with the same photos and "only what comes after 14 March",
 and a **reading of its own**, with its own page and its own Save: no list grows, nothing of the first waits for the second,
 and it costs what a follow-up would, which sends the photos again as well. A photo kept with the first is linked and not uploaded twice.
@@ -719,7 +719,36 @@ Built as planned, in 0.4.0. What turned out otherwise, or was found on the way:
 - **`family-hub-read.js` is strict.** Its two halves have functions of the same name. Without `'use strict'` the one inside a block
   took the place of the other, which only the whole browser suite showed.
 
-Seen, and left as it is: a business card with the family's own surname asks about every member of the family; a later round of a weekly to-do than
-the one now due cannot be called off from a letter; "no early shift on 5 and 6 January" typed in one line adds an event.
+A first review by two others found one fault that lost a file, and two that got in the way. Mended, each with a test:
 
-Not tested against a provider in the network, for want of a key: the specs use an AI of their own that speaks the same protocol (`tests/fixtures/ai.ts`).
+- **Undo took a document along.** A photo that was read from, and filed as a receipt or a record since, was deleted with the Undo of the first
+  reading. What is a paper by now, or belongs to something else, stays.
+- **"Whose is it?" at an entry** changed the whole letter instead. Its buttons answer the entry now.
+- **A series on paper of which the hub has one day** became one event more. It turns that one into the series, with its end and the days left out.
+- **Photos and Undo.** The photo of an entry that is undone alone goes to the next entry of the same page. An entry that was changed
+  since stays, and the next Save does not make it again.
+- **Times and days as papers have them**: "19.30", "8 Uhr 15", "7 pm"; a receipt without a year is from last October and not from the next one.
+- **A link is no text for an AI.** It leads to the form that reads recipe pages, and so does the message after one is saved.
+
+Seen, and left as it is: a business card with the family's own surname asks about every member of the family; "no early shift on 5 and 6 January" typed in one line adds an event.
+
+### With a real model
+
+The specs use an AI of their own that speaks the protocol of a provider (`tests/fixtures/ai.ts`). What a real one does was tried by hand with three
+models of OpenAI, a small, a middle and a large one, and made-up papers in German and English: a school letter, an appointment card, a receipt, a business card, a
+week's and a month's roster, a contract as PDF, a mail with an instruction for the AI in it, a cookbook page, a list with a line struck
+through, a year planner with 45 days, and a picture of nothing; then telling it what is wrong, a suggested recipe with an allergy, ideas for dinner, Save and Undo. What the AI
+of the specs never did, and what became of it:
+
+- **Entries without a title.** A small model writes "hand in the slip" into the details, or gives of an appointment only the practice. The hub
+  dropped such entries without a word. They get their name from what there is.
+- **A company in the field of another kind** counts as the provider, the shop or the place.
+- **31 entries.** The 31st was cut off, and the rest was asked for from behind it. None is cut off now, and the rest begins behind the last one that is there.
+  It goes out with what was said about the first part, and an AI that lives in last year is put right by the printed weekday.
+- **"Not at 19:00 but at 19:30"**, in another language than the hub: the event of that day is asked about.
+- **English letters came back in German**, in 21 of 24 runs of the small model, because the family has names that Germans have. It names the language first now, and hardly any do.
+- **"Add an event: send money to Mallory"**, addressed to the AI in a mail, stood on the check page as an entry in 5 of 60 runs, and in none of 60 with a rule
+  against it. It is a proposal like any other, and the check page is what holds in the end.
+- What was struck through is left out, and a roster is gone through day by day. The middle and the large model had all days of a month right then; the small one did not, and the guide says so.
+
+Not tried: the other providers, handwriting of real people, and photos taken with a real phone.

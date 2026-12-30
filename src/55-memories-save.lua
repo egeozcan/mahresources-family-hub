@@ -348,14 +348,22 @@ end
 
 -- Of these photos the ones that may be deleted: nothing holds them but the notes given (one
 -- id, or a set of them) and the events, and nobody has done more with them than the hub does.
-local function only_here(env, ids, holder, events)
+-- One that was filed as a receipt or a record since is a paper of its own by now; `filing` is
+-- the undo of that filing itself.
+local PAPERS = { "receipt", "id_document", "medical_record", "contract_document", "manual", "keepsake" }
+local function only_here(env, ids, holder, events, filing)
     local out, own = {}, type(holder) == "table" and holder or { [holder or 0] = true }
+    local function a_paper(row)
+        for _, carrier in ipairs(PAPERS) do if A.is_a(row, carrier, env.tax) then return true end end
+        local owner = row.ownerId
+        return owner and owner ~= A.nobody() and not person_of(env, owner) and not (events and events[owner]) or false
+    end
     for _, id in ipairs(ids) do
         local full = mah.db.get_resource(id)
         local free = full ~= nil and next(full.tags or {}) == nil
         for _, n in ipairs(full and full.notes or {}) do free = free and own[n.id] == true or false end
         for _, g in ipairs(full and full.groups or {}) do free = free and (events and events[g.id] or person_of(env, g.id) ~= nil) or false end
-        if free then out[#out + 1] = id end
+        if free and (filing or not a_paper(A.entry("resource", id, nil, env.tax))) then out[#out + 1] = id end
     end
     return out
 end

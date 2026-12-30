@@ -66,7 +66,7 @@ A.op("file_back", function(args, env)
     local row, back = A.entry("resource", args.id, nil, env.tax), type(args.back) == "table" and copy(args.back) or {}
     if not A.unchanged(row, back) or args.category_now and args.category_now ~= row.resourceCategoryId then A.fail("That was changed again in the meantime, so it was not undone.") end
     if type(args.untag) == "table" then A.must(mah.db.remove_tags("resource", row.id, args.untag)) end
-    local drop = args.fresh and M.only_here(env, { row.id }) or {}
+    local drop = args.fresh and M.only_here(env, { row.id }, nil, nil, true) or {}
     if #drop > 0 then return { message = "Undone.", drop = drop } end
     if U.positive_int(args.category) then A.write("resource", row, { resource_category_id = args.category }) end
     back.kind, back.id = "resource", row.id

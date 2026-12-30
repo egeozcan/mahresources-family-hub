@@ -198,14 +198,35 @@ local function went_to(out, item, only, key, env)
     return id
 end
 
+local TEXTS = { "time", "time_to", "ends_on", "location", "details", "bring" }
 local function add(item, only, f, env)
+    local any = false
+    for _, name in ipairs(TEXTS) do any = any or f[name] ~= nil end
+    if not any then return nil end
     return A.OPS.entry_add({ carrier = item.carrier, id = item.id, only = only, time = f.time, time_to = f.time_to, ends_on = f.ends_on, location = f.location, text = f.details, bring = bring_of(f.bring) }, env)
 end
 local function has(fields) return next(fields or {}) ~= nil end
 
+-- The days on which a series does not take place, as if each had been called off by hand.
+local function not_on(out, item, days, env)
+    local kind, left = A.stored_as(item.carrier), {}
+    for _, day in ipairs(days or {}) do
+        local row = A.entry(kind, item.id, item.carrier, env.tax)
+        local first = kind == "note" and FH.rules.todo_series(row.meta) or row.meta.date
+        if day >= env.today and D.parse(first) and D.next_round(first, row.meta.repeats, day, row.meta.skips, row.meta.repeats_until) == day then
+            left[#left + 1] = D.day_month(day)
+            out = join(out, { undo = A.OPS.skip({ rule = item.rule, id = item.id, date = day }, env).undo })
+        end
+    end
+    return #left > 0 and join(out, { message = "Not on " .. FH.shopping.names(left) .. "." }) or out
+end
+
 function DO.add(_, does, files, env)
     local item, only, key = round_of(does, env)
-    local out = add(item, only, does.fields or {}, env)
+    local f = does.fields or {}
+    local out = add(item, only, f, env) or {}
+    if f.repeats_until then out = join(out, A.OPS.move({ rule = item.rule, id = item.id, span = "every", repeats_until = f.repeats_until }, env)) end
+    out = not_on(out, item, f.not_on, env)
     return with_files(out, item.carrier, went_to(out, item, only, key, env), files, env)
 end
 
@@ -219,9 +240,10 @@ function DO.change(_, does, files, env)
         args.only, args.span, args.time, args.time_to = only, "once", set.time or f.time, set.time_to or f.time_to
         out = A.this_time(args, { place = set.location or f.location, text = A.in_full({ note = f.details, bring = bring_of(f.bring) }) }, env)
     else
-        args.location, args.ends_on, args.span = set.location, set.ends_on or does.ends_on, again(item) and "every" or nil
+        args.location, args.ends_on, args.span = set.location, set.ends_on or does.ends_on, (again(item) or set.repeats) and "every" or nil
+        args.repeats, args.repeats_until = set.repeats, set.repeats_until or f.repeats_until
         out = A.OPS.move(args, env)
-        if has(f) then out = join(out, add(item, nil, f, env)) end
+        out = not_on(join(out, add(item, nil, f, env)), item, f.not_on, env)
     end
     return with_files(out, item.carrier, went_to(out, item, only, key, env), files, env)
 end
@@ -231,7 +253,7 @@ function DO.series(v, does, files, env)
     local item, set = does.item, does.set or {}
     local out = A.OPS.move({ rule = item.rule, id = item.id, only = does.first, date = does.from, span = "every", repeats = does.repeats ~= item.repeats and does.repeats or nil, repeats_until = does.on,
         time = set.time, time_to = set.time_to, location = item.carrier == "event" and set.location or nil }, env)
-    if v.details or v.bring then out = join(out, add(item, nil, { details = v.details, bring = v.bring }, env)) end
+    out = not_on(join(out, add(item, nil, { details = v.details, bring = v.bring }, env)), item, v.not_on, env)
     return with_files(out, item.carrier, item.id, files, env)
 end
 function DO.ends(_, does, files, env)
@@ -269,6 +291,6 @@ function DO.off(v, does, _, env)
     return out
 end
 
-for name, fn in pairs({ quoted = quoted, url_of = url_of, ops_of = ops_of, join = join, below = below, has = has, as_typed = as_typed, ids_of = ids_of, with_pdfs = with_pdfs, take_off = take_off, shift_words = shift_words, recipe_args = recipe_args }) do
+for name, fn in pairs({ quoted = quoted, url_of = url_of, ops_of = ops_of, join = join, below = below, has = has, as_typed = as_typed, ids_of = ids_of, with_pdfs = with_pdfs, with_files = with_files, take_off = take_off, shift_words = shift_words, recipe_args = recipe_args }) do
     S[name] = fn
 end

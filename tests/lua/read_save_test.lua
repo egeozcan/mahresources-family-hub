@@ -1167,4 +1167,101 @@ do
   eq(post({ op = "read_save", id = id, photos = "x", fresh = 5, smaller = "y", only = false }).ok, true, "and rubbish is no photo")
 end
 
+-- ---------------------------------------------------------------------------
+-- What Undo leaves alone
+-- ---------------------------------------------------------------------------
+
+do -- The photo of a letter was filed as a receipt since: it is a paper now, and not deleted with what was read from it.
+  reset()
+  local id = letter({ { kind = "event", title = "Trip to the museum", date = "2027-01-23", about = { "Theo" } } }, { files = 1 })
+  eq(select(2, save(id)), 200, "")
+  local photo = saved(id)[1].files["1"]
+  truthy(W.find("resource", photo), "the photo is there")
+  local filed = post({ op = "file_paper", id = photo, kind = "receipt", fields = { store = "Example Market", amount = "12.50", date = "2026-12-28" } })
+  eq(filed.ok, true, "filed" .. (filed.error or ""))
+  local out = undo(id)
+  eq(find("Trip to the museum"), nil, "the entry is gone")
+  truthy(W.find("resource", photo), "the receipt is not: " .. out.message)
+  eq(W.find("resource", photo).meta.amount, 12.5, "")
+end
+
+do -- The entry with the photo is taken back alone: another one was read from it as well.
+  reset()
+  local clean = dump()
+  local entries = { { kind = "event", title = "Trip to the museum", date = "2027-01-23", about = { "Theo" }, files = { 1 } }, { kind = "event", title = "Choir concert", date = "2027-01-30", about = { "Theo" }, files = { 1 } } }
+  local id = letter(H.deep_copy(entries), { files = 1 })
+  eq(select(2, save(id)), 200, "")
+  local photo = saved(id)[1].files["1"]
+  eq(saved(id)[2].files, nil, "it lies with the first")
+  local back = undo(id, { only = 1 })
+  eq(back.message, "Undone. The photo is kept with " .. q("Choir concert") .. " now.", "it moves on")
+  eq(#FH.memories.held("group", find("Choir concert").id), 1, "and stands on its page")
+  eq(saved(id)[1].files["1"], photo, "and the reading knows")
+  eq(undo(id, { only = 2 }).message, "Undone.", "with the last one it goes")
+  eq(dump(), clean, "and nothing is left")
+
+  id = letter(H.deep_copy(entries), { files = 1 })
+  save(id)
+  undo(id, { only = 1 })
+  eq(undo(id).message, "Undone.", "or with all of it")
+  eq(dump(), clean, "")
+end
+
+do -- What was changed since stays, and Save does not make it again.
+  reset()
+  local id = letter({ { kind = "event", title = "Trip to the museum", date = "2027-01-23", about = { "Theo" } }, { kind = "todo", title = "Hand in the form", date = "2027-01-15", about = { "Theo" } } })
+  save(id)
+  truthy(find("Theo: Hand in the form"), "")
+  find("Trip to the museum").meta.date = "2027-01-24"
+  local out = undo(id)
+  truthy(out.message:find("Trip to the museum", 1, true), out.message)
+  eq(find("Theo: Hand in the form"), nil, "")
+  local one = view_of(id).entries[1]
+  eq(one.does.what .. tostring(one.ticked), "nothingfalse", "it is there")
+  eq(one.notices[1].text, "It is still in the hub, where it was changed after it was saved: " .. q("Trip to the museum") .. ", Sun 24 Jan.", "and that is said")
+  eq(select(2, save(id)), 200, "")
+  local events = 0
+  for _, row in ipairs(lib.rows) do if row.name == "Trip to the museum" then events = events + 1 end end
+  eq(events, 1, "it is not there twice")
+  truthy(find("Theo: Hand in the form"), "the other is saved again")
+end
+
+-- ---------------------------------------------------------------------------
+-- Series
+-- ---------------------------------------------------------------------------
+
+do -- The hub has the first day, the letter all of them.
+  reset()
+  event(20, "Swimming", "2027-01-12", { time = "14:00", owner = THEO })
+  there_and_back("a series on paper", { { kind = "event", title = "Swimming", date = "2027-01-12", time = "14:00", repeats = "weekly", repeats_until = "2027-03-30", not_on = { "2027-02-09" }, about = { "Theo" } } }, nil, function()
+    local meta = W.find("group", 20).meta
+    eq(meta.repeats .. meta.repeats_until .. meta.skips, "weekly2027-03-302027-02-09", "it comes again until then, and not on that day")
+    eq(meta.date .. meta.time, "2027-01-1214:00", "")
+  end)
+  reset()
+  todo(20, "Theo: Pack the gym bag", "2027-01-12", { owner = THEO })
+  there_and_back("and of a to-do", { { kind = "todo", title = "Pack the gym bag", date = "2027-01-12", repeats = "weekly", about = { "Theo" } } }, nil, function()
+    eq(W.find("note", 20).meta.repeats, "weekly", "")
+  end)
+end
+
+do -- "Thursdays from now on, and none on the 19th": the round is one of the series as it was.
+  reset()
+  event(20, "Theo training", "2026-11-03", { time = "16:00", repeats = "weekly", owner = THEO })
+  local before = dump()
+  local id = letter({ { kind = "event", title = "Theo training", date = "2027-01-28", time = "17:00", change = "for_good", repeats = "weekly", about = { "Theo" } }, { kind = "event", title = "Theo training", date = "2027-01-19", cancelled = true, about = { "Theo" } } })
+  for n in ipairs(view_of(id).entries) do
+    local open = view_of(id).open
+    if open and open.n == n then press(id, n, open.key, view_of(id).entries[n].notices[1].choices[1].label) end
+  end
+  local out, status = save(id)
+  eq(status, 200, out.error)
+  eq(saved(id)[1].n .. saved(id)[2].n, "12", "they are told in the order of the letter")
+  local called_off = false
+  for _, row in ipairs(lib.rows) do called_off = called_off or tostring(row.meta.skips):find("2027-01-19", 1, true) ~= nil end
+  eq(called_off, true, "that day is off")
+  eq(undo(id).message, "Undone.", "")
+  eq(dump(), before, "all of it is taken back")
+end
+
 H.finish()

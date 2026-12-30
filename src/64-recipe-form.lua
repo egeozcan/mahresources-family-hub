@@ -48,7 +48,9 @@ function W.read_ways(env, o)
         ways[1] = button("Read it from " .. from .. " with AI", data("data-fh-read", { resources = own }))
     end
     if can.link and o.note and (o.link or "") ~= "" then
-        ways[#ways + 1] = button("Read it from its link", data("data-fh-read", { link = o.link }))
+        -- Asked for already, in the message that the recipe is saved.
+        local now = env.query and U.first_value(env.query.from) == "link" and not asked(env)
+        ways[#ways + 1] = button("Read it from its link", data("data-fh-read", { link = o.link }) .. (now and " data-fh-read-now" or ""))
     elseif can.link then
         ways[#ways + 1] = '<details class="fh-reveal fh-from__link" id="' .. id .. '-from-link"' .. ((o.link or "") ~= "" and " open" or "") .. '><summary class="fh-btn">From a link</summary>'
             .. '<form id="' .. id .. '-link-form" data-fh-read-link autocomplete="off" novalidate>'

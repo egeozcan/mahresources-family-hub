@@ -25,6 +25,7 @@ for word in ([[the and for from with take takes drive drives bring brings pick p
     session class lesson new date day time early late shift school trip away not are was will please all about
     der die das den dem des ein eine einen einem einer und oder f]] .. "\195\188" .. [[r mit von vom zum zur bei beim nach bis auf aus ihr ihre ihren ihrer unser unsere unseren sein seine mein meine kein keine nicht noch auch
     bitte neu neue neuer neues neuen termin tag uhr zeit klasse stunde wird werden sind ist findet statt alle wir sie abgeben mitbringen dienst schicht
+    holiday holidays vacation ferien urlaub
     monday tuesday wednesday thursday friday saturday sunday montag dienstag mittwoch donnerstag freitag samstag sonntag
     january february march april may june july august september october november december januar februar mai juni juli oktober dezember]]):gmatch("%S+") do EMPTY[word] = true end
 
@@ -244,6 +245,13 @@ local function elsewhere(e, item)
     return e.time and item.time and e.time ~= item.time or not same_place(e.location, item.location) or false
 end
 
+-- Whether something that repeats has one of its rounds on that day.
+local function takes_place(item, day)
+    local m = meta(item.row or {})
+    local first = item.carrier == "todo" and FH.rules.todo_series(m) or item.date
+    return first and day and day >= item.date and D.next_round(first, item.repeats, day, m.skips, m.repeats_until) == day or false
+end
+
 -- The one rule for what is the same: { sure, likely, others } among what stands on `day`, and of a to-do among those of
 -- its name on any day (`done` is one that was ticked off lately). Never another child's.
 function R.match(e, day, known, env)
@@ -251,7 +259,13 @@ function R.match(e, day, known, env)
     if e.kind == "todo" then
         local today_ones, near = {}, {}
         for _, item in ipairs(known.todos) do
-            if whose_is(item, e, env) ~= "other" then
+            -- Of one that repeats the round of that day is meant, and it has to have one to be called off or moved.
+            local round = item.repeats and not item.done and item.date ~= day and takes_place(item, day)
+            if round then
+                item = FH.util.copy(item)
+                item.date = day
+            end
+            if whose_is(item, e, env) ~= "other" and not (item.repeats and item.date ~= day and (e.cancelled or e.old_date)) then
                 local same = same_name(e, item, people)
                 if item.done then
                     if same and not item.repeats then out.done = item end
@@ -328,7 +342,7 @@ local function series_of(e, known, env)
     local out = {}
     for _, item in ipairs(e.kind == "todo" and known.todos or known.series) do
         local whose = whose_is(item, e, env)
-        if item.repeats and not item.done and whose ~= "other" and not (item.until_day and item.until_day < (e.date or env.today)) and (same_name(e, item, env.people) or e.change and R.shares(e.title, item.name, env.people)) then
+        if item.repeats and item.date and not item.done and whose ~= "other" and not (item.until_day and item.until_day < (e.date or env.today)) and (same_name(e, item, env.people) or e.change and R.shares(e.title, item.name, env.people)) then
             item.same_name = same_name(e, item, env.people)
             table.insert(out, item)
         end
@@ -395,6 +409,6 @@ function R.match_paper(e, known, env)
     return out
 end
 
-for name, fn in pairs({ low = low, meta = meta, day_of = day_of, code = code, same_name = same_name, same_place = same_place, elsewhere = elsewhere, same_number = same_number, same_code = same_code, coming = coming, series_of = series_of }) do
+for name, fn in pairs({ low = low, meta = meta, day_of = day_of, code = code, same_name = same_name, same_place = same_place, elsewhere = elsewhere, same_number = same_number, same_code = same_code, coming = coming, series_of = series_of, takes_place = takes_place }) do
     R.parts[name] = fn
 end

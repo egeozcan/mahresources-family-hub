@@ -14,6 +14,7 @@ local R, trim = FH.read, FH.util.trim
 P.SECONDS = 8            -- for all links of one request: the hub has one VM, and everybody waits
 P.LINKS = 3
 P.BYTES = 2 * 1024 * 1024
+P.JSON = 400000                -- bytes of it that are looked at as JSON, everybody waits meanwhile
 P.TEXT = 60000           -- characters of a page that go to an AI
 local DEPTH = 8
 
@@ -174,7 +175,7 @@ local function parsed(json)
         return ok and type(value) == "table" and value or nil
     end
     local value = try(json)
-    if value or #json > 500000 then return value end
+    if value then return value end
     -- What stands around it: <!-- -->, CDATA, a semicolon.
     local first, last = json:find("[%[{]"), nil
     local head = json:sub(1, 60):find("<!%[CDATA%[")
@@ -203,15 +204,19 @@ local function parsed(json)
 end
 
 local function recipes_in(html)
-    local out, at, none = {}, 1, {}
-    while #out <= 20 do
+    local out, at, none, seen, left = {}, 1, {}, 0, P.JSON
+    -- (A page that says it a thousand times, or has a megabyte of it, has no recipe for us, only work.)
+    while #out <= 20 and seen < 200 do
+        seen = seen + 1
         local said = html:find("ld+json", at, true)
         if not said then break end
         at = said + 7
         if html:sub(math.max(1, said - 300), said):find("<[sS][cC][rR][iI][pP][tT]%s[^<>]*$") then
             local from = html:find(">", said, true) or #html
             local close = closing(html, "script", from, none)
-            local value = parsed(html:sub(from + 1, (close or #html + 1) - 1))
+            local json = html:sub(from + 1, (close or #html + 1) - 1)
+            local value = #json <= left and parsed(json)
+            left = value ~= false and left - #json or left
             if value then collect(value, out, 1) end
             if not close then break end
             at = close + 8

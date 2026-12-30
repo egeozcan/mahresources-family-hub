@@ -169,4 +169,20 @@ do -- fetching
   eq(got["https://example.org/none"].error, "There was no time left for this one.", "is told")
 end
 
+-- A page that says it has a recipe twenty thousand times is work, and no recipe.
+do
+  local sub, looked = string.sub, 0
+  rawset(string, "sub", function(...)
+    looked = looked + 1
+    return sub(...)
+  end)
+  P.read(("ld+json"):rep(20000), "https://example.org/x")
+  rawset(string, "sub", sub)
+  truthy(looked < 2000, "it is not looked at twenty thousand times: " .. looked)
+  local json = '<script type="application/ld+json">%s</script>'
+  local recipe = json:format('{"@type":"Recipe","name":"Rice","recipeIngredient":["1 cup rice"]}')
+  eq(P.read(json:format("[" .. ("1,"):rep(P.JSON / 2) .. "1]") .. recipe).recipe.title, "Rice", "a heap of numbers is passed over, and what stands behind it is read")
+  eq(P.read(json:format("[" .. ("1,"):rep(P.JSON / 2 - 20) .. "1]") .. recipe).recipe, nil, "all of it together has a limit")
+end
+
 H.finish()

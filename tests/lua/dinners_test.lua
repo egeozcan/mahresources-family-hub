@@ -908,7 +908,9 @@ do
   eq(#W.ingredients({ description = words(out) }), 0, "it is no ingredient")
   local parts = W.recipe_parts({ name = "x", description = words(out) })
   eq(parts.link .. parts.how, "https://www.example.org/recipes/satay-%28best%29?id=4&x=%5B1%5D", "and has a field of its own when it is changed")
-  eq(out.offer.label, "Plan it", "it can be planned all the same")
+  eq(out.offer.choices[1].label .. out.offer.choices[2].label, "Read it from its linkPlan it", "it can be read, and planned all the same")
+  local form = FH.actions.OPS.dinner_page(out.offer.choices[1].op, env(TODAY)).goto_url
+  truthy(form:find("?change=%d+&from=link#change$"), "in the form that changes it: " .. form)
   take(out.undo)
   eq(next(host.stores.note), nil, "and undone")
 

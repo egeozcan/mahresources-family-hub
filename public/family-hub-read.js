@@ -188,6 +188,11 @@
           complain(tooMany(files), picker);
           return;
         }
+        if (!files.length && /^(https?:\/\/|www\.)\S+$/i.test(words)) {
+          complain('That is only an address, and the AI cannot open it. Copy the text of the page and paste that.', text);
+          if ('link' in start.dataset) wrong.append(' ', Object.assign(document.createElement('a'), { href: `${location.pathname.replace(/read$/, 'week')}?recipes=1&link=${encodeURIComponent(words)}#week-recipe`, textContent: 'Is it a recipe? Read it from its link' }));
+          return;
+        }
         const key = await putAside(files, words);
         const answer = await ask({ params: { key, note: note.value.trim(), text: words, ...(part && { first: '1' }) }, files });
         if (answer?.status === 'done') {
@@ -1534,4 +1539,9 @@
   });
   showRead();
   showNeeds();
+  const now = root.querySelector('[data-fh-read-now]');
+  if (now) {
+    inAddress('from', null);
+    now.click();
+  }
 })();

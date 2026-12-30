@@ -5,8 +5,8 @@
 --                { ..., only = n }                       one that was left out, later; { ..., only = n, also = i } an offer beside it
 --   op read_undo { id, only, also, anyway }              src/63-read-undo.lua
 --
--- A reading that is saved has `saved`, in the order of saving:
---   { n, title, url, text, notes, offers = { { label, op, text, taken } }, files = { ["1"] = id }, steps }
+-- A reading that is saved has `saved`, in the order of the letter:
+--   { n, title, url, text, notes, offers = { { label, op, text, taken } }, files = { ["1"] = id }, at = { carrier, id }, steps }
 -- `n` is 0 for what was asked above the entries. `steps` is what Undo needs: { at, offer, ops, was }, `ops` in the order in
 -- which they run, and `was` what each entry it made was saved as. What an Undo had to keep back stands in `stays`, a list
 -- of { title, step }, until the next Save, and `back_as` has the new ids of what was deleted and is back.
@@ -101,6 +101,20 @@ local function kept_before(reading, env)
     return out
 end
 
+-- What is about single rounds of a series is saved before the series itself changes: afterwards they are not among its days.
+local function in_order(todo)
+    local out = {}
+    for _, one in ipairs(todo) do
+        local at, item = #out + 1, one.does.item
+        for i = #out, 1, -1 do
+            local does = out[i].does
+            if item and one.does.what ~= "series" and does.what == "series" and does.item.carrier == item.carrier and does.item.id == item.id then at = i end
+        end
+        table.insert(out, at, one)
+    end
+    return out
+end
+
 -- Everything there is to know before the first write: { view, open, todo = the entries, files = for each file its entry }.
 local function look(reading, only, env)
     local seen = only and ticked(reading, only) or reading
@@ -114,6 +128,7 @@ local function look(reading, only, env)
             if one.ticked and (S.DO[one.does.what] or one.does.what == "new") then out.todo[#out.todo + 1] = one end
         end
     end
+    out.todo = in_order(out.todo)
     for _, f in ipairs(R.files_to(seen, view)) do
         local before = out.before[f.n]
         -- (What stands with another entry of this letter is there for good, but for a paper, which is the file.)
@@ -156,6 +171,9 @@ local function files_for(v, seen, args, env)
     return files, notes
 end
 
+-- What keeps files as an event does, and can take one over from another entry of the letter.
+local HOLDS = { event = true, todo = true, recipe = true }
+
 local function save_entry(one, reading, seen, args, env)
     local v, does = one.entry, one.does
     return for_entry(v, function()
@@ -180,6 +198,8 @@ local function save_entry(one, reading, seen, args, env)
             line.files = line.files or {}
             line.files[tostring(f.n)] = f.id
         end
+        local made = does.what == "new" and line.steps[1].was[1] or nil
+        if HOLDS[v.kind] and not gone then line.at = made and { v.kind, made.id } or does.item and { does.item.carrier, does.item.id } or nil end
         return { line = line, drop = out.drop }
     end)
 end
@@ -246,6 +266,7 @@ A.op("read_save", function(args, env)
         reading.saved[#reading.saved + 1], count, last = saved.line, count + 1, saved.line
         for _, id in ipairs(saved.drop or {}) do drop[#drop + 1] = id end
     end
+    if not only then table.sort(reading.saved, function(a, b) return a.n < b.n end) end
     reading.saved[#reading.saved + 1] = not only and save_top(seen.view, reading, env) or nil
     N.save(env, reading)
     local left = #reading.entries - #reading.saved + (line_of(reading, 0) and 1 or 0)
@@ -254,5 +275,31 @@ A.op("read_save", function(args, env)
         undo = { op = "read_undo", id = reading.id, only = only }, saved = count, url = count == 1 and last.url or nil, drop = #drop > 0 and drop or nil,
     }
 end)
+
+-- The photo of a letter lies with one of its entries. When that one is taken back, it goes to the next that was read from
+-- it, as if the one had been left out from the start. `drop` are the files that would leave the library with the entry;
+-- returns those that still do, and what to say of the others.
+function S.pass_on(reading, line, drop, env)
+    local out, said = {}, ""
+    local function heir(n)
+        for _, one in ipairs(reading.saved) do
+            for _, e in ipairs(one.at and reading.entries or {}) do
+                if e.n == one.n and R.stands_on(e, n) and now_of((A.stored_as(one.at[1])), one.at[2]) then return one end
+            end
+        end
+        return nil
+    end
+    for _, id in ipairs(drop) do
+        local to, n = nil, nil
+        for k, file in pairs(line.at and line.files or {}) do if file == id then n = tonumber(k) to = heir(n) end end
+        local kept = to and S.with_files({}, to.at[1], to.at[2], { { n = n, id = id, fresh = true, image = reading.files[n].kind == "image" } }, env)
+        if kept and kept.undo then
+            to.files = to.files or {}
+            to.files[tostring(n)], to.steps[#to.steps + 1] = id, step_of(kept, reading)
+            said = said .. " " .. (reading.files[n].kind == "image" and "The photo" or "The PDF") .. " is kept with " .. quoted(to.title) .. " now."
+        else out[#out + 1] = id end
+    end
+    return out, said
+end
 
 S.now_of, S.reading_of, S.line_of, S.buttons = now_of, reading_of, line_of, buttons

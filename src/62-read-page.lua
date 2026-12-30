@@ -109,8 +109,8 @@ function R.waiting_html(env)
         local name = one.label .. ", read " .. on_day(one.day, env.today)
         rows[i] = '<li class="fh-read-wait__row" data-key="reading:' .. esc(one.id) .. '">' .. (#open > 1 and "<span>" .. esc(name) .. "</span> " or "")
             .. (one.last and '<span class="fh-muted">kept until ' .. esc(D.long(one.until_day):match("^%a+")) .. "</span> " or "")
-            .. '<a class="fh-btn" href="' .. esc(N.PAGE .. one.id) .. '" aria-label="' .. esc("Check it: " .. name) .. '">Check it</a> '
-            .. U.action("Discard", { op = "read_discard", id = one.id }, { name = name }) .. "</li>"
+            .. '<span class="fh-read-wait__do"><a class="fh-btn" href="' .. esc(N.PAGE .. one.id) .. '" aria-label="' .. esc("Check it: " .. name) .. '">Check it</a> '
+            .. U.action("Discard", { op = "read_discard", id = one.id }, { name = name }) .. "</span></li>"
     end
     return '<div class="fh-read-wait" id="read-waiting"><p>' .. count(#open, "letter") .. " read, not saved yet</p>"
         .. '<ul role="list">' .. table.concat(rows) .. "</ul>" .. (#open > 3 and U.link(R.PATH .. "#lately", "All that was read") or "") .. "</div>"
@@ -155,7 +155,7 @@ local function start_html(env)
     end
     return back_html() .. U.section("read-start", "Read " .. what_goes(can) .. " with AI",
         '<p class="fh-muted">The AI makes a list of what is on it. You compare it, and only then is anything saved. Before anything goes out you see what, and to whom.</p>'
-        .. '<form id="read-form" autocomplete="off">' .. files
+        .. '<form id="read-form" autocomplete="off"' .. (can.link and " data-link" or "") .. ">" .. files
         .. '<div class="fh-field"><label for="read-text">' .. (can.images and "Or paste the text of an e-mail" or "Paste the text") .. '</label><textarea class="fh-input" id="read-text" name="text" rows="' .. (can.images and 3 or 8) .. '" maxlength="' .. N.TYPED .. '"></textarea></div>'
         .. U.field("read-note", "Anything to add?", U.input("read-note", "note", "text", "", 'maxlength="300" aria-describedby="read-note-hint" enterkeyhint="done"'))
         .. '<p class="fh-muted fh-read-small" id="read-note-hint">For example <em>this is for Theo</em></p>'
@@ -213,7 +213,8 @@ local function facts_html(v, env)
     if DATED[v.kind] then
         local out = { when_text(v, env) or v.kind == "todo" and "no day" or "no day yet" }
         local about, with = names_of(env, v.about), names_of(env, v.with)
-        if v.all then out[#out + 1] = "everyone" elseif #about > 0 then out[#out + 1] = listed(about) end
+        -- (Of a to-do whose job it is stands below.)
+        if v.all then out[#out + 1] = "everyone" elseif #about > 0 then out[#out + 1] = (v.kind == "todo" and "for " or "") .. listed(about) end
         if #with > 0 then out[#out + 1] = "with " .. listed(with) end
         if v.location then out[#out + 1] = v.location end
         if v.cancelled then out[#out + 1] = "called off" end
@@ -352,7 +353,7 @@ function R.note_html(n, note, side)
     for i, c in ipairs(note.choices or {}) do
         local pressed = note.answer ~= nil and note.answer == c.value or note.answer == nil and c.chosen == true
         local what
-        if c.about then
+        if c.about and not n then
             local about = side and side.about
             pressed = about ~= nil and (about == c.about or type(about) == "table" and type(c.about) == "table" and #about == 1 and about[1] == c.about[1]) or false
             what = 'data-read-about="' .. esc(FH.json.encode(c.about)) .. '"'
@@ -493,7 +494,7 @@ local function entry_html(e, one, reading, env)
     local off = not one.ticked and not one.open
     local head = tick .. '<div class="fh-read-entry__top"><span class="fh-read-kind" id="' .. id .. '-kind">' .. esc(kind) .. "</span>"
         .. (one.open and '<span class="fh-pill fh-pill--warn">Question</span>' or off and not one.yours and not v.out and '<span class="fh-muted">' .. (one.does.what == "nothing" and "nothing to add" or "left out") .. "</span>" or "")
-        .. MARK .. "</div>"
+        .. "</div>"
         .. '<div class="fh-read-entry__body"><h3 class="fh-read-title" id="' .. id .. '-title" tabindex="-1">' .. esc(title) .. "</h3>"
         .. facts_html(v, env) .. changed_html(e, v, env) .. words_html(e, v) .. table.concat(notes) .. table.concat(calm)
         .. (v.kind == "todo" and not v.cancelled and not (v.out and v.on ~= true) and whose_html(v, env) or "") .. "</div>" .. thumbs_html(reading, v)
@@ -506,11 +507,18 @@ local function entry_html(e, one, reading, env)
 end
 
 -- With which entry each photo is kept. What is a receipt is the photo itself, and there is nothing to choose.
-local function keep_html(reading, view)
+local function keep_html(reading, view, env)
     local files, out, titles, owners = R.files_to(reading, view), {}, {}, {}
     for _, one in ipairs(view.entries) do
         local v = one.entry
         titles[v.n], owners[v.n] = title_of(v), type(v.about) == "table" and v.about[1] or v.whose
+    end
+    -- Two of one name: their days tell them apart.
+    local named = {}
+    for _, title in pairs(titles) do named[title] = (named[title] or 0) + 1 end
+    for _, one in ipairs(view.entries) do
+        local v = one.entry
+        if named[titles[v.n]] > 1 and v.date then titles[v.n] = FH.memories.cut(titles[v.n], 45) .. ", " .. D.short(v.date, env.today) end
     end
     for _, file in ipairs(files) do
         local name = #files > 1 and file_name(reading, file.n) or nil
@@ -541,7 +549,7 @@ local function bar_html(reading, view)
         for _, one in ipairs(view.entries) do if one.open then all = all + 1 end end
         main = '<button type="button" class="fh-btn fh-btn--main" id="read-go">Go to the ' .. (open == 1 and "open question" or "next question") .. "</button>"
         says = (open > 1 and open .. " questions are open. " or "") .. "Then " .. (all > 0 and count(all, "entry", "entries") or "it") .. " can be saved"
-    elseif view.there then says = "Everything here is in the hub already"
+    elseif view.there then main, says = U.link(HOME, "Back to Today", "fh-btn fh-btn--main"), "Everything here is in the hub already"
     elseif view.ticked == 0 then says = "Nothing is ticked"
     else main = '<button type="button" class="fh-btn fh-btn--main" id="read-save">Save ' .. count(view.ticked, "entry", "entries") .. "</button>" end
     return part("read-bar", (says and '<p id="read-bar-says">' .. says .. "</p>" or "") .. '<div class="fh-actions">' .. (main or "") .. U.action("Discard", { op = "read_discard", id = reading.id }) .. "</div>", "fh-read-bar__in")
@@ -610,12 +618,12 @@ local function open_html(reading, env)
     for _, note in ipairs(view.top) do if note.question then open = open + 1 end end
     local files = files_text(reading)
     local rest = reading.rest_of and N.get(env, reading.rest_of)
-    return wrap(reading, env, "Check what was read", '<p class="fh-muted fh-read__sub">' .. esc(label_of(reading) .. (files ~= "" and ", " .. files or "")) .. ". The AI can be wrong: compare."
+    return wrap(reading, env, "Check what was read", '<p class="fh-muted fh-read__sub">' .. esc(label_of(reading) .. (files ~= "" and ", " .. files or "")) .. ". Read by AI, which can be wrong: compare."
         .. (rest and " " .. U.link(N.PAGE .. rest.id, "The first part of it") or "") .. "</p>"
         .. '<div class="fh-read__cols">' .. files_html(reading) .. '<div class="fh-read__main" data-read-count="' .. #view.entries .. '" data-read-questions="' .. open .. '">'
         .. part("read-top", more_html(reading, env) .. table.concat(top)) .. '<ul class="fh-read__list" role="list">' .. table.concat(rows) .. "</ul>"
-        .. part("read-keep", keep_html(reading, view)) .. '<div class="fh-read-bar"><p class="fh-read-lost" id="read-lost" hidden></p>' .. bar_html(reading, view) .. "</div>"
-        .. '<div class="fh-read__after">' .. tell_html(reading, env) .. memory_html(reading) .. "</div></div></div>")
+        .. part("read-keep", keep_html(reading, view, env)) .. '<div class="fh-read__after">' .. tell_html(reading, env) .. memory_html(reading) .. "</div>"
+        .. '<div class="fh-read-bar"><p class="fh-read-lost" id="read-lost" hidden></p>' .. bar_html(reading, view) .. "</div></div></div>")
 end
 
 -- After Save, for as long as the reading is kept: what became of each, what was left out, and the way back.
@@ -711,7 +719,7 @@ R.PAGE_CSS = [[
 .fh-read-file{margin:0;flex:0 0 8.5rem;min-width:0;font-size:.8125rem}.fh-read-file:only-child{flex:1 1 100%}
 .fh-read-file__open{display:block;width:100%;border:1px solid var(--fh-line);border-radius:.375rem;padding:0;background:var(--fh-soft);cursor:pointer;overflow:hidden;min-height:2.75rem;color:var(--fh-link);font:inherit;box-sizing:border-box}
 .fh-read-file__open[hidden]{display:none}a.fh-read-file__open{display:flex;align-items:center;gap:.35rem;padding:.25rem .6rem;overflow-wrap:anywhere}
-.fh-read-file img{display:block;width:100%;height:9rem;object-fit:cover;object-position:top}
+.fh-read-file img{display:block;width:100%;height:9rem;object-fit:cover;object-position:top}.fh-read__cols>.fh-read__files img{height:6.5rem}
 .fh-read-file figcaption{color:var(--fh-muted);padding:.25rem 0 0;overflow-wrap:anywhere;display:flex;flex-wrap:wrap;gap:.25rem .5rem;align-items:center}.fh-read-file--pdf:has(a) figcaption{display:none}
 .fh-hub .fh-read .fh-file .fh-btn{min-height:2.75rem;padding-inline:.75rem;font-size:.875rem;font-weight:400}.fh-read [data-read-missing][hidden]{display:none}
 .fh-hub .fh-read-pick .fh-btn{flex:1;min-height:4rem;font-size:1.125rem;border:2px dashed var(--fh-link)}
@@ -729,6 +737,7 @@ R.PAGE_CSS = [[
 .fh-read-dl{display:grid;grid-template-columns:minmax(0,1fr);gap:.15rem;margin:.25rem 0 0}.fh-read-dl div{display:grid;grid-template-columns:minmax(6rem,9rem) minmax(0,1fr);gap:.5rem;align-items:baseline}.fh-read-dl dt{color:var(--fh-muted);font-size:.875rem;line-height:1.5}.fh-read-dl dd{margin:0;overflow-wrap:anywhere}
 .fh-hub .fh-read-note{border-left:4px solid var(--fh-plans);background:var(--fh-warn-bg);color:var(--fh-warn-ink);padding:.4rem .6rem;margin:.5rem 0 0;font-size:.9375rem;overflow-wrap:anywhere}.fh-hub .fh-read-note p{margin:0}.fh-hub .fh-read-note .fh-actions{margin:.4rem 0 .1rem}
 .fh-hub .fh-read-note--asks{border:2px solid var(--fh-plans);border-left-width:6px}.fh-hub .fh-read-note--calm{border:0;background:none;color:var(--fh-muted);padding:0;font-size:.875rem}
+#read-top>.fh-read-note,#read-top>.fh-notice{margin:0 0 .75rem}
 .fh-read-asks{display:inline-block;margin-right:.25rem}
 .fh-read-note .fh-btn[aria-pressed=true],.fh-read-also .fh-btn[aria-pressed=true]{background:var(--fh-info-bg);color:var(--fh-info-ink);border-color:var(--fh-info-ink);font-weight:700}.fh-read-note .fh-btn[aria-pressed=true]::before,.fh-read-also .fh-btn[aria-pressed=true]::before{content:"\2713";content:"\2713" / "";margin-right:.35rem}
 .fh-hub .fh-read-now{margin:.35rem 0 0;font-size:.875rem}.fh-hub .fh-read-had{display:flex;flex-wrap:wrap;gap:.25rem .5rem;align-items:center;margin:.25rem 0 0;font-size:.875rem}
@@ -752,7 +761,7 @@ R.PAGE_CSS = [[
 .fh-read-large[open]{display:grid;grid-template-rows:auto minmax(0,1fr)}.fh-read-large__bar{display:flex;gap:.5rem;align-items:center;justify-content:space-between;padding:.5rem}.fh-read-large__bar p{margin:0;overflow-wrap:anywhere}.fh-read-large__in{overflow:auto;touch-action:pan-x pan-y pinch-zoom}.fh-read-large img{display:block;max-width:100%;max-height:100%;margin:auto}.fh-read-large .fh-read-large__near img{max-width:none;max-height:none;width:250%}
 @media (max-width:22rem){.fh-read-fields{grid-template-columns:minmax(0,1fr)}}
 @media (min-width:64rem){.fh-read__cols:has(.fh-read-file){grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:1.5rem;align-items:start}
-.fh-read__files{position:sticky;top:.5rem;display:block;max-height:calc(100vh - 1rem);overflow:auto}.fh-read-file{margin:0 0 .75rem}.fh-read-file img{height:auto;object-fit:contain}}
+.fh-read__files{position:sticky;top:.5rem;display:block;max-height:calc(100vh - 1rem);overflow:auto}.fh-read-file{margin:0 0 .75rem}.fh-read__cols>.fh-read__files img{height:auto;object-fit:contain}}
 @media (forced-colors:active){.fh-read-note .fh-btn[aria-pressed=true]{outline:2px solid CanvasText}}
 ]]
 

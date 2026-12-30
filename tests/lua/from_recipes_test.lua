@@ -256,14 +256,14 @@ do
   local needs = id_of("Lentil soup") .. "." .. goulash .. "x8." .. stew .. "x3"
   local query = { needs = needs, got = got }
   local html = page(query)
-  eq(rows(html), "[x] 7 onions read from its photo by AI for Lentil soup and Goulash\n[x] 1 kg beef read from its photo by AI for Goulash\n[x] 300 g peanuts suggested by AI for Stew Allergy, Peanuts: Theo\n[x] 1 carrot suggested by AI for Stew",
-    "with its mark, for as many as she said, and the hub looks for the allergies")
+  eq(rows(html), "[x] 7 onions read from its photo by AI for Lentil soup and Goulash\n[x] 1 kg beef read from its photo by AI for Goulash\n[ ] 300 g peanuts suggested by AI for Stew Allergy, Peanuts: Theo\n[x] 1 carrot suggested by AI for Stew",
+    "with its mark, for as many as she said, and what Theo must not eat is hers to tick")
   truthy(html:find('id="write-' .. goulash .. '" name="write[]" value="' .. goulash .. '" checked', 1, true) and html:find('id="write-' .. stew .. '" name="write[]" value="' .. stew .. '">', 1, true), "what was read is written into the recipe, what was suggested is not")
   truthy(html:find("Suggested by an AI, not tried yet", 1, true) and html:find("<p>Read there, for 4: 500 g beef, 2 onions.</p>", 1, true), "to compare with the photo it stands there as it was read")
   falsy(html:find("no ingredients yet", 1, true) or html:find("Not read this time", 1, true), "nothing is left to be read")
 
   local r = press(query)
-  eq(K.list(), "7 onions | 1 carrot | 1 kg beef | 300 g peanuts", "")
+  eq(K.list(), "7 onions | 1 carrot | 1 kg beef", "without the peanuts")
   truthy(r.message:find("Written into the recipe: Goulash.", 1, true), r.message)
   eq(K.named("Goulash").description, "## Ingredients\n\n- 500 g beef\n- 2 onions\n\n## How to make it\n\nFrom Helga.", "as it was read, and not as it was multiplied")
   eq(W.servings(K.named("Goulash")), 4, "")

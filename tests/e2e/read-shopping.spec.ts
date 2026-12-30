@@ -92,10 +92,16 @@ test('a list on paper is read from its photo, looked over and put on the list', 
   await pressSend(page);
   await page.waitForURL(/\/read\?id=/);
   await expect(page.locator('#read-1')).toContainText('dishwasher salt');
+  const checked = page.url();
   await page.locator('#read-save').click();
   await page.locator('#read').getByRole('link', { name: 'To buy' }).click();
   await page.waitForURL(/\/shopping$/);
   for (const thing of ['2 l milk', 'dishwasher salt', 'bread']) await expect(page.locator('#to-buy')).toContainText(thing);
+  await page.goto(checked);
+  await page.getByRole('button', { name: 'Undo it' }).click();
+  await expect(page.locator('#read-save')).toBeVisible();
+  await page.goto(SHOPPING);
+  await expect(listed(page)).toHaveCount(0);
   await close();
 });
 
