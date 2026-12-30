@@ -307,7 +307,7 @@ there_and_back("a person", { { kind = "contact", company = "Music School", perso
   eq(made.categoryId .. made.meta.phone .. made.meta.role, category("person") .. "030 5550123other", "somebody with a number, who is none of the family")
   eq(made.description, "Music School\nExample Road 1", "and the rest in words")
   eq(find("IMG_1.jpg"), nil, "the picture of the card stays out of the album")
-  eq(out.message, "Person saved: " .. q("Mia Muster") .. ". The number stands on the People page.", "")
+  eq(out.message, "Person saved: " .. q("Mia Muster") .. ". The number is on their page.", "")
 end)
 
 there_and_back("a recipe with its photo and a PDF", { { kind = "recipe", title = "Waffles", lines = { "2 eggs" }, steps = "Bake.", files = { 1, 2 } } }, { files = { { name = "IMG_1.jpg", kind = "image" }, { name = "waffles.pdf", kind = "pdf" } } }, function(_, id)
@@ -787,6 +787,143 @@ do -- something hangs on a contact by now
   eq(out.offer, nil, "and is not taken away from the job")
   eq(undo(id, { anyway = true }).message, out.message, "whatever is sent")
   truthy(find("Example Plumbing"), "")
+  -- An event of theirs and a tie to somebody are something, too.
+  for what, set_up in pairs({
+    event = function(who) event(61, "Lunch with Kim", "2027-01-20", { owner = who }) end,
+    tie = function(who) mah.db.list_group_relations = function(o) return o.group_id == who and { { id = 1 } } or {} end end,
+  }) do
+    reset()
+    id = letter({ { kind = "contact", person = "Kim Muster", phone = "030 5550123" } })
+    save(id)
+    set_up(find("Kim Muster").id)
+    eq(undo(id).message, "Undone. " .. q("Kim Muster") .. ": Something else belongs to it by now, so it stays.", what)
+    mah.db.list_group_relations = nil
+  end
+end
+
+do -- half of what an entry did cannot be taken back: then the other half stays as well, and the rest of the letter goes
+  reset()
+  event(50, "Football", "2027-01-05", { time = "16:00", owner = THEO, repeats = "weekly" })
+  local id = letter({ { title = "Football", date = "2027-01-13", old_date = "2027-01-12", change = "once", about = { "Theo" } }, FORM })
+  save(id)
+  local football, groups = W.find("group", 50), count("group")
+  football.meta.skips = nil
+  eq(undo(id).message, "Undone, but for " .. q("Football") .. ", which was changed since.", "")
+  eq(count("group"), groups, "the round that was moved is still there, as the series cannot take it back")
+  eq(find("Hand in the form of Theo"), nil, "and the to-do is gone")
+end
+
+do -- a recipe that was cooked and corrected since
+  reset()
+  local id = letter({ { kind = "recipe", title = "Lentil soup", lines = { "200 g red lentils" }, steps = "Cook it." } })
+  local before = dump()
+  save(id)
+  local soup = find("Lentil soup")
+  eq(post({ op = "recipe_change", id = soup.id, name = "Lentil soup", ingredients = "250 g red lentils", how = "Cook it." }).ok, true, "")
+  local out = undo(id)
+  eq(out.message, "Undone, but for " .. q("Lentil soup") .. ", which was changed since.", "hers stays")
+  eq(post(out.offer.op).message, "Undone.", "")
+  eq(dump(), before, "until she says so")
+end
+
+do -- homework that was deleted and is back has another id, which the holidays of the letter note down: no change by anybody
+  reset()
+  todo(60, "Theo homework", "2027-01-04", { repeats = "weekdays", school_days = true })
+  local id = letter({ { title = "Training day", date = "2027-01-04", no_school = true, about = { "Theo" } } })
+  save(id)
+  post(post({ op = "delete", carrier = "todo", id = 60 }).undo)
+  eq(find("Training day (no school)").meta.skipped, "note:" .. FH.ui.int(find("Theo homework").id) .. " 2027-01-04", "")
+  eq(undo(id).message, "Undone.", "")
+end
+
+do -- left out at a question, and added later: the question is there again
+  reset()
+  local id = letter({ { kind = "contact", person = "Kim Example", phone = "030 5550123" }, FORM })
+  press(id, 1, "there", "Leave it out")
+  eq(save(id).ok, true, "")
+  eq(FH.json.encode(post({ op = "read_save", id = id, only = 1, check = true }).open), '[{"key":"there","n":1}]', "")
+end
+
+do -- the second part of a long letter: its photo is there since the first
+  reset()
+  local before = dump()
+  local first = letter(copies(TRIP), { files = 1 })
+  save(first)
+  local between, photo = dump(), find("IMG_1.jpg").id
+  local second = letter({ { title = "Sports day", date = "2027-01-22", about = { "Theo" }, files = { 1 } } }, { files = 1, rest_of = first })
+  eq(#post({ op = "read_save", id = second, check = true }).keep, 0, "it is not uploaded again")
+  eq(post({ op = "read_save", id = second }).message, "Event " .. q("Sports day") .. " added for Theo, Fri 22 Jan, with its photo.", "and is kept with this one, too")
+  eq(find("IMG_1.jpg").id, photo, "")
+  eq(undo(second).message, "Undone.", "")
+  eq(dump(), between, "the first part still has it")
+  undo(first)
+  eq(dump(), before, "")
+end
+
+reset()
+there_and_back("a course with days left out", { { title = "Swimming", date = "2027-01-11", time = "15:00", repeats = "weekly", not_on = { "2027-01-18", "2027-02-01" }, about = { "Theo" } } }, nil, function()
+  eq(find("Swimming").meta.skips, "2027-01-18, 2027-02-01", "has them left out")
+end)
+
+do -- a card of somebody who is there: what is empty is filled, and nothing that the family wrote is lost
+  reset()
+  group("person", 70, "Kim Muster", { role = "friend", phone = "030 5550123" })
+  there_and_back("a card of a friend", { { kind = "contact", person = "Kim Muster", phone = "030 5550123", email = "kim@example.org" } }, nil, function(_, id)
+    eq(find("Kim Muster").meta.email, "kim@example.org", "")
+    eq(find("Kim Muster").meta.role, "friend", "and is still a friend")
+    eq(saved(id)[1].text, "Added to " .. q("Kim Muster") .. ": email.", "")
+  end)
+end
+
+do -- one entry that was changed since, taken back by itself
+  reset()
+  local id = letter(copies(TRIP, FORM))
+  save(id)
+  find("Hand in the form of Theo").meta.due = "2027-01-14"
+  local out, status = undo(id, { only = 2 })
+  eq(status, 400, "")
+  eq(out.error, q("Hand in the form of Theo") .. " was changed since then, so it stays.", "is refused")
+  eq(#saved(id), 2, "and is still one of what was saved")
+  eq(post(out.offer.op).message, "Undone.", "until she says so")
+  eq(find("Hand in the form of Theo"), nil, "")
+  eq(#saved(id), 1, "")
+  eq(reading_of(id).state, "saved", "the rest of the letter stands")
+
+  -- What an Undo had to leave is no way back into a letter that is put away.
+  find("Trip to the museum").meta.date = "2027-01-16"
+  out = undo(id)
+  local reading = reading_of(id)
+  reading.state = "discarded"
+  N.save(env_of(), reading)
+  eq(post(out.offer.op).error, "This one is open already. Reload the page.", "")
+  eq(reading_of(id).state, "discarded", "")
+end
+
+do -- an id that was rolled back is given to something else
+  reset()
+  local id = letter(copies(TRIP))
+  local club, choir = event(50, "Club", "2027-01-20", { owner = THEO }), event(51, "Choir", "2027-01-20", { owner = THEO })
+  local function again(row) return { op = "recreate", was = row.id, carrier = "event", name = row.name, owner_id = THEO, meta = { date = "2027-01-20" } } end
+  local reading = reading_of(id)
+  reading.state, reading.steps, reading.saved = "saved", 3, {
+    { n = 1, title = "Club", steps = { { at = 1, was = {}, ops = { { op = "restore", kind = "group", id = club.id, set = { date = "2027-01-06" }, now = { date = "2027-01-20" } } } } } },
+    { n = 2, title = "Choir", steps = { { at = 2, was = {}, ops = { again(choir) } } } },
+    { n = 3, title = "Club", steps = { { at = 3, was = {}, ops = { again(club), { op = "restore", kind = "group", id = THEO, set = { role = "x" }, now = { role = "y" } } } } } },
+  }
+  N.save(env_of(), reading)
+  for i = #lib.rows, 1, -1 do if lib.rows[i] == club or lib.rows[i] == choir then table.remove(lib.rows, i) end end
+  eq(undo(id).message, "Undone, but for " .. q("Club") .. ", which was changed since.", "")
+  eq(find("Choir").meta.date, "2027-01-20", "the choir is not what the club was")
+end
+
+do -- a photo that was in the library before is none of this letter's
+  reset()
+  local id = letter(copies(TRIP), { files = 1 })
+  W.file("Scan 3", { id = 70 })
+  local before = dump()
+  eq(post({ op = "read_save", id = id, photos = { ["1"] = 70 } }).ok, true, "")
+  eq(undo(id).message, "Undone.", "")
+  eq(dump(), before, "it stays, as it was")
 end
 
 do -- saved, undone, put right and saved again
