@@ -775,7 +775,6 @@ R.PAGE_CSS = [[
 .fh-read-bar{position:sticky;bottom:0;z-index:5;background:var(--fh-surface);border-top:1px solid var(--fh-line);margin:0 -.75rem;padding:.5rem .75rem max(.5rem,env(safe-area-inset-bottom))}
 .fh-hub .fh-read-bar p{margin:0 0 .35rem;font-size:.9375rem}.fh-read-bar .fh-actions{margin:0;flex-wrap:nowrap}.fh-hub .fh-read-bar .fh-btn{overflow-wrap:normal}.fh-hub .fh-read-bar .fh-btn--main{flex:1 1 auto;max-width:26rem;min-height:3rem;font-size:1rem}
 .fh-read-lost{color:var(--fh-warn-ink)}.fh-read-lost[hidden]{display:none}
-.fh-hub:has(.fh-read-bar) .fh-toast{bottom:6.5rem}
 .fh-read__main :is(input,select,textarea,button,summary),.fh-read__main .fh-read-note{scroll-margin:4rem 0 8rem}
 .fh-read__after{padding:.25rem 0 0}.fh-read-tell textarea{display:block}.fh-hub .fh-read-tell>summary{font-size:1rem;color:var(--fh-link)}.fh-read-tell form{padding:0 0 .75rem;max-width:40rem}.fh-read-tell label{display:block;font-size:.875rem}
 .fh-read-done,.fh-read-left{border-top:1px solid var(--fh-line);padding:.5rem 0}.fh-read-done{display:grid;grid-template-columns:1.75rem minmax(0,1fr)}.fh-read-done__tick{color:var(--fh-ok-ink);font-weight:700}.fh-read-left__row{display:flex;gap:.75rem;align-items:center;justify-content:space-between}.fh-hub .fh-read-left form{margin:0}.fh-hub .fh-read-left__row .fh-btn{flex:none}

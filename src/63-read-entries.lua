@@ -243,7 +243,7 @@ function DO.change(_, does, files, env)
         args.only, args.span, args.time, args.time_to = only, "once", set.time or f.time, set.time_to or f.time_to
         out = A.this_time(args, { place = set.location or f.location, text = A.in_full({ note = f.details, bring = bring_of(f.bring) }) }, env)
     else
-        args.location, args.ends_on, args.span = set.location, set.ends_on or does.ends_on, (again(item) or set.repeats) and "every" or nil
+        args.location, args.ends_on, args.exact, args.span = set.location, set.ends_on or does.ends_on, does.ends_on ~= nil or nil, (again(item) or set.repeats) and "every" or nil
         args.repeats, args.repeats_until = set.repeats, set.repeats_until or f.repeats_until
         out = A.OPS.move(args, env)
         out = not_on(join(out, add(item, nil, f, env)), item, f.not_on, env)
@@ -251,6 +251,16 @@ function DO.change(_, does, files, env)
     return with_files(out, item.carrier, went_to(out, item, only, key, env), files, env)
 end
 DO.move = DO.change
+
+-- Its other weekdays, with which the same is done.
+local function each_other(does)
+    local out = {}
+    for i, one in ipairs(does.also or {}) do
+        out[i] = copy(one)
+        out[i].among = true
+    end
+    return out
+end
 
 -- The parts of a series as they are by now, in their order: an entry of the same letter may have divided it just before.
 local function parts_of(item, env)
@@ -305,7 +315,7 @@ local function change_part(one, does, stop, env)
         if not last then back = nil end
     end
     local function move(args)
-        args.rule, args.id, args.span, args.split, args.alone = part.rule, part.id, "every", true, not stop
+        args.rule, args.id, args.span, args.split, args.alone, args.among = part.rule, part.id, "every", true, not stop, does.also ~= nil or does.among
         if not event then args.location = nil end
         return A.OPS.move(args, env)
     end
@@ -346,45 +356,64 @@ function DO.series(v, does, files, env)
         at = at or now
         out = i == 1 and done or join(out, { undo = done.undo, drop = done.drop })
     end
-    if ends and list[#list].item.id ~= last.id then out = join(out, A.OPS.move({ rule = last.rule, id = last.id, span = "every", repeats_until = ends, split = true }, env)) end
+    if ends and list[#list].item.id ~= last.id then out = join(out, A.OPS.move({ rule = last.rule, id = last.id, span = "every", repeats_until = ends, split = true, among = does.also ~= nil or does.among }, env)) end
     local since = "from " .. D.short(does.from, env.today)
     if not tostring(out.message):find(since, 1, true) then out.message = since:gsub("^f", "F") .. " on: " .. (out.message or "") end
     if after then out.message = out.message .. " From " .. D.short(after, env.today) .. " on it is as before." end
-    return with_files(out, does.item.carrier, at.id, files, env)
+    out = with_files(out, does.item.carrier, at.id, files, env)
+    -- (And its other weekdays.)
+    for _, one in ipairs(each_other(does)) do out = join(out, DO.series(v, one, nil, env)) end
+    return out
 end
-function DO.ends(_, does, files, env)
+function DO.ends(v, does, files, env)
     local item = does.item
     -- (`split`: the one that has this day may end then as it is, and only those after it go.)
-    local out = A.OPS.move({ rule = item.rule, id = item.id, span = "every", repeats_until = does.on, split = true }, env)
+    local out = A.OPS.move({ rule = item.rule, id = item.id, span = "every", repeats_until = does.on, split = true, among = does.also ~= nil or does.among }, env)
     if out.message == "" then out.message = A.brief(item.name) .. ": until " .. D.short(does.on, env.today) .. "." end
-    return with_files(out, item.carrier, item.id, files, env)
+    out = with_files(out, item.carrier, item.id, files, env)
+    for _, one in ipairs(each_other(does)) do out = join(out, DO.ends(v, one, nil, env)) end
+    return out
 end
 
--- Called off, on one day or on all from one to another.
-function DO.off(v, does, _, env)
+-- The days on which one entry is called off; none when it goes as a whole.
+local function days_off(v, does, env)
     local item, from = does.item, does.only or does.date
     local to, last = does.to or from, item.last or item.first
     local several = item.first and last and last > item.first
     local all = {}
+    if does.days then return does.days end
     if again(item) and from and not several then
         local row = A.entry((A.stored_as(item.carrier)), item.id, item.carrier, env.tax)
         all[1] = from
         for _, iso in ipairs(to > from and D.occurrences(from, item.repeats, D.add(from, 1), D.add(to, 1), row.meta.skips, row.meta.repeats_until) or {}) do all[#all + 1] = iso end
     elseif several and (does.to or v.shift or R.shift_of(item.name, nil, env.people) or from > item.first) and (from > item.first or to < last) then
         for i = 0, D.diff(from, to < last and to or last) do all[#all + 1] = D.add(from, i) end
-    elseif several and again(item) then
-        return A.OPS.skip({ rule = item.rule, id = item.id, date = item.first }, env)
     end
-    if #all == 0 then return A.OPS.delete({ carrier = item.carrier, id = item.id, dated = item.carrier == "event" }, env) end
-    local out, offers = nil, {}
-    for _, day in ipairs(all) do
-        local one = take_off(item, day, env)
+    return all
+end
+
+-- Called off, on one day or on all from one to another, and whatever else of that name is off with it.
+function DO.off(v, does, _, env)
+    local todo, out, offers = {}, nil, {}
+    for _, one in ipairs({ does, unpack(does.also or {}) }) do
+        local days, item = days_off(v, one, env), one.item
+        for _, day in ipairs(days) do todo[#todo + 1] = { day = day, run = function() return take_off(item, day, env) end } end
+        if #days == 0 then
+            todo[#todo + 1] = { day = item.date, run = function()
+                if again(item) and item.first and (item.last or "") > item.first then return A.OPS.skip({ rule = item.rule, id = item.id, date = item.first }, env) end
+                return A.OPS.delete({ carrier = item.carrier, id = item.id, dated = item.carrier == "event" }, env)
+            end }
+        end
+    end
+    table.sort(todo, function(a, b) return tostring(a.day) < tostring(b.day) end)
+    for _, one in ipairs(todo) do
+        local done = one.run()
         -- The bag of each of these days is a button of its own.
-        for _, button in ipairs(#all > 1 and S.buttons(one.offer) or {}) do
-            button.label = button.label .. ", " .. D.short(day, env.today)
+        for _, button in ipairs(#todo > 1 and S.buttons(done.offer) or {}) do
+            button.label = button.label .. (one.day and ", " .. D.short(one.day, env.today) or "")
             offers[#offers + 1] = button
         end
-        out = out and join(out, one) or one
+        out = out and join(out, done) or done
     end
     if #offers > 0 then out.offer = { choices = offers } end
     return out

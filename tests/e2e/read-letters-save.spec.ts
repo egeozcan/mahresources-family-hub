@@ -167,6 +167,15 @@ test('a paper without its file is not filed: it is chosen again, or saved where 
   await other.page.click('#read-save');
   await expect(other.page.locator('#fh-toast')).toContainText('power.pdf is not on this device');
   await expect(other.page.locator('#read-again-1')).toBeFocused();
+  // What says so does not lie over Save, on a phone, in a low window or on a page with room to spare.
+  for (const [width, height] of [[390, 700], [390, 420], [1280, 500], [1280, 1400]]) {
+    await other.page.setViewportSize({ width, height });
+    await expect.poll(() => other.page.evaluate(() => {
+      const [toast, save] = ['fh-toast', 'read-save'].map((one) => document.getElementById(one)!.getBoundingClientRect());
+      return [toast.bottom <= save.top || toast.top >= save.bottom, toast.top >= 0 && toast.bottom <= innerHeight];
+    }), `${width} by ${height}`).toEqual([true, true]);
+  }
+  await other.page.setViewportSize({ width: 1280, height: 720 });
   await other.page.setInputFiles('#read-again-1', pdfFile('power.pdf'));
   await expect(other.page.locator('[data-read-lacks]')).toHaveCount(0);
   await other.page.click('#read-save');
@@ -279,6 +288,36 @@ test('a second letter about a series that is in another hall for a while', async
   await page.getByRole('button', { name: 'Undo it' }).click();
   await expect(title(page)).toHaveText('Check what was read');
   expect(await lessons()).toEqual([`${day(-28)}  16:00 Gym`]);
+  await ctx.close();
+});
+
+test('two trainings a week: none for a while, and then another hall for both', async ({ browser }) => {
+  const { ctx, page } = await own(browser, reading!);
+  const lessons = async () => (await groups('Archery')).map(({ Meta: m }) => [m.date, m.repeats_until ?? '', m.time, m.location, m.skips ?? ''].join(' ').trim()).sort();
+  for (const [from, time] of [[-28, '16:00'], [-26, '18:00']] as const) {
+    await createGroup(reading!.hub.admin, { name: 'Archery', categoryId: reading!.tax.groups.event, ownerId: family.lena, meta: { kind: 'activity', date: day(from), time, repeats: 'weekly', location: 'Gym' } });
+  }
+  const said = (more: object) => ({ letter: 'From the club', entries: [{ n: 1, kind: 'event', title: 'Archery', day_from: 'full', about: ['Lena'], quote: 'Archery', ...more }] });
+  const before = [`${day(-28)}  16:00 Gym`, `${day(-26)}  18:00 Gym`];
+  await toCheck(page, reading!.ai, said({ date: day(12), ends_on: day(22), cancelled: true, change: 'once' }), { text: 'No archery for a while: the gym is being painted.' });
+  await expect(page.locator('#read-1')).toContainText('Called off: “Archery”');
+  await expect(page.locator('#read-1').getByRole('button', { name: 'Take them off' })).toHaveAttribute('aria-pressed', 'true');
+  await page.click('#read-save');
+  await expect(title(page)).toHaveText('1 entry is saved');
+  expect(await lessons()).toEqual([`${day(-28)}  16:00 Gym ${day(14)}, ${day(21)}`, `${day(-26)}  18:00 Gym ${day(16)}`]);
+  await page.getByRole('button', { name: 'Undo it' }).click();
+  await expect(title(page)).toHaveText('Check what was read');
+  expect(await lessons()).toEqual(before);
+
+  await toCheck(page, reading!.ai, said({ date: day(27), repeats_until: day(37), location: 'Hall 2', change: 'once' }), { text: 'Archery is in hall 2 for a week and a half.' });
+  await expect(page.locator('#read-1').getByRole('button', { name: 'Both, from then on' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#read-1 [data-read-note="after"]').getByRole('button', { name: 'As before' })).toHaveAttribute('aria-pressed', 'true');
+  await page.click('#read-save');
+  await expect(title(page)).toHaveText('1 entry is saved');
+  expect(await lessons()).toEqual([`${day(-28)} ${day(27)} 16:00 Gym`, `${day(-26)} ${day(29)} 18:00 Gym`, `${day(28)} ${day(41)} 16:00 Hall 2`, `${day(30)} ${day(43)} 18:00 Hall 2`, `${day(42)}  16:00 Gym`, `${day(44)}  18:00 Gym`]);
+  await page.getByRole('button', { name: 'Undo it' }).click();
+  await expect(title(page)).toHaveText('Check what was read');
+  expect(await lessons()).toEqual(before);
   await ctx.close();
 });
 

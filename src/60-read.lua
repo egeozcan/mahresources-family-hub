@@ -239,15 +239,19 @@ end
 -- ---------------------------------------------------------------------------
 
 -- What a stranger's text may not bring along: a description is rendered as Markdown and then looked through for
--- shortcodes, HTML and mentions. Brackets that begin one of these become others, also those written as "&#91;", which the
--- renderer would turn back; what cannot be seen goes. With `lines` it keeps its lines.
+-- shortcodes, HTML and mentions. Brackets that begin one of these become others; what cannot be seen goes. The renderer
+-- would turn "&#91;" back into one, so that a space comes behind such an "&". That is the last thing done to a text and only
+-- puts something in: where something is taken out, what is left may join up into the next "&#91;". It is done without the
+-- semicolon as well, which may come from the hub: "one&#91" and "two" become "one&#91; two". With `lines` it keeps its lines.
 local UNSEEN = { "\226\128[\139-\143\168-\174]", "\226\129[\160-\175]", "\239\187\191", "\194[\128-\159]" }
+local BRACKETS = {}
+for name in ("lt gt LT GT lbrack rbrack lsqb rsqb"):gmatch("%a+") do BRACKETS[name] = "& " .. name end
 local function disarm(text)
     if not text:find("[^\n -%%'-;=?-Z\\^-~]") then return text end
     text = text:gsub("\r\n?", "\n"):gsub("\194\160", " "):gsub("\t", " ")
     for _, p in ipairs(UNSEEN) do text = text:gsub(p, "") end
-    return (text:gsub("[%z\1-\9\11-\31\127]", ""):gsub("&(#?%w+);+", "&%1")
-        :gsub("%[", "("):gsub("%]", ")"):gsub("<", "\226\128\185"):gsub(">", "\226\128\186"))
+    return (text:gsub("[%z\1-\9\11-\31\127]", ""):gsub("&[aA][mM][pP];", "&")
+        :gsub("%[", "("):gsub("%]", ")"):gsub("<", "\226\128\185"):gsub(">", "\226\128\186"):gsub("&#", "& #"):gsub("&(%a+)", BRACKETS):gsub("&(%w+;)", "& %1"))
 end
 
 -- A long text cut at the end of a word. By pieces: the host's Lua cannot put thousands of characters together at once.

@@ -2493,7 +2493,8 @@ local function move(rule, kind, row, args, env)
     end
     -- So does one day of several.
     local night = event and args.day and not args.only and D.parse(row.meta.ends_on) and A.need_date(args.day) or nil
-    local ends_on = event and args.ends_on ~= nil and args.ends_on ~= (row.meta.ends_on or "") and (A.date(args.ends_on) or "") or stays
+    -- (args.exact: said with the new day and not only left in its field, also where it is the same as before.)
+    local ends_on = event and args.ends_on ~= nil and (args.exact or args.ends_on ~= (row.meta.ends_on or "")) and (A.date(args.ends_on) or "") or stays
     if night and ends_on and not every then A.fail("The last day is about all of them. Save it with the button for all days.") end
     -- The rent of January that goes to the 3rd of February does not take that of February along.
     local target = not event and not every and not later and args.date and args.date ~= "" and row.meta.repeats and row.meta.repeats ~= "" and D.parse(row.meta.due) and A.date(args.date)
@@ -2980,6 +2981,8 @@ end)
 -- "Piano every Monday and Thursday" is two entries. What changed for one of them from now on
 -- is offered for the other: one button for each.
 local function same_elsewhere(rule, row, before, args, env)
+    -- (args.among: a letter that is about all of its weekdays, and changes each.)
+    if args.among then return nil end
     local timed = args.span == "every" and args.time ~= nil and args.time ~= (before.time or "")
     local named = args.name ~= nil and A.text(args.name) ~= before.name
     local given = args.span == "every" and ((row.ownerId or 0) ~= (before.owner or 0) or (row.meta.with or "") ~= (before.with or ""))

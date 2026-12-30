@@ -99,7 +99,8 @@ local function stretches(entries, today)
         if e.kind == "event" then
             add(e.date)
             add(e.old_date)
-            local length = e.date and e.ends_on and math.min(D.diff(e.date, e.ends_on), 100) or 0
+            local till = e.ends_on or e.cancelled and e.repeats_until or nil
+            local length = e.date and till and math.min(D.diff(e.date, till), e.cancelled and R.OFF_MAX or 100) or 0
             for i = 1, length do add(D.add(e.date, i)) end
             if e.shift and e.date then
                 first, last = first and first < e.date and first or e.date, last and last > (e.ends_on or e.date) and last or e.ends_on or e.date
@@ -119,6 +120,7 @@ local function stretches(entries, today)
     return out
 end
 
+R.OFF_MAX = 200      -- days in a row that may be called off at once
 R.SHIFT_BACK = 60    -- days in which the last shift of a kind says when the next one is
 R.DONE_BACK = 30     -- days for which a to-do that is done is still told of
 
@@ -256,7 +258,8 @@ local function takes_place(item, day)
 end
 
 -- The one rule for what is the same: { sure, likely, others } among what stands on `day`, and of a to-do among those of
--- its name on any day (`done` is one that was ticked off lately). Never another child's.
+-- its name on any day (`done` is one that was ticked off lately). Never another child's. `all` has every one that surely is
+-- meant, also where these are several: Theo and Lena both have football on that day, and the letter is about both.
 function R.match(e, day, known, env)
     local out, alike_ones, people = { likely = {}, others = {} }, {}, env.people
     if e.kind == "todo" then
@@ -280,6 +283,8 @@ function R.match(e, day, known, env)
         end
         -- Who owns a to-do is who does it, so one that Mira has taken is the same one all the same.
         out.sure = #today_ones == 1 and today_ones[1] or #alike_ones == 1 and alike_ones[1] or nil
+        out.all = out.sure and { out.sure } or today_ones
+        for _, item in ipairs(out.sure and {} or today_ones) do if whose_is(item, e, env) ~= "same" then out.all = {} end end
         if not out.sure then for _, item in ipairs(alike_ones) do out.likely[#out.likely + 1] = item end end
         for _, item in ipairs(near) do out.likely[#out.likely + 1] = item end
         return out
@@ -295,6 +300,12 @@ function R.match(e, day, known, env)
             if whose == "same" or whose == "nobody" and not elsewhere(e, item) then sure[#sure + 1] = item end
         elseif may_be and (R.shares(e.title, item.name, people) or e.time and e.time == item.time) then out.likely[#out.likely + 1] = item
         elseif may_be then out.others[#out.others + 1] = item end
+    end
+    out.all = #sure == #alike_ones and sure or {}
+    if e.time and #out.all > 1 then
+        local then_on = {}
+        for _, item in ipairs(sure) do if item.time == e.time then then_on[#then_on + 1] = item end end
+        out.all = then_on
     end
     if #sure == 1 and #alike_ones == 1 then out.sure = sure[1] else
         for i = #alike_ones, 1, -1 do table.insert(out.likely, 1, alike_ones[i]) end

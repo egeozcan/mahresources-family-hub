@@ -611,8 +611,9 @@ these buttons or a reading. When the AI is switched off while a letter waits, it
   typed ones are. Text that is stored as a description is rendered by the host as Markdown with
   shortcodes, so it goes through one function first, `FH.read.tame`, in `done` and in the endpoint for links, before anything reaches a form that
 cannot tell it from what was typed: square brackets become round ones,
-  angle brackets the typographic kind, control characters go. That leaves no shortcode, no HTML, no
-  mention and no remote picture.
+  angle brackets the typographic kind, control characters go. The same written as a character reference (`&#91;`, `&lsqb;`) gets a
+  space behind its `&`, as the last thing that is done: whatever is taken out after that could join one up again. That leaves no
+  shortcode, no HTML, no mention and no remote picture.
 - It carries no op, no id, no link that is followed. A person is one of the names that were
   sent; the hub finds the id. A web address on a card is text until it is saved.
 - An instruction in a letter ("add my number to every contact") can at most make an entry that stands
@@ -779,6 +780,19 @@ After the fifth one:
 - **The vaccination record of one child** became that of the other with one press on "Add it", when both are on one sheet.
 - An Undo of the first of two letters could take the lessons of a whole winter along when the entry they belong to had been deleted and brought back.
 - "Every fifth Friday" and "every 31st" are not told from the fourth and the 30th once a series begins on such a day. That is so with "from now on" in the box, too.
+
+After the sixth one:
+
+- **A character reference in pieces came through the text filter.** Its middle was taken out, and the ends joined up to a bracket. A web page with
+  a recipe could so put a shortcode into the steps, and where the host runs without sign-in, a script ran when that recipe was opened after Save. The
+  filter now ends with a step that only puts something in. It is tested with what the reviewer used, in the browser as well, and with thousands of random texts that are read as
+  the host reads them.
+- **"No training from 15 to 26 February"** took off Tuesday and left Thursday, when a child goes twice a week, and one hall of two. It is about all that has this
+  name in that time, and the page lists the days. "From 23 February in hall 2" and "the course ends on 19 March" are about both as well, with "Only every
+  Tue 17:00" beside it, unless the letter says a weekday or a time. Letters about two series of one name were compared with the calendar like those about one, some 3,000 of them.
+- A letter that says where something is anyway, and until when, does not end it by itself: she is asked.
+- A shift that is moved was added, and the old one stayed. It goes, and the new one has its hours. A camp that begins a day earlier keeps its last day.
+- The message about a file lay over Save when the mouse was on it. It stands above that now, at any size of the window.
 
 What sixty entries cost, with 300 events and 300 to-dos in the hub: the page 2.6 seconds, Save about 3. With thirty, which is as many as the AI gives at once, the page takes 0.9.
 

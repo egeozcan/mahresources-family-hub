@@ -1754,4 +1754,117 @@ do -- "Thursdays from now on, and none on the 19th": the round is one of the ser
   eq(dump(), before, "all of it is taken back")
 end
 
+do -- Two trainings a week, a camp, a shift: what a letter means of all that is in the hub under one name.
+  local function on_days(name, from, to)
+    local events, people, out = {}, {}, {}
+    for _, row in ipairs(lib.rows) do
+      if row.categoryId == category("event") then events[#events + 1] = H.deep_copy(row) elseif row.categoryId == category("person") then people[#people + 1] = H.deep_copy(row) end
+    end
+    for _, item in ipairs(FH.hub.agenda(lib.today, { events = { items = events }, todos = { items = {} }, persons = { items = people } }, from, to)) do
+      if item.title:find(name, 1, true) and item.rule == "event_date" then out[#out + 1] = item.date:sub(6) .. " " .. (item.time or "-") .. (item.location and " " .. item.location or "") end
+    end
+    table.sort(out)
+    return table.concat(out, ", ")
+  end
+  -- `says`: the first notice; `chosen`: its answer; `now`: what is in the calendar afterwards, from `from` to `to`.
+  local function told(what, setup, entry, says, chosen, name, from, to, now, message)
+    reset()
+    setup()
+    local before = dump()
+    entry.title, entry.about = entry.title or name, entry.about or { "Theo" }
+    local id = letter({ entry })
+    local one = view_of(id).entries[1]
+    local answer = nil
+    for _, note in ipairs(one.notices) do for _, choice in ipairs(note.choices or {}) do if choice.chosen and note.text == says then answer = choice.label end end end
+    local texts = {} for i, note in ipairs(one.notices) do texts[i] = note.text end
+    eq(table.concat(texts, " / "):find(says, 1, true) and says or table.concat(texts, " / "), says, what .. ": is said")
+    eq(answer, chosen, what .. ": is chosen")
+    if not chosen then return id end
+    local out, status = save(id)
+    eq(status, 200, what .. ": " .. tostring(out.error))
+    if message then eq(out.message, message, what .. ": is told") end
+    eq(on_days(name, from, to), now, what)
+    eq(undo(id).message, "Undone.", what .. ": is taken back")
+    eq(dump(), before, what .. ": as it was")
+    return nil
+  end
+  local function twice_a_week()
+    event(101, "Football", "2026-10-06", { repeats = "weekly", time = "17:00", location = "Gym", owner = THEO })
+    event(102, "Football", "2026-10-08", { repeats = "weekly", time = "18:00", location = "Gym", owner = THEO })
+  end
+  for _, how in ipairs({ { ends_on = "2027-02-23", change = "once" }, { ends_on = "2027-02-23" }, { repeats_until = "2027-02-23", change = "for_good", repeats = "weekly" }, { ends_on = "2027-02-23", change = "for_good" } }) do
+    how.cancelled, how.date = true, "2027-02-15"
+    told("no training for a while", twice_a_week, how, "Called off: " .. q("Football") .. ", Tue 16 Feb, Thu 18 Feb and Tue 23 Feb.", "Take them off", "Football", "2027-02-11", "2027-02-26", "02-11 18:00 Gym, 02-25 18:00 Gym",
+      "Football: not on Tue 16 Feb. Football: not on Thu 18 Feb. Football: not on Tue 23 Feb.")
+  end
+  told("none of one weekday", twice_a_week, { date = "2027-02-16", weekday = "tuesday", repeats = "weekly", repeats_until = "2027-02-23", cancelled = true, change = "for_good" }, "Called off: " .. q("Football") .. ", Tue 16 Feb and Tue 23 Feb.", "Take them off", "Football", "2027-02-11", "2027-02-26",
+    "02-11 18:00 Gym, 02-18 18:00 Gym, 02-25 18:00 Gym")
+  -- In the other hall for two weeks, which is an entry of its own.
+  told("no training, over the end of an entry", function()
+    event(101, "Football", "2026-10-06", { repeats = "weekly", repeats_until = "2027-02-22", time = "17:00", location = "Gym", owner = THEO }).meta.series = "group 101"
+    event(102, "Football", "2027-02-23", { repeats = "weekly", time = "17:00", location = "Hall 2", owner = THEO }).meta.series = "group 101"
+  end, { date = "2027-02-15", ends_on = "2027-02-26", cancelled = true }, "Called off: " .. q("Football") .. ", Tue 16 Feb and Tue 23 Feb.", "Take them off", "Football", "2027-02-08", "2027-03-05", "02-09 17:00 Gym, 03-02 17:00 Hall 2")
+  told("two single ones", function()
+    event(101, "Football", "2027-02-16", { time = "17:00", owner = THEO })
+    event(102, "Football", "2027-02-18", { time = "17:00", owner = THEO })
+    event(103, "Football", "2027-03-02", { time = "17:00", owner = THEO })
+  end, { date = "2027-02-15", ends_on = "2027-02-19", cancelled = true }, "Called off: " .. q("Football") .. ", Tue 16 Feb and Thu 18 Feb.", "Take them off", "Football", "2027-02-08", "2027-03-05", "03-02 17:00")
+
+  local HALL = q("Football") .. ", every Tue 17:00: from Tue 23 Feb Hall 2 instead of Gym."
+  told("another hall, for both", twice_a_week, { date = "2027-02-22", location = "Hall 2", change = "for_good" }, HALL .. " " .. q("Football") .. ", every Thu 18:00: from Thu 25 Feb Hall 2 instead of Gym.", "Both, from then on", "Football", "2027-02-18", "2027-03-03",
+    "02-18 18:00 Gym, 02-23 17:00 Hall 2, 02-25 18:00 Hall 2, 03-02 17:00 Hall 2")
+  told("another hall for a while, for both", twice_a_week, { date = "2027-02-22", location = "Hall 2", change = "for_good", repeats_until = "2027-03-03" }, HALL .. " " .. q("Football") .. ", every Thu 18:00: from Thu 25 Feb Hall 2 instead of Gym.", "Both, from then on",
+    "Football", "2027-02-18", "2027-03-10", "02-18 18:00 Gym, 02-23 17:00 Hall 2, 02-25 18:00 Hall 2, 03-02 17:00 Hall 2, 03-04 18:00 Gym, 03-09 17:00 Gym")
+  for _, how in ipairs({ { ends_on = "2027-03-03" }, { repeats_until = "2027-03-03" }, { repeats_until = "2027-03-03", repeats = "weekly" } }) do
+    how.date, how.location, how.change = "2027-02-22", "Hall 2", "once"
+    told("however it is said", twice_a_week, how, HALL .. " " .. q("Football") .. ", every Thu 18:00: from Thu 25 Feb Hall 2 instead of Gym.", "Both, from then on", "Football", "2027-02-25", "2027-03-05", "02-25 18:00 Hall 2, 03-02 17:00 Hall 2, 03-04 18:00 Gym")
+  end
+  told("another hall on Tuesdays", twice_a_week, { date = "2027-02-23", weekday = "tuesday", location = "Hall 2", change = "for_good" }, HALL, "From then on", "Football", "2027-02-18", "2027-03-03", "02-18 18:00 Gym, 02-23 17:00 Hall 2, 02-25 18:00 Gym, 03-02 17:00 Hall 2")
+  told("and Thursdays are not forgotten", twice_a_week, { date = "2027-02-23", weekday = "tuesday", location = "Hall 2", change = "for_good" }, q("Football") .. ", every Thu 18:00, stays as it is.", nil, "Football")
+  -- Thursdays end on their own in March, and a letter about both does not make that later.
+  local function one_ends()
+    twice_a_week()
+    W.find("group", 102).meta.repeats_until = "2027-03-05"
+  end
+  told("a hall for longer than one of them goes", one_ends, { date = "2027-03-01", location = "Hall 2", change = "for_good", repeats_until = "2027-03-17" }, q("Football") .. ", every Tue 17:00: from Tue 2 Mar Hall 2 instead of Gym. " .. q("Football")
+    .. ", every Thu 18:00: from Thu 4 Mar Hall 2 instead of Gym.", "Both, from then on", "Football", "2027-02-25", "2027-03-24", "02-25 18:00 Gym, 03-02 17:00 Hall 2, 03-04 18:00 Hall 2, 03-09 17:00 Hall 2, 03-16 17:00 Hall 2, 03-23 17:00 Gym")
+
+  for _, how in ipairs({ { ends_on = "2027-02-19", change = "for_good" }, { repeats_until = "2027-02-19", change = "for_good" }, { cancelled = true, date = "2027-02-20", change = "for_good" } }) do
+    told("both end", twice_a_week, how, "Football ends on 19 February. Which one is it?", "Both", "Football", "2027-02-15", "2027-03-05", "02-16 17:00 Gym, 02-18 18:00 Gym", "Football: until Fri 19 Feb. Football: until Fri 19 Feb.")
+  end
+  told("the one ends that has no end", one_ends, { repeats_until = "2027-03-31", change = "for_good" }, "Football ends on 31 March. Which one is it?", q("Football") .. ", every Tue 17:00", "Football", "2027-03-02", "2027-04-20",
+    "03-02 17:00 Gym, 03-04 18:00 Gym, 03-09 17:00 Gym, 03-16 17:00 Gym, 03-23 17:00 Gym, 03-30 17:00 Gym")
+  told("they end then already", function()
+    one_ends()
+    W.find("group", 101).meta.repeats_until = "2027-03-05"
+  end, { repeats_until = "2027-03-07", change = "for_good" }, "In the hub already: " .. q("Football") .. " ends on 7 March.", nil, "Football")
+  -- "We stay in the gym until the 19th" is no end of it.
+  told("it is there already", twice_a_week, { date = "2027-02-01", location = "Gym", change = "for_good", repeats_until = "2027-02-19" }, "Football is like that already. Does it end on 19 February?", nil, "Football")
+  told("and with one of them", function() event(101, "Football", "2026-10-06", { repeats = "weekly", time = "17:00", location = "Gym", owner = THEO }) end, { date = "2027-02-02", location = "Gym", change = "for_good", repeats_until = "2027-02-19" },
+    q("Football") .. " is like that already. Does it end on 19 February?", nil, "Football")
+
+  local function camp() event(101, "Football camp", "2027-02-01", { ends_on = "2027-02-05", time = "09:00", location = "Gym", owner = THEO }) end
+  told("a camp that begins a day earlier", camp, { date = "2027-01-31", ends_on = "2027-02-05" }, "Moves " .. q("Football camp") .. ", 1 February to 5 February, to 31 January to 5 February.", "Move it", "Football camp", "2027-01-25", "2027-02-10",
+    "01-31 09:00 Gym, 02-01 - Gym, 02-02 - Gym, 02-03 - Gym, 02-04 - Gym, 02-05 - Gym")
+  local id = told("one that has changed, and may be this one", camp, { date = "2027-01-31", ends_on = "2027-02-05", change = "once" }, "Does this take the place of " .. q("Football camp") .. ", Mon 1 Feb 09:00, Theo?", nil, "Football camp")
+  press(id, 1, "old", "Move it")
+  eq(select(2, save(id)), 200, "")
+  eq(find("Football camp").meta.date .. " " .. find("Football camp").meta.ends_on, "2027-01-31 2027-02-05", "goes until the same day")
+  told("a camp in another week", camp, { date = "2027-02-08", ends_on = "2027-02-12", old_date = "2027-02-01", change = "once" }, "Moves " .. q("Football camp") .. ", 1 February to 5 February, to 8 February to 12 February.", "Move it", "Football camp", "2027-01-25", "2027-02-20",
+    "02-08 09:00 Gym, 02-09 - Gym, 02-10 - Gym, 02-11 - Gym, 02-12 - Gym")
+  told("one day of a camp has a time of its own", camp, { date = "2027-02-03", time = "13:00", location = "Pool", details = "Bring a towel." }, "In the hub already: " .. q("Football camp") .. ", Theo. New: more about it.", "Add to it", "Football camp", "2027-02-02", "2027-02-05",
+    "02-02 - Gym, 02-03 - Gym, 02-04 - Gym")
+end
+
+do -- A shift on another day now: only that one goes, and the new one has its hours.
+  reset()
+  early(101, "2027-01-04", "2027-01-08")
+  there_and_back("a shift that is moved", { { title = "Early shift", shift = "early", date = "2027-01-09", old_date = "2027-01-06", change = "once", about = { "Jonas" } } }, nil, function()
+    eq(days_of("Early shift"), "01-04-01-05, 01-07-01-08, 01-09", "one day of five")
+    for _, row in ipairs(lib.rows) do if row.name == "Early shift" then eq(row.meta.time .. row.meta.time_to, "06:0014:00", "with its hours") end end
+  end)
+  local id = letter({ { title = "Early shift", shift = "early", date = "2027-01-10", old_date = "2027-01-09", change = "once", about = { "Jonas" } } })
+  eq(view_of(id).entries[1].notices[1].text, "Moved from Sat 9 Jan; the hub has no such shift on that day.", "one that the hub does not have is said")
+end
+
 H.finish()

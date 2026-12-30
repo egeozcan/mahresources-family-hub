@@ -89,6 +89,7 @@
         link.textContent = urlText;
         status.append(' ', link);
       }
+      clearOfTheEnd();
       uncover();
     };
     if (shown) {
@@ -136,11 +137,14 @@
   }
 
   // The keyboard of a phone lies over the end of the page, where the message stands: it moves up
-  // by as much as that covers. A page she has zoomed into is smaller for another reason.
+  // by as much as that covers. A page she has zoomed into is smaller for another reason. And where Save stays at the end of
+  // the screen, the message stands over that, unless there is room for it under it.
   const view = window.visualViewport;
-  function aboveKeyboard() {
-    const covered = (view.scale ?? 1) > 1.01 ? 0 : Math.round(innerHeight - view.height - view.offsetTop);
-    toast.style.bottom = covered > 0 ? `calc(1rem + ${covered}px)` : '';
+  function clearOfTheEnd() {
+    const covered = !view || (view.scale ?? 1) > 1.01 ? 0 : Math.round(innerHeight - view.height - view.offsetTop);
+    const bar = root.querySelector('.fh-read-bar')?.getBoundingClientRect();
+    const over = bar && bar.top < innerHeight && innerHeight - covered - bar.bottom < toast.offsetHeight + 24 ? Math.round(innerHeight - bar.top) : 0;
+    toast.style.bottom = Math.max(covered, over) > 0 ? `calc(${over > covered ? '.5rem' : '1rem'} + ${Math.max(covered, over)}px)` : '';
   }
   // The line she types goes up to the top then: what it is read as stands under it, and both are
   // to be seen above the keyboard.
@@ -153,7 +157,7 @@
     if (line) scrollBy({ top: line.getBoundingClientRect().top - (view?.offsetTop ?? 0) - 110, behavior: 'instant' });
   }
   function resized() {
-    if (view) aboveKeyboard();
+    clearOfTheEnd();
     // Turned round, or another window.
     if (innerWidth !== wide) [tall, wide] = [innerHeight, innerWidth];
     tall = Math.max(tall, innerHeight);
@@ -165,7 +169,8 @@
   addEventListener('resize', resized);
   // The next line, with the keyboard still there.
   root.addEventListener('focusin', () => { if (keyboard) requestAnimationFrame(raiseLine); });
-  view?.addEventListener('scroll', aboveKeyboard);
+  view?.addEventListener('scroll', clearOfTheEnd);
+  addEventListener('scroll', () => { if (!toast.hidden) clearOfTheEnd(); }, { passive: true });
 
   // Whether the mouse went to the box. One that was there already, where a row was ticked,
   // and a finger that let go, did not.

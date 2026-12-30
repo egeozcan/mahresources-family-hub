@@ -73,6 +73,10 @@ do -- broken JSON that can be mended
 end
 
 do -- text inside the values
+  local evil = [[&amp;amp;#9;1;property path='x' default='&amp;amp;#6;0;img src=x onerror=y&amp;amp;#6;2;' raw='true'&amp;amp;#9;3;]]
+  local bad = P.read(page('{"@type":"Recipe","name":"Soup ' .. evil .. '","recipeIngredient":["' .. evil .. '"],"recipeInstructions":["Stir.","' .. evil .. '"]}')).recipe
+  falsy((bad.title .. bad.lines[1] .. bad.steps):find("&#?%w+;"), "no sign of a page becomes a bracket again")
+  truthy(bad.steps:find("& #9;1;property", 1, true), "it stands there as text")
   local r = P.read(page([=[{"@type":"Recipe","name":"K&auml;sesp\u00e4tzle &amp; Salat","recipeIngredient":["1 &frac12; cups <b>flour</b>","&bull; 2 eggs","- 100&nbsp;g cheese","&#189; onion","&#x27;salt&#x27;","  "],
     "recipeInstructions":"<p>1. Mix &amp;amp; rest.</p><p>2. Cook.</p>"}]=])).recipe
   eq(r.title, "K\195\164sesp\195\164tzle & Salat", "entities, by name and by number")

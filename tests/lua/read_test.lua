@@ -107,8 +107,30 @@ end
 
 eq(R.tame("[plugin:x y]"), "(plugin:x y)", "no shortcode")
 eq(R.tame("a <b>bold</b> <img src=x onerror=y>"), "a \226\128\185b\226\128\186bold\226\128\185/b\226\128\186 \226\128\185img src=x onerror=y\226\128\186", "no HTML")
-eq(R.tame("&#91;meta path&#93; &lbrack;x&rbrack;; &lt;b&gt;"), "&#91meta path&#93 &lbrackx&rbrack &ltb&gt", "nor one that is written in entities")
-falsy(R.tame("&#91;;meta"):find("&#91;", 1, true), "however many semicolons there are")
+eq(R.tame("&#91;meta path&#93; &lbrack;x&rbrack;; &lt;b&gt;"), "& #91;meta path& #93; & lbrack;x& rbrack;; & lt;b& gt;", "nor one that is written in entities")
+eq(R.tame("H&M, AT&T &amp; Sons; R&D"), "H&M, AT&T & Sons; R&D", "and what is only a sign stays one")
+do -- What the renderer makes of a text: an entity is a sign again, whatever was taken out of it before.
+  local NAMES = { lt = "<", gt = ">", LT = "<", GT = ">", lbrack = "[", lsqb = "[", rbrack = "]", rsqb = "]", amp = "&", AMP = "&", num = "#", semi = ";" }
+  local function rendered(text)
+    return (text:gsub("&#[xX](%x+);", function(n) return tonumber(n, 16) < 128 and string.char(tonumber(n, 16)) or "?" end):gsub("&#(%d+);", function(n) return tonumber(n) < 128 and string.char(tonumber(n)) or "?" end):gsub("&(%a+);", NAMES))
+  end
+  eq(rendered("&#9" .. "1;&#x5B;&lbrack;&lt;"), "[[[<", "")
+  for _, text in ipairs({ "&#9;1;mrql x&#9;3;", "&#6;0;img src=x&#6;2;", "&#&#9;1;", "&&#91;", "&am&amp;p;#91;", "&amp;#91;", "&amp;amp;#91;", "&\226\128\139#91;", "&#\0009\1;1;", "&#9\194\1551;", "&#91", "&lbrack", "&l&lt;t;", "&#x5;b;", "&lt;;;" }) do
+    for _, whole in ipairs({ R.tame(text), R.tame(text, 100, true), R.tame(text) .. "; " .. R.tame(text) }) do falsy(rendered(whole):find("[%[%]<>]"), "no bracket comes back: " .. text) end
+  end
+  -- And of whatever can be put together from its pieces.
+  local PIECES, seed, back = { "&", "#", ";", "9", "1", "91", "93", "60", "x5b", "lt", "gt", "lbrack", "amp", " ", "\n", "\t", "\226\128\139", "\1", "\194\155", "[", "<", "&amp;", "&#" }, 7, 0
+  for _ = 1, 4000 do
+    local text = {}
+    for i = 1, 3 + seed % 9 do
+      seed = (seed * 1103 + 12345) % 1000003
+      text[i] = PIECES[seed % #PIECES + 1]
+    end
+    text = table.concat(text)
+    if rendered(R.tame(text, 100, seed % 2 == 0) .. "; "):find("[%[%]<>]") then back = back + 1 end
+  end
+  eq(back, 0, "in 4000 of them")
+end
 eq(R.tame("![x](https://example.org/a.png)"), "!(x)(https://example.org/a.png)", "no picture from elsewhere")
 eq(R.tame("one\0\7\27 two\226\128\174\226\128\139 three"), "one two three", "nothing that cannot be seen")
 eq(R.tame("one\194\133\194\155 two"), "one two", "in either set of control characters")
@@ -967,8 +989,8 @@ do
   falsy(FH.json.encode(reading):find("[%[%]<>]%a*[%s:=]*script"), "no script in the reading")
   for _, e in ipairs(reading.entries) do
     for name, v in pairs(e) do
-      if type(v) == "string" then falsy(v:find("[%[%]<>]"), "no bracket in " .. name) end
-      for _, line in ipairs(type(v) == "table" and v or {}) do falsy(tostring(line):find("[%[%]<>]"), "nor in the lines of " .. name) end
+      if type(v) == "string" then falsy(v:find("[%[%]<>]") or v:find("&#?%w+;"), "no bracket in " .. name) end
+      for _, line in ipairs(type(v) == "table" and v or {}) do falsy(tostring(line):find("[%[%]<>]") or tostring(line):find("&#?%w+;"), "nor in the lines of " .. name) end
     end
   end
   eq(names_of(bad.about), tostring(THEO), "nobody but those who were sent")
