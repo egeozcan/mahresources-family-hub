@@ -82,6 +82,23 @@ async function choose(page: Page, ...names: string[]) {
   await expect(needs(page)).toBeVisible();
 }
 
+test('a list on paper is read from its photo, looked over and put on the list', async ({ browser }) => {
+  const { page, close } = await shopping(browser);
+  reading!.ai.answers({ entries: [{ n: 1, kind: 'shopping', lines: ['2 l milk', 'dishwasher salt', 'bread'], quote: 'milk 2 l', files: [1] }] });
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'From a photo, with AI' }).click()]);
+  await chooser.setFiles(await photoOf(page, ['milk 2 l', 'dishwasher salt', 'bread']));
+  await expect(review(page).locator('main')).toContainText('This is a shopping list.');
+  expect(reading!.ai.requests).toHaveLength(0);
+  await pressSend(page);
+  await page.waitForURL(/\/read\?id=/);
+  await expect(page.locator('#read-1')).toContainText('dishwasher salt');
+  await page.locator('#read-save').click();
+  await page.locator('#read').getByRole('link', { name: 'To buy' }).click();
+  await page.waitForURL(/\/shopping$/);
+  for (const thing of ['2 l milk', 'dishwasher salt', 'bread']) await expect(page.locator('#to-buy')).toContainText(thing);
+  await close();
+});
+
 test('several recipes become one list, and one undo takes it back', async ({ browser }) => {
   const { page, close } = await shopping(browser);
   await checkState(page, 'shopping', '.fh-shop__add');

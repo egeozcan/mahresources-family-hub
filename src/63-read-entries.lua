@@ -156,6 +156,7 @@ local function by_box(v, does, files, env)
         local gone = take_off(item, item.day, env)
         if gone.undo then out.undo = A.undo_with(out.undo, ops_of(gone.undo), true) end
     end
+    if v.kind == "shopping" then out.url = FH.shopping.PATH end
     return out
 end
 NEW.event, NEW.todo, NEW.shopping, NEW.note = by_box, by_box, by_box, by_box

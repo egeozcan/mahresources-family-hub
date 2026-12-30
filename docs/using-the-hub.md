@@ -466,13 +466,13 @@ A letter from school, an appointment card, a receipt, a page of a cookbook: phot
 
 - Choose photos in the box, and "Read what is on it with AI" appears below them. What stands in the box goes along as a hint ("this is for Theo").
 - "Read a letter, a card or a PDF with AI" below the box leads to a page for up to six photos or PDFs, or for a pasted text of up to 20,000 characters. When you paste something long into the box, it offers that too.
-- The camera beside the field on Shopping reads a handwritten list.
+- "From a photo, with AI" below the field on Shopping reads a list on paper.
 - A picture or PDF that is in the library already has "Read into the Family hub with AI" among its actions; so do the rows of "To file" and of the Inbox.
 
 **Checking what was read**
 
 - Each entry says what it becomes, its facts in one line and the words it was read from. "Change" unfolds its fields, and the kind can be another one. Untick what you do not want.
-- An entry that says "Question" waits for one answer: which day, whose it is, whether it is the one that the hub has already. Save becomes "Go to the open question" until all of them are answered, and "Leave it out" is always one of the answers.
+- An entry that says "Question" waits for one answer: which day, whose it is, whether it is the one that the hub has already. Instead of Save there is "Go to the next question" until all of them are answered, and "Leave it out" is always one of the answers.
 - The hub checks the AI where it can: a Friday that is no Friday, a date without a year, a day that has passed, somebody's allergy.
 - What is there already is found again. A trip that you typed yesterday gets what the letter adds: the time, the place, what to bring. A letter that moves or calls off something changes the entry that is there, of a series one time or from then on, as the letter says. Another child's evening is never taken for it.
 - A roster of shifts becomes his shifts; equal ones on days in a row become one entry. A shift without hours takes those of the last one of its kind.

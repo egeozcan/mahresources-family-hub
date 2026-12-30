@@ -11,7 +11,7 @@
 --                    &got=a.b                    the readings with ingredients for some of them
 --                    &flip=15                    those of which the tick for writing them into their recipe is not as it came
 --
---   FH.from_recipes.link_html(env)       the way there, below the field of the page
+--   FH.from_recipes.link_html(env)       the way there, below the field of the page, and beside it that for a list on paper
 --   FH.from_recipes.html(env)            the panel, or ""
 --   FH.from_recipes.read(text), .text(picks), .url(picks, got)
 --   FH.from_recipes.sum_up(env, picks, o)   what they need, as { rows, dishes, bare, found }
@@ -94,8 +94,8 @@ end
 -- ---------------------------------------------------------------------------
 
 function F.link_html(env)
-    if not FH.core.carrier_id(env.tax, "recipe") then return "" end
-    return '<div class="fh-actions fh-from-recipes">' .. U.link(S.PATH .. "?from=recipes#from-recipes", "From recipes", "fh-btn") .. "</div>"
+    local ways = (FH.core.carrier_id(env.tax, "recipe") and U.link(S.PATH .. "?from=recipes#from-recipes", "From recipes", "fh-btn") or "") .. FH.read.list_html(env)
+    return ways ~= "" and '<div class="fh-actions fh-from-recipes">' .. ways .. "</div>" or ""
 end
 
 local function count_button(id, label, words)

@@ -5,6 +5,7 @@
 --
 --   FH.read.box_html(env)       the line under the photos of the capture box
 --   FH.read.way_in_html(env)    the way to the read page, below the box on Today
+--   FH.read.list_html(env)      "From a photo, with AI" on the Shopping page
 --   FH.read.waiting_html(env)   "1 letter read, not saved yet", at the top of the day
 --   FH.read.file_button(env, row)  "Read with AI" for a file of the inbox and of "To file"
 --   FH.read.admin_html()        why there is no AI here, for the administrator
@@ -55,6 +56,13 @@ function R.way_in_html(env)
     local can = able(env)
     if not can.available or not env.can_write then return "" end
     return '<p class="fh-read-way">' .. U.link(R.PATH, "Read " .. what_goes(can) .. " with AI") .. "</p>"
+end
+
+-- On the Shopping page: the photo of a list on paper, whose lines are looked over like everything else that was read.
+function R.list_html(env)
+    if not able(env).images then return "" end
+    env.reads = true
+    return '<button type="button" class="fh-btn" data-read-list>From a photo, with AI</button><input type="file" hidden multiple tabindex="-1" aria-hidden="true" accept="image/*">'
 end
 
 local READABLE = {

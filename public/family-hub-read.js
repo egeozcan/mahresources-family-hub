@@ -3,6 +3,7 @@
 // something that was read (env.reads in src/35-ui.lua). What goes to an AI, and when, is the
 // host's window; this file starts it with mahAgent.run and shows what came back.
 (() => {
+  'use strict'; // or a function inside a block takes the place of one with the same name outside of it
   const hub = window.FamilyHub;
   const root = document.querySelector('.fh-hub');
   if (!hub || !root) return;
@@ -203,6 +204,23 @@
       const button = event.target.closest('[data-read-library]');
       if (!button) return;
       const answer = await ask({ params: {}, resources: [Number(button.dataset.readLibrary)] });
+      if (answer?.status === 'done') leaveFor(answer);
+    });
+
+    // ---- A list on paper, on the Shopping page ----
+    root.addEventListener('click', (event) => event.target.closest('[data-read-list]')?.nextElementSibling.click());
+    root.addEventListener('change', async (event) => {
+      const picker = event.target;
+      if (!picker.previousElementSibling?.matches('[data-read-list]') || !picker.files.length) return;
+      const files = [...picker.files];
+      picker.value = '';
+      const many = tooMany(files);
+      if (many) {
+        hub.say(many, { bad: true });
+        return;
+      }
+      const key = await putAside(files, '');
+      const answer = await ask({ params: { key, note: 'This is a shopping list.', text: '' }, files });
       if (answer?.status === 'done') leaveFor(answer);
     });
 

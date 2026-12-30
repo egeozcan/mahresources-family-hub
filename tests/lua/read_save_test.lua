@@ -769,6 +769,7 @@ do -- a line of the shopping list has grown since
   local id = letter({ { kind = "shopping", title = "To buy", lines = { "2 eggs", "milk" } } })
   save(id)
   local list = find("Shopping")
+  eq(saved(id)[1].url, "/plugins/family-hub/shopping", "with the way to the list")
   for _, item in ipairs(list.blocks[1].content.items) do if item.label == "2 eggs" then item.label = "6 eggs" end end
   local out = undo(id)
   eq(out.message, "Undone, but for " .. q("To buy") .. ", which was changed since.", "")

@@ -49472,6 +49472,7 @@ do
 --
 --   FH.read.box_html(env)       the line under the photos of the capture box
 --   FH.read.way_in_html(env)    the way to the read page, below the box on Today
+--   FH.read.list_html(env)      "From a photo, with AI" on the Shopping page
 --   FH.read.waiting_html(env)   "1 letter read, not saved yet", at the top of the day
 --   FH.read.file_button(env, row)  "Read with AI" for a file of the inbox and of "To file"
 --   FH.read.admin_html()        why there is no AI here, for the administrator
@@ -49522,6 +49523,13 @@ function R.way_in_html(env)
     local can = able(env)
     if not can.available or not env.can_write then return "" end
     return '<p class="fh-read-way">' .. U.link(R.PATH, "Read " .. what_goes(can) .. " with AI") .. "</p>"
+end
+
+-- On the Shopping page: the photo of a list on paper, whose lines are looked over like everything else that was read.
+function R.list_html(env)
+    if not able(env).images then return "" end
+    env.reads = true
+    return '<button type="button" class="fh-btn" data-read-list>From a photo, with AI</button><input type="file" hidden multiple tabindex="-1" aria-hidden="true" accept="image/*">'
 end
 
 local READABLE = {
@@ -50394,6 +50402,7 @@ local function by_box(v, does, files, env)
         local gone = take_off(item, item.day, env)
         if gone.undo then out.undo = A.undo_with(out.undo, ops_of(gone.undo), true) end
     end
+    if v.kind == "shopping" then out.url = FH.shopping.PATH end
     return out
 end
 NEW.event, NEW.todo, NEW.shopping, NEW.note = by_box, by_box, by_box, by_box
@@ -51943,7 +51952,7 @@ do
 --                    &got=a.b                    the readings with ingredients for some of them
 --                    &flip=15                    those of which the tick for writing them into their recipe is not as it came
 --
---   FH.from_recipes.link_html(env)       the way there, below the field of the page
+--   FH.from_recipes.link_html(env)       the way there, below the field of the page, and beside it that for a list on paper
 --   FH.from_recipes.html(env)            the panel, or ""
 --   FH.from_recipes.read(text), .text(picks), .url(picks, got)
 --   FH.from_recipes.sum_up(env, picks, o)   what they need, as { rows, dishes, bare, found }
@@ -52026,8 +52035,8 @@ end
 -- ---------------------------------------------------------------------------
 
 function F.link_html(env)
-    if not FH.core.carrier_id(env.tax, "recipe") then return "" end
-    return '<div class="fh-actions fh-from-recipes">' .. U.link(S.PATH .. "?from=recipes#from-recipes", "From recipes", "fh-btn") .. "</div>"
+    local ways = (FH.core.carrier_id(env.tax, "recipe") and U.link(S.PATH .. "?from=recipes#from-recipes", "From recipes", "fh-btn") or "") .. FH.read.list_html(env)
+    return ways ~= "" and '<div class="fh-actions fh-from-recipes">' .. ways .. "</div>" or ""
 end
 
 local function count_button(id, label, words)
