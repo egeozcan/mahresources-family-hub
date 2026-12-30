@@ -609,6 +609,9 @@ holds those that ask for neither a recipe nor a thing to buy (op `dish_nothing`)
 its link, for how many it is, the lines of the ingredients, and those under the heading of the steps. Only these lines are replaced, an
 ingredient she did not touch keeps its Markdown, and what does not stand in one piece has no field. The
 browser sends what she changed with what stood there (`was_`), and a newer text refuses it, as with the memories.
+`recipe_add` and `recipe_change` take the same fields: `name`, `link`, `servings`, `prep_minutes`, `cook_minutes`, `meal`, `ingredients` and
+`how`. `meal` is the course of the carrier, or "dinner" (the main one, which a new recipe goes without) or "other" (no dinner, and nobody said
+which); the numbers are read as they are typed ("4-6 people", "1 h 20"). All of them stand in one undo, `facts` of `recipe_back`.
 `recipes` on the plan names which recipes the words of its dinners mean, a line each ("12 Fried
 rice"). A read of the plans asks for those ids along with the names, and `W.follow_names` puts the
 new name into the words when one was renamed; the next change to the plan stores it. A hook cannot
@@ -621,7 +624,7 @@ puts the same one behind the line on Today and Shopping, with a small view of th
 (`week_view`) from what `weeks_shown` has read for the page already.
 Up to three missing ingredients are named (`W.NAMED`); of more the number leads to `#week-shop`.
 What is counted is bought whole (`Q.whole`); recipes and the days gone by keep their halves.
-Of several lines for one thing, one is labelled with the dinner (`Q.alike`). What stands there goes to the earliest dinners (`W.lacking`),
+The op `week_add` puts there what the days `from` to `to` of a week lack, or only its single `days`. Of several lines for one thing, one is labelled with the dinner (`Q.alike`). What stands there goes to the earliest dinners (`W.lacking`),
 also when it does not reach the others.
 Tinned, frozen and dried things have a key of their own (`set_key` in `src/49-recipes.lua`), tinned ones
 only where the bare word can be a fresh thing (`FH.shelves.fresh`): "2 tins of chickpeas" are chickpeas.

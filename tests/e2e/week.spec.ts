@@ -2631,7 +2631,7 @@ test('a long dinner name stays inside the panels, and all recipes can be read on
   const form = page.locator('#recipe-form');
   await form.getByLabel('Name of the dish').fill('Walnut loaf');
   await page.locator('#recipe-more-open').click();
-  await form.getByLabel('What it is').selectOption('other');
+  await form.getByLabel('What it is').selectOption('baking');
   await form.getByLabel('For how many').fill('a few');
   await form.getByRole('button', { name: 'Save the recipe' }).click();
   await expect(status()).toContainText('Write a number');
@@ -3020,7 +3020,7 @@ test('a cake goes on the shopping list without a day, and Shopping knows the rec
   await form.getByLabel('Name of the dish').fill('Quince cake');
   await form.getByLabel('Ingredients, one per line').fill('3 quinces\n1 tbsp mixed nuts');
   await page.locator('#recipe-more-open').click();
-  await form.getByLabel('What it is').selectOption('other');
+  await form.getByLabel('What it is').selectOption('baking');
   await page.locator('#recipe-save').click();
   await expect(page.locator('#fh-toast').getByRole('button', { name: 'Put its ingredients on the list' })).toBeVisible();
   await page.locator('#recipes-list').getByRole('button', { name: 'Onto the list: the ingredients of Quince cake' }).click();
