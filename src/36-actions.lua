@@ -579,7 +579,10 @@ end
 local function in_full(read, text)
     local out = {}
     if read.note or text then out[1] = read.note or text end
-    if read.bring and not (read.note and read.note:find(read.bring[2] or "", 1, true)) then
+    -- (The words of a letter may name all of it, or only the first.)
+    local there = read.note ~= nil
+    for i = 2, #(read.bring or {}) do if not (read.note and read.note:find(read.bring[i], 1, true)) then there = false end end
+    if read.bring and not there then
         out[#out + 1] = #read.bring == 2 and read.bring[1] .. " " .. read.bring[2] or read.bring[1] .. "\n- " .. table.concat(read.bring, "\n- ", 2)
     end
     return #out > 0 and table.concat(out, "\n\n") or nil

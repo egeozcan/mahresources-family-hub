@@ -7538,6 +7538,28 @@ function C.to_bring(line, letter)
     return trim((line:sub(1, stop):gsub(":%s*$", ""))) .. ":", (rest:gsub("(%a%a)%.$", "%1"))
 end
 
+-- What there is to bring, out of the description of an entry: { heading, thing, ... } like `read.bring`, or nil. The things
+-- stand behind the heading, or below it with a sign in front or a few words each, up to the next empty line.
+function C.bring_in(text)
+    local out, signs = nil, false
+    for line in (tostring(text or ""):gsub("\r\n?", "\n") .. "\n"):gmatch("([^\n]*)\n") do
+        line = trim(line)
+        local bare = line:gsub("^[%-%*]%s+", ""):gsub("^\226\128\162%s*", "")
+        if out then
+            local sign = bare ~= line
+            if line == "" and #out > 1 or line ~= "" and not sign and (signs or #line >= 40 or C.says_when(line)) then break end
+            signs = signs or sign
+            if line ~= "" then out[#out + 1] = bare end
+        else
+            local head, rest = C.to_bring(bare, true)
+            if head then out = rest ~= "" and { head, rest } or { head } end
+            -- All of it is on that line.
+            if head and rest ~= "" then break end
+        end
+    end
+    return out and out[2] and out or nil
+end
+
 -- "... is on Friday" says no more than "... on Friday".
 local IS_ON = { "%s+is%s+on%s+()", "%s+will%s+be%s+on%s+()", "%s+takes%s+place%s+on%s+()", "%s+will%s+take%s+place%s+on%s+()", "%s+is%s+taking%s+place%s+on%s+()" }
 -- "..., please rsvp by 3 Jan!"
@@ -14514,7 +14536,10 @@ end
 local function in_full(read, text)
     local out = {}
     if read.note or text then out[1] = read.note or text end
-    if read.bring and not (read.note and read.note:find(read.bring[2] or "", 1, true)) then
+    -- (The words of a letter may name all of it, or only the first.)
+    local there = read.note ~= nil
+    for i = 2, #(read.bring or {}) do if not (read.note and read.note:find(read.bring[i], 1, true)) then there = false end end
+    if read.bring and not there then
         out[#out + 1] = #read.bring == 2 and read.bring[1] .. " " .. read.bring[2] or read.bring[1] .. "\n- " .. table.concat(read.bring, "\n- ", 2)
     end
     return #out > 0 and table.concat(out, "\n\n") or nil
@@ -21625,7 +21650,7 @@ function H.make_item(rule, row, date, days, owners)
         rule = rule.id, carrier = rule.carrier, chip = spec and spec.name or rule.carrier,
         label = rule.label, date = date, days = days,
         title = H.owned_title(row.name or "", owner), url = url_of(row),
-        owner_id = row.ownerId, key = rule.carrier .. ":" .. int(row.id), id = row.id,
+        owner_id = row.ownerId, key = rule.carrier .. ":" .. int(row.id), id = row.id, text = row.description,
     }
     if rule.carrier == "todo" then
         item.repeats, item.due, item.title = meta_of(row).repeats, date, row.name or ""
@@ -21666,7 +21691,7 @@ local function recurring_item(rule, row, date, days, years, year_unknown, owners
         item.label = "Birthday"
     else
         local meta = meta_of(row)
-        item.title, item.time, item.repeats = row.name or "", H.event_time(meta), FH.rules.event_repeats(meta)
+        item.title, item.text, item.time, item.repeats = row.name or "", row.description, H.event_time(meta), FH.rules.event_repeats(meta)
         item.time_to, item.shift = item.time and H.event_time({ time = meta.time_to }) or nil, meta.kind == "shift"
         item.location = type(meta.location) == "string" and meta.location ~= "" and meta.location or nil
         item.round = iso_day(meta.date)
@@ -23386,6 +23411,18 @@ end
 -- What is let go a day after it was missed, on that day: it may still be ticked, and is nothing to be red about.
 function H.barely_late(item) return item.late == 1 and item.let_go == true end
 
+-- "Please bring: rain jacket, a snack and a drink", from the description of what is on: she looks for it on her way out,
+-- and not on the page of the entry. nil when it says nothing of the kind.
+H.BRING_MAX = 160
+function H.bring_text(text)
+    if type(text) ~= "string" or text == "" then return nil end
+    local bring = FH.capture.bring_in(text)
+    if not bring then return nil end
+    local out = bring[1] .. " " .. table.concat(bring, ", ", 2)
+    if #out <= H.BRING_MAX then return out end
+    return (out:sub(1, H.BRING_MAX - 3):gsub("[\194-\244][\128-\191]*$", ""):gsub("[%s,]+%S*$", "")) .. "…"
+end
+
 function H.item_html(item, env, scope)
     scope = scope or "up"
     local by_day = scope ~= "up" and scope ~= "due"
@@ -23453,7 +23490,11 @@ function H.item_html(item, env, scope)
     local below = {}
     for i, clash in ipairs(item.clashes or {}) do below[i] = '<span class="fh-clash"><span class="fh-due fh-due--soon">' .. esc(clash) .. "</span></span>" end
     if item.may_be_away then below[#below + 1] = '<span class="fh-clash fh-muted">' .. esc(item.may_be_away) .. "</span>" end
-    if item.location and (scope == "today" or scope == "tomorrow") then table.insert(below, 1, '<span class="fh-clash fh-muted">' .. esc(item.location) .. "</span>") end
+    if scope == "today" or scope == "tomorrow" then
+        local bring = H.bring_text(item.text)
+        if bring then table.insert(below, 1, '<span class="fh-clash fh-muted">' .. esc(bring) .. "</span>") end
+        if item.location then table.insert(below, 1, '<span class="fh-clash fh-muted">' .. esc(item.location) .. "</span>") end
+    end
     if item.note then meta[#meta + 1] = "<span>" .. esc(item.note) .. "</span>" end
     if item.rule == "person_birthday" and scope ~= "week" then
         -- "Sandra Example, Paul's mother".

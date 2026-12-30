@@ -2853,6 +2853,13 @@ do
   local trip = lib.group[r.undo.id]
   eq(trip.name .. " " .. trip.meta.time, "school trip to the zoo 08:15", "saved as one")
   eq(trip.description, "the school trip to the zoo is on Friday 8 January at 8:15.\n\nPlease bring:\n- 12 EUR\n- a packed lunch\n- rain clothes", "with the list in its description")
+  -- The list is left out of the description only when the words of the letter have all of it.
+  local words = "the school trip to the zoo is on Friday 8 January at 8:15 and all of you need a snack"
+  for list, want in pairs({ ["a snack"] = words, ["a snack\n- rain clothes"] = words .. "\n\nPlease bring:\n- a snack\n- rain clothes" }) do
+    r = send({ op = "capture", text = "Dear parents,\n" .. words .. "\nPlease bring:\n- " .. list .. "\nKind regards,\nMrs Brandt" })
+    eq(lib.group[r.undo.id].description, want, "to bring: " .. list)
+    send(r.undo)
+  end
   seen = parse("Liebe Eltern,\nAusflug am 8. Januar um 8:15\nBitte mitbringen:\nHausschuhe\nBrotdose\nElternabend am 14.1. 19:00\nViele Grüße\nFrau Brandt")
   eq(#seen.rows .. " " .. seen.rows[1].says .. " | " .. seen.rows[2].says, "2 Ausflug · Fri 8 Jan 08:15 · nobody yet · to bring: Hausschuhe, Brotdose | Elternabend · Thu 14 Jan 19:00 · nobody yet", "in German, and what follows is read on")
   eq(table.concat(seen.rows[1].lines, ","), "2,3,4,5", "the list goes with its entry")

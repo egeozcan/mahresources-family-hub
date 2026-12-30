@@ -429,6 +429,32 @@ do
   for _, it in ipairs(week) do if it.projected then projected = projected + 1 end end
   eq(projected, 6, "later rounds of the daily job are marked")
 
+  -- What there is to bring stands under the row on the day and the day before, as the description has it.
+  local bring = "The class goes to the zoo.\n\nPlease bring:\n- rain <jacket>\n- a snack\n\nBack at 13:00."
+  data.events.items[4] = event(73, "Zoo", { date = "2026-12-21", time = "08:15", location = "School gate" }, 1)
+  data.events.items[4].description = bring
+  data.todos.items[4] = todo(83, "Swimming lesson", { due = "2026-12-20" })
+  data.todos.items[4].description = "Bitte mitbringen: Badekappe und Handtuch."
+  local rows, env = {}, { today = TODAY, people = {} }
+  for _, it in ipairs(Hub.agenda(TODAY, data, TODAY, "2026-12-22")) do rows[it.title] = it end
+  local zoo = Hub.item_html(rows.Zoo, env, "tomorrow")
+  truthy(zoo:find('<span class="fh-clash fh-muted">School gate</span><span class="fh-clash fh-muted">Please bring: rain &lt;jacket&gt;, a snack</span>', 1, true), zoo)
+  truthy(Hub.item_html(rows["Swimming lesson"], env, "today"):find(">Bitte mitbringen: Badekappe und Handtuch</span>", 1, true), "of a to-do, in the words of the letter")
+  eq(Hub.item_html(rows.Zoo, env, "week"):find("Please bring", 1, true), nil, "the week has no room for it")
+  rows.Zoo.text = "Please bring:\n- " .. ("Gummistiefel für Größe 31, "):rep(12)
+  local long = Hub.item_html(rows.Zoo, env, "today"):match("Please bring[^<]*")
+  truthy(#long <= Hub.BRING_MAX and long:find(" für…$"), "a long list is cut between two words: " .. tostring(long))
+  data.events.items[4], data.todos.items[4] = nil, nil
+  for text, want in pairs({
+    ["Please bring slippers and a snack."] = "Please bring: slippers and a snack",
+    ["Zoo trip\r\nWhat to bring:\r\nslippers\r\na snack\r\n\r\nThe bus leaves at 8:15"] = "What to bring: slippers, a snack",
+    ["Please bring:\n- slippers\nWe meet at the gate"] = "Please bring: slippers",
+    ["Bitte mitbringen:\n\n• Hausschuhe\n• Brotdose"] = "Bitte mitbringen: Hausschuhe, Brotdose",
+    ["Please bring the form back by Friday"] = false, ["Please bring:"] = false, ["Bring the car to the garage"] = false, [""] = false,
+  }) do
+    eq(Hub.bring_text(text) or false, want, text)
+  end
+
   local grid = Hub.agenda(TODAY, data, "2026-12-01", "2027-01-01", { as_dated = true })
   eq(on(grid, "2026-12-17"), "Late form", "the month grid keeps a late to-do on its day")
   eq(on(grid, "2026-12-15"), "17:00 Climbing", "and shows every round of a weekly event")

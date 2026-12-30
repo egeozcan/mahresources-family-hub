@@ -100,6 +100,28 @@ function C.to_bring(line, letter)
     return trim((line:sub(1, stop):gsub(":%s*$", ""))) .. ":", (rest:gsub("(%a%a)%.$", "%1"))
 end
 
+-- What there is to bring, out of the description of an entry: { heading, thing, ... } like `read.bring`, or nil. The things
+-- stand behind the heading, or below it with a sign in front or a few words each, up to the next empty line.
+function C.bring_in(text)
+    local out, signs = nil, false
+    for line in (tostring(text or ""):gsub("\r\n?", "\n") .. "\n"):gmatch("([^\n]*)\n") do
+        line = trim(line)
+        local bare = line:gsub("^[%-%*]%s+", ""):gsub("^\226\128\162%s*", "")
+        if out then
+            local sign = bare ~= line
+            if line == "" and #out > 1 or line ~= "" and not sign and (signs or #line >= 40 or C.says_when(line)) then break end
+            signs = signs or sign
+            if line ~= "" then out[#out + 1] = bare end
+        else
+            local head, rest = C.to_bring(bare, true)
+            if head then out = rest ~= "" and { head, rest } or { head } end
+            -- All of it is on that line.
+            if head and rest ~= "" then break end
+        end
+    end
+    return out and out[2] and out or nil
+end
+
 -- "... is on Friday" says no more than "... on Friday".
 local IS_ON = { "%s+is%s+on%s+()", "%s+will%s+be%s+on%s+()", "%s+takes%s+place%s+on%s+()", "%s+will%s+take%s+place%s+on%s+()", "%s+is%s+taking%s+place%s+on%s+()" }
 -- "..., please rsvp by 3 Jan!"
