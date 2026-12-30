@@ -147,6 +147,14 @@ H.eq(reads_new("  local a, b = b, a"), nil, "nor new locals")
 H.eq(reads_new("  t.a, t.b = t.b, t.a"), nil, "nor fields")
 H.eq(reads_new("  best, at = part, round"), nil, "nor other values")
 
+-- `for line in (f(x) .. "\n"):gmatch(p) do` raises: the text has to be in a local first. (`(x .. "\n")` is fine.)
+local function joins_a_call(line)
+  return line:find("%f[%w]for [%w_, ]+ in %(.-[%w_]%b()%s*%.%..*%):gmatch%(") ~= nil
+end
+H.eq(joins_a_call('for a in (tostring(b):gsub("", "") .. ""):gmatch("") do'), true, "the rule finds one")
+H.eq(joins_a_call('for a in (b .. ""):gmatch("") do'), false, "and no plain text")
+H.eq(joins_a_call('for a in ((c and "" or b) .. ""):gmatch("") do'), false, "in brackets or not")
+
 for _, path in ipairs(files) do
   local code = code_only(read(path))
   for _, rule in ipairs(banned) do
@@ -160,6 +168,7 @@ for _, path in ipairs(files) do
   end
   for line in code:gmatch("[^\n]+") do
     H.eq(keeps_old(line), nil, path .. " may keep an old value: " .. line)
+    H.eq(joins_a_call(line), false, path .. " loops over a call and more: " .. line)
     H.eq(reads_new(line), nil, path .. " reads a local after setting it in one assignment (FH.util.swap): " .. line)
   end
   -- The VM allows 200 live locals. Each source file is its own do-block in

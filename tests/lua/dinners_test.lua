@@ -1200,7 +1200,7 @@ do
   recipe("Banana bread", "- 3 bananas")
   id = next(host.stores.note)
   truthy(W.body(env(TODAY, { change = tostring(id) })):find('<option value="other" selected>No dinner</option>', 1, true), "what only its name says stays unsaid")
-  eq(run("recipe_change", { id = id, meal = "breakfast", was_meal = "other" }).message .. meta().course, "Banana bread saved.breakfast", "until she says it")
+  eq(run("recipe_change", { id = id, meal = "breakfast", was_meal = "other" }).message .. P.decode(host.stores.note[id].meta).course, "Banana bread saved.breakfast", "until she says it")
   start()
   run("recipe_add", { name = "Porridge", meal = "other", ingredients = "100 g oats", week = NEXT })
   eq(meta and P.decode(host.stores.note[next(host.stores.note)].meta).course, "baking", "a new one, too")
