@@ -3068,7 +3068,7 @@
       drawAsk(ask, next, async ({ op, set, clears }, button) => {
         if (op) {
           const line = text.value;
-          if (await act(op, button) && text.value === line) (clears ? clear : read)();
+          if (await act(op, button) && text.value === line) (clears ? clearCapture : read)();
           return;
         }
         for (const [name, value] of Object.entries(set)) {
