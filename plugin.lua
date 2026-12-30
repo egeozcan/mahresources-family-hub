@@ -49869,12 +49869,16 @@ local function thumbs_html(reading, v)
     return table.concat(out)
 end
 
+-- (A list has no name of its own.)
+local function title_of(v)
+    return v.kind == "shopping" and count(#(v.lines or {}), "thing") .. " for the shopping list" or v.title
+end
+
 local function entry_html(e, one, reading, env)
     local v = one.entry
     local n = int(v.n)
     local id, kind = "read-" .. n, R.KIND[v.kind].label
-    -- (A list has no name of its own.)
-    local title = v.kind == "shopping" and count(#(v.lines or {}), "thing") .. " for the shopping list" or v.title
+    local title = title_of(v)
     if v.kind == "event" and v.shift then kind = "Shift" end
     local notes, calm = {}, {}
     for _, note in ipairs(one.notices) do
@@ -49905,7 +49909,7 @@ local function keep_html(reading, view)
     local files, out, titles, owners = R.files_to(reading, view), {}, {}, {}
     for _, one in ipairs(view.entries) do
         local v = one.entry
-        titles[v.n], owners[v.n] = v.title, type(v.about) == "table" and v.about[1] or v.whose
+        titles[v.n], owners[v.n] = title_of(v), type(v.about) == "table" and v.about[1] or v.whose
     end
     for _, file in ipairs(files) do
         local name = #files > 1 and file_name(reading, file.n) or nil
@@ -50035,8 +50039,8 @@ local function saved_html(reading, env)
         if not by[v.n] and not one.yours then
             local id, notes, add = "read-" .. int(v.n), {}, one.does.what == "nothing" and "Add it anyway" or "Add it"
             for _, note in ipairs(one.notices) do if note.key ~= "also" and (note.question or not note.choices) then notes[#notes + 1] = R.note_html(v.n, note) end end
-            left[#left + 1] = '<li class="fh-read-left" id="' .. id .. '" data-key="' .. id .. '" data-read-entry="' .. int(v.n) .. '"><form id="' .. id .. '-form" autocomplete="off"><div class="fh-read-left__row"><div><span class="fh-read-kind">' .. esc(R.KIND[v.kind].label) .. (one.does.what == "nothing" and ", in the hub already" or "") .. '</span><p class="fh-read-title" id="' .. id .. '-title">' .. esc(v.title) .. "</p>" .. (DATED[v.kind] and facts_html(v, env) or "") .. "</div>"
-                .. (not one.open and '<button type="button" class="fh-btn" data-read-add="' .. int(v.n) .. '" id="' .. id .. '-add" aria-label="' .. esc(add .. ": " .. v.title) .. '">' .. add .. "</button>" or "") .. "</div>" .. table.concat(notes) .. "</form></li>"
+            left[#left + 1] = '<li class="fh-read-left" id="' .. id .. '" data-key="' .. id .. '" data-read-entry="' .. int(v.n) .. '"><form id="' .. id .. '-form" autocomplete="off"><div class="fh-read-left__row"><div><span class="fh-read-kind">' .. esc(R.KIND[v.kind].label) .. (one.does.what == "nothing" and ", in the hub already" or "") .. '</span><p class="fh-read-title" id="' .. id .. '-title">' .. esc(title_of(v)) .. "</p>" .. (DATED[v.kind] and facts_html(v, env) or "") .. "</div>"
+                .. (not one.open and '<button type="button" class="fh-btn" data-read-add="' .. int(v.n) .. '" id="' .. id .. '-add" aria-label="' .. esc(add .. ": " .. title_of(v)) .. '">' .. add .. "</button>" or "") .. "</div>" .. table.concat(notes) .. "</form></li>"
         elseif one.yours then
             for _, note in ipairs(one.notices) do if note.key == "trip" then rows[#rows + 1] = '<li class="fh-read-done" data-key="yours-' .. int(v.n) .. '"><span class="fh-read-done__tick" aria-hidden="true">→</span><div><p class="fh-read-title">Yours to change</p>' .. R.note_html(v.n, note) .. "</div></li>" end end
         end

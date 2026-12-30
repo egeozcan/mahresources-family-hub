@@ -6,7 +6,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { offerAI, Reading, startReading } from '../fixtures/ai';
 import { day, HUB_PATH, letter, own, pdfFile, photoOf, seedFamily, toCheck } from '../fixtures/letters';
 import { weekdayOf } from '../fixtures/hub-data';
-import { createGroup } from '../fixtures/seed';
+import { createGroup, createNote } from '../fixtures/seed';
 
 let reading: Reading | undefined;
 let family: Awaited<ReturnType<typeof seedFamily>>;
@@ -74,6 +74,25 @@ test('what was left out is added later, and taken back alone', async ({ browser 
   await page.locator('#fh-toast').getByRole('button', { name: 'Undo' }).click();
   await expect(title(page)).toHaveText('1 entry is saved');
   expect(await groups('Trip to the farm')).toHaveLength(1);
+  await ctx.close();
+});
+
+test('what comes next is offered beside its line, and joins the Undo', async ({ browser }) => {
+  const { admin } = reading!.hub;
+  await createGroup(admin, { name: 'Swimming', categoryId: reading!.tax.groups.event, ownerId: family.theo, meta: { kind: 'activity', date: day(9), time: '16:00', repeats: 'weekly' } });
+  const bag = await createNote(admin, { name: 'Pack the swimming bag for Theo', noteTypeId: reading!.tax.notes.todo, meta: { status: 'open', due: day(9), repeats: 'weekly' } });
+  const due = async () => (await (await admin.get('/v1/note', { id: bag })).json()).Meta.due;
+  const { ctx, page } = await own(browser, reading!);
+  const off = { letter: 'Note', entries: [{ n: 1, kind: 'event', title: 'Swimming', date: day(9), day_from: 'full', about: ['Theo'], cancelled: true, quote: 'No swimming this week.', files: [1] }] };
+  await toCheck(page, reading!.ai, off, { files: await photoOf(browser, 'No swimming', { name: 'swimming.jpg' }) });
+  await page.click('#read-save');
+  await expect(title(page)).toHaveText('1 entry is saved');
+  await page.getByRole('button', { name: 'Skip Pack the swimming bag for Theo too' }).click();
+  await expect(page.locator('#read')).toContainText('Skip Pack the swimming bag for Theo too: done');
+  expect(await due()).toBe(day(16));
+  await page.getByRole('button', { name: 'Undo it' }).click();
+  await expect(title(page)).toHaveText('Check what was read');
+  expect(await due()).toBe(day(9));
   await ctx.close();
 });
 

@@ -257,6 +257,16 @@ do -- what is there already, asked about and sure
   has(words(page(r.id)), "Event, in the hub already Parents' evening Fri 15 Jan, 19:00 · Theo Add it anyway", "and after Save it is not something she has left out")
 end
 
+do -- a shopping list that was left out is still known by what it holds
+  fresh()
+  local r = reading({ trip(), { kind = "shopping", title = "Party", lines = { "candles", "balloons" } } })
+  r.state, r.saved = "saved", { { n = 1, title = "Trip to the museum" } }
+  N.save(env(), r)
+  local html = page(r.id)
+  has(words(html), "To buy 2 things for the shopping list Add it")
+  has(html, 'aria-label="Add it: 2 things for the shopping list"')
+end
+
 do -- opened again, but for what others have changed since
   fresh()
   local r = reading({ trip() }, { stays = { { n = 1 } } })
