@@ -26981,12 +26981,41 @@ local function row_html(env, g, p, edits)
         .. (edits and '<span class="fh-item__actions">' .. panel_html(env, g, p) .. "</span>" or "") .. "</li>"
 end
 
+-- The first number in "030 5550123, Mon to Thu", as a phone dials it, or nil. The 0 of "+49 (0)30" is only for whoever
+-- dials without the +49.
+local function dials(phone)
+    local digits = tostring(phone or ""):match("%+?%d[%d%s%-/%.%(%)]*") or ""
+    -- (With two numbers it is the first: "030 5550123 / 0170 5550124".)
+    digits = digits:gsub("%s/%s.*$", "")
+    if digits:sub(1, 1) == "+" then digits = digits:gsub("%(0%)", "") end
+    digits = digits:gsub("[^%d+]", "")
+    return #digits > 2 and digits or nil
+end
+
+-- The dentist, the school, the plumber: each with its number to tap.
+local function places_html(env)
+    local clause = FH.rules.entity_clause("institution", env.tax)
+    if not clause then return "" end
+    local places = H.fetch({ { key = "places", query = clause .. " ORDER BY name ASC", complete = true } }).places
+    if places.err then return U.notice("The places and practices could not be read: " .. esc(places.err) .. ". Reload the page to try again.", true, "alert") end
+    local rows = {}
+    for i, row in ipairs(places.items) do
+        local meta = type(row.meta) == "table" and row.meta or {}
+        local phone, to = tostring(meta.phone or ""), dials(meta.phone)
+        rows[i] = '<li class="fh-item" data-key="place:' .. int(row.id) .. '"><span class="fh-item__main">' .. U.link(FH.core.entity_url("group", int(row.id)), row.name or "") .. "</span>"
+            .. (to and '<a class="fh-btn fh-btn--tap" href="tel:' .. to .. '" aria-label="' .. esc("Call " .. (row.name or "") .. ", " .. phone) .. '">' .. esc(phone) .. "</a>"
+                or phone ~= "" and '<span class="fh-item__meta">' .. esc(phone) .. "</span>" or "") .. "</li>"
+    end
+    if #rows == 0 then return "" end
+    return U.section("places", "Places and practices", '<ul class="fh-list" role="list">' .. table.concat(rows) .. "</ul>")
+end
+
 function N.page_body(env)
     local spec, tax = FH.carrier.person, env.tax
     local id = FH.core.carrier_id(tax, "person")
     local foot = '<p class="fh-actions">' .. (env.can_write and U.link(FH.core.new_url(spec, id), "Add " .. spec.name:lower(), "fh-btn") or "")
         .. (#env.people > 0 and U.link(FH.core.list_url(spec, id), "All details of everyone", "fh-btn") or "") .. "</p>"
-    if #env.people == 0 then return '<p class="fh-muted">No people yet.</p>' .. foot end
+    if #env.people == 0 then return '<p class="fh-muted">No people yet.</p>' .. foot .. places_html(env) end
     local parts = {}
     local g, err = N.fetch(env)
     if N.can_read() then
@@ -27022,6 +27051,7 @@ function N.page_body(env)
     end
     if #env.people >= 100 then parts[#parts + 1] = '<p class="fh-muted">The hub knows the first 100 people by name. “All details of everyone” has them all.</p>' end
     parts[#parts + 1] = foot
+    parts[#parts + 1] = places_html(env)
     return table.concat(parts)
 end
 
