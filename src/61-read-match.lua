@@ -102,6 +102,7 @@ local function stretches(entries, today)
             local till = e.ends_on or e.cancelled and e.repeats_until or nil
             local length = e.date and till and math.min(D.diff(e.date, till), e.cancelled and R.OFF_MAX or 100) or 0
             for i = 1, length do add(D.add(e.date, i)) end
+            for _, day in ipairs(R.parts.days_off(e)) do add(day) end
             if e.shift and e.date then
                 first, last = first and first < e.date and first or e.date, last and last > (e.ends_on or e.date) and last or e.ends_on or e.date
             end
@@ -184,7 +185,10 @@ function R.known(env, entries, begun)
     -- (`begun`: series that the letter itself begins, which Save has made by the time it comes to what changes in them.)
     if begun and data.events then
         local items = {}
-        for i, row in ipairs(data.events.items or {}) do items[i] = row end
+        -- (One that the letter makes longer is there already.)
+        local longer = {}
+        for _, row in ipairs(begun) do longer[row.id] = true end
+        for _, row in ipairs(data.events.items or {}) do if not longer[row.id] then items[#items + 1] = row end end
         for _, row in ipairs(begun) do items[#items + 1] = row end
         data.events.items = items
     end
@@ -194,7 +198,8 @@ function R.known(env, entries, begun)
     for _, w in ipairs(windows) do
         for _, item in ipairs(H.agenda(today, { events = data.events, trips = data.trips, persons = { items = people } }, w.from, w.to)) do
             item.row = by_id[(item.rule == "trip_start" and "trips" or "events") .. U.int(item.id)]
-            if item.row and not K.is_gone(env, item.id) then
+            -- (`off`: the days that a camp of this letter leaves out.)
+            if item.row and not K.is_gone(env, item.id) and not (item.row.off and item.row.off[item.date]) then
                 item.name = item.row.name or ""
                 -- (The agenda says it from the second day on.)
                 if item.last and not item.first then item.first = item.date end
@@ -350,7 +355,9 @@ function R.shift_on(e, day, known, env)
     for _, item in ipairs(whose and known.on[day] or {}) do
         local which = item.owner_id == whose and R.shift_of(item.name, item.shift, env.people)
         if which then
-            local same = which == e.shift and (not e.time or not item.time or e.time == item.time) and (not e.time_to or not item.time_to or e.time_to == item.time_to)
+            -- (A name that says nothing of the kind, "Ward 3", is the same at that very hour.)
+            local alike = which == e.shift or which == "other" and e.time ~= nil and e.time == item.time and low(item.name) == low(e.title)
+            local same = alike and (not e.time or not item.time or e.time == item.time) and (not e.time_to or not item.time_to or e.time_to == item.time_to)
             if same then return { item = item, same = true } end
             found = found or { item = item, same = false }
         end
@@ -566,6 +573,52 @@ function P.filed_already(v, known, seen)
     return nil
 end
 
+-- "Holiday care from 29 March to 9 April, not on 5 April": the days that something of several days leaves out, also where it
+-- comes every week. What is not one of its days is none.
+function P.days_off(v)
+    local out = {}
+    if v.kind ~= "event" or not (v.date and v.ends_on and v.ends_on > v.date) then return out end
+    for _, day in ipairs(v.not_on or {}) do
+        local has = not v.repeats and day >= v.date and day <= v.ends_on
+        for i = 0, v.repeats and D.diff(v.date, v.ends_on) or -1 do
+            local first = D.add(day, -i)
+            if first >= v.date and D.next_round(v.date, v.repeats, first, nil, v.repeats_until) == first then has = true end
+        end
+        if has and not contains(out, day) then out[#out + 1] = day end
+    end
+    table.sort(out)
+    return out
+end
+-- The days in a row that are left of it, as { from, to }.
+function P.stretches_of(v)
+    local off, out = P.days_off(v), {}
+    for i = 0, D.diff(v.date, v.ends_on) do
+        local day, last = D.add(v.date, i), out[#out]
+        if not contains(off, day) then
+            if last and D.add(last.to, 1) == day then last.to = day else out[#out + 1] = { from = day, to = day } end
+        end
+    end
+    return out
+end
+-- Whether something of the hub takes place on that day, a later day of its week too.
+function P.has_day(item, day)
+    local m = meta(item.row or {})
+    if not item.repeats then return item.first ~= nil and item.last ~= nil and item.last > item.first and day >= item.first and day <= item.last end
+    for i = 0, day_of(m.ends_on) and day_of(m.date) and D.diff(day_of(m.date), day_of(m.ends_on)) or 0 do
+        if takes_place(item, D.add(day, -i)) then return true end
+    end
+    return false
+end
+-- "on 5 April", "from 5 to 7 April" or "on 5 and 7 April", each with its month.
+function P.days_text(days)
+    local last = days[#days]
+    if #days > 1 and D.diff(days[1], last) == #days - 1 then return "from " .. D.day_month(days[1]) .. " to " .. D.day_month(last) end
+    local out = {}
+    for i, day in ipairs(days) do out[i] = D.day_month(day) end
+    if #out > 4 then out = { out[1], out[2], out[3], #out - 3 .. " more days" } end
+    return "on " .. FH.shopping.names(out)
+end
+
 -- Whether an entry is about some days of a camp only: "in" for its later ones, and "may be" for its first ones, which is
 -- what is said of all of it as well.
 function P.some_days(v, item)
@@ -586,6 +639,7 @@ end
 function P.without_its_days_off(v, all, known, env)
     if v.kind ~= "event" or v.shift or v.repeats or v.cancelled or v.old_date or not v.date or not v.ends_on or v.ends_on <= v.date then return v end
     local off, any, first = {}, false, nil
+    for _, day in ipairs(P.days_off(v)) do off[day], any = true, true end
     for _, e in ipairs(all) do
         if e.n ~= v.n and e.kind == v.kind and e.cancelled and not e.out and e.date and low(e.title) == low(v.title) then
             for i = 0, math.min(e.ends_on and D.diff(e.date, e.ends_on) or 0, 60) do off[D.add(e.date, i)], any = true, true end
@@ -609,6 +663,8 @@ function P.same_person(a, b)
     local function last(name) return low(name):match("(%S+)%s*$") or "" end
     return last(a) == last(b)
 end
+-- "Ms Berg", without a first name.
+function P.formal(name) return low(name):find("^mr?s?s?%.? ") ~= nil and select(2, low(name):gsub("%S+", "")) == 2 end
 -- "Until 12:00.", as a text has it where there is no beginning.
 function P.until_text(v) return "Until " .. v.time_to .. "." end
 -- The days after one and before another; none where these are only a weekend.

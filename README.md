@@ -209,7 +209,7 @@ Query cost of each generated slot is in [docs/costs.md](docs/costs.md).
 - A shared note's title and description are public. Setup styles the five shareable note types so the header shows only public-safe facts, but sharing publishes the whole note, so name shared notes accordingly. Shopping lists are not shareable here, because anyone with the link can tick items.
 - Run setup when nobody is mid-edit. Setup updates categories and note types, and on Postgres it waits for running updates to finish (up to a few seconds). A carrier that times out is reported as failed, and a re-run finishes it.
 - Edits to note-type templates, made by editors through the UI, show as "kept (customized)" at the next setup. Only Reset restores the bundled version.
-- Version-aware expiry is v2. A replaced passport keeps its old `expires_on` until someone edits it.
+- Version-aware expiry is v2: a new version of a file that you upload in mahresources itself keeps the old `expires_on` until someone edits it. (A new passport that is read with AI takes the place of the old one, whose expiry date goes.)
 - Buttons, the box and the pages for shopping, dinners and memories need a signed-in user who may write. Guests and other limited users see no plugin pages, unless an administrator turns on "Allow limited users" for the plugin.
 - A repeating to-do is one note that moves on when it is ticked. It keeps the days of its last hundred rounds and whose they were, and no more.
 - Attention is pull-only. There are no notifications or schedules; the hub helps only when someone opens it.

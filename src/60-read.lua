@@ -42,7 +42,7 @@ local FIELDS = {
     whose = { label = "Whose job", type = "person", hub = true },
     repeats = { say = "How often it comes again. other_day: every second day; weekdays: Monday to Friday; month_weekday: such as the second Tuesday of the month; month_last: such as the last Friday of it; none: only in a correction, when it does not come again" },
     repeats_until = { say = "Last day on which it may take place" },
-    not_on = { say = "Days on which something that repeats does not take place", type = "days" },
+    not_on = { say = "Days on which something that repeats, or something of several days, does not take place", type = "days" },
     bring = { say = "What to bring along or to pack, one thing per item", label = "To bring", type = "lines" },
     details = { say = "What else is worth knowing about it, in one to three sentences, in the language of the text. Of a note its words", label = "Details", type = "text", max = R.LONG },
     no_school = { say = "true when there is no school or no kindergarten on these days", label = "No school on these days", type = "boolean" },
@@ -511,11 +511,29 @@ local function first_from(day, from, most)
     return at and at >= from and at or later and D.diff(from, later) <= most and later or nil
 end
 
--- "Mondays, from 22 February to 8 March": the last day is that of the rounds, and no event of every week lasts two weeks.
-local function settle_rounds(e)
-    if not e.repeats or e.shift or not e.date or not e.ends_on or e.repeats_until or not R.KIND[e.kind].field.repeats_until then return end
+-- "Mondays, from 22 February to 8 March": the last day is that of the rounds, and no event of every week lasts two weeks. It
+-- may stand in both fields. A shift from Monday to Friday is one of these days, however it is said, and of "every weekday"
+-- the weekends between are off. (`hers`: the last day of the rounds is what she has typed, also when that is none.)
+local function settle_rounds(e, hers)
+    if not e.repeats or not e.date or not e.ends_on or not R.KIND[e.kind].field.repeats_until then return end
     local second = D.next_round(e.date, e.repeats, D.add(e.date, 1))
-    if second and second <= e.ends_on then e.repeats_until, e.ends_on = e.ends_on, nil end
+    if not second or second > e.ends_on then
+        -- ("Every week", and it is over before the second one: these days, once.)
+        if e.repeats_until and (not second or second > e.repeats_until) then e.repeats, e.repeats_until = nil, nil end
+        return
+    end
+    if e.shift then
+        local off = { unpack(e.not_on or {}) }
+        for i = 0, e.repeats == "weekdays" and math.min(D.diff(e.date, e.ends_on), 100) or -1 do
+            local day = D.add(e.date, i)
+            local name = D.weekday_name(day)
+            if (name == "saturday" or name == "sunday") and not contains(off, day) then off[#off + 1] = day end
+        end
+        e.repeats, e.repeats_until, e.not_on = nil, nil, #off > 0 and off or nil
+        return
+    end
+    if not e.repeats_until and not hers then e.repeats_until = e.ends_on end
+    e.ends_on = nil
 end
 
 -- Puts the days of an entry right that have just come from the AI. The others follow the first one into its year.
@@ -526,6 +544,7 @@ local function settle_days(e, letter, today)
     -- "Every Tuesday" is from the next one on.
     elseif not e.date and e.weekday and R.KIND[e.kind].field.date then
         e.date, e.day_from = by_weekday(nil, e.weekday, letter, today), "words"
+        settle_rounds(e)
     elseif e.date then
         local was = D.parse(e.date)
         -- (A letter of three years ago is none that her day is counted from.)
@@ -730,6 +749,8 @@ local function tidy(entries)
         for _, one in ipairs(e.cancelled and e.date and not e.ends_on and not e.repeats and e.change ~= "for_good" and entries or {}) do
             if one.kind == e.kind and one.repeats and one.date and not one.cancelled and (one.title or ""):lower() == (e.title or ""):lower() and (whose(e) == "" or whose(e) == whose(one)) and (not e.time or not one.time or e.time == one.time)
                 and D.next_round(one.date, one.repeats, e.date, nil, one.repeats_until) == e.date then series = one end
+            -- (Of several days in a row this one is left out already.)
+            if one.kind == e.kind and contains(one.not_on or {}, e.date) and not one.cancelled and (one.title or ""):lower() == (e.title or ""):lower() and (whose(e) == "" or whose(e) == whose(one)) then series = one end
         end
         if series then
             series.not_on = series.not_on or {}
@@ -987,6 +1008,8 @@ function R.now(entry, side, env)
     if not R.KIND[v.kind] then v.kind = entry.kind end
     if v.kind == "shopping" then v.lines = R.value(R.KIND.shopping.field.lines, v.lines or v.bring or { v.title }) end
     if (v.kind == "event" or v.kind == "todo") and v.ends_on and v.date and v.ends_on <= v.date then v.ends_on = nil end
+    -- (From 5 January to 30 March, and "every week" is what she adds.)
+    settle_rounds(v, v.hers.repeats_until)
     if R.KIND[v.kind].field.about and v.about == nil and not v.hers.about and (v.kind == "event" or v.kind == "todo") and side then
         -- (Said once for all of the letter: the question at the top stays, so that it can be said otherwise.)
         v.about, v.by_letter = side.about, side.about ~= nil or nil

@@ -3282,4 +3282,193 @@ do -- What changes for both children: an hour, a day, for good. Each keeps what 
   eq(labels[1] .. " | " .. labels[2], q("Swimming") .. ", Theo, every Tue 16:00 | " .. q("Swimming") .. ", Lena, every Tue 17:00", "whose it is stands there")
 end
 
+-- An entry with other fields, and without those that are NIL.
+local NIL = {}
+local function mix(entry, more)
+  for key, value in pairs(more or {}) do if value == NIL then entry[key] = nil else entry[key] = value end end
+  return entry
+end
+
+do -- "Holiday care from 29 March to 9 April, not on 5 April": the days that something of several days leaves out.
+  local function care(more) return mix({ title = "Holiday care", about = { "Theo" }, date = "2027-03-29", ends_on = "2027-04-02", time = "08:00", time_to = "16:00" }, more) end
+  local function days() return calendar("Holiday care", "2027-03-22", "2027-04-20") end
+  local ALL = "03-29 08:00-16:00, 03-30 08:00-16:00, 03-31 08:00-16:00, 04-01 08:00-16:00, 04-02 08:00-16:00"
+  local LEFT = "03-29 08:00-16:00, 03-31 08:00-16:00, 04-01 08:00-16:00, 04-02 08:00-16:00"
+  -- New: each part is an entry with its hours, and read again it is all there.
+  local function new(entries, left, text)
+    reset()
+    local before = dump()
+    local id = letter(entries())
+    eq(select(2, save(id)), 200, text)
+    eq(days(), left, text)
+    local again = view_of(letter(entries()))
+    for i, one in ipairs(again.entries) do eq(one.does.what, "nothing", text .. ": there again, " .. i) end
+    eq(undo(id).message, "Undone.", "")
+    eq(dump(), before, "")
+  end
+  new(function() return { care({ not_on = { "2027-03-30" } }) } end, LEFT, "a day in the middle")
+  new(function() return { care({ not_on = { "2027-03-29", "2027-04-02" } }) } end, "03-30 08:00-16:00, 03-31 08:00-16:00, 04-01 08:00-16:00", "the first and the last")
+  new(function() return { care({ not_on = { "2027-03-30" } }), care({ date = "2027-03-31", ends_on = NIL, time = NIL, time_to = NIL, bring = { "Boots" } }) } end, LEFT, "and what one day needs")
+  new(function() return { care({ date = "2027-03-29", ends_on = "2027-03-31", repeats = "weekly", repeats_until = "2027-04-14", not_on = { "2027-04-06" } }) } end,
+    "03-29 08:00-16:00, 03-30 08:00-16:00, 03-31 08:00-16:00, 04-05 08:00-16:00, 04-07 08:00-16:00, 04-12 08:00-16:00, 04-13 08:00-16:00, 04-14 08:00-16:00", "a block that comes every week")
+  new(function() return { care({ shift = "early", about = { "Jonas" }, not_on = { "2027-03-31" } }) } end, "03-29 08:00-16:00, 03-30 08:00-16:00, 04-01 08:00-16:00, 04-02 08:00-16:00", "a shift")
+  -- The hub has all of these days: it says which one the letter leaves out, and takes it off.
+  reset()
+  event(300, "Holiday care", "2027-03-29", { owner = THEO, time = "08:00", time_to = "16:00", ends_on = "2027-04-02" })
+  local before = dump()
+  local id = letter({ care({ not_on = { "2027-03-30" } }) })
+  local said = nil
+  for _, note in ipairs(view_of(id).entries[1].notices) do if note.key == "days" then said = note.text end end
+  eq(said, q("Holiday care") .. " is there on 30 March as well, and the letter leaves that day out.", "")
+  eq(select(2, save(id)), 200, "")
+  eq(days(), LEFT, "")
+  eq(W.find("group", 300).meta.time_to, "16:00", "")
+  eq(undo(id).message, "Undone.", "")
+  eq(dump(), before, "")
+  id = letter({ care({ not_on = { "2027-03-30" } }) })
+  press(id, 1, "days", "Leave it")
+  eq(view_of(id).entries[1].does.what, "nothing", "and it may stay")
+  eq(days(), ALL, "")
+  -- No day is left.
+  reset()
+  id = letter({ care({ ends_on = "2027-03-30", not_on = { "2027-03-29", "2027-03-30" } }) })
+  eq(select(2, save(id)), 400, "")
+end
+
+do -- "Tuesdays until 16 March", and the last day stands in both fields: it is no block of days.
+  local function ball(more) return mix({ title = "Football", about = { "Theo" }, date = "2027-02-16", time = "16:00" }, more) end
+  reset()
+  local before = dump()
+  local id = letter({ ball({ repeats = "weekly", ends_on = "2027-03-16", repeats_until = "2027-03-16" }) })
+  eq(select(2, save(id)), 200, "")
+  eq(calendar("Football", "2027-02-10", "2027-04-10"), "02-16 16:00, 02-23 16:00, 03-02 16:00, 03-09 16:00, 03-16 16:00", "")
+  eq(undo(id).message, "Undone.", "")
+  eq(dump(), before, "")
+  -- Without a rhythm the last day is not kept, and it says so.
+  id = letter({ ball({ repeats_until = "2027-03-31" }) })
+  local one = view_of(id).entries[1]
+  eq(one.notices[1].text, "“Until 31 March” is not kept: the letter does not say how often it comes. Fill in “Repeats” if it does.", "")
+  eq(R.KIND.event.field.repeats.label, "Repeats", "the field has that name")
+end
+
+do -- One series ends, and one of that name begins again, with changes of its own: they go to the new one, each once.
+  local function ball(more) return mix({ title = "Football", about = { "Theo" }, change = "for_good" }, more) end
+  for text, one in pairs({
+    ["a day"] = { { date = "2027-02-23", time = "18:00", change = "once" }, "02-16 17:00, 02-23 18:00, 03-02 17:00, 03-09 17:00" },
+    ["a day that moves"] = { { old_date = "2027-02-23", date = "2027-02-25", change = "once" }, "02-16 17:00, 02-25 17:00, 03-02 17:00, 03-09 17:00" },
+    ["from then on"] = { { date = "2027-03-02", time = "18:00" }, "02-16 17:00, 02-23 17:00, 03-02 18:00, 03-09 18:00" },
+  }) do
+    local function entries()
+      return { ball({ repeats_until = "2027-01-26" }), ball({ date = "2027-02-16", repeats = "weekly", time = "17:00", change = NIL }), ball(one[1]) }
+    end
+    reset()
+    event(300, "Football", "2027-01-05", { owner = THEO, time = "16:00", repeats = "weekly" })
+    local before = dump()
+    local id = letter(entries())
+    eq(select(2, save(id)), 200, text)
+    eq(calendar("Football", "2027-01-25", "2027-03-15"), "01-26 16:00, " .. one[2], text)
+    eq(undo(id).message, "Undone.", "")
+    eq(dump(), before, "")
+  end
+end
+
+do -- A course that goes on at another hour from a day on: its end is that of the later part, and the hour of that stays.
+  local function ball(more) return mix({ title = "Football", about = { "Theo" }, date = "2027-02-16", time = "16:00", repeats = "weekly" }, more) end
+  local later = { date = "2027-03-02", time = "17:00", repeats = NIL, change = "for_good" }
+  local function days() return calendar("Football", "2027-02-10", "2027-04-10") end
+  local function hub() reset() eq(select(2, save(letter({ ball({ repeats_until = "2027-03-16" }), ball(later) }))), 200, "") end
+  hub()
+  eq(days(), "02-16 16:00, 02-23 16:00, 03-02 17:00, 03-09 17:00, 03-16 17:00", "")
+  for i, one in ipairs(view_of(letter({ ball({ repeats_until = "2027-03-16" }), ball(later) })).entries) do eq(one.does.what, "nothing", "it is all there, " .. i) end
+  eq(view_of(letter({ ball({ repeats_until = "2027-03-16" }) })).entries[1].does.what, "nothing", "")
+  for _, entries in ipairs({ { ball({ repeats_until = "2027-03-30" }) }, { ball({ repeats_until = "2027-03-30" }), ball(later) } }) do
+    hub()
+    eq(select(2, save(letter(entries))), 200, "")
+    eq(days(), "02-16 16:00, 02-23 16:00, 03-02 17:00, 03-09 17:00, 03-16 17:00, 03-23 17:00, 03-30 17:00", "two weeks more")
+  end
+end
+
+do -- Two changes for good, of which the first is about one day only: read again both are there.
+  local function ball(more) return mix({ title = "Football", about = { "Theo" }, change = "for_good" }, more) end
+  local function entries()
+    return { ball({ date = "2027-01-12", location = "Hall 5" }), ball({ date = "2027-01-19", location = "Hall 6" }), ball({ date = "2027-01-12", time = "19:00", change = "once" }) }
+  end
+  reset()
+  event(300, "Football", "2027-01-05", { owner = THEO, time = "16:00", location = "Hall 1", repeats = "weekly" })
+  local before = dump()
+  local id = letter(entries())
+  eq(select(2, save(id)), 200, "")
+  eq(calendar("Football", "2027-01-10", "2027-01-30"), "01-12 19:00 Hall 5, 01-19 16:00 Hall 6, 01-26 16:00 Hall 6", "")
+  for i, one in ipairs(view_of(letter(entries())).entries) do eq(one.does.what, "nothing", "there again, " .. i) end
+  eq(undo(id).message, "Undone.", "")
+  eq(dump(), before, "")
+  -- That day is off, and the second change says only the hour: the hall is that of the first.
+  local function hour() return { ball({ date = "2027-01-12", location = "Hall 5" }), ball({ date = "2027-01-19", time = "17:30" }) } end
+  reset()
+  event(300, "Football", "2027-01-05", { owner = THEO, time = "16:00", location = "Hall 1", repeats = "weekly", skips = "2027-01-12" })
+  eq(select(2, save(letter(hour()))), 200, "")
+  eq(calendar("Football", "2027-01-10", "2027-01-30"), "01-19 17:30 Hall 5, 01-26 17:30 Hall 5", "")
+end
+
+do -- The letter has a week from which the hub has taken a day out before, and says something of its Monday.
+  local function care(more) return mix({ title = "Holiday care", about = { "Theo" }, date = "2027-02-01" }, more) end
+  reset()
+  event(300, "Holiday care", "2027-02-01", { owner = THEO, time = "08:00", time_to = "16:00", location = "School", ends_on = "2027-02-03" })
+  event(301, "Holiday care", "2027-02-05", { owner = THEO, time = "08:00", time_to = "16:00", location = "School" })
+  local id = letter({ care({ ends_on = "2027-02-05", time = "08:00", time_to = "16:00" }), care({ time = "09:30" }), care({ date = "2027-02-04", cancelled = true }) })
+  local one = view_of(id).entries[2]
+  eq(one.does.what .. " " .. tostring(one.does.item and one.does.item.id), "add 300", "it is about that Monday, and no second entry")
+  -- No hour in the hub, and one of the letter for the first of these days: for all of them, or only that one?
+  reset()
+  event(300, "Holiday care", "2027-02-01", { owner = THEO, ends_on = "2027-02-03" })
+  id = letter({ care({ time = "10:00" }) })
+  one = view_of(id).entries[1]
+  eq(one.open, "there", "she is asked")
+  press(id, 1, "there", "Only Mon 1 Feb")
+  eq(select(2, save(id)), 200, "")
+  falsy(W.find("group", 300).meta.time, "the other days have no hour")
+end
+
+do -- "The camp goes on until the 9th now", and on the 8th bring a bike: that day is one of it by then.
+  local function care(more) return mix({ title = "Holiday care", about = { "Theo" }, date = "2027-02-01" }, more) end
+  local function entries() return { care({ ends_on = "2027-02-09" }), care({ date = "2027-02-08", bring = { "Bike" } }) } end
+  reset()
+  event(300, "Holiday care", "2027-02-01", { owner = THEO, time = "08:00", ends_on = "2027-02-05" })
+  local before = dump()
+  local id = letter(entries())
+  eq(select(2, save(id)), 200, "")
+  eq(how_many("Holiday care"), 1, "no second one")
+  eq(calendar("Holiday care", "2027-02-08", "2027-02-20"), "02-08 08:00, 02-09 08:00", "")
+  truthy(tostring(W.find("group", 300).description):find("Bike", 1, true), "")
+  for i, one in ipairs(view_of(letter(entries())).entries) do eq(one.does.what, "nothing", "there again, " .. i) end
+  eq(undo(id).message, "Undone.", "")
+  eq(dump(), before, "")
+end
+
+do -- A second contract with one company is no new version of the first.
+  local function policy(more) return mix({ kind = "contract", provider = "Example Insurance", contract_kind = "insurance", amount = 9.9, starts_on = "2025-07-01", details = "Household insurance" }, more) end
+  local function look(more)
+    reset()
+    eq(select(2, save(letter({ policy() }, { files = 1 }))), 200, "")
+    return view_of(letter({ policy(more) }, { files = 1 })).entries[1]
+  end
+  local one = look({ amount = 6.5, starts_on = "2027-02-01", details = "Liability insurance" })
+  eq(one.open .. ": " .. one.notices[1].text, "there: Is this your " .. q("Example Insurance") .. "?", "she is asked")
+  eq(look({ amount = 10.9, starts_on = "2027-02-01" }).does.what, "fill", "a new price from a day on is the one that is there")
+  eq(look({ amount = 10.9, starts_on = "2027-02-01", details = NIL }).does.what, "fill", "")
+  eq(look().does.what, "nothing", "")
+end
+
+do -- "Ms Berg" says less than the name that is there.
+  local function name(hers, printed)
+    reset()
+    group("institution", 400, "Oak School", { contact_person = hers, phone = "030 1234567" })
+    local id = letter({ { kind = "contact", company = "Oak School", person = printed, phone = "030 1234567" } })
+    eq(select(2, save(id)), 200, "")
+    return W.find("group", 400).meta.contact_person
+  end
+  eq(name("Anna Berg", "Ms Berg"), "Anna Berg", "")
+  eq(name("Ms Berg", "Anna Berg"), "Anna Berg", "")
+end
+
 H.finish()

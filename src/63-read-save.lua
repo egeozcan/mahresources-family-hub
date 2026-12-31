@@ -252,7 +252,7 @@ local function save_entry(one, reading, seen, args, env)
             line.files = line.files or {}
             line.files[tostring(f.n)] = f.id
         end
-        local made = does.what == "new" and line.steps[1].was[1] or nil
+        local made = does.what == "new" and (out.made and { id = out.made } or line.steps[1].was[1]) or nil
         if HOLDS[v.kind] and not gone then line.at = made and { v.kind, made.id } or does.item and { does.item.carrier, does.item.id } or nil end
         return { line = line, drop = out.drop }
     end)

@@ -32,8 +32,8 @@ A.op("block_day", function(args, env)
         for _, k in ipairs(OF_SERIES) do meta[k] = nil end
         meta.date, meta.with, meta.round_of = from, with, row.id
         if to ~= from then meta.ends_on = to end
-        -- A shift begins every day anew, a journey only once.
-        if meta.kind ~= "shift" and from ~= round then meta.time, meta.time_to = nil, nil end
+        -- A shift begins every day anew, a journey only once. (`each_day`: and holiday care from 8 to 4.)
+        if meta.kind ~= "shift" and not env.each_day and from ~= round then meta.time, meta.time_to = nil, nil end
         return meta
     end
     local function add(meta, owner)

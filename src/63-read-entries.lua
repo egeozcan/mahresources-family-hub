@@ -71,7 +71,7 @@ local function as_typed(v, env)
     if v.kind == "note" then
         return { kind = "note", title = title, note = below(v.details or "", both), person_id = #about == 1 and about[1] or nil, hint = C.secret(title .. " " .. (v.details or "")) and C.READ_BY_ALL or nil }
     end
-    local read = { kind = v.kind, title = title, date = v.date, time = v.time, repeats = v.repeats, until_day = v.repeats and v.repeats_until or nil, skips = v.repeats and v.not_on or nil, note = v.details, bring = bring_of(v.bring) }
+    local read = { kind = v.kind, title = title, date = v.date, time = v.time, repeats = v.repeats, until_day = v.repeats and v.repeats_until or nil, skips = v.repeats and #P.days_off(v) == 0 and v.not_on or nil, note = v.details, bring = bring_of(v.bring) }
     if v.kind == "todo" then
         for _, id in ipairs(about) do if #C.all_mentioned(title, env.people) > 0 and contains(names_of(about, env), (H.person_in(env, id) or {}).short) and title:find((H.person_in(env, id) or {}).short, 1, true) then both = "" end end
         read.person_id, read.note = v.whose, below(v.details or "", both)
@@ -135,6 +135,28 @@ local function block_of(item, day, env)
     return item.first
 end
 
+-- What takes several days in a row as it is by now, `item` with its first and its last one; nil for anything else. (One that
+-- this save has cut already reaches from its first part to its last.)
+function S.as_block(item, env)
+    if item.carrier ~= "event" then return nil end
+    local first, last, m = nil, nil, {}
+    for i, id in ipairs({ item.id, unpack(env.cut and env.cut[item.id] or {}) }) do
+        local fine, row = pcall(A.entry, "group", id, "event", env.tax)
+        local from = fine and P.day_of(row.meta.date) or nil
+        local to = from and P.day_of(row.meta.ends_on) or from
+        if from and (i == 1 or (m.repeats or "") == "") then
+            if not first or from < first then first = from end
+            if not last or to > last then last = to end
+            if i == 1 or not m.date then m = row.meta end
+        end
+    end
+    if not first or last <= first then return nil end
+    item = copy(item)
+    item.date, item.first, item.last, item.repeats = first, first, last, (m.repeats or "") ~= "" and m.repeats or nil
+    item.time, item.time_to = H.event_time(m), H.event_time({ time = m.time_to })
+    return item
+end
+
 -- One day of something is off: a round of what repeats, a day of several, or all of it.
 local function take_off(item, day, env)
     local key = item.carrier .. " " .. U.int(item.id) .. " " .. (day or "")
@@ -144,10 +166,17 @@ local function take_off(item, day, env)
     local block = day and block_of(item, day, env)
     -- (An entry before this one may have made one of its own of that week.)
     local made = block and env.rounds and env.rounds[item.carrier .. " " .. U.int(item.id) .. " " .. block]
-    if made then return A.OPS.skip({ rule = item.rule, id = made, date = day }, env) end
-    if block then return A.OPS.block_day({ rule = item.rule, id = item.id, only = block, day = day, to = "skip" }, env) end
-    if day and (again(item) or item.only or item.last and item.first and item.last > item.first) then return A.OPS.skip({ rule = item.rule, id = item.id, date = day }, env) end
-    return A.OPS.delete({ carrier = item.carrier, id = item.id, dated = item.carrier == "event" }, env)
+    local out
+    -- (What is from 8 to 4 is so on each of its days, also on those behind this one.)
+    local fine, row = pcall(A.entry, (A.stored_as(item.carrier)), made or item.id, item.carrier, env.tax)
+    local from = fine and H.event_time(row.meta) or nil
+    env.each_day = from and (H.event_time({ time = row.meta.time_to }) or "") > from or nil
+    if made then out = A.OPS.skip({ rule = item.rule, id = made, date = day }, env)
+    elseif block then out = A.OPS.block_day({ rule = item.rule, id = item.id, only = block, day = day, to = "skip" }, env)
+    elseif day and (again(item) or item.only or item.last and item.first and item.last > item.first) then out = A.OPS.skip({ rule = item.rule, id = item.id, date = day }, env)
+    else out = A.OPS.delete({ carrier = item.carrier, id = item.id, dated = item.carrier == "event" }, env) end
+    env.each_day = nil
+    return out
 end
 
 local function shift_words(items, env, dated)
@@ -162,14 +191,21 @@ local function by_box(v, does, files, env)
     if v.repeats and v.date and v.repeats_until and v.repeats_until < v.date then error({ user = "It would end before it begins. Check the days.", field = "repeats_until" }, 0) end
     local ids, fresh = ids_of(files, true)
     env.instead, env.one_more, env.ended = does.instead, does.one_more, does.ended
-    for i, part in ipairs(does.parts or { false }) do
+    -- (From 29 March to 9 April, but not on 5 April: that is two of them, each with its hours.)
+    local off, first, others = P.days_off(v), nil, {}
+    local parts = does.parts or #off > 0 and not v.repeats and P.stretches_of(v) or { false }
+    if #parts == 0 then error({ user = "No day is left of it. Check the days.", field = "not_on" }, 0) end
+    for i, part in ipairs(parts) do
         local read = as_typed(v, env)
         if part then read.date, read.ends_on = part.from, part.to ~= part.from and part.to or nil end
         if i == 1 and does.instead then read.hint = "In place of " .. shift_words(does.instead, env) .. "." end
         local one = A.save(read, { touched = "kind", resource_ids = i == 1 and ids or nil, fresh = i == 1 and fresh or nil }, env, false)
         if i == 1 and read.saved_as then one = with_pdfs(one, v.kind, read.saved_as, files, env) end
+        if i == 1 then first = read.saved_as else others[#others + 1] = read.saved_as end
         out = out and join(out, one) or one
     end
+    if first and #others > 0 then A.cut_off(first, others, env) end
+    if first and #off > 0 and v.repeats then out = S.not_on(out, { carrier = "event", rule = "event_date", id = first, name = v.title }, off, env) end
     env.instead, env.one_more, env.ended = nil, nil, nil
     -- (The shift that goes is about another entry, and its undo stands behind.)
     for _, item in ipairs(does.instead or {}) do
@@ -177,6 +213,7 @@ local function by_box(v, does, files, env)
         if gone.undo then out.undo = A.undo_with(out.undo, ops_of(gone.undo), true) end
     end
     if v.kind == "shopping" then out.url = FH.shopping.PATH end
+    out.made = first
     return out
 end
 NEW.event, NEW.todo, NEW.shopping, NEW.note = by_box, by_box, by_box, by_box
@@ -259,12 +296,12 @@ local function has(fields) return next(fields or {}) ~= nil end
 
 -- The days on which a series does not take place, as if each had been called off by hand.
 local function not_on(out, item, days, env)
+    if #(days or {}) == 0 then return out end
     local kind, left = A.stored_as(item.carrier), {}
-    -- (Days of one block, "from 1 to 12 February". One that comes again only by now is none.)
-    local block = #(days or {}) > 0 and (A.entry(kind, item.id, item.carrier, env.tax).meta.repeats or "") == ""
-    for _, day in ipairs(block and days or {}) do out = join(out, { undo = take_off(item, day, env).undo }) end
-    if block then return join(out, { message = "Not " .. (#days > 1 and "from " .. D.day_month(days[1]) .. " to " .. D.day_month(days[#days]) or "on " .. D.day_month(days[1])) .. "." }) end
-    for _, day in ipairs(days or {}) do
+    -- (Days of one block, "from 1 to 12 February", or of a week that comes again.)
+    if S.as_block(item, env) then return join(out, { undo = DO.off({}, { item = item, days = days }, nil, env).undo, message = "Not " .. P.days_text(days) .. "." }) end
+    if (A.entry(kind, item.id, item.carrier, env.tax).meta.repeats or "") == "" then return out end
+    for _, day in ipairs(days) do
         local row = A.entry(kind, item.id, item.carrier, env.tax)
         local first = kind == "note" and FH.rules.todo_series(row.meta) or row.meta.date
         if day >= env.today and D.parse(first) and D.next_round(first, row.meta.repeats, day, row.meta.skips, row.meta.repeats_until) == day then
@@ -286,9 +323,10 @@ function DO.add(v, does, files, env)
     local f = does.fields or {}
     local out = add(item, only, f, env) or {}
     if f.repeats_until then out = join(out, A.OPS.move({ rule = item.rule, id = item.id, span = "every", repeats_until = f.repeats_until }, env)) end
+    local at = went_to(out, item, only, key, env)
     out = not_on(out, item, f.not_on, env)
     if does.off then out = join(out, DO.off(v, does.off, nil, env)) end
-    return for_others(v, does, with_files(out, item.carrier, went_to(out, item, only, key, env), files, env), env)
+    return for_others(v, does, with_files(out, item.carrier, at, files, env), env)
 end
 
 -- What an entry before this one has changed in the same way already is no reason to refuse all of them.
@@ -301,20 +339,23 @@ end
 -- Another time, place or day. Of one round only that one changes, and what else the letter says stands with it.
 function DO.change(v, does, files, env)
     local item, only, key = round_of(v, does, env)
-    local set, f = does.set or {}, does.fields or {}
+    local set, f, at = does.set or {}, does.fields or {}, nil
     local args = { rule = item.rule, id = item.id, date = does.to, time = set.time, time_to = set.time_to }
     local out
     if only then
         args.only, args.span, args.time, args.time_to = only, "once", set.time or f.time, set.time_to or f.time_to
         out = unless_done(A.this_time, args, { place = set.location or f.location, text = A.in_full({ note = f.details, bring = bring_of(f.bring) }) }, env)
+        at = went_to(out, item, only, key, env)
+        out = not_on(out, item, f.not_on, env)
     else
         args.location, args.ends_on, args.exact, args.span = set.location, set.ends_on or does.ends_on, does.ends_on ~= nil or nil, (again(item) or set.repeats) and "every" or nil
         args.repeats, args.repeats_until = set.repeats, set.repeats_until or f.repeats_until
         out = unless_done(A.OPS.move, args, env)
         out = not_on(join(out, add(item, nil, f, env)), item, f.not_on, env)
     end
+    at = at or went_to(out, item, only, key, env)
     if does.off then out = join(out, DO.off(v, does.off, nil, env)) end
-    return for_others(v, does, with_files(out, item.carrier, went_to(out, item, only, key, env), files, env), env)
+    return for_others(v, does, with_files(out, item.carrier, at, files, env), env)
 end
 DO.move = DO.change
 
@@ -383,8 +424,9 @@ local function change_part(one, does, stop, env)
         local meta, changes = single.meta, {}
         local round = tostring(meta.round or meta[event and "date" or "due"])
         if D.parse(does.since) and round >= does.since and round < one.first then
-            if set.time and (meta.time or "") == (old.time or "") then changes.time, changes.time_to = set.time, set.time_to or old.time_to and H.shifted(old.time_to, old.time, set.time) or nil end
-            if event and set.location and (meta.location or "") == (old.location or "") then changes.location = set.location end
+            local to = does.first_set or set
+            if to.time and (meta.time or "") == (old.time or "") then changes.time, changes.time_to = to.time, to.time_to or old.time_to and H.shifted(old.time_to, old.time, to.time) or nil end
+            if event and to.location and (meta.location or "") == (old.location or "") then changes.location = to.location end
             if next(changes) then
                 first_ones[#first_ones + 1] = A.set_meta(A.stored_as(part.carrier), single, changes)
                 days[#days + 1] = D.short(meta[event and "date" or "due"], env.today)
@@ -513,7 +555,7 @@ end
 function DO.off(v, does, _, env)
     local todo, out, offers = {}, nil, {}
     for _, one in ipairs({ does, unpack(does.also or {}) }) do
-        local days, item = days_off(v, one, env), one.item
+        local days, item = days_off(v, one, env), one.days and #one.days > 0 and S.as_block(one.item, env) or one.item
         local cut, length = env.cut and env.cut[item.id], item.first and item.last and D.diff(item.first, item.last) + 1 or 1
         -- All of a block of days: of one that comes again only this time, and where it was cut before, each of its parts.
         if #days == 0 and length > 1 and (cut or again(item)) then for i = 1, length do days[i] = D.add(item.first, i - 1) end end
@@ -542,6 +584,6 @@ function DO.off(v, does, _, env)
     return out
 end
 
-for name, fn in pairs({ quoted = quoted, url_of = url_of, ops_of = ops_of, join = join, below = below, has = has, as_typed = as_typed, ids_of = ids_of, with_pdfs = with_pdfs, with_files = with_files, take_off = take_off, shift_words = shift_words, recipe_args = recipe_args }) do
+for name, fn in pairs({ quoted = quoted, url_of = url_of, ops_of = ops_of, join = join, below = below, has = has, as_typed = as_typed, ids_of = ids_of, with_pdfs = with_pdfs, with_files = with_files, take_off = take_off, not_on = not_on, shift_words = shift_words, recipe_args = recipe_args }) do
     S[name] = fn
 end

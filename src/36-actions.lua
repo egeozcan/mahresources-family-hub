@@ -2113,8 +2113,8 @@ local function cut_day(row, day, env)
             for k, v in pairs(meta) do rest[k] = v end
             rest.date = D.add(day, 1)
             rest.ends_on = rest.date ~= last and last or nil
-            -- A shift begins every day anew, a journey only once.
-            if meta.kind ~= "shift" then rest.time, rest.time_to = nil, nil end
+            -- A shift begins every day anew, a journey only once. (`each_day`: and holiday care from 8 to 4.)
+            if meta.kind ~= "shift" and not env.each_day then rest.time, rest.time_to = nil, nil end
             rest.skipped = FH.away.of_its_days(meta.skipped, rest)
             undo[1] = { op = "remove", carrier = "event", id = copy_of("group", row, rest, row.ownerId, env).id }
         end

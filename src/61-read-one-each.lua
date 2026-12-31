@@ -63,7 +63,8 @@ local function apart(a, b, today)
         end
         return nil
     end
-    if a.part or b.part then return nil end
+    -- (The end of a course is not what is said of its later part.)
+    if a.part or b.part or a.one.does.just_end or b.one.does.just_end then return nil end
     if (x.kind == "todo" and not (x.repeats and y.repeats) or a.one.does.what == "move" or b.one.does.what == "move") and x.date and y.date and x.date ~= y.date then return "for " .. D.short(x.date, today) end
     if x.time and y.time and x.time ~= y.time then return "at " .. x.time end
     if x.location and y.location and not (x.maybe_there or y.maybe_there) and not P.same_place(x.location, y.location) then return x.location end
@@ -89,9 +90,16 @@ local function same_one(a, b)
     return a.carrier == b.carrier and (U.int(a.id) == U.int(b.id) or (a.series or "") ~= "" and a.series == b.series)
 end
 -- What of the hub an entry is about on some day or from it on: { { item, day } }.
-local function about(one)
+local function about(one, for_good)
     local out, does = {}, one.does
     if one.entry.out and one.entry.on ~= true then return out end
+    -- ("On Tuesdays at 17:00 from 16 February": is that instead of the one at 16:00? Not when that one is over by then.)
+    for _, note in ipairs(for_good and one.open and does.what == "new" and one.notices or {}) do
+        for _, c in ipairs(note.question and note.choices or {}) do
+            local d = c.does
+            if d and d.item and (GOES_IN[d.what] or d.what == "series") then out[#out + 1] = { item = d.item, day = d.only or one.entry.date } end
+        end
+    end
     if does.what == "nothing" then return one.at and { { item = one.at.item, day = one.at.only or one.entry.date } } or out end
     for _, d in ipairs((one.ticked or one.open) and (GOES_IN[does.what] or does.what == "series") and { does, unpack(does.also or {}) } or {}) do
         out[#out + 1] = { item = d.item, day = d.only or d.what == "series" and d.from or one.entry.date }
@@ -214,22 +222,31 @@ function R.one_each(views, known, env, again, begin)
             for k, one in ipairs(views) do
                 local v = one.entry
                 if k ~= i and lasts(v) and v.date and v.date > over.on and not v.cancelled and (low(v.title) == low(over.item.name) or low(v.title) == low(views[i].entry.title)) then
-                    if one.does.what == "new" and one.ticked and v.repeats then comes = { v.date, v.repeats_until }
+                    if one.does.what == "new" and one.ticked and v.repeats and not (comes and comes[1] <= v.date) then comes = { v.date, v.repeats_until, k = k }
                     elseif not again_from or v.date < again_from then again_from = v.date end
                 end
             end
-            local goes_on = nil
-            for k, one in ipairs({ unpack(views) }) do
-                for _, it in ipairs(k ~= i and not looked[one] and about(one) or {}) do
+            -- (In the order of their days: what begins it again comes before what changes in that.)
+            local goes_on, order = nil, {}
+            for k in ipairs(views) do order[k] = k end
+            table.sort(order, function(a, b)
+                local x, y = views[a].entry.date or "", views[b].entry.date or ""
+                return x < y or x == y and a < b
+            end)
+            for _, k in ipairs(order) do
+                local one = views[k]
+                for _, it in ipairs(k ~= i and not looked[one] and about(one, over.for_good) or {}) do
                     local long = lasts(one.entry)
                     local its = not over.for_good and not long and again_from and it.day and it.day >= again_from
                     if it.day and it.day > over.on and same_one(it.item, over.item) and not looked[one] and not its then
                         if over.for_good or not long then
                             looked[one] = true
-                            if not long and comes and it.day >= comes[1] and not (comes[2] and it.day > comes[2]) then known[k] = begin() or known[k] end
+                            if comes and comes.k ~= k and it.day >= comes[1] and not (comes[2] and it.day > comes[2]) then known[k] = begin() or known[k] end
                             leave(k, { carrier = it.item.carrier, id = it.item.id, name = low(it.item.name) }, name_of(it.item) .. " ends on " .. D.day_month(over.on) .. " in this letter.")
                             if views[k].does.what == "new" then views[k].does.ended = { id = over.item.id, on = over.on } end
                             goes_on_as(views[k], it.item)
+                            local now = views[k]
+                            if now.does.what == "new" and now.ticked and now.entry.repeats and not comes then comes = { now.entry.date, now.entry.repeats_until, k = k } end
                         elseif not goes_on or it.day < goes_on then goes_on = it.day end
                     end
                 end

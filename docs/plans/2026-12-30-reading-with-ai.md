@@ -897,6 +897,22 @@ After the thirteenth one, which read the changes of the one before and more of t
 - Left as they are: Undo of a lasting change alone, when a later line of the letter changed one of its days, is refused with the offer to take it back all the same; a series that is deleted by
   hand between the check and Save becomes single events, and the message says so.
 
+After the fourteenth one, which read the same way and sent thousands of made-up letters through the page:
+
+- **The last day in both fields.** "Tuesdays until 16 March" came as something that repeats and as something of several days, and became a block of four weeks, every week. What
+  repeats in itself is a course now, and a block whose second round never comes is a block.
+- **"Holiday care from 29 March to 9 April, not on 5 April"** lost the 5 April without a word. It is entered in two parts now, each with its hours; every week it leaves that day
+  out; and when the hub has that day already, the page says so and offers to take it off. A shift does the same.
+- **A course that ends and one of that name that begins again**, with a changed day or a later hour in the same letter: the change went to a third entry. It goes to the new one. At
+  another hour the new one is no question any more, since the old one is over by then.
+- **A course that has another hour since 2 March**, and the letter with its first hour and its end is read again: the end of the earlier part was offered, and it was there twice. The
+  end is that of the last part, and its hour stays. Of two lasting changes, of which the first is about one day only, that one was offered again.
+- What the letter says of the first day of a camp became an entry of its own when a day was taken out of the camp before; and an hour for one day went to all of them where the hub had none.
+- **A second contract with the same company** was written over the first. When it begins on another day and says something else, it is a question.
+- Swimming that is off for two children can be taken off for both. An end without a rhythm is not kept, and the page says so. "Ms Berg" does not take the place of "Anna Berg".
+- Left as they are: which one ends, when the letter begins one of that name too and says "it is off from 27 January"; a shift with only its end takes its beginning from the hub, and not
+  from another shift of the same letter.
+
 What sixty entries cost, with 300 events and 300 to-dos in the hub: the page 2.6 seconds, Save about 3. With thirty, which is as many as the AI gives at once, the page takes 0.9.
 
 ### With a real model

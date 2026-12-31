@@ -183,12 +183,14 @@ local function when_text(v, env)
     if not v.date then return nil end
     local day, today = D.short(v.date, env.today), env.today
     local text = day
-    if v.repeats then text = (H.repeats_label(v.repeats, v.date) or "again and again") .. ", from " .. day
+    if v.repeats then text = (H.repeats_label(v.repeats, v.date) or "again and again") .. (v.ends_on and ", " .. D.diff(v.date, v.ends_on) + 1 .. " days each time" or "") .. ", from " .. day
     elseif v.ends_on then text = day .. " to " .. D.short(v.ends_on, today)
     elseif v.kind == "todo" then text = "by " .. day end
     if v.time then text = text .. ", " .. v.time .. (v.time_to and " to " .. v.time_to or "") elseif v.time_to then text = text .. ", until " .. v.time_to end
     if v.repeats and v.repeats_until then text = text .. ", until " .. D.short(v.repeats_until, today) end
-    if v.repeats and v.not_on then
+    local off, block = FH.read.parts.days_off(v), v.kind == "event" and v.ends_on ~= nil
+    if #off > 0 then text = text .. ", not " .. FH.read.parts.days_text(off)
+    elseif v.repeats and v.not_on and not block then
         local days = {}
         for i, one in ipairs(v.not_on) do days[i] = D.day_month(one) end
         text = text .. ", not on " .. listed(days)
