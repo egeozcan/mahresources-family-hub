@@ -217,11 +217,16 @@ test('the same photo a second time: what is filed on it is not written over with
   await expect(title(page)).toHaveText('Check what was read');
   expect(await papers()).toBe(before);
 
-  // The same receipt again is there already, and there is nothing to ask.
+  // The same receipt again is there already, and there is nothing to ask. Ticked all the same it is still on that photo.
   await toCheck(page, reading!.ai, receipt('Old Mill Bakery', 4.5), { files: photo });
-  await page.click('#read-save');
-  await expect(page.locator('#fh-toast')).toContainText('that photo is in the library already');
   await expect(page.locator('#read-1')).toContainText('In the hub already: “Receipt Old Mill Bakery');
+  await expect(page.getByText('Everything here is in the hub already')).toBeVisible();
+  await page.locator('#read-1 [data-read-on]').check();
+  await page.click('#read-save');
+  await expect(question.getByRole('button', { name: 'Take a photo of its own' })).toBeVisible();
+  expect(await papers()).toBe(before);
+  await page.locator('#read-1').getByRole('button', { name: 'Leave it out' }).click();
+  await expect(page.locator('#read-1 [data-read-on]')).not.toBeChecked();
   expect(await papers()).toBe(before);
   await ctx.close();
 });

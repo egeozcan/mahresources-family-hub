@@ -3176,4 +3176,44 @@ do -- Both days of a block are called off, each by a line of its own: the first 
   eq(dump(), before, "")
 end
 
+do -- The same paper photographed once more: it is there, and filed again only when she ticks it.
+  local function again(entry, other)
+    reset()
+    local function one(more) local e = {} for k, v in pairs(entry) do e[k] = v end for k, v in pairs(more or {}) do e[k] = v end return { e } end
+    eq(select(2, save(letter(one(), { files = 1 }))), 200, "")
+    local before = dump()
+    local id = letter(one(), { files = 1 })
+    local view = view_of(id)
+    eq(view.entries[1].does.what .. " " .. tostring(view.entries[1].ticked) .. " " .. tostring(view.there), "nothing false true", entry.kind .. " is there")
+    eq(view.entries[1].notices[1].text:match("^In the hub already: ") ~= nil, true, "and it says so")
+    eq(#view.entries[1].notices, 1, "and no to-do for what is due next")
+    change(id, { { n = 1, on = true } })
+    eq(select(2, save(id)), 200, "she wants it all the same")
+    eq(dump() ~= before, true, "")
+    eq(undo(id).message, "Undone.", "")
+    eq(dump(), before, "")
+    eq(view_of(letter(one(other), { files = 1 })).entries[1].does.what, "new", "another one is new")
+  end
+  again({ kind = "receipt", store = "Bakery", amount = 5.5, date = "2026-12-28" }, { amount = 7 })
+  again({ kind = "receipt", store = "Bakery", date = "2026-12-28" }, { date = "2026-12-27" })
+  again({ kind = "manual", product = "Kettle", model = "K 100" }, { model = "K 200" })
+  again({ kind = "medical_record", record_kind = "vaccination", date = "2026-12-20", next_due = "2027-06-20", about = { "Theo" } }, { about = { "Lena" } })
+  -- An ID of which no number could be read, and one that runs out on another day.
+  reset()
+  group("id_document", 80, "Passport Theo", { kind = "passport", number = "C01X", expires_on = "2031-01-01" }, { owner = THEO })
+  local function passport(expires_on) return view_of(letter({ { kind = "id_document", document_kind = "passport", expires_on = expires_on, about = { "Theo" } } }, { files = 1 })).entries[1] end
+  eq(passport("2031-01-01").does.what, "nothing", "")
+  eq(passport().does.what, "nothing", "")
+  eq(passport("2036-01-01").notices[1].text, "Takes the place of " .. q("Passport Theo") .. ", which runs out on 1 January 2031.", "")
+end
+
+do -- Two receipts of one day in one letter, on a photo each, are two.
+  reset()
+  local function bakery(amount, n) return { kind = "receipt", store = "Bakery", amount = amount, date = "2026-12-28", files = { n } } end
+  local id = letter({ bakery(5, 1), bakery(5, 2) }, { files = 2 })
+  eq(view_of(id).ticked, 2, "")
+  eq(select(2, save(id)), 200, "")
+  eq(#saved(id), 2, "")
+end
+
 H.finish()

@@ -893,6 +893,7 @@ After the thirteenth one, which read the changes of the one before and more of t
   in what was still as before.
 - Another contact person than the hub's is a question, and a new contact where the letter has both.
 - Undo of one line whose entry another line of the letter has removed said "Undone" and did nothing. It says now which one comes first.
+- A receipt, a record or a manual on a new photo was filed a second time without a word. It is there already now, as an ID document is of which the number could not be read.
 - Left as they are: Undo of a lasting change alone, when a later line of the letter changed one of its days, is refused with the offer to take it back all the same; a series that is deleted by
   hand between the check and Save becomes single events, and the message says so.
 

@@ -1323,8 +1323,10 @@ local function look_at_there(look, known, env)
         end
         return
     end
-    if v.kind == "id_document" and m.sure and not P.same_code(v.number, meta(m.sure).number) then
-        local old = day_of(meta(m.sure).expires_on)
+    local old = m.sure and day_of(meta(m.sure).expires_on)
+    -- (Without a number on one side it is the one that is there, but for another last day.)
+    local unlike = v.kind == "id_document" and m.sure and not P.same_code(v.number, meta(m.sure).number)
+    if unlike and (v.number and (meta(m.sure).number or "") ~= "" or v.expires_on and old and v.expires_on ~= old) then
         if v.expires_on and old and old < v.expires_on then
             local row = m.sure
             look.ask("there", "Takes the place of " .. quoted(row.name) .. ", which " .. (old < env.today and "ran out on " or "runs out on ") .. D.day_month(old) .. " " .. old:sub(1, 4) .. ".",
@@ -1478,7 +1480,12 @@ function R.notices(entry, known, env, all, seen, unsure)
             look.say("term", text)
         end
         if not look.stopped() and look.out.does.what == "new" and not look.out.does.own_photo and not look.out.does.over then look_at_there(look, known, env) end
-        if v.kind == "medical_record" and v.next_due and v.next_due >= env.today then
+        local filed = not look.stopped() and look.out.does.what == "new" and not look.out.does.own_photo and not look.out.does.over and P.filed_already(v, known, seen)
+        if filed then
+            look.say("there", "In the hub already: " .. quoted(filed.name) .. ".")
+            look.nothing({ what = "nothing" })
+        end
+        if v.kind == "medical_record" and v.next_due and v.next_due >= env.today and (not filed or v.on) then
             local title = "Book: " .. (v.next_due_for or v.record_kind and v.record_kind ~= "other" and low(P.label_of("medical_record", "record_kind", v.record_kind)) or "the next appointment")
             local taken = look.ask("book", "Next due on " .. D.day_month(v.next_due) .. " " .. v.next_due:sub(1, 4) .. ".", { { value = "add", label = "Add the to-do " .. quoted(title), chosen = true }, { value = "none", label = "No to-do" } })
             if taken.value == "add" then look.out.also = { kind = "todo", title = title, date = v.next_due, about = v.about } end

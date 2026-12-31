@@ -168,6 +168,15 @@ function R.known(env, entries, begun)
     if want.person and of("person") then add("persons", of("person") .. " ORDER BY name ASC", true, "person") end
     if want.contract and of("contract") then add("contracts", of("contract") .. " ORDER BY name ASC", true, "contract") end
     if want.id_document and of("id_document") then add("id_documents", of("id_document") .. " ORDER BY id ASC", true, "id_document") end
+    -- (Papers that may be this one, filed before: those of its day, and manuals of the product.)
+    local papers = { receipt = {}, medical_record = {}, manual = {} }
+    for _, e in ipairs(entries) do
+        if e.kind == "manual" and e.product then table.insert(papers.manual, "meta.product = " .. W.quoted(e.product))
+        elseif papers[e.kind] and e.date then table.insert(papers[e.kind], "meta." .. R.KIND[e.kind].field.date.of .. " = " .. D.lit(e.date)) end
+    end
+    for kind, any in pairs(papers) do
+        if #any > 0 and of(kind) then add("filed_" .. kind, of(kind) .. " AND (" .. table.concat(any, " OR ") .. ") ORDER BY id ASC", false, kind) end
+    end
     if #names > 0 and of("recipe") then add("recipes", of("recipe") .. " AND (" .. table.concat(names, " OR ") .. ") ORDER BY id ASC", false, "recipe", function(_, row) return names[low(row.name)] end) end
 
     local data = H.fetch(list)
@@ -216,6 +225,11 @@ function R.known(env, entries, begun)
     end
     known.institutions, known.persons = rows("institutions"), rows("persons")
     known.contracts, known.id_documents, known.recipes = rows("contracts"), rows("id_documents"), rows("recipes")
+    known.papers, known.paper_of = {}, {}
+    for kind in pairs(papers) do
+        known.paper_of[kind] = FH.core.carrier_id(tax, kind)
+        for _, row in ipairs(rows("filed_" .. kind)) do known.papers[#known.papers + 1] = row end
+    end
     return known
 end
 
@@ -525,6 +539,33 @@ function R.match_paper(e, known, env)
 end
 
 local P = R.parts
+-- The same receipt, record or manual, photographed once more: a row of the library that is not one of the files that are
+-- read just now. Two receipts of one day are told apart by what was paid.
+local TELLS = { receipt = { must = { "store", "date" }, may = { "amount" } }, medical_record = { must = { "record_kind", "date" }, may = { "provider" }, whose = true },
+    manual = { must = { "product" }, may = { "model", "serial_number" } } }
+function P.filed_already(v, known, seen)
+    local tells, mine = TELLS[v.kind], {}
+    if not tells then return nil end
+    for n, file in ipairs(seen and seen.files or {}) do
+        if file.resource then mine[U.int(file.resource)] = true end
+        if seen.filed[n] then mine[U.int(seen.filed[n].row.id)] = true end
+    end
+    for _, row in ipairs(known.papers or {}) do
+        local m, same = meta(row), row.resourceCategoryId == known.paper_of[v.kind] and not mine[U.int(row.id)]
+        if tells.whose and (type(v.about) ~= "table" or row.ownerId ~= v.about[1]) then same = false end
+        for _, name in ipairs(tells.must) do
+            local value = v[name]
+            if value == nil or low(m[R.KIND[v.kind].field[name].of]) ~= low(value) then same = false end
+        end
+        for _, name in ipairs(tells.may) do
+            local value, has = v[name], m[R.KIND[v.kind].field[name].of]
+            if value ~= nil and has ~= nil and has ~= "" and low(has) ~= low(value) and tonumber(has or "") ~= (tonumber(value) or 0 / 0) then same = false end
+        end
+        if same then return row end
+    end
+    return nil
+end
+
 -- Whether an entry is about some days of a camp only: "in" for its later ones, and "may be" for its first ones, which is
 -- what is said of all of it as well.
 function P.some_days(v, item)

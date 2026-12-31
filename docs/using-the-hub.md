@@ -484,7 +484,7 @@ A letter from school, an appointment card, a receipt, a page of a cookbook: phot
 **What can come out of it**: events, to-dos, things to buy, a recipe, a contact, a receipt, an ID document, a contract, a medical record, a manual, a note about somebody.
 
 - A paper is filed: it gets its category, a name that says what it is ("Passport Theo"), its fields and its owner. A new passport takes the place of the old one, whose expiry date goes. For a contract the last day to cancel is worked out from its end and the notice.
-- A photo is one paper. When there are two receipts on it, or it was filed last week, the hub asks before it writes over anything.
+- A photo is one paper. When there are two receipts on it, or it was filed last week, the hub asks before it writes over anything. The same receipt on a new photo is known by its shop, its day and what was paid, a record by its day and whose it is, a manual by the product: it says "In the hub already" and is not ticked.
 - A practice, a company or a school becomes an Institution. They are listed under "Places and practices" on the People page, each with its number to tap. A business card becomes a person only when you say so.
 - After Save the page lists what was saved, with a link to each, and what was left out, with "Add it". One Undo takes back all of it, also days later; what somebody changed since stays, and is named. So does a photo that somebody has named, put into the album or used elsewhere by then, or kept when they deleted its entry. An account that may only see a part of the library leaves its photos there. When you save the letter again, that one is not made a second time. A photo that belongs to several entries stays with the others when you undo one of them.
 
