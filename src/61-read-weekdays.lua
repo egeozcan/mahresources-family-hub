@@ -154,15 +154,26 @@ function P.by_weekday(known, entries, env)
         end
     end
     if not any then return end
+    -- (When an earlier letter has divided it, the Mondays from 8 February on are an entry of their own, and what goes on there is
+    -- the one that was every weekday until the 1st.)
+    local function goes_on(item, day)
+        for _, one in ipairs(known.series) do
+            local has, n = of_item(one)
+            if one ~= item and has and n > 1 and has[day] and divided[key_of(one)] and one.owner_id == item.owner_id and P.low(one.name) == P.low(item.name) and one.until_day
+                and one.until_day < item.date and D.diff(one.until_day, item.date) <= 7 then return key_of(one) end
+        end
+        return nil
+    end
     local out = {}
     for _, item in ipairs(known.series) do
         local has, n = of_item(item)
-        if not divided[key_of(item)] then out[#out + 1] = item
+        local after = n == 1 and not divided[key_of(item)] and goes_on(item, D.weekday(item.date)) or nil
+        if not divided[key_of(item)] and not after then out[#out + 1] = item
         elseif not has or n == 1 then
             local one, day = copy(item), D.weekday(item.date)
             one.row = copy(item.row)
             one.row.meta = copy(meta(item.row))
-            one.row.meta.series = key_of(item) .. "/" .. day
+            one.row.meta.series = (after or key_of(item)) .. "/" .. day
             out[#out + 1] = one
         else for i = 1, 7 do if has[i % 7] then out[#out + 1] = on_weekday(item, i % 7, key_of(item)) end end end
     end
@@ -214,6 +225,17 @@ function P.look_at_weekdays(look, known, env, all)
     local found = P.series_of(v, known, env)
     for i = #found, 1, -1 do if not found[i].same_name or found[i].grown then table.remove(found, i) end end
     if #found == 0 then return false end
+    -- "It ends on 31 March", said as a rhythm with that one day: nothing changes on that day, and it is about all of them. (That
+    -- 31 March is a Wednesday says nothing. "The Friday group" may be one of them.)
+    local on_days, several_days = {}, 0
+    for _, item in ipairs(found) do
+        for _, part in ipairs(item.parts) do for i in pairs(of_item(part) or {}) do if not on_days[i] then on_days[i], several_days = true, several_days + 1 end end end
+    end
+    if several_days > 1 and v.change == "for_good" and not v.cancelled and v.repeats_until and (not v.date or v.date == v.repeats_until) then
+        if v.repeats ~= "weekly" and v.repeats ~= "biweekly" and (v.repeats or v.weekday == D.weekday_name(v.repeats_until)) then v.weekday = nil end
+        v.repeats = nil
+        return false
+    end
     local ends = v.cancelled and (v.change == "for_good" or v.repeats and v.weekday and v.change ~= "once" and not v.repeats_until)
     if v.cancelled and not ends or not v.cancelled and v.change == "once" and not v.repeats then return false end
     -- The days that it is about: those it names, and else all of them.
@@ -243,13 +265,17 @@ function P.look_at_weekdays(look, known, env, all)
         if v.repeats or not divided and not alike then return false end
         want, wanted = copy(have), 7
     end
-    local others_too, off = false, {}
+    local others_too, off, named = false, {}, {}
     for _, e in ipairs(not v.cancelled and (all or look.all) or {}) do
         -- (What the letter says of Fridays by themselves is said there.)
         if P.part_of_week(v, e, nil, have) then
             for i in pairs(of_entry(e)) do want[i], others_too = nil, true end
         elseif not_then(v, e, have) and e.change ~= "once" then
             for i in pairs(of_entry(e)) do want[i], off[i], others_too = nil, true, true end
+        end
+        -- (What another entry says of Fridays is not for this one to say.)
+        if e.n ~= v.n and not e.out and e.change ~= "once" and P.low(e.title) == P.low(v.title) and tostring((e.about or {})[1]) == tostring((v.about or {})[1]) then
+            for i in pairs(of_entry(e) or {}) do named[i] = true end
         end
     end
     if others_too and not next(want) then
@@ -294,7 +320,34 @@ function P.look_at_weekdays(look, known, env, all)
     if #found == 1 and not divided and v.repeats == "daily" and parts[found[1]].repeats == "weekdays" then return false end
     local others_stay = {}
     for _, item in ipairs(others) do
-        if item.owner_id == targets[1].owner_id then for i in pairs(of_item(parts[item])) do others_stay[i] = not off[i] or nil end end
+        local begins_here = item.id < 0 and targets[1].id > 0
+        if item.owner_id == targets[1].owner_id and not begins_here then for i in pairs(of_item(parts[item])) do others_stay[i] = not off[i] and not named[i] or nil end end
+    end
+    -- "From February on from Monday to Thursday", and the hub has every weekday: is it over on Fridays? The question, or nil
+    -- where the letter means no such thing. Its first answer does what "not on Fridays any more" would.
+    local function only_these()
+        if v.change ~= "for_good" or v.cancelled or v.repeats_until or (wanted or 0) < 2 or not v.date then return nil end
+        local first, last, n = nil, nil, 0
+        for i = 0, 6 do
+            local day = D.add(v.date, i)
+            if others_stay[D.weekday(day)] then first, last, n = first or day, day, n + 1 end
+        end
+        if not first or D.diff(first, last) ~= n - 1 then return nil end
+        -- (Where it is another hour or place on the others, the letter may have been about that, and is read a second time.)
+        for _, item in ipairs(others) do
+            local a, b = parts[item], parts[targets[1]]
+            if item.owner_id == targets[1].owner_id and (a.time ~= b.time or a.time_to ~= b.time_to or (a.location or "") ~= (b.location or "")) then return nil end
+        end
+        local gone = copy(v)
+        for _, key in ipairs({ "time", "time_to", "location", "details", "bring", "since" }) do gone[key] = nil end
+        gone.cancelled, gone.repeats, gone.date, gone.answers = true, "weekly", first, {}
+        gone.weekday, gone.ends_on = n == 1 and D.weekday_name(first) or nil, n > 1 and last or nil
+        local sub = P.looking(gone)
+        sub.all, sub.known, sub.unsure = {}, known, look.unsure
+        if not P.look_at_weekdays(sub, known, env, {}) or sub.out.open or sub.out.does.what ~= "ends" then return nil end
+        return { text = "In the letter it is not " .. on_words(others_stay) .. ".",
+            { value = "over", label = "Not any more, from " .. D.short(first, today) .. " on", does = sub.out.does },
+            { value = "stays", label = "It stays as it is", does = { what = "nothing" } } }
     end
     local function they_stay()
         local does = look.out.does
@@ -407,7 +460,14 @@ function P.look_at_weekdays(look, known, env, all)
     if #news == 0 and not more then
         look.say("there", there .. in_words(want) .. ": " .. name .. ".")
         look.nothing()
-        -- ("From February on Mondays and Tuesdays": whether it is over on the others is not for this page to guess.)
+        look.those = targets
+        local asks = only_these()
+        if asks then
+            look.out.ticked = true
+            look.ask("others", asks.text, { asks[1], asks[2] })
+            if look.out.does.what == "nothing" then look.out.ticked = false end
+            return true
+        end
         if v.change == "for_good" and not (v.time or v.time_to or v.location) and next(others_stay) then
             look.say("stays", on_words(others_stay):gsub("^o", "O") .. " it stays as it is.", true)
         end

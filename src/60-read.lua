@@ -992,6 +992,9 @@ local function known_title(v, env)
     local at = { ends_on = v.ends_on, time = v.time, time_to = v.time_to, with = v.all and FH.rules.ALL_OF_US or nil, repeats = v.repeats }
     if v.kind == "event" and not v.cancelled then
         if v.no_school and Y.absence(title, env.people, owner, at) ~= "school" and not Y.no_school_on(title) then
+            -- ("No school (instead of the open day)" says it already, only not where the hub looks for it.)
+            local why = title:match("^[Nn]o [Ss]chool%s*%((.+)%)$") or title:match("^[Nn]o [Ss]chool%s*[,:%-]%s*(.+)$")
+            if why then title = why:gsub("^%l", string.upper) end
             title = FH.memories.cut(title, A.TITLE_MAX - 12) .. " (no school)"
         elseif v.away and not v.no_school and Y.absence(title, env.people, owner, at) ~= "away" then
             local grown = owner and not H.is_child(env.people, owner)

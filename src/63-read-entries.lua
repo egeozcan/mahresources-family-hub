@@ -388,7 +388,7 @@ end
 function DO.change(v, does, files, env)
     local item, only, key = round_of(v, does, env)
     local set, f, at = does.set or {}, does.fields or {}, nil
-    local args = { rule = item.rule, id = item.id, date = does.to, time = set.time, time_to = set.time_to }
+    local args = { rule = item.rule, id = item.id, date = does.to, time = set.time, time_to = set.time_to, end_said = set.time_to and true or nil, person_id = set.person }
     local out
     if only then
         args.only, args.span, args.time, args.time_to = only, "once", set.time or f.time, set.time_to or f.time_to
@@ -458,6 +458,7 @@ local function change_part(one, does, stop, env)
         if not last then back = nil end
     end
     local function move(args)
+        args.end_said = args.time_to and true or nil
         args.rule, args.id, args.span, args.split, args.alone, args.among = part.rule, part.id, "every", true, not stop, does.also ~= nil or does.among
         if not event then args.location = nil end
         return A.OPS.move(args, env)
@@ -591,7 +592,7 @@ function DO.ends(v, does, files, env)
         -- What ends before it has begun does not take place: all of it, or what was to be from some day on.
         for _, one in ipairs(parts) do
             if one.date > does.on then
-                local gone = A.OPS.delete({ carrier = item.carrier, id = one.id, part = #parts > 1 or nil, dated = item.carrier == "event" }, env)
+                local gone = A.OPS.delete({ carrier = item.carrier, id = one.id, part = #parts > 1 or nil, dated = item.carrier == "event", among = does.also ~= nil or does.among }, env)
                 -- (Two jobs of one name are said to be gone once.)
                 if out and gone.message == out.message then gone.message = "" end
                 out = out and join(out, gone) or gone

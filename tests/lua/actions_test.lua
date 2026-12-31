@@ -20,7 +20,7 @@ end
 -- Tables, not locals: the host's Lua loses what is assigned to an outer local after an error.
 local lib, ids = {}, {}
 local function reset()
-  lib.note, lib.group, lib.resource, ids.next = {}, {}, {}, 1
+  lib.note, lib.group, lib.resource, ids.next, lib["removed:back"] = {}, {}, {}, 1, nil
   local db = { query_notes = function() return {} end }
   function db.mrql_query(q)
     local kind, id = q:match("^type = (%a+) AND id = (%d+)$")

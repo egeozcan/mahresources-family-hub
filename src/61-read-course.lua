@@ -36,6 +36,12 @@ function P.singles_of(v, known, env)
     return #all > 1 and all or nil
 end
 
+-- Whether `e` calls something off without a day, and `v` is what comes in its place.
+function P.has_new_day(e, v)
+    return e.n ~= v.n and e.kind == "event" and v.kind == "event" and e.cancelled and not e.out and not (e.date or e.old_date or e.repeats or e.change == "for_good")
+        and not v.cancelled and not v.out and v.on ~= false and v.answers.old ~= "new" and v.change == "once" and v.date ~= nil and not v.old_date and low(e.title) == low(v.title)
+end
+
 -- "Emma's party is cancelled", with no day, and one of that name is coming: that one.
 function P.look_at_the_one(look, known, env)
     local v, one = look.v, nil
@@ -47,7 +53,27 @@ function P.look_at_the_one(look, known, env)
             one = item
         end
     end
-    if not one then return false end
+    if not one then
+        -- (Nor anything like it: so there is no day to ask for. She has taken it off, or never had it.)
+        for _, list in ipairs({ known.singles or {}, known.series or {} }) do
+            for _, item in ipairs(list) do if P.whose_is(item, v, env) ~= "other" and (P.same_name(v, item, env.people) or R.shares(v.title, item.name, env.people)) then return false end end
+        end
+        look.say("nothing_there", "Called off; the hub does not have it.")
+        look.nothing()
+        return true
+    end
+    -- ("Cancelled, the new date is 28 January", and it is there on that day: this was done, and the new one is not off.)
+    for _, e in ipairs(look.all or {}) do
+        if e.n ~= v.n and e.kind == v.kind and not e.cancelled and not e.out and e.date == one.date and P.same_name(e, one, env.people) then
+            look.say("old", "In the hub already: " .. P.name_among(one, { one }, env) .. " is on " .. D.short(one.date, env.today) .. ", the new day in this letter.")
+            look.nothing()
+            return true
+        elseif P.has_new_day(v, e) then
+            look.say("old", "The new day is in this letter, too.")
+            look.nothing()
+            return true
+        end
+    end
     local days = one.last > one.date and P.trip_days(one, env.today) or D.short(one.date, env.today)
     look.ask("old", "Called off: " .. P.name_among(one, { one }, env) .. ", " .. days .. ".", {
         { value = "off:" .. low(one.name), label = "Take it off", chosen = true, does = { what = "off", item = P.ref(one), date = one.date } },

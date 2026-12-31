@@ -553,7 +553,7 @@ do -- another time on the same day, under a name of another language
   event(50, "Parents' evening 1b", "2027-01-19", { time = "19:00", owner = THEO })
   for _, old in ipairs({ "", "2027-01-19" }) do
     local new, reading, env = one({ title = "Elternabend", date = "2027-01-19", time = "19:30", change = "once", old_date = old ~= "" and old or nil, about = { "Theo" } })
-    eq(says(new, "there"), "This changes something. On that day there is \226\128\156Parents' evening 1b\226\128\157 19:00. Is it this one?", "what is there that day is asked about")
+    eq(says(new, "there"), "This changes something. On that day there is \226\128\156Parents' evening 1b\226\128\157 19:00. Is it this one? At 19:30 instead of 19:00.", "what is there that day is asked about")
     eq(buttons(new, "there"), "It is this one | No, a new one | Leave it out", "")
     falsy(says(new, "also") or says(new, "nothing_there") or says(new, "old"), "and nothing else is said about it")
     local taken = answered(reading, env, 1, "there", new, "It is this one").entries[1]

@@ -1402,11 +1402,19 @@ function A.not_stopped(id, env)
     for _, one in ipairs(list) do if not (one.stopped and tostring(one.key):match("^(%d+)%-") == U.int(id)) then left[#left + 1] = one end end
     if #left < #list then keep_removed(left) end
 end
+-- The keys of those that are back, the newest first. The Undo of a letter stands for weeks, and only this tells whether what it
+-- removed came back by another way; that list above has forgotten it by then.
+A.BROUGHT, A.BROUGHT_KEPT = "removed:back", 300
+function A.brought_back()
+    local kept = mah.kv.get(A.BROUGHT)
+    return type(kept) == "table" and kept or {}
+end
 local function came_back(key, env)
     if type(key) ~= "string" then return end
-    local list, left = A.removed(env.today), {}
-    for _, one in ipairs(list) do if one.key ~= key then left[#left + 1] = one end end
-    if #left == #list then A.fail("That is back already, or it was removed too long ago. Reload the page.") end
+    local left, back = {}, { key }
+    for _, one in ipairs(A.removed(env.today)) do if one.key ~= key then left[#left + 1] = one end end
+    for _, one in ipairs(A.brought_back()) do if #back < A.BROUGHT_KEPT then back[#back + 1] = one end end
+    mah.kv.set(A.BROUGHT, back)
     keep_removed(left)
 end
 A.op("bring_back", function(args, env)
@@ -1450,7 +1458,7 @@ A.op("delete", function(args, env)
     end
     -- The same thing on its other weekday.
     local also = ""
-    if not offer and not args.once and not args.part and carrier then
+    if not offer and not args.once and not args.part and not args.among and carrier then
         local rule = FH.rules.get(kind == "group" and "event_date" or "todo_due")
         offer, also = A.same_elsewhere(rule, row, { name = row.name or "", owner = row.ownerId, repeats = row.meta.repeats, time = row.meta.time, date = row.meta[rule.field] }, { gone_for_good = true }, env)
     end
@@ -1533,7 +1541,7 @@ end)
 
 A.op("recreate", function(args, env)
     if not PLAIN[args.carrier] or type(args.name) ~= "string" then A.fail("That cannot be undone here.") end
-    came_back(args.removed, env)
+    if FH.util.contains(A.brought_back(), args.removed) then A.fail("That is back already. Reload the page.") end
     local kind, carrier = A.stored_as(args.carrier)
     local row = A["create_" .. kind](env.tax, carrier, {
         name = args.name, description = type(args.description) == "string" and args.description or nil,
@@ -1555,6 +1563,7 @@ A.op("recreate", function(args, env)
     if kind == "group" and type(args.memories) == "table" then FH.memories.stand_with(env, row.id, args.memories) end
     -- The dinners that meant this recipe mean it again.
     if args.carrier == "recipe" then FH.week.tie(env, row.id, args.name) end
+    came_back(args.removed, env)
     return { message = "Back again.", back_as = row.id }
 end)
 
@@ -2227,8 +2236,9 @@ end)
 -- The time and the company a form sends, or what the entry has already.
 local function time_and_company(args, meta)
     local time, with, stop = meta.time, meta.with, meta.time_to
-    -- An event that moves to another hour keeps its length.
-    if args.time ~= nil and args.time ~= "" and args.time ~= time and stop and (args.time_to == nil or args.time_to == stop) then
+    -- An event that moves to another hour keeps its length. (A form sends its end along, whoever has changed it or not. With
+    -- `end_said` it was said: "from 16:30 to 18:00".)
+    if args.time ~= nil and args.time ~= "" and args.time ~= time and stop and (args.time_to == nil or args.time_to == stop and not args.end_said) then
         stop = FH.hub.shifted(stop, time, clock(args.time))
     elseif args.time_to ~= nil then
         stop = clock(args.time_to)
@@ -2535,7 +2545,7 @@ local function move(rule, kind, row, args, env)
     end
     -- Another hour is one of this round as well, and the next one is at its own.
     local again = not event and not every and not later and args.only and (row.meta.repeats or "") ~= "" and D.parse(row.meta.due) and args.date ~= ""
-    local at_time, _, till = time_and_company({ time = args.time, time_to = args.time_to }, row.meta)
+    local at_time, _, till = time_and_company({ time = args.time, time_to = args.time_to, end_said = args.end_said }, row.meta)
     if again and (env.once_there or at_time ~= row.meta.time or till ~= row.meta.time_to) and D.next_round(FH.rules.todo_series(row.meta), row.meta.repeats, D.add(row.meta.due, 1), row.meta.skips, row.meta.repeats_until) then
         args.only = row.meta.due:sub(1, 10)
         local once = move_round(kind, row, args, env)
@@ -3049,7 +3059,7 @@ local function same_elsewhere(rule, row, before, args, env)
                 offers[#offers + 1] = { round = round, label = (args.gone_for_good and "Remove " or stops and "Stop " or "") .. D.long(round):match("^%S+") .. " as well",
                     op = args.paused and { op = "skip_until", rule = rule.id, id = other.id, date = args.paused.date, from = args.paused.from } or args.turned and { op = "turn_into", carrier = rule.carrier, id = other.id } or args.gone_for_good and { op = "delete", carrier = rule.carrier, id = other.id } or
                         stops and { op = "move", rule = rule.id, id = other.id, repeats_until = D.diff(round, stops) >= 0 and stops or round }
-                        or { op = "move", rule = rule.id, id = other.id, only = (timed or given) and round or nil, span = (timed or given) and "every" or nil, person_id = change.person_id, with = change.with, third = change.third, time = change.time, time_to = change.time_to, name = change.name, since = from ~= env.today and from or nil } }
+                        or { op = "move", rule = rule.id, id = other.id, only = (timed or given) and round or nil, span = (timed or given) and "every" or nil, person_id = change.person_id, with = change.with, third = change.third, time = change.time, time_to = change.time_to, end_said = args.end_said, name = change.name, since = from ~= env.today and from or nil } }
             end
         end
     end

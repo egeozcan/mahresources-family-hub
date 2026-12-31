@@ -38,6 +38,13 @@ function R.telling(text, people)
     return out
 end
 
+-- "Class trip" and "Class trip to the Baltic Sea": no word that says something, and one is all of the other.
+local function all_of(a, b)
+    a, b = low(a), low(b)
+    if #a > #b then a, b = FH.util.swap(a, b) end
+    return a:find("%S%s+%S") ~= nil and (" " .. b .. " "):find(" " .. a .. " ", 1, true) ~= nil
+end
+
 -- Whether two titles have a word in common that says something, also at either end of a longer one: "Museumsausflug" and
 -- "Trip to the museum".
 local function within(short, long)
@@ -177,11 +184,16 @@ function R.known(env, entries, begun)
     for _, e in ipairs(entries) do
         if e.kind == "event" and not e.shift and (e.repeats or e.change or e.cancelled and not e.date) and e.title and not courses[low(e.title)] then
             courses[#courses + 1], courses[low(e.title)] = "name ~ " .. W.quoted(e.title), true
+            -- (And under another name that says something of it, see P.called.)
+            local telling = R.telling(e.title, env.people)
+            for word in e.title:gmatch("[%w\128-\255]+") do
+                if #word > 3 and telling[low(word)] == "thing" and #courses < 60 then courses[#courses + 1] = "name ~ " .. W.quoted(word) end
+            end
         end
     end
     if #courses > 0 and of("event") then
         add("courses", of("event") .. " AND (" .. table.concat(courses, " OR ") .. ") AND meta.date >= " .. D.lit(today) .. " ORDER BY meta.date ASC", false, "event", function(m, row)
-            for title in pairs(courses) do if type(title) == "string" and low(row.name):find(title, 1, true) then return (day_of(m.date) or "") >= today end end
+            for title in pairs(courses) do if type(title) == "string" and (low(row.name):find(title, 1, true) or R.shares(title, row.name, env.people)) then return (day_of(m.date) or "") >= today end end
         end)
     end
     if want.todo and of("todo") then
@@ -303,6 +315,9 @@ local function same_name(e, item, people)
     return e.kind == "todo" and A.bare_words(name) == A.bare_words(plain_name(e.title, people))
 end
 
+-- She has said that this one is not what the letter means (P.called).
+local function unlike(e, item) return e.unlike ~= nil and e.unlike[low(item.name)] or false end
+
 -- Whether what the hub has and what the letter says is one place, `changed` where the letter says that something changes. "The
 -- gym" is "Gym, Example School". "Small gym" is not "Gym", "Hall 12" is not "Hall 1", and neither is "Hall 2" "Hall".
 local ARTICLE, OTHER = {}, {}
@@ -364,7 +379,7 @@ function R.match(e, day, known, env)
                 item = FH.util.copy(item)
                 item.date = day
             end
-            if whose_is(item, e, env) ~= "other" and not (item.repeats and item.date ~= day and (e.cancelled or e.old_date)) then
+            if whose_is(item, e, env) ~= "other" and not unlike(e, item) and not (item.repeats and item.date ~= day and (e.cancelled or e.old_date)) then
                 local same = same_name(e, item, people)
                 if item.done then
                     local was = out.done
@@ -391,12 +406,12 @@ function R.match(e, day, known, env)
         local which = R.shift_of(item.name, item.shift, people)
         -- (A shift is no parents' evening, whenever it begins; that it is at the same time is said as such. "Early shift" is one,
         -- also where the AI does not say so.)
-        local may_be = whose ~= "other" and (shift == (which ~= nil) or not shift and same_name(e, item, people))
+        local may_be = whose ~= "other" and not unlike(e, item) and (shift == (which ~= nil) or not shift and same_name(e, item, people))
         if may_be and (same_name(e, item, people) or shift and which == e.shift and which ~= "other") then
             alike_ones[#alike_ones + 1] = item
             if whose == "same" or whose == "nobody" and not elsewhere(e, item) then sure[#sure + 1] = item end
         -- (What another entry of the letter calls by its name is not this one.)
-        elseif may_be and not (known.named or {})[low(item.name)] and (R.shares(e.title, item.name, people) or e.time and e.time == item.time) then out.likely[#out.likely + 1] = item
+        elseif may_be and not (known.named or {})[low(item.name)] and (R.shares(e.title, item.name, people) or all_of(e.title, item.name) or e.time and e.time == item.time) then out.likely[#out.likely + 1] = item
         elseif may_be then out.others[#out.others + 1] = item end
     end
     -- (Theo's is Theo's, and that Jonas has one of the same name is nothing to the letter, unless his is at its hour.)
@@ -453,7 +468,7 @@ local function coming(e, known, env)
     local out, seen, days = {}, {}, {}
     if e.kind == "todo" then
         for _, item in ipairs(known.todos) do
-            if not item.done and whose_is(item, e, env) ~= "other" and item.date ~= e.date and (same_name(e, item, env.people) or R.shares(e.title, item.name, env.people)) then out[#out + 1] = item end
+            if not item.done and whose_is(item, e, env) ~= "other" and not unlike(e, item) and item.date ~= e.date and (same_name(e, item, env.people) or R.shares(e.title, item.name, env.people)) then out[#out + 1] = item end
         end
         return out
     end
@@ -464,7 +479,7 @@ local function coming(e, known, env)
         for _, item in ipairs(known.on[day]) do
             local new = not seen[item.key]
             seen[item.key] = true
-            if new and not item.shift and whose_is(item, e, env) ~= "other" and (same_name(e, item, env.people) or R.shares(e.title, item.name, env.people) or place and R.place_kind(item.name .. " " .. (item.location or "")) == place) then
+            if new and not item.shift and whose_is(item, e, env) ~= "other" and not unlike(e, item) and (same_name(e, item, env.people) or R.shares(e.title, item.name, env.people) or place and R.place_kind(item.name .. " " .. (item.location or "")) == place) then
                 out[#out + 1] = item
             end
         end
@@ -568,7 +583,7 @@ local function series_of(e, known, env)
         -- (Of one that was changed before, a part that is over says as well that it is the one.)
         local over = item.until_day and item.until_day < from and (item.row and meta(item.row).series or "") == ""
         -- (What has the very name of another entry of the letter is that one: "Robotics club" is not "Chess club".)
-        local like = e.change and not (known.named or {})[low(item.name)] and R.shares(e.title, item.name, env.people)
+        local like = e.change and not unlike(e, item) and not (known.named or {})[low(item.name)] and R.shares(e.title, item.name, env.people)
         if item.repeats and item.date and not item.done and whose ~= "other" and not over and (same_name(e, item, env.people) or like) then
             item.is_it = same_name(e, item, env.people)
             -- (Theo's swimming, and the hub has Jonas's: he may take him there, or swim himself. She is asked.)

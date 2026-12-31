@@ -73,7 +73,7 @@ local function another_hour(said, env)
             if not new or time and new ~= time then return nil end
             time, was, parts.rows[#parts.rows + 1] = new, was or at.row.meta.time, at
         end
-        local op, days = each_part(parts, { time = time, time_to = read.time_to })
+        local op, days = each_part(parts, { time = time, time_to = read.time_to, end_said = read.time_to and true or nil })
         return { kind = "move", title = one.title, says = name .. " at " .. time .. " on " .. days .. ", from now on, instead of " .. was, op = op, asks = "Or:", choices = { new_one(one) } }
     end
     local from, stop = read.date, read.date and D.add(read.date, 1)
@@ -95,7 +95,7 @@ local function another_hour(said, env)
     table.sort(rounds, function(a, b) return a.iso < b.iso end)
     local ops, days, choices, first = {}, {}, {}, rounds[1]
     for i, it in ipairs(rounds) do
-        ops[i] = { op = "move", rule = one.rule, id = it.at.row.id, only = it.iso, date = it.iso, time = it.time, time_to = read.time_to, span = "once" }
+        ops[i] = { op = "move", rule = one.rule, id = it.at.row.id, only = it.iso, date = it.iso, time = it.time, time_to = read.time_to, end_said = read.time_to and true or nil, span = "once" }
         days[i] = D.short(it.iso, env.today)
         if #rounds > 1 then choices[i] = { label = "Only " .. days[i], op = ops[i], clears = true } end
     end
@@ -106,7 +106,7 @@ local function another_hour(said, env)
         says = name .. " at " .. first.time .. " on " .. op.days .. ", only this time"
     else
         says = "Move " .. name .. ": " .. days[1] .. " " .. first.at.row.meta.time .. " → " .. days[1] .. " " .. first.time .. ", only this time"
-        choices[1] = { label = "From now on", op = { op = "move", rule = one.rule, id = first.at.row.id, only = first.iso, time = first.time, time_to = read.time_to, span = "every" }, clears = true }
+        choices[1] = { label = "From now on", op = { op = "move", rule = one.rule, id = first.at.row.id, only = first.iso, time = first.time, time_to = read.time_to, end_said = read.time_to and true or nil, span = "every" }, clears = true }
     end
     choices[#choices + 1] = new_one(one)
     return { kind = "move", title = one.title, says = says, op = op, asks = "Or:", choices = choices }

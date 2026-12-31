@@ -192,13 +192,13 @@ local function changed(one, read, env, day, from)
     if #ops == 0 then
         -- "Swimming Mondays 17:30 from February", and it is every Mon at 17:00.
         for _, at in ipairs(time and one.rows or {}) do
-            if at.row.meta.time ~= time then ops[#ops + 1] = { op = "move", rule = rule, id = at.row.id, only = at.round, time = time, time_to = read.time_to, span = "every" } end
+            if at.row.meta.time ~= time then ops[#ops + 1] = { op = "move", rule = rule, id = at.row.id, only = at.round, time = time, time_to = read.time_to, end_said = read.time_to and true or nil, span = "every" } end
         end
         if #ops == 0 then return { there = true } end
         local says = "at " .. time
         return { label = says .. " instead of " .. (first.row.meta.time or "no time"), says = says, starts = ops[1].only, op = { op = "new_rhythm", ops = ops, says = says } }
     end
-    for _, op in ipairs(time and ops or {}) do if op.op == "move" then op.time, op.time_to = time, read.time_to end end
+    for _, op in ipairs(time and ops or {}) do if op.op == "move" then op.time, op.time_to, op.end_said = time, read.time_to, read.time_to and true or nil end end
     if time then label = label .. " at " .. time end
     return { label = label .. " instead of " .. days_text(one), says = label, starts = starts, op = { op = "new_rhythm", ops = ops, says = label } }
 end
@@ -425,7 +425,7 @@ local function another_time(read, args, env, but)
     end
     if not to then return nil end
     local as_it_is = days_text(one) .. (has ~= "" and " at " .. has or "") .. (date and " on the " .. D.ordinal(at.round:sub(9)) or "")
-    local op = { op = "move", rule = one.rule, id = at.row.id, only = at.round, date = date, time = time, time_to = time and read.time_to or nil, span = "every" }
+    local op = { op = "move", rule = one.rule, id = at.row.id, only = at.round, date = date, time = time, time_to = time and read.time_to or nil, end_said = read.time_to and true or nil, span = "every" }
     return { one = one, op = op, clock = true, label = "Change " .. (#one.rows > 1 and D.short(at.round):match("^%a+") or "it") .. " to " .. to .. (later and " from " .. D.short(date or at.round, env.today) or ""),
         text = "“" .. A.brief(one.title) .. "” is there already, " .. as_it_is .. ".", twice = " It was there already, " .. as_it_is .. ", so now it is there twice." }
 end

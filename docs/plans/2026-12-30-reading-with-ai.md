@@ -122,6 +122,9 @@ Keep the photo   [ with “Trip to the museum” ▾ ]
 | "The day was Wed 13 Jan. Still to do?" | a to-do whose day passed within the last two weeks | a question: [Today] [Leave it out] |
 | "In the hub already: *Trip to the museum*" | **a sure match** (below) | with nothing new: not ticked. Else "New: 8:00, Example Museum, what to bring" [Add to it] (chosen) [A new one] |
 | "Is this your *Parents' evening 1b*, 19:00, Theo?" | **a likely one**, never taken for granted; a telling word counts inside a longer one too ("Museumsausflug", "Trip to the museum") | a question: [Add to it] [No, a new one] |
+| "Is this your *Day care*, Theo, every weekday 08:00?" | something that comes on several weekdays, or a course, has another name in the letter: "Sunflower day care" | a question, once for all entries of that title: [Yes, it is] [No, something else] |
+| "In the letter it is not on Fri." | the letter gives the days of something from some day on, and the hub has more of them | a question: [Not any more, from Fri 5 Feb on] [It stays as it is]; not where another entry is about those days |
+| "In the hub already: *Cooking duty*, Jonas. In the letter it is Mira's." | a sure or a likely match of another grown-up | [Leave it] [Give it to Mira] [A new one]; a question, but for a to-do of that very name of which the letter says that it changed |
 | "On that day there is also: *Judo* 17:00" | anything else that day about the same people, or a grown-up's | nothing; [It is this one] under *Change* |
 | "At 18:00 instead of 19:00", "In the gym instead of the hall": *Parents' evening* | a match with another time, end or place, which is never "nothing new" | [Change it] (chosen for a sure match), by `move` |
 | "*Parents' evening*, 19:00, nobody's name on it. Is this it, at 18:00?" | a likely one at another time or place: with two children there are two of these | a question: [Change it] [No, a new one] |
@@ -990,6 +993,35 @@ After the eighteenth one, which read the letters of a day care and of a swimming
 - **"Every weekday from 7:30 to 15:30, and on Fridays until 13:00"**, in one letter: what the line for Fridays does not say is as on the other days, so that they begin at 7:30 as well. And "not on Fridays"
   beside it takes them out, also when the letter is read a second time, which had offered to put them back.
 - Left as it is: the same note read twice is saved twice.
+
+After the nineteenth one, whose letters had names, days and people that are nearly those of the hub:
+
+- **A course that ends between two of its days**, and a letter that lets the next one begin before that: the page was an error, and a reading that is paid for could not be opened.
+- **Undo of a letter, two days later**: a series that it had removed was "removed too long ago", and of six only five came back. The Undo of a letter has all that it needs with it. What came back
+  is kept in mind, so that the same Undo in another tab does not bring it a second time.
+- **"Sunflower day care"**, where the hub has "Day care": what the letter says of Fridays was added beside it, and all that is said of weekdays above was not looked at. She is asked once, "Is this
+  your *Day care*, Theo, every weekday 08:00?", and the answer is for each entry of that title. The same for a course of single dates.
+- **"The maths test is now on Thursday"**, without its old day, and an English test is on that Thursday: only that one was offered. The one of the letter's name is looked for first.
+- "The evening is cancelled", and "Evening, 28 January", in two entries, read a second time: the first called the new day off. And "a new date will follow" for what is off already asks nothing.
+- A timetable that is read twice is there already. A course that one child has as single dates is offered for the other child as well.
+- "Class trip to the Baltic Sea" on the days of "Class trip" is a question. It was there twice, with a line that says so.
+- "Cooking duty on the 26th: Mira", and in the hub it is Jonas's: "Give it to Mira" is an answer. Of children, and of what comes again, it is not.
+- "Pay 68 euros", and in the hub it is "Pay 62 euros": the page says that the title stays, with a link to it.
+- "Not on Wednesdays any more, but on Fridays" of a club from Monday to Thursday: Save refused one of its own answers. "Now also on Fridays" has the hour of the other days.
+- Day care that was divided by its weekdays ends as a whole with one sentence, which had named days that "stay as before".
+- The to-do that books the next vaccination is not ticked when the letter has that appointment. "No school (instead of open day)" does not say it twice.
+- Left as it is: a letter with a similar title asks "Is this your …?" again when it is read a second time.
+
+And what more letters of that kind showed, tried before the next review:
+
+- **"Now 16:30–18:00", and it was 17:00–18:00**: it was saved until 17:30, because a new beginning takes the end along. An end that is said now stays (`end_said`), and the page says "until 18:00 as before". The
+  same for what is typed into the box. Without an end it is as long as before, but school and day care that begin later for a day are over when they always are.
+- "Day care 2–6 August, 9:00–11:00", without the word "change", is about all days of that week. It was the first one only.
+- "Football training, every Tuesday 17:30 from 2 February" changed football from today on. It asks whether that is football, and changes it from 2 February on.
+- **"Day care closed", 15 February**, which an AI may well give as an event of that name, or as "Day care" with no school on that day: the hub asked whether that is "Day care", and yes did nothing. It is
+  "Called off: *Day care*, Mon 15 Feb." now, with "Take it off", like any other that the letter calls off, also for "No football", for closing days in August and for "closed on Mondays"; "closed from 12:00" is until 12:00 on that day. On a day without school the button beside
+  "On that day there is also: *Day care* 08:00" is "Only take *Day care* 08:00 off". What is said of school itself is a day without school, as before.
+- "From February on from Monday to Thursday", and the hub has every weekday: "In the letter it is not on Fri.", with "Not any more, from Fri 5 Feb on" and "It stays as it is". It only said that it stays.
 
 What sixty entries cost, with 300 events and 300 to-dos in the hub: the page 2.6 seconds, Save about 3. With thirty, which is as many as the AI gives at once, the page takes 0.9.
 

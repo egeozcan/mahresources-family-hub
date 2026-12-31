@@ -1000,7 +1000,7 @@ local function other_time(read, env, id)
     local again = (item.repeats or "") ~= ""
     return {
         label = "Move " .. A.brief(item.title) .. " " .. item.time .. " → " .. read.time .. (again and ", only this time" or ""),
-        op = { op = "move", rule = item.rule, id = item.id, date = read.date, time = read.time, time_to = read.time_to, only = again and item.date or nil },
+        op = { op = "move", rule = item.rule, id = item.id, date = read.date, time = read.time, time_to = read.time_to, end_said = read.time_to and true or nil, only = again and item.date or nil },
         clears = true, item = item,
     }
 end
@@ -1170,7 +1170,7 @@ local function move_op(one, to, from, env)
     end
     -- "Next week" is the same weekday of it.
     if to.next_week then date = D.add(D.add(D.week_start(env.today), 7), D.diff(D.week_start(item.date), item.date)) end
-    local op = { op = "move", rule = item.rule, id = item.id, date = date, time = to.time, time_to = to.time_to, only = again and (item.due or item.date) or nil, or_on = other }
+    local op = { op = "move", rule = item.rule, id = item.id, date = date, time = to.time, time_to = to.time_to, end_said = to.time_to and true or nil, only = again and (item.due or item.date) or nil, or_on = other }
     if to.repeats then
         if not again then return nil end
         op.span = "every"
@@ -1857,7 +1857,7 @@ function K.shift_hours(read, env, id)
     if read.kind ~= "event" or not (read.date and read.person_id) or read.date < env.today or read.time or read.repeats or read.also or read.more or read.ends_on then return nil end
     local at = K.last_hours(read.title, read.person_id, env, id, read.event_kind == "shift")
     if not at then return nil end
-    return { text = "", offer = { label = "At " .. at.time .. (at.time_to and "–" .. at.time_to or "") .. ", as last time", op = { op = "move", rule = "event_date", id = id, date = read.date, time = at.time, time_to = at.time_to } } }
+    return { text = "", offer = { label = "At " .. at.time .. (at.time_to and "–" .. at.time_to or "") .. ", as last time", op = { op = "move", rule = "event_date", id = id, date = read.date, time = at.time, time_to = at.time_to, end_said = at.time_to and true or nil } } }
 end
 
 -- "Jonas off", "Jonas sick": he works no shift that day.
