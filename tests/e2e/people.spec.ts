@@ -397,3 +397,22 @@ test('an older mahresources shows the people, and says what is missing', async (
   expect((await page.goto(`/group?id=${ids.theo}`))!.status()).toBe(200);
   await expect(page.locator('.fh-card .fh-kin')).toHaveCount(0);
 });
+
+test('places and practices stand below the people, each with its number to tap', async () => {
+  test.skip(!tax, 'this binary lacks the APIs the hub needs');
+  await page.goto(PEOPLE);
+  await expect(page.locator('#places')).toHaveCount(0);
+  const place = (name: string, meta = {}) => createGroup(hub.admin, { name, categoryId: tax!.groups.institution, meta });
+  await place('Paediatrician Dr. Muster and colleagues in the example street', { phone: '+49 (0)30 555-0123, Mon to Thu 8:00 to 12:00' });
+  await place('Dentist', { phone: '030 5550100' });
+  await place('Library');
+  await page.goto(PEOPLE);
+  const places = page.getByRole('region', { name: 'Places and practices' });
+  await expect(places.locator('.fh-item__main')).toHaveText(['Dentist', 'Library', /^Paediatrician/]);
+  await expect(places.getByRole('link', { name: 'Call Dentist, 030 5550100' })).toHaveAttribute('href', 'tel:0305550100');
+  for (const number of await places.locator('a[href^="tel:"]').all()) expect((await number.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect(await violations()).toEqual([]);
+  await page.setViewportSize({ width: 320, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+});

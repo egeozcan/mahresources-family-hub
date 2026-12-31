@@ -20,6 +20,10 @@ A.op("block_day", function(args, env)
     local round, day = A.need_date(args.only), A.need_date(args.day)
     local last = last_of(row, round)
     if not last or day < round or day > last then A.fail("That day was changed already. Reload the page.") end
+    -- The line before this one has taken that week out of the series, and one of its parts has the day.
+    local part = env.cut and env.cut[row.id] and tostring(row.meta.skips):find(round, 1, true) and A.part_on(row, day, env)
+    if part and args.to == "skip" then return A.skip_item(FH.rules.get("event_date"), "group", part, day, env) end
+    if part then return A.OPS.move({ rule = "event_date", id = part.id, day = day, date = args.date, time = args.time, time_to = args.time_to, with = args.with, person_id = args.person_id, location = args.location }, env) end
     local with = FH.rules.goes_along(row.meta, round)
     local undo = {}
     local function piece(from, to)
@@ -28,8 +32,8 @@ A.op("block_day", function(args, env)
         for _, k in ipairs(OF_SERIES) do meta[k] = nil end
         meta.date, meta.with, meta.round_of = from, with, row.id
         if to ~= from then meta.ends_on = to end
-        -- A shift begins every day anew, a journey only once.
-        if meta.kind ~= "shift" and from ~= round then meta.time, meta.time_to = nil, nil end
+        -- A shift begins every day anew, a journey only once. (`each_day`: and holiday care from 8 to 4.)
+        if meta.kind ~= "shift" and not env.each_day and from ~= round then meta.time, meta.time_to = nil, nil end
         return meta
     end
     local function add(meta, owner)
@@ -61,6 +65,9 @@ A.op("block_day", function(args, env)
     if day > round then add(piece(round, D.add(day, -1)), row.ownerId) end
     if one then url = FH.core.entity_url("group", FH.ui.int(add(one, owner).id)) end
     if day < last then add(piece(D.add(day, 1), last), row.ownerId) end
+    local ids = {}
+    for i, op in ipairs(undo) do ids[i] = op.id end
+    A.cut_off(row.id, ids, env)
     undo[#undo + 1] = left
     return { message = A.brief(row.name) .. said, undo = { op = "undo_all", ops = undo }, url = url }
 end)
@@ -74,6 +81,11 @@ A.OPS.move = function(args, env)
         if args.span == "day" then return A.OPS.block_day(args, env) end
         if D.parse(args.date) and D.parse(args.day) and D.parse(args.only) then args.date = D.add(args.only, D.diff(args.day, args.date)) end
         args.day = nil
+    end
+    -- Another day of that block was changed in this save already.
+    if args.day and args.rule == "event_date" and env.cut and env.cut[FH.ui.positive_int(args.id) or 0] then
+        local part = A.part_on(A.entry("group", args.id, "event", env.tax), A.need_date(args.day), env)
+        if part then args.id, args.day = part.id, D.parse(part.meta.ends_on) and args.day or nil end
     end
     return move(args, env)
 end

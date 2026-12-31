@@ -348,6 +348,9 @@ local function bullets(typed)
     return #items > 0 and table.concat(out, "\n") or nil, items
 end
 
+-- Ingredients that were read, as the text of a recipe that has nothing else. Pure.
+function W.list_of(lines) return "## Ingredients\n\n" .. (bullets(table.concat(lines, "\n")) or "") end
+
 local function need_bullets(v)
     local text, items = bullets(long_text(v))
     if not text then A.fail("Write at least one ingredient, each on a line of its own.") end
@@ -426,6 +429,29 @@ local function need_servings(v)
     error({ user = "For how many is it? Write a number, like 4.", field = "servings" }, 0)
 end
 
+-- How long it takes, as she typed it, "20", "20 min" or "1 h 30": the minutes, or nil for an empty field.
+local function need_minutes(v, field)
+    local text = A.text(v, 40):lower():gsub("%.%s*$", "")
+    if text == "" then return nil end
+    local hours, rest = text:match("^(%d%d?)%s*[hs]%a*%.?%s*(.*)$")
+    if not hours then hours, rest = text:match("^(%d%d?):(%d%d)$") end
+    local n = (rest or text):match("^(%d%d?%d?%d?)$") or (rest or text):match("^(%d%d?%d?%d?)%s*m[%a%.]*$")
+    if n or hours and rest == "" then return (tonumber(hours) or 0) * 60 + (tonumber(n) or 0) end
+    error({ user = "How long does that take? Write the minutes, like 20.", field = field }, 0)
+end
+W.MINUTES = { "prep_minutes", "cook_minutes" }
+
+-- What a recipe is, as its form says it: "dinner", "other" for no dinner, or one of the courses. The course to
+-- store, or nil for a new dinner, which goes without. What it was, `was`, changes only when it is said to be another.
+local function course_of(meal, was)
+    if was and meal == "main" then meal = "dinner" end
+    if type(meal) ~= "string" or meal == was then return nil end
+    if meal == "dinner" then return was and "main" or nil end
+    if meal == "other" then return not W.NO_DINNER[was] and "baking" or nil end
+    for _, kind in ipairs(W.WHAT_IT_IS) do if kind[1] == meal then return meal end end
+    return meal == "main" and meal or nil
+end
+
 -- Takes the lines that are only an address out of the ingredients: "https://...", "Source: www...".
 -- Returns the others, and that address. `link` is the one she gave already.
 local function take_link(typed, link)
@@ -487,10 +513,12 @@ A.op("recipe_add", function(args, env)
     if link then how = from_link(link) .. (how ~= "" and "\n\n" .. how or "") end
     -- A recipe that is a link says nothing else.
     if how ~= "" then text = (text ~= "" and text .. "\n\n" or "") .. (link and #items == 0 and A.text(args.how, 15000) == "" and not steps and "" or W.HOW .. "\n\n") .. how end
-    local meta = { servings = servings, course = args.meal == "other" and "baking" or nil }
+    local meta = { servings = servings, course = course_of(args.meal) }
+    for _, key in ipairs(W.MINUTES) do meta[key] = need_minutes(args[key], key) end
     local note = A.create_note(env.tax, "recipe", { name = name, description = text, meta = next(meta) and meta or nil })
     env.written = { id = note.id, name = name, meta = meta }
     local with = FH.memories.keep_with(env, args, "recipe", { note.id })
+    local papers, papers_back = W.keep_papers(env, args, note.id)
     local undo, offer = { op = "recipe_undo", id = note.id, now = text, fresh = with and with.undo and with.undo.fresh or nil }, nil
     local written = nil
     local planned = ""
@@ -522,11 +550,16 @@ A.op("recipe_add", function(args, env)
         planned = planned .. " “" .. stand_in.label .. "” is off the shopping list, for its ingredients can go there now."
     end
     -- A cake is not planned for a dinner, but its ingredients are bought.
-    if #items > 0 and args.meal == "other" and offer and not shops then offer = { label = "Put its ingredients on the list", op = { op = "recipe_shop", id = note.id } } end
+    if #items > 0 and W.NO_DINNER[meta.course] and offer and not shops then offer = { label = "Put its ingredients on the list", op = { op = "recipe_shop", id = note.id } } end
     -- There is nothing to put on the list yet.
     if #items == 0 and shops then offer = nil end
+    if #items == 0 and link and FH.read.status().link then
+        local read = { label = "Read it from its link", op = { op = "dinner_page", week = FH.dates.week_start(env.today), change = note.id, read = "link" } }
+        offer = offer and { choices = { read, unpack(offer.choices or { offer }) } } or read
+    end
+    undo = W.undo_beside(undo, papers_back, W.read_used(env, args.read))
     return {
-        message = "Recipe saved: " .. name .. (with and with.text or "") .. ". " .. (#items > 0 and counted(items) or "No ingredients yet.") .. ((range or many) and servings and " It is for " .. servings .. "." or "") .. (steps and " The steps are under “How to make it”." or "") .. (with and with.after or "") .. planned .. warned(env, name, items, how),
+        message = "Recipe saved: " .. name .. (with and with.text or "") .. (papers and (with and with.text ~= "" and " and " or ", with ") .. papers or "") .. ". " .. (#items > 0 and counted(items) or "No ingredients yet.") .. ((range or many) and servings and " It is for " .. servings .. "." or "") .. (steps and " The steps are under “How to make it”." or "") .. (with and with.after or "") .. planned .. warned(env, name, items, how),
         url = FH.core.entity_url("note", U.int(note.id)), undo = undo, offer = offer, drop = with and with.drop,
     }
 end)
@@ -559,7 +592,7 @@ end
 
 local function write_recipe(note, at, text)
     if not at.id then
-        A.must(mah.db.patch_note(note.id, { description = text }))
+        A.write("note", note, { description = text })
         return
     end
     if not FH.shopping.host_ok() then A.fail("Mahresources has to be updated before this recipe can be changed here. Open it to change it.") end
@@ -576,7 +609,7 @@ A.op("recipe_undo", function(args, env)
     end
     -- With the photos that came with it, unless they are used elsewhere by now.
     local drop = FH.memories.only_here(env, A.resource_ids(args.fresh), note.id)
-    A.must(mah.db.delete_note(note.id))
+    A.erase("note", note.id)
     return { message = "Removed again" .. (#drop > 0 and (#drop == 1 and ", with its photo" or ", with its photos") or "") .. ".", drop = drop }
 end)
 
@@ -584,7 +617,8 @@ end)
 -- Changing a recipe
 -- ---------------------------------------------------------------------------
 
--- A recipe in the fields of the form that writes one, { name, link, servings, ingredients, how }. The link
+-- A recipe in the fields of the form that writes one, { name, link, servings, prep_minutes, cook_minutes, meal,
+-- ingredients, how }. The link
 -- is the line that says where it is from, and stands with `how`; `said` has both. A field
 -- is nil where the words do not stand in one piece of its own text: they are changed on the page
 -- of the recipe. `place` has the lines of each, `raw` all lines of the text as they are written, and
@@ -592,7 +626,10 @@ end)
 function W.recipe_parts(note)
     local at, found, _, lines = own_text(note), W.ingredients(note)
     local from = at.id or "description"
-    local out = { name = note.name or "", servings = tostring(W.servings(note) or ""), meal = W.is_sweet(note) and "other" or "dinner", at = at, raw = {}, read = {}, place = {} }
+    local out = { name = note.name or "", servings = tostring(W.servings(note) or ""), at = at, raw = {}, read = {}, place = {} }
+    local meta = FH.shopping.meta_of(note)
+    out.meal = meta.course ~= "main" and course_of(meta.course) or W.is_sweet(note) and "other" or "dinner"
+    for _, key in ipairs(W.MINUTES) do out[key] = tonumber(meta[key]) and U.int(meta[key]) or "" end
     local all, whole = at.text:gsub("\r\n?", "\n") .. "\n", true
     for line in all:gmatch("(.-)\n") do out.raw[#out.raw + 1] = line end
     for _, line in ipairs(lines) do
@@ -720,7 +757,7 @@ end
 -- the form was opened with. The browser keeps what she typed.
 local function not_over_newer(parts, args)
     local newer, any = { form = A.text(args.form) }, false
-    for _, key in ipairs({ "name", "link", "servings", "meal", "ingredients", "how" }) do
+    for _, key in ipairs({ "name", "link", "servings", "prep_minutes", "cook_minutes", "meal", "ingredients", "how" }) do
         local now, was, mine = FH.util.trim(parts[key] or ""), args["was_" .. key], args[key]
         if mine ~= nil and type(was) == "string" and long_text(was) ~= now and long_text(mine) ~= now then newer[key], any = now, true end
     end
@@ -769,15 +806,18 @@ A.op("recipe_change", function(args, env)
     local many = steps and steps.many
     local servings = args.servings ~= nil and (need_servings(args.servings) or A.NONE) or many and (parts.servings or "") == "" and need_servings(many) or nil
     if servings == (tonumber(parts.servings) or A.NONE) then servings = nil end
-    -- "No dinner" is any course that is none; which one it is stays as it was chosen on its page.
-    local course = (args.meal == "other" or args.meal == "dinner") and args.meal ~= parts.meal and (args.meal == "other" and "baking" or "main") or nil
-    local photos, there = A.resource_ids(args.resource_ids), {}
+    local facts = { servings = servings, course = course_of(args.meal, parts.meal) }
+    for _, key in ipairs(W.MINUTES) do
+        local minutes = args[key] ~= nil and (need_minutes(args[key], key) or A.NONE) or nil
+        if minutes ~= (tonumber(parts[key]) or A.NONE) then facts[key] = minutes end
+    end
+    local photos, there, files = A.resource_ids(args.resource_ids), {}, A.resource_ids(args.file_ids)
     local known = name:lower() ~= parts.name:lower() and W.recipes_named(env.tax, { name })[name:lower()]
     if known and known.id ~= note.id then
         error({ user = "There is a recipe called " .. known.name .. " already. Choose another name.", url = FH.core.entity_url("note", U.int(known.id)) }, 0)
     end
     local text = (typed or how) and rewritten(parts, typed, how) or at.text
-    if name == parts.name and text == at.text and not servings and not course and #photos == 0 then return { message = "Nothing to change." } end
+    if name == parts.name and text == at.text and next(facts) == nil and #photos + #files == 0 then return { message = "Nothing to change." } end
     local undo = { op = "recipe_back", id = note.id }
     for _, row in ipairs(#photos > 0 and FH.memories.held("note", note.id) or {}) do there[row.id] = true end
     local with = FH.memories.keep_with(env, args, "recipe", { note.id })
@@ -785,26 +825,31 @@ A.op("recipe_change", function(args, env)
         undo.photos, undo.fresh = {}, with.undo.fresh
         for _, id in ipairs(photos) do if not there[id] then undo.photos[#undo.photos + 1] = id end end
     end
-    if servings or course then undo.servings = A.set_meta("note", note, { servings = servings, course = course }) end
+    if next(facts) then undo.facts = A.set_meta("note", note, facts) end
     if text ~= at.text then
         write_recipe(note, at, text)
         undo.text = { was = at.text, now = text }
     end
     if name ~= parts.name then
         W.tie(env, note.id, parts.name)
-        A.must(mah.db.patch_note(note.id, { name = name }))
+        A.write("note", note, { name = name })
         undo.name = { was = parts.name, now = name }
     end
+    local papers, papers_back = W.keep_papers(env, args, note.id)
+    local back = W.undo_beside(undo, papers_back, W.read_used(env, args.read))
     local items = W.ingredients({ description = text })
     -- What is planned with it may lack something now, which the page finds once this is saved.
     local on, monday = nil, nil
     if typed or servings then on, monday = W.planned_on(env, note.id) end
+    local offer = on and { label = "Check what is missing", op = { op = "dinner_page", week = monday, shop = true } } or nil
+    -- She came from the list of what several recipes need, and her ticks are there still.
+    if args.needs then offer = { label = "Back to the shopping list", op = { op = "recipes_need", needs = args.needs, got = args.got } } end
     return {
-        offer = on and { label = "Check what is missing", op = { op = "dinner_page", week = monday, shop = true } } or nil,
-        message = (undo.name and parts.name .. " is called " .. name .. " now" or name .. " saved") .. (with and with.text or "") .. "."
+        offer = offer,
+        message = (undo.name and parts.name .. " is called " .. name .. " now" or name .. " saved") .. (with and with.text or "") .. (papers and (with and with.text ~= "" and " and " or ", with ") .. papers or "") .. "."
             .. (servings and servings ~= A.NONE and " It is for " .. servings .. "." or "") .. (with and with.after or "") .. (typed and " " .. counted(items) or "") .. ((typed or undo.name or args.how) and warned(env, name, items, args.how and A.text(args.how, 15000) or nil) or "")
             .. (on and " It is planned for " .. on .. "." or ""),
-        url = FH.core.entity_url("note", U.int(note.id)), undo = undo, drop = with and with.drop,
+        url = FH.core.entity_url("note", U.int(note.id)), undo = back, drop = with and with.drop,
         -- She came from its page to change it.
         url_text = tostring(args.form):find("^recipe%-") and "Back to the recipe" or nil,
     }
@@ -821,8 +866,8 @@ A.op("recipe_back", function(args, env)
     end
     local text, name = back("text", at.text), back("name", note.name or "")
     if text then write_recipe(note, at, text) end
-    if name then A.must(mah.db.patch_note(note.id, { name = name })) end
-    if type(args.servings) == "table" then A.OPS.restore({ kind = "note", id = note.id, set = args.servings.set, unset = args.servings.unset, now = args.servings.now }, env) end
+    if name then A.write("note", note, { name = name }) end
+    if type(args.facts) == "table" then A.OPS.restore({ kind = "note", id = note.id, set = args.facts.set, unset = args.facts.unset, now = args.facts.now }, env) end
     local photos = A.resource_ids(args.photos)
     local drop = FH.memories.only_here(env, A.resource_ids(args.fresh), note.id)
     if #photos > 0 then A.must(mah.db.remove_resources_from_note(note.id, photos)) end

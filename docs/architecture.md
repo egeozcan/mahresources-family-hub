@@ -14,7 +14,7 @@ notice, so `compat_test.lua` looks for it.
 | File | Owner | Purpose |
 | --- | --- | --- |
 | 00-manifest | A | `plugin` table, `FH.NAME/VERSION/CURRENCY/TZ`, kv key names |
-| 10-core | A | `FH.util`, `FH.json`, `FH.dates`, `FH.core` helpers |
+| 10-core | A | `FH.begin`, `FH.util`, `FH.json`, `FH.dates`, `FH.core` helpers |
 | 11-taxonomy | A | `FH.carriers`, `FH.carrier[key]`, field constructors, relation types, tags |
 | 12-schema | A | `FH.schema.build(spec)`, `FH.schema.section_config(spec)` |
 | 13-rules | A | `FH.RULES`, `FH.rules.*` MRQL builders, `FH.SAVED_QUERIES` |
@@ -35,9 +35,12 @@ notice, so `compat_test.lua` looks for it.
 | 19-whereto | C | Wraps `FH.capture.parse` for short lines about somebody: where a child is ("Theo to Ben's"), who comes, wishes for Christmas, facts (allergy, phone number), two sentences joined by "and"; `C.in_cell` reads a cell of the week as the box reads the name in front |
 | 19-who-when | C | Wraps `FH.capture.parse`, `apart` and `goes_in_turns`: "every school day" (`read.school_days`), "every Saturday in January", "Lena Mon Wed Fri, Theo Tue Thu", "Jonas then Mira", "snow day" |
 | 19-whose | C | The last look at a line, outermost around `FH.capture.parse`: moments with a comma, whom the second half of a line is about, who goes on a visit, what is of the person who types ("yoga"), names that lost a word in the middle |
+| 34-so-far | C | `FH.so_far`: what an op has written so far, which the host's queries do not find before its transaction ends |
 | 35-ui | C | `FH.ui`: the page frame, sections, buttons, panels, form fields, the capture box |
 | 36-actions | C | `FH.actions`: the ops behind the buttons, each with its undo |
+| 36-in-one-save | C | `FH.actions`: several changes of one save with one Undo (`A.join_undo`), and which part of a block of days has a day by now (`A.part_on`) |
 | 37-asks | C | `FH.asks`: what the hub asks about a typed line, and the ops that answer |
+| 38-add-to-it | C | `FH.actions`: what a letter says of an entry that is there. The op `entry_add` fills its empty fields and puts the rest under its description, `A.this_time` moves one round with details of its own |
 | 38-from-now-on | C | Wraps `K.move`, `cancelled`, `preview` and `saved` of `FH.asks`: "… from now on", "no more … after", whose chore it is, who goes along, and what would begin in the school holidays |
 | 39-same-days | C | Wraps `K.move`, `cancelled`, `untimed` and `bin_day` of `FH.asks`: an event of several days or a trip that is there already, the same to-do typed a second time (`K.there_already`), "delete …", "at 15:00 not 16:00" |
 | 39-this-time | C | Wraps `K.move`, `cancelled` and `preview` of `FH.asks`: one time that changes ("bins on Friday this week", "Mira does the bins this week", "no swimming 29 Dec and 5 Jan", op `skip_days`), and "is now at 17:00" for all that are to come |
@@ -75,6 +78,15 @@ notice, so `compat_test.lua` looks for it.
 | 54-memories | C | `FH.memories`: the Memories page, On this day |
 | 55-memories-save | C | saving, changing and deleting memories and photos |
 | 56-memories-library | C | photos that came into the library another way: their days, and into the album |
+| 60-read | C | `FH.read`: what an AI has read, before anybody has looked at it: the kinds and their fields, the form of an answer (`R.schema`), what the AI is told (`R.instructions`), how its text is tamed (`R.tame`) and checked (`R.check`) |
+| 61-read-match, 61-read-notices, 61-read-course, 61-read-weekdays, 61-read-called, 61-read-one-each, 61-read-files | C | What of a letter is in the hub already (`R.known`, `R.match`), what is said and asked about each entry (`R.view`), a course that is there as single dates (`P.look_at_course`), a letter that is about some weekdays of what comes on several (`P.look_at_weekdays`), a series or a course that has another name in the letter (`P.ask_called`), what is closed (`P.closed_name`, `P.look_at_closed`), that two of them do not go into one (`R.one_each`), and which file goes with which entry. No writes, no HTML |
+| 61-read-tasks | C | The four tasks for the host's agent, and `FH.readings`: what is kept of an answer |
+| 62-read-page | C | The page `read`: the start, the check page, what was saved, and the ways to it from the box, the inbox and Shopping |
+| 63-read-entries, 63-read-weekdays, 63-read-papers, 63-read-save, 63-read-undo | C | The ops `read_save` and `read_undo`, what comes "every weekday" and becomes one entry for each of them (`S.divide`), and `file_paper` for a file that is the entry itself |
+| 64-recipe-page | C | `FH.recipe_page`: a recipe out of a web page (`application/ld+json`), without an AI, or the page's plain text |
+| 64-recipe-form | C | `FH.week`: the form of a recipe filled in from its page, a photo, a PDF, a name or a pasted text: the ways in, what was read, "What is on the photo?" on the page of a recipe |
+| 65-from-recipes | C | `FH.from_recipes`: "From recipes" on Shopping, the op `recipes_need` (which ones, for how many) and `recipes_shop` (one list of what they need, onto the shopping list) |
+| 66-ideas | C | `FH.week`: "Ask an AI for ideas" on the Week page, and the op `ideas_plan` |
 | 90-init | A | `init()`, the API endpoints |
 
 ## Contracts for lanes B and C
@@ -120,6 +132,10 @@ recipe, checklist, itinerary, house_manual, memory.
   `parents:<id>`, `alone:<id>`, `calls:<id>:<id>`, `couple:<id>-<id>` (`N.asked`, op `kin_skip`).
 - `kin_today:<user id>`: the day from which Today may ask this account such a question again. The next day after an
   answer, a week after "Not now".
+
+- `reading:<account>:<id>`: what an AI has read, for a week after it was last changed; its shape is in `src/61-read-tasks.lua`.
+  `reading-photo:<account>:<id>:<n>`: a small copy of its photo `n` in base64, to compare with on another device. Both go when a
+  later reading of anybody is made and they are too old. Nobody but that account gets them from the hub.
 
 ### Slots (lane B)
 
@@ -227,7 +243,7 @@ other forms and buttons of the panel, too. `W.said_once` says what stands above 
 without school. `Y.leave_out` does it when it is added (`Y.free_days` are the holidays and single days of the next 400 days), and
 `Y.no_school` when such a day is added or moved; both write the rounds into `skipped` of the holidays, so `Y.settle` brings them
 back. `Y.no_school_on` knows the words, `Y.frees` whose days they are, and `Y.for_school` what is ticked in the list.
-A row is written once in an action, so `Y.no_school` works on from `env.settled` and `Y.with_undos` joins the undos of one row.
+Holidays and lessons of one letter know of each other in either order, as `Y.free_days` and `Y.repeating` read what was written so far.
 
 `away` (`src/51-away.lua`) skips the rounds of several entries for the days of a trip, or of an event
 of several days (`carrier = "event"`; `Y.sort_of` tells from its name whether it is "school", "away", "ill" or the break of "one" thing, and
@@ -256,9 +272,8 @@ already (`H.leave_away`); Shopping and the ops need one query for it. `put_back`
 
 An entry that stands in for one round has `round_of` (the series), `round` (the day it
 replaces) and `usual` ("Wed 17:00", for the row). `from_now_on` makes it the rule: the
-series goes on from that round like the stand-in, which is deleted. A write cannot be read
-back within one action, so an op that touches a row twice keeps it in memory and merges
-its undos (`one_undo`).
+series goes on from that round like the stand-in, which is deleted. When a series changes for good, `follow` takes
+the stand-ins along that are not before the first changed round (`only`); a new place reaches those that were in the old one.
 
 One changed round of an event, or a later round of a to-do, becomes an entry of
 its own and the series skips that date. A new rhythm (op `move`) starts the count at
@@ -278,6 +293,11 @@ test it shares with Needs attention.
 
 ### Pages and ops
 
+Every function that is given to the host, a page, an endpoint, a shortcode or a task, calls `FH.begin()` first. When a request is
+cut off, because the phone went off or it took too long, the host stops the plugin's code wherever it is. The transaction is
+rolled back, but no line after it runs, so what a module keeps only while it works on a request is still there. It adds a function that
+clears it to `FH.FORGETS`. `tests/lua/begin_test.lua` tries every function that `init()` registers.
+
 A page registers with `FH.ui.page(ctx, {key, body, capture, after})`, which
 checks the host and setup, then draws the frame, the page links and the capture
 box. Everything a change can alter sits in `#fh-live`.
@@ -294,7 +314,14 @@ The answer may carry `offer`: `{label, op}` for one next step, or `{choices = {{
 to a question in the message, or for several next steps. A refusal may carry one, too.
 `A.entry(kind, id, carrier, tax)` reads a row and refuses one of another carrier;
 `A.set_meta(kind, row, changes)` writes one and returns the op that restores it.
-A restore refuses when somebody changed the entry in between.
+A restore refuses when somebody changed the entry in between, its description (`description`, `description_now`) included.
+
+The host answers a query from before the transaction an op runs in. So `A.write`, `A.erase`, `A.set_meta` and `A.create_note`
+or `A.create_group` note what they write (`src/34-so-far.lua`), and `A.entry`, `A.look_up`, `FH.hub.fetch` (with `fits`) and what
+is built on them hand out the rows as they are by now: changed, made, or left out when deleted. An op never calls
+`mah.db.patch_*` or `delete_*` for an entry itself. The notes last as long as the transaction, and one that is taken back inside
+of another takes its own along. Rows that are kept in `env` are those of the query, and go through `A.by_now` at each use.
+An entry that is changed twice in one save has one undo, back to how it was before the first: `A.join_undo(ops, undo)`.
 
 Every op runs in one transaction. A change sent with a `once` ticket is applied
 once: the last `A.ANSWERS_KEPT` answers are kept in kv, so the page can send a
@@ -491,7 +518,7 @@ in what is saved.
 
 A line with more than one entry carries the others in `read.more`, as lines of their own.
 `capture` saves them in one transaction, the dinners first and together: those of one week stand
-in one note, and a second write would not see the first.
+in one note.
 
 Under a day (`day`) that day counts, unless the line names another: a rhythm with a weekday
 begins on the first such day from there on. With `cell`, the row of a person, the entry is that
@@ -514,10 +541,11 @@ at most and up to 150 MB; without them the draft says that its photos have to be
 a memory, with its days read backwards, unless `C.is_plan` finds a plan or a paper in it, and
 an event or a to-do made of it offers `to_memory` as well. `M.keep_with`
 puts the photos with a to-do or gift idea (linked to the note) or an event (owned by it), in
-the default resource category, so that the album leaves them out. `entry_unsave` is the undo
-of both. `M.photo_link` shows them in a row and reads them once for a page, with at most two
+the default resource category, so that the album leaves them out. `M.put_with` gives files of any kind to an entry that is there
+already, with `entry_unhold` as its undo. `entry_unsave` is the undo
+of both. `M.photo_link` shows them in a row, a PDF as a link of its own, and reads them once for a page, with at most two
 queries and one read for each photo of an open to-do. The inbox and the album's count of
-unfiled pictures leave out what belongs to a note or an event (`M.loose`), and a photo of the
+unfiled pictures leave out what belongs to a note, an event or an institution (`M.loose`), and a photo of the
 album is in the inbox neither (`H.unowned`): about nobody alone, it is about all of them.
 
 `U.photos_input` is a file field with the list of what is chosen. The script keeps the files,
@@ -599,6 +627,9 @@ holds those that ask for neither a recipe nor a thing to buy (op `dish_nothing`)
 its link, for how many it is, the lines of the ingredients, and those under the heading of the steps. Only these lines are replaced, an
 ingredient she did not touch keeps its Markdown, and what does not stand in one piece has no field. The
 browser sends what she changed with what stood there (`was_`), and a newer text refuses it, as with the memories.
+`recipe_add` and `recipe_change` take the same fields: `name`, `link`, `servings`, `prep_minutes`, `cook_minutes`, `meal`, `ingredients` and
+`how`. `meal` is the course of the carrier, or "dinner" (the main one, which a new recipe goes without) or "other" (no dinner, and nobody said
+which); the numbers are read as they are typed ("4-6 people", "1 h 20"). All of them stand in one undo, `facts` of `recipe_back`.
 `recipes` on the plan names which recipes the words of its dinners mean, a line each ("12 Fried
 rice"). A read of the plans asks for those ids along with the names, and `W.follow_names` puts the
 new name into the words when one was renamed; the next change to the plan stores it. A hook cannot
@@ -611,7 +642,7 @@ puts the same one behind the line on Today and Shopping, with a small view of th
 (`week_view`) from what `weeks_shown` has read for the page already.
 Up to three missing ingredients are named (`W.NAMED`); of more the number leads to `#week-shop`.
 What is counted is bought whole (`Q.whole`); recipes and the days gone by keep their halves.
-Of several lines for one thing, one is labelled with the dinner (`Q.alike`). What stands there goes to the earliest dinners (`W.lacking`),
+The op `week_add` puts there what the days `from` to `to` of a week lack, or only its single `days`. Of several lines for one thing, one is labelled with the dinner (`Q.alike`). What stands there goes to the earliest dinners (`W.lacking`),
 also when it does not reach the others.
 Tinned, frozen and dried things have a key of their own (`set_key` in `src/49-recipes.lua`), tinned ones
 only where the bare word can be a fresh thing (`FH.shelves.fresh`): "2 tins of chickpeas" are chickpeas.
@@ -655,6 +686,61 @@ of German compounds. The page of a recipe has the marks from the shortcode
 `recipe-allergies`, inside a `[conditional mrql]` that a share page does not run. The same call shows the
 photos of a recipe that has no text (`W.recipe_photos`), before the host says that there is no content.
 
+### Reading with AI
+
+The hub has no connection to an AI. It registers four tasks with the host (`mah.agent.task`): `read`, `recipe`, `ingredients` and
+`dinners`. A button calls `mahAgent.run(task, { params, files, resources })` in the browser. The host runs `prepare` of the task,
+shows in a window of its own what would go out and to whom, and sends it when somebody presses Send there. The answer comes to
+`done`, which checks it and keeps it as a *reading*. On a host without `mah.agent`, or with it switched off, no button is drawn
+(`FH.read.status`); an administrator reads why under Administration on Today.
+
+An answer is text of a stranger, read by a machine that can be wrong. So:
+
+- `R.tame` takes out everything that a page would run or follow, and what looks like a shortcode of the host; `R.check` puts each value
+  into the type and the bounds of its field, or drops it. What the AI says about a person is a name, and the hub looks up who that is.
+- Nothing is written when an answer comes. `R.view` draws it from the reading each time, with what is in the hub at that
+  moment: what is there already starts without a tick, and what is not clear is a question that keeps Save shut.
+- `read_save` asks `R.view` again inside its transaction. Each entry goes through the op that would have saved it by hand (`A.save`, `move`, `skip`, ...),
+  so an entry of a letter and the same one typed end the same. `read_undo` runs their undos in reverse for as long as the reading is
+  kept, leaves alone what somebody has changed since, and names it.
+- With `check` it writes everything once and rolls it back, so that whatever would be refused is said before the page uploads a photo.
+  When a save is refused all the same, or the letter is discarded, the files that the browser names as `fresh` are deleted again
+  (`N.left_behind`): only those that are younger than the reading, and that nothing and nobody uses.
+- A reading remembers how the hub left each file that was uploaded for it (`put`). The Undo deletes one only while it is still like that and
+  nothing else holds it, and never for an account that is limited to one group, which cannot see who else has it. A photo may go from
+  entry to entry of a letter; with the last of them it goes from the library. One that somebody has written on, or said who is on it, stays.
+- One file holds one paper. `R.filed` says which files of a reading are a paper in the library; `R.files_to` gives such a file to another entry only
+  with `does.over`, which stands for "Write this over it". When the page did not know, since the photo was uploaded as a file that
+  the library had, `read_save` writes nothing and answers `again`.
+- What changes in a series from a day on is a `series` of `R.view`: `move` with `split` divides the entry there even when only the place is new, and with
+  `back` a second time after the last day, where all is as before.
+- A series that was divided is one series for a letter, whoever takes turns in it: `item.parts` has all entries with the same `meta.series`.
+  `P.stretch` says which of them lie in the time that a letter speaks of, `P.changed` for which of these anything is new, and Save asks both
+  again. Each part changes by itself (`alone`), so that what comes after it stays; only a last day takes the later ones away.
+- An Undo that finds a part gone leaves the rounds before it where they are (`part_of`), since there is nothing they could go back into. What was
+  deleted and brought back has another id; every reading that is saved is told (`N.known_as`).
+- Her side of a reading (`side`) is kept apart from the answer: ticks, changed fields and answers to questions. A correction by the AI
+  (`R.merge`) changes only what she has not touched.
+- What goes out besides the photo or the text: today, the first names and roles at home, and for recipes the allergies that
+  the hub knows as a food. No surnames, unless two have the same first name, no dates of birth, no other notes about health.
+
+The photos stay on the device (IndexedDB, under the reading's `key`) until Save uploads them. `api/reading` takes the
+changes on the page as they are made.
+
+What an AI, or the page behind a link, has given for a recipe, a list or a week is a *reading*
+(`src/61-read-tasks.lua`) and stands in the address by its id, so that a redraw, a reload and Back find it:
+
+- The form of a recipe (`week?write=…&read=…`, `week?change=…&read=…`). The server sends the reading as data beside the form, and
+  `public/family-hub-read.js` puts values into the fields: never over what she wrote herself, and
+  what it put there stays marked (`fh-ai`) until she changes that field. The Save is the same as ever.
+- "From recipes" (`shopping?from=recipes&picked=…`, then `shopping?needs=…`). `needs` holds the choice: `2026-12-24` for the dinner
+  of that day, `12x4` for the recipe 12 for four, with dots between them. `got` are the ids of readings with ingredients for those
+  without any, `flip` the recipes whose "Write it into the recipe" is not as it is by itself. A planned dinner is counted with
+  the numbers of the Week page and noted in its plan, so that "Check ingredients" does not ask for it again.
+- Ideas for dinners (`week?ideas=…`), beside the plan and never in its fields, which save themselves. Her ticks are kept
+  with the reading. A dish that is marked for an allergy at home starts without a tick. `ideas_plan` hands the
+  words to `W.plan_week` with an empty `expect`: they are the name of a dish, whatever they say.
+
 ### CSS vocabulary
 
 Classes are defined in `src/14-css.lua`: fh-card, fh-family-*, fh-crumb,
@@ -678,6 +764,10 @@ refused with "this mahresources is too old; update it first".
 - `POST api/setup`, `POST api/reset` (body `{include_schemas:true}` optional):
   administrators only.
 - `POST api/do` (body `{op, ...}`): anyone who may write. Runs one op.
+- `POST api/reading` (body `{op, id, ...}`): the account whose reading it is. `change` (ticks, fields and answers), `own_photo`,
+  `keep_photo` and `photo` (the small copies). 404 with `gone` once it is no longer kept.
+- `POST api/recipe-page` (body `{link}`, or `{link, recipe}` for the ingredients of one that is there, or `{text}`): anyone who may write. Opens the
+  link from the server and answers with the id of a reading, or says that an AI would be needed.
 - `GET api/parse?text=...`: any user. How the capture box reads a line.
 - `GET api/near?photo_days=...`: any user. The memories a photo of these days can join
   (op `photos_join`).
@@ -695,11 +785,13 @@ refused with "this mahresources is too old; update it first".
   Lua 5.1 compatibility) against an in-memory fake host. CI runs them a second time with
   `LUA` set to `scripts/host-lua`, which is gopher-lua, the engine of the host. Plain Lua does not
   show what goes wrong only there: `x = f() and y` keeps the old value of the local `x` when `f()`
-  gives nothing (end it with `or nil`; `compat_test.lua` looks for these); what a function assigns
+  gives nothing (end it with `or nil`; `compat_test.lua` looks for these); `gsub` takes no number as its replacement (`tostring` it); what a function assigns
   to a local around it is lost once an error was caught (use a table); `a, b = b, a` gives both the old `b` (use `FH.util.swap`; `compat_test.lua` looks for these, too); `t[#t + 1] = nil` leaves a
   hole that `table.sort` cannot pass; `table.concat(t, sep, i, j)` with `i` behind the end gives the last
   element and not `""`; and in a very large function
   `for a in f():gmatch(...)` loops over the wrong string (put `f()` in a local first).
+- `tests/fixtures/ai.ts` is an AI for the specs `read-*.spec.ts`: a server that speaks the protocol of OpenAI, remembers what it was sent and answers
+  what the test says. No test needs a key or a network.
 - `npx playwright test`: end-to-end against an ephemeral server. Specs that
   need the saved-query and relation-type APIs skip themselves on an older host;
   `old-host.spec.ts` runs only on one.

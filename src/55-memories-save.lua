@@ -48,7 +48,7 @@ local function file_under(env, kind, row, before, people)
         if not has(people, p.id) or first and first.id == p.id then drop[#drop + 1] = p.id end
     end
     local new = keep and owner or first and first.id or A.nobody() or 0
-    if new ~= (owner or 0) then A.must(mah.db["patch_" .. kind](row.id, { owner_id = new })) end
+    if new ~= (owner or 0) then A.write(kind, row, { owner_id = new }) end
     if #drop > 0 then A.must(mah.db.remove_groups(kind, row.id, drop)) end
     if #add > 0 then A.must(mah.db.add_groups(kind, row.id, add)) end
 end
@@ -301,7 +301,7 @@ local function file_photos(env, photos, date, people)
         end
         if p.field and (row.meta[p.field] == nil or row.meta[p.field] == "") then
             row.meta[p.field] = p.day or date
-            changes.meta, was.field, was.day = A.encode_meta(row.meta), p.field, p.day or date
+            changes.meta, was.field, was.day = row.meta, p.field, p.day or date
         end
         for _, person in ipairs(people) do
             if not row.ownerId and not changes.owner_id then
@@ -310,7 +310,7 @@ local function file_photos(env, photos, date, people)
                 add[#add + 1] = person.id
             end
         end
-        if next(changes) then A.must(mah.db.patch_resource(row.id, changes)) end
+        if next(changes) then A.write("resource", row, changes) end
         if #add > 0 then
             A.must(mah.db.add_groups("resource", row.id, add))
             was.add = add
@@ -328,11 +328,11 @@ local function unfile(env, filed)
         local row, changes = A.entry("resource", was.id, nil, env.tax), {}
         if type(was.field) == "string" and row.meta[was.field] == was.day then
             row.meta[was.field] = nil
-            changes.meta = A.encode_meta(row.meta)
+            changes.meta = row.meta
         end
         if was.category and row.resourceCategoryId == FH.core.carrier_id(env.tax, "photo") then changes.resource_category_id = was.category end
         if was.owner and row.ownerId == was.owner then changes.owner_id = A.nobody() or 0 end
-        if next(changes) then A.must(mah.db.patch_resource(row.id, changes)) end
+        if next(changes) then A.write("resource", row, changes) end
         local add = A.resource_ids(was.add)
         if #add > 0 then A.must(mah.db.remove_groups("resource", row.id, add)) end
     end
@@ -348,14 +348,22 @@ end
 
 -- Of these photos the ones that may be deleted: nothing holds them but the notes given (one
 -- id, or a set of them) and the events, and nobody has done more with them than the hub does.
-local function only_here(env, ids, holder, events)
+-- One that was filed as a receipt or a record since is a paper of its own by now; `filing` is
+-- the undo of that filing itself.
+local PAPERS = { "receipt", "id_document", "medical_record", "contract_document", "manual", "keepsake" }
+local function only_here(env, ids, holder, events, filing)
     local out, own = {}, type(holder) == "table" and holder or { [holder or 0] = true }
+    local function a_paper(row)
+        for _, carrier in ipairs(PAPERS) do if A.is_a(row, carrier, env.tax) then return true end end
+        local owner = row.ownerId
+        return owner and owner ~= A.nobody() and not person_of(env, owner) and not (events and events[owner]) or false
+    end
     for _, id in ipairs(ids) do
         local full = mah.db.get_resource(id)
         local free = full ~= nil and next(full.tags or {}) == nil
         for _, n in ipairs(full and full.notes or {}) do free = free and own[n.id] == true or false end
         for _, g in ipairs(full and full.groups or {}) do free = free and (events and events[g.id] or person_of(env, g.id) ~= nil) or false end
-        if free then out[#out + 1] = id end
+        if free and (filing or not a_paper(A.entry("resource", id, nil, env.tax))) then out[#out + 1] = id end
     end
     return out
 end
@@ -654,11 +662,11 @@ local function hold(env, kind, ids, photos)
         local changes, more = {}, {}
         if p.fresh and plain and p.row.resourceCategoryId == FH.core.carrier_id(env.tax, "photo") then changes.resource_category_id = plain end
         if kind == "group" then
-            local free = p.fresh or not p.row.ownerId or p.row.ownerId == A.nobody()
+            local free = not p.row.ownerId or p.row.ownerId == A.nobody()
             if free then changes.owner_id = ids[1] end
             for i = free and 2 or 1, #ids do more[#more + 1] = ids[i] end
         end
-        if next(changes) then A.must(mah.db.patch_resource(p.row.id, changes)) end
+        if next(changes) then A.write("resource", p.row, changes) end
         if #more > 0 then A.must(mah.db.add_groups("resource", p.row.id, more)) end
     end
     for _, id in ipairs(kind == "note" and ids or {}) do A.must(mah.db.add_resources_to_note(id, row_ids(photos))) end
@@ -714,6 +722,62 @@ function M.hold_again(env, kind, id, ids)
     hold(env, kind, { id }, rows_of(env, A.resource_ids(ids)))
 end
 
+-- Files that come to an entry which is there already, pictures or papers: what it did not hold yet. `fresh` are those that
+-- were uploaded for it. Returns the undo, or nil when it had them all.
+function M.put_with(env, carrier, id, ids, fresh)
+    local kind, had, new, photos = A.stored_as(carrier), {}, {}, {}
+    for _, file in ipairs(M.held(kind, id)) do had[file.id] = true end
+    for _, one in ipairs(rows_of(env, ids)) do
+        if not had[one.row.id] then
+            one.fresh = FH.util.contains(fresh, one.row.id)
+            new[#new + 1], photos[#photos + 1] = one.row.id, one
+        end
+    end
+    if #new == 0 then return nil end
+    -- The letter about a trip is nothing for the album, which offers what a trip has (M.loose).
+    for _, p in ipairs(carrier == "trip" and photos or {}) do
+        if p.fresh then
+            local meta = FH.util.copy(p.row.meta)
+            meta.album = "no"
+            A.write("resource", p.row, { meta = meta })
+        end
+    end
+    hold(env, kind, { id }, photos)
+    return { op = "entry_unhold", carrier = carrier, id = id, ids = new, fresh = fresh_ids(photos) }
+end
+
+-- The photos of a line that says more of an entry (op entry_add): { said, after, drop, undo }. `made` when the entry was
+-- only just written, and goes again with its undo.
+function M.keep_beside(env, args, carrier, id, made)
+    if made then
+        local with = M.keep_with(env, args, carrier, { id })
+        if with then with.said = with.text:gsub("^, with ", "") end
+        return with
+    end
+    local photos, left_out, drop = photos_arg(args, env)
+    local undo = M.put_with(env, carrier, id, row_ids(photos), fresh_ids(photos))
+    return { said = undo and (with_text(#undo.ids):gsub("^, with ", "")) or nil, after = left_out_text(left_out), drop = drop, undo = undo }
+end
+
+-- Takes a file from an entry, and leaves it in the library.
+function M.let_go(kind, id, file, env)
+    if kind == "note" then return A.must(mah.db.remove_resources_from_note(id, { file })) end
+    local row = A.entry("resource", file, nil, env.tax)
+    if row.ownerId == id then A.write("resource", row, { owner_id = A.nobody() or 0 }) else A.must(mah.db.remove_groups("resource", file, { id })) end
+end
+
+-- They go from the entry again, and out of the library when they were uploaded for it and nothing else has them by now.
+A.op("entry_unhold", function(args, env)
+    if args.carrier ~= "todo" and args.carrier ~= "event" and args.carrier ~= "trip" and args.carrier ~= "recipe" then A.fail("That cannot be undone here.") end
+    local kind, carrier = A.stored_as(args.carrier)
+    local id = A.entry(kind, args.id, carrier, env.tax).id
+    local drop = only_here(env, A.resource_ids(args.fresh), kind == "note" and id or nil, kind == "group" and { [id] = true } or nil)
+    for _, file in ipairs(A.resource_ids(args.ids)) do
+        if not listed(drop, file) and pcall(A.entry, "resource", file, nil, env.tax) then M.let_go(kind, id, file, env) end
+    end
+    return { message = "Undone.", drop = drop }
+end)
+
 -- The undo of a line that came with a photo: the entries go, and with them the photos that
 -- were uploaded for them, unless they are used elsewhere by now.
 A.op("entry_unsave", function(args, env)
@@ -722,7 +786,7 @@ A.op("entry_unsave", function(args, env)
     local own = {}
     for _, id in ipairs(type(args.ids) == "table" and args.ids or {}) do own[A.entry(kind, id, carrier, env.tax).id] = true end
     local drop = only_here(env, A.resource_ids(args.fresh), kind == "note" and own or {}, kind == "group" and own or nil)
-    for id in pairs(own) do A.must(mah.db["delete_" .. kind](id)) end
+    for id in pairs(own) do A.erase(kind, id) end
     return { message = "Removed again" .. with_text(#drop) .. ".", drop = drop }
 end)
 
@@ -788,7 +852,7 @@ A.op("memory_unsave", function(args, env)
         end
     end
     local drop = only_here(env, fresh, id)
-    if id then A.must(mah.db.delete_note(id)) end
+    if id then A.erase("note", id) end
     unfile(env, args.filed)
     if not id then linked = #fresh + (type(args.filed) == "table" and #args.filed or 0) end
     local stay = linked - #drop
@@ -895,7 +959,7 @@ end
 local function redate(p, date)
     local was = { id = p.row.id, field = p.field, day = tostring(p.row.meta[p.field] or ""), day_now = date }
     p.row.meta[p.field] = date
-    A.must(mah.db.patch_resource(p.row.id, { meta = A.encode_meta(p.row.meta) }))
+    A.write("resource", p.row, { meta = p.row.meta })
     return was
 end
 
@@ -921,7 +985,7 @@ A.op("memory_edit", function(args, env)
         local date = not_ahead(env, A.need_date(args.date))
         set.date, now.date, set.day_words, set.own_day = row.meta.date or "", date, row.meta.day_words, row.meta.own_day
         row.meta.date, row.meta.day_words, row.meta.own_day = date, nil, true
-        fields.meta = A.encode_meta(row.meta)
+        fields.meta = row.meta
     end
     if type(args.person_ids) == "table" then
         local ticked = people_arg(args, env)
@@ -961,9 +1025,9 @@ A.op("memory_edit", function(args, env)
     local undo, dated_now = { op = "memory_back", id = row.id, set = set, now = now }, fields.meta ~= nil
     if #fresh_ids(added) > 0 then
         add_own(row.meta, fresh_ids(added))
-        fields.meta = A.encode_meta(row.meta)
+        fields.meta = row.meta
     end
-    if next(fields) then A.must(mah.db.patch_note(row.id, fields)) end
+    if next(fields) then A.write("note", row, fields) end
     if moved then
         -- A photo that was filed under the same people comes along.
         local about, along = M.people_of(env, "resource", have), {}
@@ -1040,7 +1104,7 @@ A.op("memory_back", function(args, env)
         if row.meta.date ~= now.date then again() end
         row.meta.date = set.date ~= "" and set.date or nil
         row.meta.day_words, row.meta.own_day = type(set.day_words) == "string" and set.day_words or nil, set.own_day == true or nil
-        fields.meta = A.encode_meta(row.meta)
+        fields.meta = row.meta
     end
     if type(args.people) == "table" then
         local have = M.people_of(env, "note", { row })[row.id]
@@ -1058,13 +1122,13 @@ A.op("memory_back", function(args, env)
             if same_people(about[photo.id], people_now) then file_under(env, "resource", photo, people_now, people) end
         end
     end
-    if next(fields) then A.must(mah.db.patch_note(row.id, fields)) end
+    if next(fields) then A.write("note", row, fields) end
     -- The photos that moved with it, unless somebody has given one another day since.
     for i, was in ipairs(type(args.days) == "table" and args.days or {}) do
         local photo = i <= 1000 and type(was) == "table" and (was.field == "taken_on" or was.field == "date") and A.entry("resource", was.id, nil, env.tax)
         if photo and photo.meta[was.field] == was.day_now then
             photo.meta[was.field] = was.day ~= "" and was.day or nil
-            A.must(mah.db.patch_resource(photo.id, { meta = A.encode_meta(photo.meta) }))
+            A.write("resource", photo, { meta = photo.meta })
         end
     end
     local back = {}
@@ -1136,7 +1200,7 @@ A.op("photos_edit", function(args, env)
         end
         if renamed and renamed ~= row.name then
             was.name, was.name_now = row.name, renamed
-            A.must(mah.db.patch_resource(row.id, { name = renamed }))
+            A.write("resource", row, { name = renamed })
         end
         if was.people or was.field or was.name then changed[#changed + 1] = was end
     end
@@ -1160,7 +1224,7 @@ A.op("photos_edit", function(args, env)
 end)
 
 A.op("photos_back", function(args, env)
-    if args.id then A.must(mah.db.delete_note(A.entry("note", args.id, "memory", env.tax).id)) end
+    if args.id then A.erase("note", A.entry("note", args.id, "memory", env.tax).id) end
     local rows, list = {}, type(args.photos) == "table" and args.photos or {}
     for i, was in ipairs(list) do rows[i] = A.entry("resource", type(was) == "table" and was.id, nil, env.tax) end
     local about = M.people_of(env, "resource", rows)
@@ -1168,7 +1232,7 @@ A.op("photos_back", function(args, env)
         local row = rows[i]
         if type(was.name) == "string" then
             if row.name ~= was.name_now then A.fail("That was changed again in the meantime, so it was not undone.") end
-            A.must(mah.db.patch_resource(row.id, { name = was.name }))
+            A.write("resource", row, { name = was.name })
         end
         if type(was.people) == "table" then
             local people, now = people_arg({ person_ids = was.people }, env), people_arg({ person_ids = was.people_now or {} }, env)
@@ -1178,7 +1242,7 @@ A.op("photos_back", function(args, env)
         if was.field == "taken_on" or was.field == "date" then
             if row.meta[was.field] ~= was.day_now then A.fail("That was changed again in the meantime, so it was not undone.") end
             row.meta[was.field] = was.day ~= "" and was.day or nil
-            A.must(mah.db.patch_resource(row.id, { meta = A.encode_meta(row.meta) }))
+            A.write("resource", row, { meta = row.meta })
         end
     end
     return { message = "Undone." }
@@ -1242,7 +1306,7 @@ A.op("videos_add", function(args, env)
         if #added > 0 then A.must(mah.db.add_resources_to_note(note.id, added)) end
         if #own > 0 then
             add_own(note.meta, own)
-            A.must(mah.db.patch_note(note.id, { meta = A.encode_meta(note.meta) }))
+            A.write("note", note, { meta = note.meta })
         end
         message = message .. ", with “" .. M.cut(M.title({ kind = "memory", name = note.name, description = note.description }), 60) .. "”"
         url = M.place("note", note.id, real_day(env, note.meta.date))
@@ -1314,7 +1378,7 @@ A.op("memory_remove", function(args, env)
         or #photos == 1 and "Delete the photo too" or "Delete the photos too", " Then the memory cannot be brought back either."
         .. (stay == 0 and "" or stay == 1 and " The other one stays: it was here before the memory, or is used elsewhere."
             or " The other " .. int(stay) .. " stay: they were here before the memory, or are used elsewhere."))
-    A.must(mah.db.delete_note(row.id))
+    A.erase("note", row.id)
     return {
         message = "Memory removed." .. stay_text(files), offer = offer,
         undo = { op = "memory_again", name = row.name, description = row.description, owner_id = row.ownerId, meta = row.meta,
@@ -1334,7 +1398,7 @@ A.op("memory_again", function(args, env)
     -- What went to a to-do for a moment is in the album again.
     for _, p in ipairs(rows_of(env, A.resource_ids(args.album))) do
         if p.row.resourceCategoryId == env.tax.default_resource_category then
-            A.must(mah.db.patch_resource(p.row.id, { resource_category_id = FH.core.carrier_id(env.tax, "photo") }))
+            A.write("resource", p.row, { resource_category_id = FH.core.carrier_id(env.tax, "photo") })
         end
     end
     return { message = "Back again." }

@@ -100,6 +100,36 @@ function C.to_bring(line, letter)
     return trim((line:sub(1, stop):gsub(":%s*$", ""))) .. ":", (rest:gsub("(%a%a)%.$", "%1"))
 end
 
+-- What there is to bring, out of the description of an entry: { heading, thing, ... } like `read.bring`, or nil. The things
+-- stand behind the heading, or below it with a sign in front or a few words each, up to the next empty line. A second
+-- letter may have added a list of its own (op entry_add).
+function C.bring_in(text)
+    local out, into, signs, n = {}, false, false, 0
+    local function add(thing)
+        if not FH.util.contains(out, thing) then out[#out + 1] = thing end
+    end
+    -- (The host's Lua fails when this stands inside of the `for`.)
+    local all = tostring(text or ""):gsub("\r\n?", "\n") .. "\n"
+    for line in all:gmatch("([^\n]*)\n") do
+        line = trim(line)
+        local bare = line:gsub("^[%-%*]%s+", ""):gsub("^\226\128\162%s*", "")
+        local head, rest = C.to_bring(bare, true)
+        local sign = bare ~= line
+        if head then
+            into, signs, n = rest == "", false, 0
+            if #out == 0 then out[1] = head end
+            if rest ~= "" then add(rest) end
+        elseif line == "" then
+            if n > 0 then into = false end
+        elseif into and not sign and (signs or #line >= 40 or C.says_when(line)) then into = false
+        elseif into then
+            signs, n = signs or sign, n + 1
+            add(bare)
+        end
+    end
+    return #out > 1 and out or nil
+end
+
 -- "... is on Friday" says no more than "... on Friday".
 local IS_ON = { "%s+is%s+on%s+()", "%s+will%s+be%s+on%s+()", "%s+takes%s+place%s+on%s+()", "%s+will%s+take%s+place%s+on%s+()", "%s+is%s+taking%s+place%s+on%s+()" }
 -- "..., please rsvp by 3 Jan!"

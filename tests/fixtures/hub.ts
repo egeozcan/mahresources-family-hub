@@ -125,6 +125,8 @@ export interface Hub {
 export interface StartOptions {
   /** Install the repository's plugin.lua into the plugin directory. Default true. */
   installPlugin?: boolean;
+  /** Lets the installed copy fetch pages from this machine, where the host refuses private addresses (see fixtures/ai.ts). */
+  pagesFromHere?: boolean;
   /** Extra server flags. */
   args?: string[];
   /** Extra server environment. */
@@ -141,10 +143,16 @@ async function login(baseURL: string, username: string, password: string): Promi
 }
 
 /** Copies plugin.lua (and public/, when present) into <root>/family-hub. */
-export function installPlugin(pluginRoot: string): void {
+export function installPlugin(pluginRoot: string, pagesFromHere = false): void {
   const dest = path.join(pluginRoot, PLUGIN_NAME);
   fs.mkdirSync(dest, { recursive: true });
-  fs.copyFileSync(path.join(REPO_ROOT, 'plugin.lua'), path.join(dest, 'plugin.lua'));
+  let lua = fs.readFileSync(path.join(REPO_ROOT, 'plugin.lua'), 'utf8');
+  if (pagesFromHere) {
+    const allowed = lua.replace(/^( +)optional_capabilities = .*$/m, '$&\n$1network = { "127.0.0.1" }, allow_private_hosts = true,');
+    if (allowed === lua) throw new Error('the manifest has no line for the optional capabilities');
+    lua = allowed;
+  }
+  fs.writeFileSync(path.join(dest, 'plugin.lua'), lua);
   const pub = path.join(REPO_ROOT, 'public');
   if (fs.existsSync(pub)) fs.cpSync(pub, path.join(dest, 'public'), { recursive: true });
 }
@@ -177,7 +185,7 @@ export async function startHub(opts: StartOptions = {}): Promise<Hub> {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'fh-hub-'));
   const pluginRoot = path.join(work, 'plugins');
   fs.mkdirSync(pluginRoot, { recursive: true });
-  if (opts.installPlugin !== false) installPlugin(pluginRoot);
+  if (opts.installPlugin !== false) installPlugin(pluginRoot, opts.pagesFromHere);
 
   const port = await freePort();
   const sharePort = await freePort();

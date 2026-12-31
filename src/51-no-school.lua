@@ -116,10 +116,12 @@ Y.SCHOOL_YEAR = 400
 -- The days without school from `from` on, { { row, from, to } }, the first ones first.
 function Y.free_days(env, from)
     env.free_days = env.free_days or {}
-    if env.free_days[from] then return env.free_days[from] end
     local to, out, known = D.add(from, Y.SCHOOL_YEAR), {}, {}
-    local query = H.events_query(env.tax, from, { ahead = Y.SCHOOL_YEAR, grid_from = from, grid_to = to })
-    for _, row in ipairs(query and H.fetch({ { key = "events", query = query, complete = true } }).events.items or {}) do
+    if not env.free_days[from] then
+        local query = H.events_query(env.tax, from, { ahead = Y.SCHOOL_YEAR, grid_from = from, grid_to = to })
+        env.free_days[from] = query and H.fetch({ { key = "events", query = query, complete = true, raw = true } }).events.items or {}
+    end
+    for _, row in ipairs(A.by_now("group", env.free_days[from], function(one) return A.is_a(one, "event", env.tax) end)) do
         row.meta = type(row.meta) == "table" and row.meta or {}
         local first = D.parse(row.meta.date) and row.meta.date:sub(1, 10)
         local last = D.parse(row.meta.ends_on) and row.meta.ends_on:sub(1, 10) or first
@@ -127,7 +129,6 @@ function Y.free_days(env, from)
         known[row.id] = true
     end
     table.sort(out, function(a, b) return a.from .. a.to < b.from .. b.to end)
-    env.free_days[from] = out
     return out
 end
 
@@ -179,6 +180,7 @@ function Y.leave_out(read, args, env)
         return
     end
     if not read.school_days or not read.date or read.school_off or read.kind ~= "todo" and read.kind ~= "event" then return end
+    if read.hint == Y.NO_HOLIDAYS then read.hint = nil end
     local days, off, first = {}, Y.free_rounds(env, read, read.date), read.date
     for _, iso in ipairs(read.skips or {}) do days[iso] = true end
     for _, one in ipairs(off) do for _, iso in ipairs(one.rounds) do days[iso] = true end end
@@ -195,6 +197,7 @@ function Y.leave_out(read, args, env)
     if counted then begins = first end
     local skips = {}
     for _, iso in ipairs(list) do if iso > begins or counted and iso == first then skips[#skips + 1] = iso end end
+    read.unspared = { date = first, skips = read.skips }
     read.date, read.skips, read.school_off = begins, #skips > 0 and skips or nil, off
     read.hint = "Off while there is no school: " .. days_said(off, first, env.today) .. "."
 end
@@ -277,21 +280,15 @@ A.op("term_only", function(args, env)
 end)
 
 -- It was added as `id`: the holidays remember what they left out, so that it comes back with them. Returns the undos.
-function Y.remember_off(read, kind, id, env)
+function Y.remember_off(read, kind, id)
     local ops = {}
-    env.free_undo = env.free_undo or {}
     for _, one in ipairs(read.school_off or {}) do
         local dates = {}
         for _, iso in ipairs(one.rounds) do if iso > read.date then dates[#dates + 1] = iso end end
         if #dates > 0 then
-            local list, key = Y.left_out(one.row.meta), U.int(one.row.id)
+            local list = Y.left_out(one.row.meta)
             Y.note_down(list, kind .. ":" .. U.int(id), dates)
-            local undo = A.set_meta("group", one.row, { skipped = Y.written(list) })
-            -- Of several lines typed at once each row has one undo.
-            if env.free_undo[key] then A.one_undo(env.free_undo[key], undo) else
-                env.free_undo[key] = undo
-                ops[#ops + 1] = undo
-            end
+            ops[#ops + 1] = A.set_meta("group", one.row, { skipped = Y.written(list) })
         end
     end
     return ops
@@ -302,13 +299,6 @@ end
 function Y.no_school(env, row, was)
     if Y.absence(row.name, env.people, row.ownerId, row.meta) ~= "school" then return nil end
     local data = Y.repeating(env)
-    -- What this action has written already is not read back.
-    for key, kind in pairs({ todos = "note", events = "group" }) do
-        for _, one in ipairs(data and data[key].items or {}) do
-            local known = env.settled and env.settled[kind .. one.id]
-            if known then one.meta = known.meta end
-        end
-    end
     local list = data and Y.list(env, row, {}, {}, data)
     local noted, ops, names = Y.left_out(row.meta), {}, {}
     local lessons = {}
@@ -333,18 +323,6 @@ function Y.no_school(env, row, was)
     if #ops == 0 then return nil end
     ops[#ops + 1] = A.set_meta("group", row, { skipped = Y.written(noted) })
     return ops, " " .. FH.shopping.names(names) .. (#names > 1 and " are" or " is") .. " off then: no school.", data
-end
-
--- Puts `ops` in front of those of `undo`, with one for each row.
-function Y.with_undos(undo, ops)
-    local all, out = undo.op == "undo_all" and undo.ops or { undo }, {}
-    for _, op in ipairs(ops) do
-        local same = nil
-        for _, one in ipairs(all) do if one.op == "restore" and op.op == "restore" and one.kind == op.kind and one.id == op.id then same = one end end
-        if same then A.one_undo(same, op) else out[#out + 1] = op end
-    end
-    for _, one in ipairs(all) do out[#out + 1] = one end
-    return { op = "undo_all", ops = out }
 end
 
 -- "No school tomorrow" is no lesson of that name that is off.

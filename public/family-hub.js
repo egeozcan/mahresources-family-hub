@@ -89,6 +89,7 @@
         link.textContent = urlText;
         status.append(' ', link);
       }
+      clearOfTheEnd();
       uncover();
     };
     if (shown) {
@@ -136,11 +137,14 @@
   }
 
   // The keyboard of a phone lies over the end of the page, where the message stands: it moves up
-  // by as much as that covers. A page she has zoomed into is smaller for another reason.
+  // by as much as that covers. A page she has zoomed into is smaller for another reason. And where Save stays at the end of
+  // the screen, the message stands over that, unless there is room for it under it.
   const view = window.visualViewport;
-  function aboveKeyboard() {
-    const covered = (view.scale ?? 1) > 1.01 ? 0 : Math.round(innerHeight - view.height - view.offsetTop);
-    toast.style.bottom = covered > 0 ? `calc(1rem + ${covered}px)` : '';
+  function clearOfTheEnd() {
+    const covered = !view || (view.scale ?? 1) > 1.01 ? 0 : Math.round(innerHeight - view.height - view.offsetTop);
+    const bar = root.querySelector('.fh-read-bar')?.getBoundingClientRect();
+    const over = bar && bar.top < innerHeight && innerHeight - covered - bar.bottom < toast.offsetHeight + 24 ? Math.round(innerHeight - bar.top) : 0;
+    toast.style.bottom = Math.max(covered, over) > 0 ? `calc(${over > covered ? '.5rem' : '1rem'} + ${Math.max(covered, over)}px)` : '';
   }
   // The line she types goes up to the top then: what it is read as stands under it, and both are
   // to be seen above the keyboard.
@@ -153,7 +157,7 @@
     if (line) scrollBy({ top: line.getBoundingClientRect().top - (view?.offsetTop ?? 0) - 110, behavior: 'instant' });
   }
   function resized() {
-    if (view) aboveKeyboard();
+    clearOfTheEnd();
     // Turned round, or another window.
     if (innerWidth !== wide) [tall, wide] = [innerHeight, innerWidth];
     tall = Math.max(tall, innerHeight);
@@ -165,7 +169,8 @@
   addEventListener('resize', resized);
   // The next line, with the keyboard still there.
   root.addEventListener('focusin', () => { if (keyboard) requestAnimationFrame(raiseLine); });
-  view?.addEventListener('scroll', aboveKeyboard);
+  view?.addEventListener('scroll', clearOfTheEnd);
+  addEventListener('scroll', () => { if (!toast.hidden) clearOfTheEnd(); }, { passive: true });
 
   // Whether the mouse went to the box. One that was there already, where a row was ticked,
   // and a finger that let go, did not.
@@ -370,10 +375,11 @@
   const held = new WeakMap();
 
   // They are kept on the device until they are saved or taken out again: a call in between, or
-  // the way to another page, loses none. For the account that chose them, and for a day.
+  // the way to another page, loses none. For the account that chose them, and for a day; what a
+  // reading was made from is kept under a key of its own (`reading-…`), as long as the reading.
   const SHELF_MOST = 150 * 1024 * 1024;
-  const onShelf = (input) => `${script.dataset.user ?? 0}:${input.id}${input.form?.dataset.fhThen ? input.form.dataset.fhArgs : ''}`;
-  const shelves = (input) => ['memory-photos', 'fh-capture-photos'].includes(input.id);
+  const onShelf = (at) => `${script.dataset.user ?? 0}:${typeof at === 'string' ? at : `${at.id}${at.form?.dataset.fhThen ? at.form.dataset.fhArgs : ''}`}`;
+  const shelves = (at) => typeof at === 'string' || ['memory-photos', 'fh-capture-photos'].includes(at.id);
   async function shelf(work) {
     const db = await new Promise((resolve, reject) => {
       const opened = indexedDB.open('family-hub', 1);
@@ -399,16 +405,18 @@
     shelving = shelving.then(() => shelf(work)).catch(() => undefined);
     return shelving;
   }
-  function keepFiles(input, files) {
-    if (!shelves(input)) return;
-    const room = files.reduce((sum, file) => sum + file.size, 0) <= SHELF_MOST;
-    inTurn((store) => (files.length && room ? store.put({ at: Date.now(), files }, onShelf(input)) : store.delete(onShelf(input))));
+  // `at` is the field, or the key of a reading. Answers whether they are kept.
+  async function keepFiles(at, files) {
+    if (!shelves(at)) return false;
+    const kept = files.length > 0 && files.reduce((sum, file) => sum + file.size, 0) <= SHELF_MOST;
+    const done = await inTurn((store) => (kept ? store.put({ at: Date.now(), files }, onShelf(at)) : store.delete(onShelf(at))));
+    return kept && done !== undefined;
   }
-  const keptFiles = async (input) => (await inTurn((store) => store.get(onShelf(input))))?.files ?? [];
+  const keptFiles = async (at) => (await inTurn((store) => store.get(onShelf(at))))?.files ?? [];
   inTurn((store) => {
     store.openCursor().onsuccess = ({ target: { result: at } }) => {
       if (!at) return;
-      if (Date.now() - at.value.at > 864e5) at.delete();
+      if (Date.now() - at.value.at > (/^\d+:reading-/.test(at.key) ? 7 : 1) * 864e5) at.delete();
       at.continue();
     };
   });
@@ -456,7 +464,8 @@
     items.filter(({ file }) => !files.includes(file)).forEach((item) => item.remove());
     list.append(...files.filter((file) => !items.some((item) => item.file === file)).map(smallPhoto));
     // The camera of the capture box has no "No videos" beside it: it says so to who needs it.
-    const told = [files.length && `${files.length === 1 ? '1 photo' : `${files.length} photos`} chosen.`, input.hidden && filmsOf(input).files.length && 'No videos.'];
+    const word = files.every(isPicture) ? 'photo' : 'file';
+    const told = [files.length && `${files.length === 1 ? `1 ${word}` : `${files.length} ${word}s`} chosen.`, input.hidden && filmsOf(input).files.length && 'No videos.'];
     document.getElementById(`${input.id}-count`).textContent = told.filter(Boolean).join(' ');
   }
 
@@ -597,18 +606,19 @@
   // save is undone, or when the server finds that they are no pictures.
   const uploaded = new Set();
 
-  async function upload(file, { owner }) {
+  // `category` is the photos' one unless another is named, or none (null).
+  async function upload(file, { owner, category = script.dataset.photoCategory }) {
     const taken = await dayOf(file);
     const form = new FormData();
     form.append('resource', file);
     form.append('Name', file.name);
-    const category = script.dataset.photoCategory;
     if (category) form.append('ResourceCategoryId', category);
     // Whose it is, is written with the memory. A picture that is there already would be
     // linked to this owner and look like a new one, so only an account that may not
-    // upload without an owner names one.
-    const limited = script.dataset.limited !== undefined;
-    if (owner && limited) form.append('OwnerId', owner);
+    // upload without an owner names one: whose it is, or else the group it is limited to.
+    const { limited } = script.dataset;
+    const whose = limited && (owner || limited);
+    if (whose) form.append('OwnerId', whose);
     if (taken) form.append('Meta', JSON.stringify({ taken_on: taken }));
     const response = await fetch('/v1/resource', {
       method: 'POST',
@@ -618,7 +628,7 @@
     const answer = await response.json().catch(() => null);
     if (response.ok) {
       const { ID, OwnerId, ownerId } = Array.isArray(answer) ? answer[0] : answer;
-      if (!limited || String(OwnerId ?? ownerId) === String(owner)) uploaded.add(ID);
+      if (!limited || String(OwnerId ?? ownerId) === String(whose)) uploaded.add(ID);
       return ID;
     }
     // The same picture is already in the library: use that one.
@@ -1789,7 +1799,7 @@
     const form = document.getElementById(newer.form);
     if (!form) return;
     const own = { form: newer.form };
-    const names = ['text', 'date', 'name', 'link', 'servings', 'ingredients', 'how'].filter((name) => newer[name] !== undefined);
+    const names = ['text', 'date', 'name', 'link', 'servings', 'prep_minutes', 'cook_minutes', 'ingredients', 'how'].filter((name) => newer[name] !== undefined);
     for (const name of names) {
       const field = form.elements[name];
       own[name] = field.value;
@@ -2086,7 +2096,8 @@
     const input = event.target;
     const own = input.form?.id === 'fh-capture';
     if (input.matches('[type=date]') && !own) root.querySelectorAll(`[data-fh-when="${input.id}"]`).forEach((photos) => readDay(photos));
-    if (!input.matches('[data-fh-photos]')) return;
+    // (With `data-fh-files` it takes a PDF as well, and the page's other script looks at what was chosen.)
+    if (!input.matches('[data-fh-photos]:not([data-fh-files])')) return;
     const wrong = sift(input);
     // The day is there at once; whether 45 photos can be read takes a moment.
     if (!own) await readDay(input);
@@ -2967,6 +2978,8 @@
 
   // ---- The capture box -------------------------------------------------------
   const capture = document.getElementById('fh-capture');
+  // Empties it: line, photos and what is kept of them on this device.
+  let clearCapture = () => {};
   if (capture) {
     const text = document.getElementById('fh-capture-text');
     const more = document.getElementById('fh-capture-more');
@@ -3063,7 +3076,7 @@
       drawAsk(ask, next, async ({ op, set, clears }, button) => {
         if (op) {
           const line = text.value;
-          if (await act(op, button) && text.value === line) (clears ? clear : read)();
+          if (await act(op, button) && text.value === line) (clears ? clearCapture : read)();
           return;
         }
         for (const [name, value] of Object.entries(set)) {
@@ -3252,7 +3265,7 @@
       if (event.target.closest('[type=submit]') && text.required && !text.value.trim() && Date.now() - cleared < 1500) event.preventDefault();
     });
 
-    function clear() {
+    clearCapture = () => {
       forget();
       try { localStorage.setItem(LINES, String(Math.min(linesSent() + 1, 5))); } catch { /* a browser that keeps nothing */ }
       clearTimeout(wait);
@@ -3270,7 +3283,7 @@
       openFields(false);
       more.hidden = true;
       text.focus();
-    }
+    };
 
     // Saved behind her back, so that the next line can be typed at once. With photos or a
     // video it goes the slow way, which tells how the upload is going.
@@ -3279,7 +3292,7 @@
       const line = lineNow();
       if (!line) return true;
       const hand = byHand();
-      clear();
+      clearCapture();
       say('Saving…', { stay: true });
       // Puts the line back, unless she is typing the next one.
       const again = () => capture.putBack({ line, hand });
@@ -3347,8 +3360,8 @@
     capture.addEventListener('formdata', (event) => {
       for (const [name, value] of Object.entries(byHand())) if (name !== 'person_ids') event.formData.set(name, value);
     });
-    capture.addEventListener('fh:saved', clear);
-    document.getElementById('fh-capture-discard').addEventListener('click', clear);
+    capture.addEventListener('fh:saved', () => clearCapture());
+    document.getElementById('fh-capture-discard').addEventListener('click', () => clearCapture());
     hideExamples();
     const left = begun();
     if (left?.line !== undefined && !text.value) {
@@ -3368,6 +3381,9 @@
       })();
     } else if (!left) keepFiles(photos, []);
   }
+
+  // For the page's other script, public/family-hub-read.js, which comes after this one.
+  window.FamilyHub = { act, say, refresh, upload, uploaded, keepFiles, keptFiles, setPhotos, clearCapture: () => clearCapture() };
 
   sendEarlier();
 })();

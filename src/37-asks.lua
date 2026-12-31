@@ -142,7 +142,7 @@ A.op("call_name", function(args, env)
         end
         if read.with and not entry.meta.with and args.carrier ~= "gift_idea" then undo[#undo + 1] = A.set_meta(kind, entry, { with = read.with }) end
         if read.person_id and (entry.ownerId or A.nobody()) == A.nobody() then
-            A.must(mah.db["patch_" .. kind](entry.id, { owner_id = read.person_id }))
+            A.write(kind, entry, { owner_id = read.person_id })
             undo[#undo + 1] = { op = "restore", kind = kind, id = entry.id, owner_id = 0, owner_now = read.person_id }
         end
     end
@@ -416,9 +416,9 @@ A.op("end_pause", function(args, env)
     local ops = {}
     for i, one in ipairs(by) do ops[i] = A.bring_back(kind, one.row, one.days, env) end
     -- Its other weekday, and what is packed for it, were paused with it.
-    local choices, more = {}, kind == "group" and FH.rules.entity_clause("todo", env.tax)
-    local others = row.name:find('["\\]') and {} or (mah.db.mrql_query(FH.rules.entity_clause(rule.carrier, env.tax) .. ' AND name = "' .. row.name .. '"', { limit = 20, scope = "global" }) or {}).items or {}
-    for _, other in ipairs(more and (mah.db.mrql_query(more .. ' AND meta.called_off != "" AND ' .. FH.rules.TODO_OPEN .. " ORDER BY name ASC", { limit = 100, scope = "global" }) or {}).items or {}) do
+    local choices, more = {}, kind == "group"
+    local others = row.name:find('["\\]') and {} or A.look_up(rule.carrier, ' AND name = "' .. row.name .. '"', 20, env, function(other) return other.name == row.name end)
+    for _, other in ipairs(more and A.look_up("todo", ' AND meta.called_off != "" AND ' .. FH.rules.TODO_OPEN .. " ORDER BY name ASC", 100, env, function(other) return (other.meta.called_off or "") ~= "" and other.meta.status ~= "done" end) or {}) do
         if FH.away.goes_with(other.name, row.name) then others[#others + 1] = other end
     end
     local seen, first = { ["id" .. U.int(row.id)] = true }, #ops
@@ -941,7 +941,9 @@ end
 
 -- Words that tell nothing about what it is: "take Helga to", "appointment at".
 local EMPTY = {}
-for word in ("the and for from with take takes drive drives bring brings pick picks collect fetch drop goes going see meet have has get off out this that our her his appt appointment session class lesson early late shift"):gmatch("%a+") do EMPTY[word] = true end
+for word in ("the and for from with take takes drive drives bring brings pick picks collect fetch drop goes going see meet have has get off out this that our her his appt appointment session class lesson early late shift "
+    .. "der die das den dem des ein eine einen einem einer und oder für fuer mit ohne vom von zum zur bei beim nach aus auf vor bis über ins ist sind wird hat haben unser unsere unseren ihr ihre sein seine mein meine dein deine kein keine alle "
+    .. "bringen holen abholen hinbringen fahren gehen kommen treffen termin stunde kurs klasse früh spät dienst schicht uhr"):gmatch("[%a\128-\255]+") do EMPTY[word] = true end
 local function telling(title, people)
     local out = {}
     for word in tostring(title):lower():gmatch("[%w\128-\255]+") do
@@ -998,7 +1000,7 @@ local function other_time(read, env, id)
     local again = (item.repeats or "") ~= ""
     return {
         label = "Move " .. A.brief(item.title) .. " " .. item.time .. " → " .. read.time .. (again and ", only this time" or ""),
-        op = { op = "move", rule = item.rule, id = item.id, date = read.date, time = read.time, time_to = read.time_to, only = again and item.date or nil },
+        op = { op = "move", rule = item.rule, id = item.id, date = read.date, time = read.time, time_to = read.time_to, end_said = read.time_to and true or nil, only = again and item.date or nil },
         clears = true, item = item,
     }
 end
@@ -1010,12 +1012,12 @@ function K.untimed(read, env, id)
     local whose = FH.hub.person_in(env, read.person_id)
     if #named == 0 and whose then named[1] = whose end
     -- "Jonas late" is his "Late shift", also in the middle of a run of nights.
-    local shift = whose and K.shift_kind(read.title, env.people)
+    local shift = whose and K.shift_kind(read.title, env.people, read.event_kind == "shift")
     if #words == 0 and not shift then return nil end
     local all, theirs = K.find(shift and { "" } or words, named, env, read.date, D.add(read.date, 1), nil, shift ~= nil)
     for _, one in ipairs(theirs and all or {}) do
         local item, title = one.item, K.words_for(one.item.title, env.people)
-        local same = table.concat(title, " ") == table.concat(words, " ") or shift and item.owner_id == whose.id and K.shift_kind(item.title, env.people) == shift
+        local same = table.concat(title, " ") == table.concat(words, " ") or shift and item.owner_id == whose.id and K.shift_kind(item.title, env.people, item.shift) == shift
         if same and item.rule == "event_date" and (item.time or shift) and item.id ~= id and not K.is_gone(env, item.id) then return item end
     end
     return nil
@@ -1168,7 +1170,7 @@ local function move_op(one, to, from, env)
     end
     -- "Next week" is the same weekday of it.
     if to.next_week then date = D.add(D.add(D.week_start(env.today), 7), D.diff(D.week_start(item.date), item.date)) end
-    local op = { op = "move", rule = item.rule, id = item.id, date = date, time = to.time, time_to = to.time_to, only = again and (item.due or item.date) or nil, or_on = other }
+    local op = { op = "move", rule = item.rule, id = item.id, date = date, time = to.time, time_to = to.time_to, end_said = to.time_to and true or nil, only = again and (item.due or item.date) or nil, or_on = other }
     if to.repeats then
         if not again then return nil end
         op.span = "every"
@@ -1418,9 +1420,8 @@ function K.dinner(text, env)
     local recipe = named[text:lower()] or named[bare:lower()]
     if not recipe then return nil end
     local title = recipe.name .. (named[text:lower()] and "" or text:sub(#bare + 1))
-    local monday, taken, free = D.week_start(env.today), {}, {}
-    local query = FH.week.plans_query(env.tax, monday, D.add(monday, 14))
-    if query then taken = FH.week.dinners(FH.hub.fetch({ { key = "plans", query = query, kind = "items" } }).plans.items or {}) end
+    local monday, free = D.week_start(env.today), {}
+    local taken = FH.week.dinners(FH.week.read_plans(env.tax, monday, D.add(monday, 14)).items)
     for i = 0, 13 do
         local iso = D.add(env.today, i)
         if D.diff(monday, iso) < 14 and not taken[iso] then free[#free + 1] = iso end
@@ -1537,8 +1538,7 @@ end
 -- already. This takes its place."
 function K.taken(read, env)
     if read.repeats then return FH.week.kept(env, read) or read.hint end
-    local query = read.date and FH.week.plans_query(env.tax, D.week_start(read.date), D.add(D.week_start(read.date), 7))
-    local dish = query and FH.week.dinners(FH.hub.fetch({ { key = "plans", query = query, kind = "items" } }).plans.items or {})[read.date]
+    local dish = read.date and FH.week.dinners(FH.week.read_plans(env.tax, D.week_start(read.date), D.add(D.week_start(read.date), 7)).items)[read.date]
     if not dish then return read.hint end
     if dish:lower() == read.title:lower() then return "It is planned for " .. D.short(read.date, env.today) .. " already." end
     return D.short(read.date, env.today) .. " has " .. A.brief(dish) .. " already. This takes its place."
@@ -1814,25 +1814,50 @@ end
 -- After it was saved as `id`, where she did not answer: { text, offer } for the message.
 -- "Jonas late shift Friday": his last one had its hours, and one tap gives them to this one.
 K.SHIFT_BACK = 60
-local function shift_kind(title, people)
-    local w, kind = FH.when.words_of(title), nil
-    if #w == 0 or not FH.capture.only_shift(w, people) then return nil end
+-- "Frühdienst", "Spätschicht" and "Nacht" on the roster are an early, a late and a night one.
+local SHIFT_NAMES = { late = { "late", "spät" }, earl = { "earl", "früh" }, night = { "night", "nacht" } }
+local GERMAN = { { "^früh%-?(.*)$", "early", "earlies" }, { "^spät%-?(.*)$", "late", "lates" }, { "^nacht%-?(.*)$", "night", "nights" } }
+local ON_DUTY = FH.when.set_of("dienst dienste schicht schichten wache wachen")
+local function in_english(w)
+    local out = {}
+    for i, word in ipairs(w) do
+        local key = word.key:gsub("Ü", "ü"):gsub("Ä", "ä")
+        for _, one in ipairs(GERMAN) do
+            local rest = key:match(one[1])
+            if rest == "" then key = one[2] elseif rest and ON_DUTY[rest] then key = one[3] end
+        end
+        out[i] = { raw = word.raw, key = ON_DUTY[key] and "shift" or key }
+    end
+    return out
+end
+-- "late", "earl" or "night" for a title that names a shift and nothing else. `known` when it is one in any case: then "Late"
+-- alone will do.
+local function shift_kind(title, people, known)
+    local w, kind = in_english(FH.when.words_of(title)), nil
+    if #w == 0 or not (known and #w == 1 or FH.capture.only_shift(w, people)) then return nil end
     for _, word in ipairs(w) do kind = kind or word.key:match("^(late)") or word.key:match("^(earl)") or word.key:match("^(night)") end
     return kind
 end
 K.shift_kind = shift_kind
-function K.shift_hours(read, env, id)
-    if read.kind ~= "event" or not (read.date and read.person_id) or read.date < env.today or read.time or read.repeats or read.also or read.more or read.ends_on then return nil end
-    local kind, head = shift_kind(read.title, env.people), FH.rules.entity_clause("event", env.tax)
+-- When the last shift of that kind was that somebody had: { time, time_to }, or nil. For one day alone, so a roster can be
+-- asked about each of its days before those in a row are made one entry. `id` is the entry it is for, if it is there.
+function K.last_hours(title, person_id, env, id, known)
+    local kind, head = shift_kind(title, env.people, known), FH.rules.entity_clause("event", env.tax)
     if not kind or not head then return nil end
-    local rows = FH.hub.fetch({ { key = "shifts", query = head .. ' AND name ~ "' .. kind .. '" AND meta.time != "" AND meta.date >= ' .. D.lit(D.add(env.today, -K.SHIFT_BACK)) .. " ORDER BY meta.date DESC LIMIT 60", kind = "items" } }).shifts.items or {}
+    local since, any = D.add(env.today, -K.SHIFT_BACK), {}
+    for i, name in ipairs(SHIFT_NAMES[kind]) do any[i] = 'name ~ "' .. name .. '"' end
+    local rows = FH.hub.fetch({ { key = "shifts", query = head .. " AND (" .. table.concat(any, " OR ") .. ') AND meta.time != "" AND meta.date >= ' .. D.lit(since) .. " ORDER BY meta.date DESC LIMIT 60", kind = "items" } }).shifts.items or {}
     for _, row in ipairs(rows) do
         local meta = type(row.meta) == "table" and row.meta or {}
-        if row.id ~= id and row.ownerId == read.person_id and meta.time and shift_kind(row.name or "", env.people) == kind then
-            return { text = "", offer = { label = "At " .. meta.time .. (meta.time_to and "–" .. meta.time_to or "") .. ", as last time", op = { op = "move", rule = "event_date", id = id, date = read.date, time = meta.time, time_to = meta.time_to } } }
-        end
+        if row.id ~= id and row.ownerId == person_id and meta.time and shift_kind(row.name or "", env.people, meta.kind == "shift") == kind then return { time = meta.time, time_to = meta.time_to } end
     end
     return nil
+end
+function K.shift_hours(read, env, id)
+    if read.kind ~= "event" or not (read.date and read.person_id) or read.date < env.today or read.time or read.repeats or read.also or read.more or read.ends_on then return nil end
+    local at = K.last_hours(read.title, read.person_id, env, id, read.event_kind == "shift")
+    if not at then return nil end
+    return { text = "", offer = { label = "At " .. at.time .. (at.time_to and "–" .. at.time_to or "") .. ", as last time", op = { op = "move", rule = "event_date", id = id, date = read.date, time = at.time, time_to = at.time_to, end_said = at.time_to and true or nil } } }
 end
 
 -- "Jonas off", "Jonas sick": he works no shift that day.
@@ -1849,12 +1874,12 @@ end
 -- The shift of the same person on the day of `read` that is another than this one, { item, op, label }: of
 -- `kind`, or of any. Of one of several days only that day goes.
 function K.shift_there(read, env, id, kind)
-    local own = read.kind == "event" and read.date and read.person_id and read.date >= env.today and not (read.also or read.more or read.repeats or read.ends_on) and (shift_kind(read.title, env.people) or no_shift(read.title, env.people))
+    local own = read.kind == "event" and read.date and read.person_id and read.date >= env.today and not (read.also or read.more or read.repeats or read.ends_on) and (shift_kind(read.title, env.people, read.event_kind == "shift") or no_shift(read.title, env.people))
     if not own then return nil end
     local whose = FH.hub.person_in(env, read.person_id)
     local found = whose and K.find({ "" }, { whose }, env, read.date, D.add(read.date, 1), nil, true) or {}
     for _, one in ipairs(found) do
-        local item, is = one.item, shift_kind(one.item.title, env.people)
+        local item, is = one.item, shift_kind(one.item.title, env.people, one.item.shift)
         if is and is ~= own and (not kind or is:sub(1, 4) == kind:sub(1, 4)) and item.id ~= id and item.rule == "event_date" and item.owner_id == read.person_id and (item.part or not item.ends_on) then
             local again = (item.repeats or "") ~= "" or item.part ~= nil
             return { item = item, none = own == "none", label = A.brief(item.title) .. (item.time and " " .. item.time or ""),
@@ -1873,7 +1898,7 @@ function K.in_place(read, opts, env)
         local whose, first = was.named and FH.hub.person_in(env, read.person_id) or nil, nil
         local from = was.dated and day or env.today
         for _, one in ipairs(K.find({ "" }, { whose }, env, from, D.add(from, was.dated and 1 or K.NEXT_SHIFT))) do
-            local item, is = one.item, shift_kind(one.item.title, env.people)
+            local item, is = one.item, shift_kind(one.item.title, env.people, one.item.shift)
             if is and is:sub(1, 4) == was.kind:sub(1, 4) and item.owner_id and (not whose or item.owner_id == whose.id) and (not first or item.date < first.date) then first = item end
         end
         whose = first and FH.hub.person_in(env, first.owner_id) or nil

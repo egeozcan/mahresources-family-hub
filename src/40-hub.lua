@@ -234,6 +234,10 @@ function H.fetch(list)
         else
             entry.items = result.items or {}
             entry.truncated = #entry.items >= (q.complete and H.PAGES_MAX or 1) * H.LIMIT
+            -- An op that has written something finds it like that (A.by_now). `fits` lets in what it has made or changed, and
+            -- `raw` is for rows that are kept, since a part of what is written may be taken back.
+            local of = not q.raw and q.query:match("^type = (%a+)")
+            if of then entry.items = FH.actions.by_now(of, entry.items, q.fits) end
         end
         data[q.key] = entry
     end
@@ -354,7 +358,7 @@ function H.make_item(rule, row, date, days, owners)
         rule = rule.id, carrier = rule.carrier, chip = spec and spec.name or rule.carrier,
         label = rule.label, date = date, days = days,
         title = H.owned_title(row.name or "", owner), url = url_of(row),
-        owner_id = row.ownerId, key = rule.carrier .. ":" .. int(row.id), id = row.id,
+        owner_id = row.ownerId, key = rule.carrier .. ":" .. int(row.id), id = row.id, text = row.description,
     }
     if rule.carrier == "todo" then
         item.repeats, item.due, item.title = meta_of(row).repeats, date, row.name or ""
@@ -395,7 +399,7 @@ local function recurring_item(rule, row, date, days, years, year_unknown, owners
         item.label = "Birthday"
     else
         local meta = meta_of(row)
-        item.title, item.time, item.repeats = row.name or "", H.event_time(meta), FH.rules.event_repeats(meta)
+        item.title, item.text, item.time, item.repeats = row.name or "", row.description, H.event_time(meta), FH.rules.event_repeats(meta)
         item.time_to, item.shift = item.time and H.event_time({ time = meta.time_to }) or nil, meta.kind == "shift"
         item.location = type(meta.location) == "string" and meta.location ~= "" and meta.location or nil
         item.round = iso_day(meta.date)
@@ -1002,9 +1006,15 @@ function H.clash_text(env, event)
     local data = H.fetch(list)
     data.persons = { items = people }
     local on, away = {}, ""
-    -- `gone` is about to be removed for this one.
+    -- `gone` is about to be removed for this one, and so is what it takes the place of: { id, day }.
+    local function goes(at)
+        for _, one in ipairs(env.instead or {}) do if one.id == at.id and (one.day or date) == date then return true end end
+        -- (It ends before that, says the same letter, and the end is written after this.)
+        if env.ended and U.int(env.ended.id) == U.int(at.id) and date > env.ended.on then return true end
+        return at.id == event.gone
+    end
     for _, at in ipairs(H.agenda(env.today, data, date, D.add(date, 1))) do
-        if at.id ~= event.gone then on[#on + 1] = at end
+        if not goes(at) then on[#on + 1] = at end
         -- (What was just added is not its own clash.)
         if (event.kind == "todo" or at.id ~= event.id and at.title ~= event.title) and H.journey(at, env.people) then
             local names, travel, home = {}, H.travels(at, env.people), #going == 0
@@ -2115,6 +2125,18 @@ end
 -- What is let go a day after it was missed, on that day: it may still be ticked, and is nothing to be red about.
 function H.barely_late(item) return item.late == 1 and item.let_go == true end
 
+-- "Please bring: rain jacket, a snack and a drink", from the description of what is on: she looks for it on her way out,
+-- and not on the page of the entry. nil when it says nothing of the kind.
+H.BRING_MAX = 160
+function H.bring_text(text)
+    if type(text) ~= "string" or text == "" then return nil end
+    local bring = FH.capture.bring_in(text)
+    if not bring then return nil end
+    local out = bring[1] .. " " .. table.concat(bring, ", ", 2)
+    if #out <= H.BRING_MAX then return out end
+    return (out:sub(1, H.BRING_MAX - 3):gsub("[\194-\244][\128-\191]*$", ""):gsub("[%s,]+%S*$", "")) .. "…"
+end
+
 function H.item_html(item, env, scope)
     scope = scope or "up"
     local by_day = scope ~= "up" and scope ~= "due"
@@ -2182,7 +2204,11 @@ function H.item_html(item, env, scope)
     local below = {}
     for i, clash in ipairs(item.clashes or {}) do below[i] = '<span class="fh-clash"><span class="fh-due fh-due--soon">' .. esc(clash) .. "</span></span>" end
     if item.may_be_away then below[#below + 1] = '<span class="fh-clash fh-muted">' .. esc(item.may_be_away) .. "</span>" end
-    if item.location and (scope == "today" or scope == "tomorrow") then table.insert(below, 1, '<span class="fh-clash fh-muted">' .. esc(item.location) .. "</span>") end
+    if scope == "today" or scope == "tomorrow" then
+        local bring = H.bring_text(item.text)
+        if bring then table.insert(below, 1, '<span class="fh-clash fh-muted">' .. esc(bring) .. "</span>") end
+        if item.location then table.insert(below, 1, '<span class="fh-clash fh-muted">' .. esc(item.location) .. "</span>") end
+    end
     if item.note then meta[#meta + 1] = "<span>" .. esc(item.note) .. "</span>" end
     if item.rule == "person_birthday" and scope ~= "week" then
         -- "Sandra Example, Paul's mother".
@@ -2582,7 +2608,7 @@ function H.today_html(m, data, env)
         names[#names + 1] = U.action("None of them", { op = "me" })
         ask = '<div class="fh-actions fh-ask" role="group" aria-label="Who are you?"><p>Who are you? Your own day then comes first.</p>' .. table.concat(names) .. "</div>"
     end
-    return section("today", "Today", err .. ask .. '<div class="fh-days" data-fh-watch="60">' .. table.concat(cols) .. "</div>" .. H.removed_html(env))
+    return section("today", "Today", err .. (m.person and "" or FH.read.waiting_html(env)) .. ask .. '<div class="fh-days" data-fh-watch="60">' .. table.concat(cols) .. "</div>" .. H.removed_html(env))
 end
 
 -- Open to-dos nobody has put on a day yet.
@@ -2715,7 +2741,7 @@ function H.sections(tax, m, data, opts, env)
         for i, row in ipairs(m.to_file) do
             if i > H.LIST_SHOWN then break end
             files[#files + 1] = row_li(row, chip_of(m, row), env.can_write
-                and U.action("Filed", { op = "filed", kind = row.entity_type, id = row.id }, { name = row.name }) or nil)
+                and FH.read.file_button(env, row) .. U.action("Filed", { op = "filed", kind = row.entity_type, id = row.id }, { name = row.name }) or nil)
         end
         if #files > 0 then
             local more = #m.to_file > H.LIST_SHOWN and ('<p class="fh-muted">Showing the first ' .. H.LIST_SHOWN
@@ -2755,7 +2781,8 @@ function H.sections(tax, m, data, opts, env)
         local items = {}
         for i, row in ipairs(m.inbox) do
             if i > H.LIST_SHOWN then break end
-            items[#items + 1] = row_li(row, row.ownerId and "Uncategorized" or "No owner")
+            local read = FH.read.file_button(env, row)
+            items[#items + 1] = row_li(row, row.ownerId and "Uncategorized" or "No owner", read ~= "" and read or nil)
         end
         local body = err3 or ""
         if #items == 0 and not err3 then
@@ -3025,7 +3052,7 @@ end
 -- Administrators only: a collapsed footer with the Reset templates control.
 function H.admin_footer(is_admin)
     if not is_admin then return "" end
-    return '<details class="fh-admin" id="fh-admin"><summary>Administration</summary>'
+    return '<details class="fh-admin" id="fh-admin"><summary>Administration</summary>' .. FH.read.admin_html()
         .. '<p class="fh-muted">Reset rewrites the bundled templates, styles and section layouts over any edits you made to them.</p>'
         .. '<p><label><input type="checkbox" id="fh-reset-schemas"> also reset field schemas (and saved queries)</label></p>'
         .. '<p><button type="button" class="fh-btn" id="fh-reset" data-url="/v1/plugins/' .. FH.NAME .. '/api/reset">'
@@ -3086,6 +3113,7 @@ U.PAGES[#U.PAGES + 1] = { key = "upcoming", path = H.UPCOMING_PATH, label = "Upc
 
 -- The compact navigation block for the global sidebar. It reads kv only.
 function H.sidebar_html()
+    FH.begin()
     local tax = FH.core.taxonomy()
     local links = { { H.PATH, "Family hub" } }
     if tax then

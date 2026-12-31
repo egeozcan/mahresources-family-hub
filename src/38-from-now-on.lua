@@ -153,7 +153,7 @@ function K.begins_on(op, from, env)
     if not rule then return nil end
     local kind = rule.id == "todo_due" and "note" or "group"
     local row, round = round_from(rule, kind, A.entry(kind, op.id, rule.carrier, env.tax), from, env)
-    return row and { op = "move", rule = op.rule, id = row.id, only = round, time = op.time, time_to = op.time_to, span = "every" } or nil
+    return row and { op = "move", rule = op.rule, id = row.id, only = round, time = op.time, time_to = op.time_to, end_said = op.end_said, span = "every" } or nil
 end
 
 -- Whether what a "move" says is so already.
@@ -170,7 +170,7 @@ end
 
 -- "Mon, Wed and Fri from now on" in the menu of the Monday: what was changed there for its other days as well, args.all, each
 -- from its next one on.
-local CHANGES = { "time", "time_to", "person_id", "with", "third", "name", "location", "repeats_until", "term", "let_go" }
+local CHANGES = { "time", "time_to", "end_said", "person_id", "with", "third", "name", "location", "repeats_until", "term", "let_go" }
 function A.on_all_days(rule, kind, args, env)
     local only, ops = A.need_date(args.only), {}
     if args.date or args.repeats then A.fail("Another day or rhythm is for one of its days: save it for that one only.") end
@@ -196,7 +196,7 @@ local function on_each(there, env)
         local row = A.entry(op.rule == "todo_due" and "note" or "group", op.id, FH.rules.get(op.rule).carrier, env.tax)
         first = first or row
         if row.name ~= first.name or row.ownerId ~= first.ownerId or row.meta.repeats ~= "weekly" then return nil end
-        ops[i] = { op = "move", rule = op.rule, id = op.id, only = op.only, date = op.date, time = op.time, time_to = op.time_to, span = "every" }
+        ops[i] = { op = "move", rule = op.rule, id = op.id, only = op.only, date = op.date, time = op.time, time_to = op.time_to, end_said = op.end_said, span = "every" }
     end
     local names, choices = days_of(ops), {}
     if not names then return nil end
@@ -278,14 +278,13 @@ A.op("on_days", function(args, env)
     local offer = nil
     for _, one in ipairs(kind == "group" and have or {}) do if one.date ~= one.due then offer = A.and_offer(offer, A.move_too(nil, { name = one.row.name, meta = one.row.meta }, one.due, D.diff(one.due, one.date), env)) end end
     for _, one in ipairs(kind == "group" and spare or {}) do offer = A.and_offer(offer, A.stop_too({ name = one.row.name, meta = one.row.meta }, env.today, env)) end
-    local function keep(undo) for _, op in ipairs(undo.op == "undo_all" and undo.ops or { undo }) do ops[#ops + 1] = op end end
     local shifted, dealt = #spare > 0, ""
     for _, one in ipairs(have) do if one.date ~= one.due then shifted = true end end
     for _, one in ipairs(have) do
         local time = args.time and args.time ~= one.row.meta.time and args.time or nil
         if time or one.more or one.date ~= one.due then
-            local moved = A.OPS.move({ op = "move", rule = rule.id, id = one.row.id, only = one.due, date = one.date ~= one.due and one.date or nil, time = time, time_to = time and args.time_to or nil, span = "every", also = one.more, also_was = one.more and shifted and {} or nil }, env)
-            keep(moved.undo)
+            local moved = A.OPS.move({ op = "move", rule = rule.id, id = one.row.id, only = one.due, date = one.date ~= one.due and one.date or nil, time = time, time_to = time and args.time_to or nil, end_said = args.end_said, span = "every", also = one.more, also_was = one.more and shifted and {} or nil }, env)
+            A.join_undo(ops, moved.undo)
             -- (In turns they are dealt out again over all of its days: src/51-turns-on-days.lua.)
             if one.more then dealt = tostring(moved.message):match(" In turns.*$") or "" end
         end
@@ -351,11 +350,11 @@ local function on_days(text, env)
             -- "Football on Tuesdays at 18:00": Thursday stays as it is.
             for _, id in ipairs(one.ids) do
                 local due, on = weekly(rule, A.entry(rule.id == "todo_due" and "note" or "group", id, rule.carrier, env.tax), env)
-                if want[on] then op = { op = "move", rule = rule.id, id = id, only = due, time = time, time_to = read.time_to, span = "every" } end
+                if want[on] then op = { op = "move", rule = rule.id, id = id, only = due, time = time, time_to = read.time_to, end_said = read.time_to and true or nil, span = "every" } end
             end
             says = title .. " on " .. names_of(want) .. " at " .. time .. ", from now on"
         elseif only or no or n > 1 or on_both then
-            op = { op = "on_days", rule = rule.id, id = one.ids[1], also = #one.ids > 1 and { unpack(one.ids, 2) } or nil, days = list, time = time, time_to = time and read.time_to or nil }
+            op = { op = "on_days", rule = rule.id, id = one.ids[1], also = #one.ids > 1 and { unpack(one.ids, 2) } or nil, days = list, time = time, time_to = time and read.time_to or nil, end_said = read.time_to and true or nil }
             says = title .. (over > 0 and " only" or "") .. " on " .. names_of(want) .. (time and " at " .. time or "") .. " from now on" .. (over > 0 and ", no longer on " .. gone or "")
             if over == 0 and same == #list and not time then
                 op, says = nil, title .. " is on " .. names_of(has) .. " already"

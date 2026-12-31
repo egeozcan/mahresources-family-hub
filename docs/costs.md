@@ -123,12 +123,22 @@ query for their own row.
 The ties between all people are read once for a page, one `list_group_relations` for each 100, with
 at most 50 of them. Twelve people in two families of three generations have 34 rows, 60 people in ten
 such families 178, because the host keeps each tie from both sides. What follows from them is worked
-out in Lua: 0.002 seconds with 12 people, 0.03 with 60 and 0.1 with 120. The People page reads
-nothing else. Today, the People section and Upcoming read the ties for the words beside a birthday,
-and for the question of the day.
+out in Lua: 0.002 seconds with 12 people, 0.03 with 60 and 0.1 with 120. Besides them the
+People page reads the places and practices, one query for each 100 of them. Today, the People section
+and Upcoming read the ties for the words beside a birthday, and for the question of the day.
 
 The capture box reads them only for a line that has the form of such a sentence, or a word such as
 "Mum" that nobody is known by yet.
+
+## Reading with AI
+
+A page asks the host once whether an AI is there; no provider is called for that. The check page and each change on it
+look up what is in the hub around the entries: at most two queries for events and trips, a third for a shift without its times, two for to-dos, and one
+for each other kind of entry in the letter. With 30 entries that is 0.2 seconds. Save does the same once more, in its transaction.
+
+A recipe from a link is read by the hub's own VM, and everybody waits meanwhile: 0.5 seconds for a page of 2 MB, 2 for one
+that was made to be slow. A page over 2 MB is not looked into, and all links of one request have 8 seconds together. Each new reading looks
+through the readings that are kept, to delete those of more than a week ago.
 
 ## The capture box
 

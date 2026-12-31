@@ -13,6 +13,7 @@
 --   fh-fold        a section that starts closed; fh-count its number of entries
 --   fh-who         one person's block in Today; fh-who__name its heading
 --   fh-toast       the status line with Undo
+--   fh-ai          what an AI has filled in: a violet edge, and the words in fh-ai__says
 
 local PAGE = { [[
 .fh-hub .fh-btn,.fh-hub .fh-input,.fh-strip a,.fh-pop summary{min-height:2.75rem;box-sizing:border-box}
@@ -140,6 +141,11 @@ local PAGE = { [[
 @media (min-width:40rem){.fh-pop__body:has(>.fh-change){width:min(30rem,calc(100vw - 3rem))}.fh-pop__body>.fh-change .fh-pair{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (min-width:64rem){.fh-days,.fh-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.fh-cols{gap:0 1rem;align-items:start}}
 @media (max-width:40rem){.fh-item__actions:not(:has(>.fh-pop--quiet)){margin-left:0}.fh-item__actions>.fh-pop:first-child:not(.fh-pop--quiet) .fh-pop__body{right:auto;left:0}.fh-item:has(.fh-pop--quiet){flex-wrap:nowrap}.fh-item:has(.fh-pop--quiet) .fh-item__main{flex:1 1 auto}.fh-item:has(.fh-pop--quiet) .fh-item__meta{flex:0 1 auto;justify-content:flex-end;max-width:45%}}
+.fh-hub .fh-ai{border-left:3px solid #7c3aed;padding-left:.6rem}.fh-hub .fh-ai__says{color:#6d28d9;font-size:.75rem;font-weight:600;white-space:nowrap}
+.fh-capture__ai{display:none;margin:.5rem 0 0}.fh-capture__photos:has(.fh-chosen li)+.fh-capture__ai[data-images],.fh-capture__ai[data-pasted]{display:block}
+.fh-read-way{margin:-.35rem 0 .75rem;font-size:.875rem}.fh-read-way a{display:inline-flex;align-items:center;min-height:2.75rem}
+.fh-read-wait{border:1px solid var(--fh-line);border-left:4px solid var(--fh-plans);border-radius:0 .5rem .5rem 0;background:var(--fh-warn-bg);color:var(--fh-warn-ink);padding:.4rem .75rem;margin:0 0 .75rem;display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .75rem}
+.fh-read-wait p{margin:0;font-weight:600}.fh-read-wait ul{list-style:none;margin:0;padding:0;flex:0 1 auto;min-width:0}.fh-read-wait__row{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .5rem;padding:.15rem 0}.fh-read-wait__do{display:inline-flex;flex-wrap:wrap;gap:.5rem}.fh-hub .fh-read-wait .fh-muted{color:inherit}
 @media (prefers-reduced-motion:reduce){.fh-fold>summary::before{transition:none}}
 @media (forced-colors:active){.fh-kind input:checked+span,.fh-strip a[aria-current]{outline:2px solid CanvasText}.fh-tick[aria-pressed=true] span{background:CanvasText}.fh-toast{border:1px solid CanvasText}}
 @media print{.fh-strip,.fh-capture,.fh-toast,.fh-item__actions,.fh-tick{display:none}}

@@ -1142,6 +1142,7 @@ end
 
 function H.guarded(render)
     return function(ctx)
+        FH.begin()
         local ok, result = pcall(render, ctx)
         if ok then return result end
         mah.log("error", "family-hub shortcode failed", { error = tostring(result) })

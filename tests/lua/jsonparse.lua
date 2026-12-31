@@ -10,18 +10,26 @@ end
 local parse_value
 local TRACK = false
 
+-- (Lua 5.1 and the host's engine have no utf8.char.)
+local function utf8_char(n)
+  if n < 0x80 then return string.char(n) end
+  if n < 0x800 then return string.char(192 + math.floor(n / 64), 128 + n % 64) end
+  return string.char(224 + math.floor(n / 4096), 128 + math.floor(n / 64) % 64, 128 + n % 64)
+end
+
 local function parse_string(s, i)
   local out = {}
   i = i + 1
   while true do
     local c = s:sub(i, i)
     if c == "" then error("unterminated string") end
+    if c:byte() < 32 then error("a line end inside a string") end
     if c == '"' then return table.concat(out), i + 1 end
     if c == "\\" then
       local n = s:sub(i + 1, i + 1)
       local map = { ['"'] = '"', ["\\"] = "\\", ["/"] = "/", b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
       if n == "u" then
-        out[#out + 1] = utf8.char(tonumber(s:sub(i + 2, i + 5), 16))
+        out[#out + 1] = utf8_char(tonumber(s:sub(i + 2, i + 5), 16))
         i = i + 6
       elseif map[n] then
         out[#out + 1] = map[n]

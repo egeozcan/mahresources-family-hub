@@ -192,13 +192,13 @@ local function changed(one, read, env, day, from)
     if #ops == 0 then
         -- "Swimming Mondays 17:30 from February", and it is every Mon at 17:00.
         for _, at in ipairs(time and one.rows or {}) do
-            if at.row.meta.time ~= time then ops[#ops + 1] = { op = "move", rule = rule, id = at.row.id, only = at.round, time = time, time_to = read.time_to, span = "every" } end
+            if at.row.meta.time ~= time then ops[#ops + 1] = { op = "move", rule = rule, id = at.row.id, only = at.round, time = time, time_to = read.time_to, end_said = read.time_to and true or nil, span = "every" } end
         end
         if #ops == 0 then return { there = true } end
         local says = "at " .. time
         return { label = says .. " instead of " .. (first.row.meta.time or "no time"), says = says, starts = ops[1].only, op = { op = "new_rhythm", ops = ops, says = says } }
     end
-    for _, op in ipairs(time and ops or {}) do if op.op == "move" then op.time, op.time_to = time, read.time_to end end
+    for _, op in ipairs(time and ops or {}) do if op.op == "move" then op.time, op.time_to, op.end_said = time, read.time_to, read.time_to and true or nil end end
     if time then label = label .. " at " .. time end
     return { label = label .. " instead of " .. days_text(one), says = label, starts = starts, op = { op = "new_rhythm", ops = ops, says = label } }
 end
@@ -368,6 +368,7 @@ local function ends(text, env)
 end
 
 local inside = false
+FH.FORGETS[#FH.FORGETS + 1] = function() inside = false end
 function K.move(text, env, day, office, this_week)
     local said = tostring(text or "")
     if not (day or office or this_week) and #said <= 100 and said:lower():find("%soff%s+until%s") then
@@ -424,7 +425,7 @@ local function another_time(read, args, env, but)
     end
     if not to then return nil end
     local as_it_is = days_text(one) .. (has ~= "" and " at " .. has or "") .. (date and " on the " .. D.ordinal(at.round:sub(9)) or "")
-    local op = { op = "move", rule = one.rule, id = at.row.id, only = at.round, date = date, time = time, time_to = time and read.time_to or nil, span = "every" }
+    local op = { op = "move", rule = one.rule, id = at.row.id, only = at.round, date = date, time = time, time_to = time and read.time_to or nil, end_said = read.time_to and true or nil, span = "every" }
     return { one = one, op = op, clock = true, label = "Change " .. (#one.rows > 1 and D.short(at.round):match("^%a+") or "it") .. " to " .. to .. (later and " from " .. D.short(date or at.round, env.today) or ""),
         text = "“" .. A.brief(one.title) .. "” is there already, " .. as_it_is .. ".", twice = " It was there already, " .. as_it_is .. ", so now it is there twice." }
 end
@@ -449,7 +450,13 @@ local function there_already(read, args, env, but)
     local out = changed(all[1], read, env, day, nil)
     -- "Judo every Tuesday 15:00" with its hour is one more of the kind.
     if not out or not out.op or read.time and read.repeats == "weekly" and all[1].rows[1].row.meta.repeats == "weekly" then return nil end
-    return { one = all[1], op = out.op, twice = all[1].title:lower() == read.title:lower() and " It was there already, " .. days_text(all[1]) .. ", so now it is there twice." or nil, text = "“" .. A.brief(all[1].title) .. "” is there already, " .. days_text(all[1]) .. ".", label = "Change it to " .. out.says }
+    -- ("Swimming on Saturdays", and it is every weekday: that is not there twice.)
+    local comes = read.repeats ~= "weekly"
+    for _, entry in ipairs(all[1].rows) do
+        local days = FH.read.parts.weekdays_of(entry.row.meta.repeats, entry.begins, D.parse(entry.row.meta.ends_on) and entry.row.meta.ends_on or nil)
+        if not days or days[D.weekday(read.date)] then comes = true end
+    end
+    return { one = all[1], op = out.op, twice = comes and all[1].title:lower() == read.title:lower() and " It was there already, " .. days_text(all[1]) .. ", so now it is there twice." or nil, text = "“" .. A.brief(all[1].title) .. "” is there already, " .. days_text(all[1]) .. ".", label = "Change it to " .. out.says }
 end
 
 function K.preview(read, args, env)

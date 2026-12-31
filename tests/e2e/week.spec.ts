@@ -828,7 +828,10 @@ test('a day keeps its place while a recipe is being written, and a link brings i
   await saturday.fill('https://example.org/recipes/chicken-tikka-masala');
   await saturday.press('Enter');
   await expect(page.locator('#recipe-form').getByLabel('Name of the dish')).toHaveValue('Chicken tikka masala');
-  await expect(page.locator('#recipe-form')).toContainText('Copy the ingredients from that page');
+  // The hub can read that page itself; where it cannot, it says that they are to be copied (recipe_form_test.lua).
+  const link = page.locator('#week-recipe').getByRole('textbox', { name: 'Address of the page' });
+  await expect(link).toHaveValue('https://example.org/recipes/chicken-tikka-masala');
+  await expect(page.locator('#week-recipe').getByRole('button', { name: 'Read the page' })).toBeVisible();
   await plan({ week, friday: '' });
 });
 
@@ -1118,6 +1121,25 @@ test('a recipe is changed from its own page, and not over what somebody else wro
   await form.getByRole('button', { name: 'Save the recipe' }).click();
   await expect(status()).toContainText('Beet salad saved.');
   expect(await stored()).toBe(`Beet salad: ${text.replace('Cook them.', 'Roast them.')}`);
+
+  // How long it takes and what it is, the same way.
+  await page.locator('#change summary').click();
+  const cook = form.getByLabel('Minutes to cook it');
+  await form.getByLabel('Minutes to prepare it').fill('10');
+  await cook.fill('1 h 30');
+  await form.getByLabel('What it is').selectOption('side');
+  expect((await hub.admin.postJSON('/v1/plugins/family-hub/api/do', { op: 'recipe_change', id: beets, cook_minutes: '45' })).ok()).toBe(true);
+  await form.getByRole('button', { name: 'Save the recipe' }).click();
+  await expect(status()).toContainText('Beet salad was changed since you opened it, so yours was not saved.');
+  await page.getByRole('button', { name: 'Load the newer one' }).click();
+  await expect(cook).toHaveValue('45');
+  await expect(cook).toBeFocused();
+  await form.getByRole('button', { name: 'Save the recipe' }).click();
+  await expect(status()).toContainText('Beet salad saved.');
+  await page.reload();
+  await expect(form.getByLabel('Minutes to prepare it')).toHaveValue('10');
+  await expect(cook).toHaveValue('45');
+  await expect(form.getByLabel('What it is')).toHaveValue('side');
 });
 
 test('a recipe is planned from the top of its page, on a phone', async () => {
@@ -2631,7 +2653,7 @@ test('a long dinner name stays inside the panels, and all recipes can be read on
   const form = page.locator('#recipe-form');
   await form.getByLabel('Name of the dish').fill('Walnut loaf');
   await page.locator('#recipe-more-open').click();
-  await form.getByLabel('What it is').selectOption('other');
+  await form.getByLabel('What it is').selectOption('baking');
   await form.getByLabel('For how many').fill('a few');
   await form.getByRole('button', { name: 'Save the recipe' }).click();
   await expect(status()).toContainText('Write a number');
@@ -3020,7 +3042,7 @@ test('a cake goes on the shopping list without a day, and Shopping knows the rec
   await form.getByLabel('Name of the dish').fill('Quince cake');
   await form.getByLabel('Ingredients, one per line').fill('3 quinces\n1 tbsp mixed nuts');
   await page.locator('#recipe-more-open').click();
-  await form.getByLabel('What it is').selectOption('other');
+  await form.getByLabel('What it is').selectOption('baking');
   await page.locator('#recipe-save').click();
   await expect(page.locator('#fh-toast').getByRole('button', { name: 'Put its ingredients on the list' })).toBeVisible();
   await page.locator('#recipes-list').getByRole('button', { name: 'Onto the list: the ingredients of Quince cake' }).click();

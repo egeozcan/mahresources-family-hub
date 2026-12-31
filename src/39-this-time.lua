@@ -110,6 +110,7 @@ local function from_a_day(text, env)
 end
 
 local inside = false
+FH.FORGETS[#FH.FORGETS + 1] = function() inside = false end
 local function this_time(text, env)
     text = FH.util.trim(tostring(text or "")):gsub("[%.!]+$", "")
     if #text > 100 or text:find("[\n%?]") then return nil end

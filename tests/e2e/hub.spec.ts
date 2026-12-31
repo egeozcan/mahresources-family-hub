@@ -4,8 +4,9 @@
  * Dates are seeded relative to the UTC date read at start, and bucket
  * membership is asserted with a one-day tolerance.
  */
+import * as http from 'http';
 import { test, expect, Page, BrowserContext } from '@playwright/test';
-import { startHub, Hub } from '../fixtures/hub';
+import { api, startHub, Hub } from '../fixtures/hub';
 import { prepare, seedHousehold, seedTagged, signedIn, addDays, HUB_PATH, Seeded } from '../fixtures/hub-data';
 import { createGroup } from '../fixtures/seed';
 
@@ -259,4 +260,33 @@ test('the upcoming page reaches a year ahead', async () => {
   await expect(item(`person:${ids.robin}`)).toHaveCount(1);
   await expect(page.locator('#pinned')).toHaveCount(0);
   await expect(item(`person:${ids.alex}`)).toHaveCount(1);
+});
+
+test('a request that is cut off leaves nothing behind that is laid over the library later', async () => {
+  const { tax, today } = seeded!;
+  const client = hub.editor;
+  const post = async (op: object): Promise<any> => (await client.postJSON(api('api/do'), op)).json();
+  const cookies = (await client.ctx.storageState()).cookies.map((one) => `${one.name}=${one.value}`).join('; ');
+  /** Sends an op, and hangs up after a while, as a phone does whose battery is empty. Says whether there was an answer by then. */
+  const cutOff = (op: object, ms: number) => new Promise<boolean>((resolve) => {
+    const body = JSON.stringify(op);
+    const headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': client.csrf, Cookie: cookies, 'Content-Length': Buffer.byteLength(body) };
+    const request = http.request(`${hub.baseURL}${api('api/do')}`, { method: 'POST', headers, agent: false }, (answer) => { answer.resume(); answer.on('end', () => resolve(true)); });
+    request.on('error', () => resolve(false));
+    request.end(body, () => { setTimeout(() => request.destroy(), ms); });
+  });
+  const event = async (id: number) => (await (await hub.admin.get('/v1/group', { id })).json()) as { Name: string; Meta: Record<string, unknown> };
+  const kind = tax.groups.event;
+  const id = await createGroup(hub.admin, { name: 'Flute lesson', categoryId: kind, meta: { kind: 'activity', date: addDays(today, 12), time: '17:00' } });
+  // Fourteen lines take a second or two, so that it is cut off while it writes.
+  const lines = Array.from({ length: 14 }, (_, n) => `quartet rehearsal ${n + 1} on ${addDays(today, 40 + n)} at 9:00`).join('\n');
+  const answered: boolean[] = [];
+  for (const ms of [100, 250, 450]) answered.push(await cutOff({ op: 'capture', text: lines }, ms));
+  expect(answered).toContain(false);
+  const left = answered.filter(Boolean).length;
+  expect((await (await hub.admin.get('/v1/groups', { Name: 'quartet rehearsal 14' })).json()) as unknown[]).toHaveLength(left);
+  expect(await post({ op: 'move', rule: 'event_date', id, date: addDays(today, 13) })).toMatchObject({ ok: true });
+  await hub.admin.postForm('/v1/group', { ID: String(id), name: 'Flute concert', categoryId: String(kind), Meta: JSON.stringify({ kind: 'activity', date: addDays(today, 13), time: '19:30', location: 'Town hall' }) });
+  expect((await post({ op: 'move', rule: 'event_date', id, date: addDays(today, 14) })).message).toContain('Flute concert');
+  expect(await event(id)).toMatchObject({ Name: 'Flute concert', Meta: { date: addDays(today, 14), time: '19:30', location: 'Town hall' } });
 });

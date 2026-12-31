@@ -74,6 +74,12 @@ function U.notice(html, warn, role)
         .. (role and (' role="' .. role .. '"') or "") .. ">" .. html .. "</div>"
 end
 
+-- The way back to what an AI had found when she left the page. Which address that is, the device knows
+-- (goOn in public/family-hub-read.js), and until then there is nothing to see.
+function U.go_on_html(what, label)
+    return '<p class="fh-go-on" data-fh-go-on="' .. what .. '" hidden><a class="fh-btn" href="#">' .. esc(label) .. "</a></p>"
+end
+
 -- A page section. opts.fold puts the body behind the heading, closed at first;
 -- opts.count shows how many entries wait there, and opts.wide lets the script open
 -- it where there is room: on a laptop, or from the width it names ("40rem").
@@ -236,7 +242,7 @@ end
 -- The capture box: one line, and under it what the line was understood as. The
 -- script asks api/parse while she types and fills the fields; without an answer
 -- yet, the server reads the line itself when it is added.
-function U.capture_box(people)
+function U.capture_box(people, read)
     local kinds, repeats = {}, { U.option("", "No", true) }
     for _, k in ipairs(FH.capture.KINDS) do
         kinds[#kinds + 1] = '<label class="fh-kind"><input type="radio" name="kind" value="' .. k.key .. '"> <span>'
@@ -254,7 +260,7 @@ function U.capture_box(people)
         .. '<button type="submit" class="fh-btn fh-btn--main">Add</button></div>'
         .. '<p class="fh-muted fh-capture__hint" id="fh-capture-hint">For example <em>dentist Friday 15:30</em> or '
         .. '<em>bins every other Thursday</em><span class="fh-wide">, <em>buy milk and eggs</em>, <em>water the plants every week</em>, <em>Theo: why is the moon following us?</em></span></p>'
-        .. '<div class="fh-capture__photos">' .. U.photos_input("fh-capture-photos", "fh-capture-date", { unseen = true }) .. "</div>"
+        .. '<div class="fh-capture__photos">' .. U.photos_input("fh-capture-photos", "fh-capture-date", { unseen = true }) .. "</div>" .. (read or "")
         .. '<div class="fh-draft" id="fh-capture-draft" hidden><p role="status"></p><button type="button" class="fh-btn" id="fh-capture-discard">Discard</button></div>'
         .. '<div class="fh-capture__more" id="fh-capture-more" hidden>'
         .. '<div class="fh-capture__read"><p class="fh-capture__says" id="fh-capture-says" role="status"></p></div>' .. FH.memories.event_field("fh-capture-event")
@@ -287,7 +293,7 @@ end
 
 -- The status line of a page, and the script. The line is outside #fh-live, so a
 -- message survives the render that follows an action.
-local function foot(photo_category, principal)
+local function foot(photo_category, principal, reads)
     local user = principal and U.positive_int(principal.userId)
     return '<div class="fh-toast" id="fh-toast" hidden><p id="fh-status" role="status" aria-live="polite"></p>'
         .. '<span id="fh-choices" class="fh-choices" hidden></span><button type="button" class="fh-btn" id="fh-offer" hidden></button>'
@@ -295,8 +301,9 @@ local function foot(photo_category, principal)
         .. '<button type="button" class="fh-btn" id="fh-toast-close" aria-label="Dismiss message">'
         .. '<span aria-hidden="true">&times;</span></button></div>'
         .. '<script src="' .. U.ROOT .. "/public/family-hub.js?v=" .. FH.VERSION .. '" data-api="' .. U.API .. '"'
-        .. (photo_category and (' data-photo-category="' .. U.int(photo_category) .. '"') or "") .. (principal and U.positive_int(principal.scopeGroupId) and " data-limited" or "")
+        .. (photo_category and (' data-photo-category="' .. U.int(photo_category) .. '"') or "") .. (principal and U.positive_int(principal.scopeGroupId) and ' data-limited="' .. U.int(U.positive_int(principal.scopeGroupId)) .. '"' or "")
         .. (user and (' data-user="' .. U.int(user) .. '"') or "") .. " defer></script>"
+        .. (reads and '<script src="' .. U.ROOT .. "/public/family-hub-read.js?v=" .. FH.VERSION .. '" defer></script>' or "")
 end
 
 -- Renders one page. page:
@@ -306,7 +313,10 @@ end
 --   body      function(env) -> html of the live part
 --   after     function(env) -> html after the live part, rendered once
 -- env: { ctx, tax, today, query, people, can_write, is_admin, status }
+-- Whatever shows a button that asks an AI, or something that was read, sets env.reads: the page then loads
+-- public/family-hub-read.js.
 function U.page(ctx, page)
+    FH.begin()
     local function wrap(html) return css() .. '<div class="fh-hub">' .. html .. "</div>" end
     local ok, status = pcall(FH.setup.status, ctx)
     if not ok then
@@ -334,11 +344,11 @@ function U.page(ctx, page)
     end
     return wrap(FH.hub.problems_html(status, is_admin) .. FH.hub.outdated_html(status, is_admin)
         .. U.strip(page.key)
-        .. (page.capture and env.can_write and U.capture_box(env.people) or "")
+        .. (page.capture and env.can_write and U.capture_box(env.people, FH.read.box_html(env)) .. (page.key == "hub" and FH.read.way_in_html(env) or "") or "")
         .. head
         .. '<div id="fh-live">' .. html .. "</div>"
         .. (page.after and page.after(env) or "")
-        .. foot(FH.core.carrier_id(tax, "photo"), ctx and type(ctx.principal) == "table" and ctx.principal or nil))
+        .. foot(FH.core.carrier_id(tax, "photo"), ctx and type(ctx.principal) == "table" and ctx.principal or nil, env.reads))
 end
 
 -- A positive whole number from a query parameter or a form value, or nil.
