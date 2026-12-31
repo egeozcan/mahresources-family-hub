@@ -274,13 +274,39 @@ local function same_name(e, item, people)
     return e.kind == "todo" and A.bare_words(name) == A.bare_words(plain_name(e.title, people))
 end
 
-local function same_place(a, b)
-    a, b = trim(low(a)), trim(low(b))
-    return a == "" or b == "" or a == b or a:find(b, 1, true) ~= nil or b:find(a, 1, true) ~= nil
+-- Whether what the hub has and what the letter says is one place, `changed` where the letter says that something changes. "The
+-- gym" is "Gym, Example School". "Small gym" is not "Gym", "Hall 12" is not "Hall 1", and neither is "Hall 2" "Hall".
+local ARTICLE, OTHER = {}, {}
+for word in ("the a an der die das dem den im in at am"):gmatch("%S+") do ARTICLE[word] = true end
+for word in ("small big large little old new upper lower north south east west main other left right first second third outdoor indoor outer inner front back "
+    .. "klein kleine kleiner kleines gro\195\159 gro\195\159e gro\195\159er gro\195\159es alt alte alter altes neu neue neuer neues ober obere oberer unter untere unterer nord s\195\188d ost "
+    .. "andere anderer anderes linke linker rechte rechter erste erster zweite zweiter dritte dritter vordere vorderer hintere hinterer"):gmatch("%S+") do OTHER[word] = true end
+local function same_place(has, said, changed)
+    local function words(text)
+        local out = {}
+        -- (What comes after a comma, or "of the …", says more of the same place.)
+        text = low(text):gsub("\226\128\147", "-"):gsub("%s[%-/]+%s", " , "):gsub("[,;:%(%)|]", " , ")
+        for _, word in ipairs({ "of", "at", "in", "der", "des", "im" }) do text = text:gsub("%s" .. word .. "%s+", " , ") end
+        for word in text:gmatch("%S+") do if word == "," and out[#out] ~= "," and #out > 0 or word ~= "," and not (ARTICLE[word] and (#out == 0 or out[#out] == ",")) then out[#out + 1] = word end end
+        if out[#out] == "," then out[#out] = nil end
+        return out
+    end
+    local a, b = words(has), words(said)
+    if #a == 0 or #b == 0 or table.concat(a, " ") == table.concat(b, " ") then return true end
+    -- (Where something changes, a place that says more than the hub has is what is new.)
+    if changed and #b > #a then return false end
+    local long, short = #a < #b and b or a, #a < #b and a or b
+    for i = 1, #long - #short + 1 do
+        local same = true
+        for k = 1, #short do if long[i + k - 1] ~= short[k] then same = false end end
+        local before, after = long[i - 1] or ",", long[i + #short] or ","
+        if same and not OTHER[before] and not OTHER[after] and not before:find("%d") and not after:find("%d") and (#after > 1 or after == ",") then return true end
+    end
+    return false
 end
 -- Whether it is at another time or in another place than what the hub has.
 local function elsewhere(e, item)
-    return e.time and item.time and e.time ~= item.time or not e.maybe_there and not same_place(e.location, item.location) or false
+    return e.time and item.time and e.time ~= item.time or not e.maybe_there and not same_place(item.location, e.location, e.change) or false
 end
 
 -- Whether something that repeats has one of its rounds on that day.
@@ -362,7 +388,7 @@ function R.match(e, day, known, env)
     -- (The play at 11:00 and the one at 16:00: what the letter has at 16:00 is the second. Without an hour the place says it.)
     local exact = {}
     for _, item in ipairs(not (e.old_date or e.cancelled) and sure or {}) do
-        if e.time and item.time == e.time or not e.time and (e.location or "") ~= "" and (item.location or "") ~= "" and same_place(e.location, item.location) then exact[#exact + 1] = item end
+        if e.time and item.time == e.time or not e.time and (e.location or "") ~= "" and (item.location or "") ~= "" and same_place(item.location, e.location, e.change) then exact[#exact + 1] = item end
     end
     if #exact == 1 then out.sure = exact[1] elseif #sure == 1 and #alike_ones == 1 then out.sure = sure[1] else
         for i = #alike_ones, 1, -1 do table.insert(out.likely, 1, alike_ones[i]) end
@@ -735,6 +761,9 @@ function P.camps_of(v, known, env, from, to)
     for _, camp in ipairs(out) do table.sort(camp.parts, function(a, b) return a.first < b.first end) end
     return out
 end
+-- Whether what lies between two blocks looks like a day that was taken out, and not like a weekend, or the days between two
+-- modules of a course: it is one day, and no Sunday.
+function P.is_cut(before, after) return D.diff(before.last, after.first) == 2 and D.weekday(D.add(before.last, 1)) ~= 0 end
 -- What comes after the last part of a camp, not more than a few days later. (`before`: before its first part, the nearest first.)
 function P.goes_on_after(camp, v, known, env, before)
     local out, last = {}, camp.parts[before and 1 or #camp.parts]
@@ -753,7 +782,8 @@ end
 -- The other parts of a camp that moves, of which `item` is the first; not those that the letter has on their own.
 function P.rest_of(item, v, known, env, all)
     local first, out = FH.util.copy(item), {}
-    first.last = first.last or first.first or first.date
+    first.first = first.first or first.date
+    first.last = first.last or first.first
     for _, part in ipairs(P.goes_on_after({ parts = { first } }, v, known, env)) do
         local its_own = false
         for _, e in ipairs(all or {}) do
@@ -762,6 +792,17 @@ function P.rest_of(item, v, known, env, all)
         if its_own then break end
         out[#out + 1] = part
     end
+    -- Two weeks of holiday care are two blocks with a weekend between, and so are the modules of a course: when one of them
+    -- moves, the next one stays. How long it is in the letter says what moves, and without that only a day that was taken out
+    -- makes one of two.
+    local length, best, near, whole = v.ends_on and v.date and D.diff(v.date, v.ends_on), 0, nil, true
+    if length then near = math.abs(D.diff(first.first, first.last) - length) end
+    for i, part in ipairs(out) do
+        if not P.is_cut(out[i - 1] or first, part) then whole = false end
+        local off = length and math.abs(D.diff(first.first, part.last) - length)
+        if not length and whole or length and off < near and (whole or off <= 2) then best, near = i, off end
+    end
+    for i = #out, best + 1, -1 do out[i] = nil end
     return out
 end
 function P.partly(v, item) return P.some_days(v, item) and v.change ~= nil or P.not_its_day(v, item) end

@@ -739,7 +739,7 @@ end)
 
 R.PAGE_CSS = [[
 .fh-read-back{margin:0}.fh-read-back a{display:inline-flex;align-items:center;min-height:2.75rem;padding-right:1rem}
-.fh-read__title{font-size:1.25rem;font-weight:700;margin:0}.fh-read [tabindex="-1"]:focus{outline:2px solid transparent}.fh-hub .fh-read [tabindex="-1"]:focus-visible{outline:2px solid var(--fh-link);outline-offset:2px}
+.fh-read__title{font-size:1.25rem;font-weight:700;margin:0;scroll-margin-top:7rem}.fh-read [tabindex="-1"]:focus{outline:2px solid transparent}.fh-hub .fh-read [tabindex="-1"]:focus-visible{outline:2px solid var(--fh-link);outline-offset:2px}
 .fh-read__sub{margin:.15rem 0 .75rem}.fh-read-small{font-size:.8125rem;margin:.25rem 0 .6rem}
 .fh-read__cols{display:grid;grid-template-columns:minmax(0,1fr);gap:.75rem}.fh-read__main{min-width:0}
 .fh-read__files{display:flex;gap:.5rem;overflow-x:auto;padding:.15rem}
@@ -779,7 +779,8 @@ R.PAGE_CSS = [[
 .fh-read-bar{position:sticky;bottom:0;z-index:5;background:var(--fh-surface);border-top:1px solid var(--fh-line);margin:0 -.75rem;padding:.5rem .75rem max(.5rem,env(safe-area-inset-bottom))}
 .fh-hub .fh-read-bar p{margin:0 0 .35rem;font-size:.9375rem}.fh-read-bar .fh-actions{margin:0;flex-wrap:nowrap}.fh-hub .fh-read-bar .fh-btn{overflow-wrap:normal}.fh-hub .fh-read-bar .fh-btn--main{flex:1 1 auto;max-width:26rem;min-height:3rem;font-size:1rem}
 .fh-read-lost{color:var(--fh-warn-ink)}.fh-read-lost[hidden]{display:none}
-.fh-read__main :is(input,select,textarea,button,summary),.fh-read__main .fh-read-note{scroll-margin:4rem 0 8rem}
+.fh-read__main :is(input,select,textarea,button,summary),.fh-read__main .fh-read-note{scroll-margin-top:4rem}
+html:has(.fh-read-bar){scroll-padding-bottom:8rem}
 .fh-read__after{padding:.25rem 0 0}.fh-read-tell textarea{display:block}.fh-hub .fh-read-tell>summary{font-size:1rem;color:var(--fh-link)}.fh-read-tell form{padding:0 0 .75rem;max-width:40rem}.fh-read-tell label{display:block;font-size:.875rem}
 .fh-read-done,.fh-read-left{border-top:1px solid var(--fh-line);padding:.5rem 0}.fh-read-done{display:grid;grid-template-columns:1.75rem minmax(0,1fr)}.fh-read-done__tick{color:var(--fh-ok-ink);font-weight:700}.fh-read-left__row{display:flex;gap:.75rem;align-items:center;justify-content:space-between}.fh-hub .fh-read-left form{margin:0}.fh-hub .fh-read-left__row .fh-btn{flex:none}
 .fh-hub .fh-read-done a{display:inline-flex;align-items:center;min-height:2rem}.fh-read__end{padding:.5rem 0}

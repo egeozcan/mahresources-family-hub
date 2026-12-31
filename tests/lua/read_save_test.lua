@@ -3863,6 +3863,64 @@ do
     function() return { ball({ change = false, date = "2027-01-21", location = "Hall 2" }), ball({ change = false, date = "2027-02-11", location = "Hall 3" }) } end, {}, "Football", "2027-01-14", "2027-02-20",
     "16:00 - Theo: 01-14; 16:00 Hall 2 Theo: 01-21 01-28 02-04; 16:00 Hall 3 Theo: 02-11 02-18", true)
 
+  do
+    -- Two weeks of holiday care, or the modules of a course: when one of them moves or changes, the others stay.
+    local function care(more) return plus({ title = "Holiday care", about = { "Theo" }, change = "once" }, more) end
+    local function weeks(n, length) return function()
+      for k = 0, n - 1 do event(301 + k, "Holiday care", FH.dates.add("2027-04-05", 7 * k), { owner = THEO, ends_on = FH.dates.add("2027-04-05", 7 * k + length - 1), time = "08:00", location = "Hort" }) end
+    end end
+    case("the first of two weeks moves", weeks(2, 5), function() return { care({ old_date = "2027-04-05", date = "2027-04-19", ends_on = "2027-04-23" }) } end, {}, "Holiday care", "2027-04-01", "2027-05-30",
+      "all day Hort Theo: 04-12 04-13 04-14 04-15 04-16 04-19 04-20 04-21 04-22 04-23", true)
+    case("and without its new end", weeks(3, 3), function() return { care({ old_date = "2027-04-12", date = "2027-05-10" }) } end, {}, "Holiday care", "2027-04-01", "2027-05-30",
+      "all day Hort Theo: 04-05 04-06 04-07 04-19 04-20 04-21 05-10 05-11 05-12", true)
+    case("the first in the gym", weeks(2, 5), function() return { care({ date = "2027-04-05", ends_on = "2027-04-09", location = "Gym" }) } end, {}, "Holiday care", "2027-04-01", "2027-05-30",
+      "all day Gym Theo: 04-05 04-06 04-07 04-08 04-09; all day Hort Theo: 04-12 04-13 04-14 04-15 04-16", true)
+    -- (Both weeks at once, as long as both are.)
+    case("both weeks move", weeks(2, 5), function() return { care({ old_date = "2027-04-05", date = "2027-05-03", ends_on = "2027-05-14" }) } end, {}, "Holiday care", "2027-04-01", "2027-04-30", "")
+    -- No old day: each of them may be the one.
+    reset() weeks(3, 3)()
+    local open = view_of(letter({ care({ date = "2027-05-10", ends_on = "2027-05-12" }) })).entries[1].notices[1]
+    eq(#open.choices, 5, "each module, a new one, or left out")
+    -- (And of three appointments of one name and hour it is the one that she chooses.)
+    reset()
+    for k = 0, 2 do event(301 + k, "Physio", FH.dates.add("2027-01-12", 7 * k), { owner = THEO, time = "15:00" }) end
+    local put_off = letter({ { title = "Physio", about = { "Theo" }, date = "2027-02-04", time = "15:00", change = "once" } })
+    press(put_off, 1, "old", view_of(put_off).entries[1].notices[1].choices[2].label)
+    save(put_off)
+    eq(days("Physio", "2027-01-01", "2027-03-01"), "15:00 - Theo: 01-12 01-26 02-04", "the second one moves")
+    -- "Now only from 5 to 9 April", and nothing else is new: the second week goes when she says so.
+    reset() weeks(2, 5)()
+    local id = letter({ care({ date = "2027-04-05", ends_on = "2027-04-09" }) })
+    eq(view_of(id).entries[1].does.what .. " " .. tostring(view_of(id).there), "nothing nil", "nothing goes by itself, and the page does not say that all of it is there")
+    press(id, 1, "last", "End it then")
+    eq(select(2, save(id)), 200, "saved")
+    eq(days("Holiday care", "2027-04-10", "2027-05-30"), "", "the second week is off")
+  end
+
+  -- "Small gym" is not "Gym", and "Hall 12" is not "Hall 1".
+  for has, says in pairs({ Gym = "Small gym", ["Hall 1"] = "Hall 12", Hall = "Hall 2", ["Sports hall"] = "Old sports hall", ["Example School"] = "Example School, gym", ["Room 3"] = "Room 3a" }) do
+    case("from " .. has .. " to " .. says, function() event(300, "Football", "2026-11-03", { owner = THEO, time = "16:00", repeats = "weekly", location = has }) end,
+      function() return { ball({ date = "2027-02-02", weekday = "tuesday", location = says }) } end, {}, "Football", "2027-01-26", "2027-02-09", "16:00 " .. has .. " Theo: 01-26; 16:00 " .. says .. " Theo: 02-02 02-09", true)
+  end
+  for has, says in pairs({ ["Gym, Example School"] = "the gym", ["Example School, gym"] = "Gym", ["Gym of the Example School"] = "gym", ["Practice Dr. Sample"] = "Dr. Sample" }) do
+    reset()
+    event(300, "Football", "2026-11-03", { owner = THEO, time = "16:00", repeats = "weekly", location = has })
+    eq(view_of(letter({ ball({ date = "2027-02-02", weekday = "tuesday", location = says }) })).entries[1].does.what, "nothing", says .. " is " .. has)
+  end
+
+  -- "Every Tuesday, until 9 February", without a first day.
+  for _, kind in ipairs({ "event", "todo" }) do
+    for _, more in ipairs({ {}, { weekday = "tuesday" }, { change = "for_good" } }) do
+      reset()
+      save(letter({ { kind = kind, title = "Judo", about = { "Theo" }, date = "2027-01-12", repeats = "weekly" } }))
+      local id = letter({ plus({ kind = kind, title = "Judo", about = { "Theo" }, repeats = "weekly", repeats_until = "2027-02-09" }, more) })
+      eq(select(2, save(id)), 200, kind .. ": it ends")
+      local ends
+      ends = dump():match('repeats_until[^%d]*(%d%d%d%d%-%d%d%-%d%d)')
+      eq(ends, "2027-02-09", kind .. ": on 9 February")
+    end
+  end
+
   -- Theo and Lena have the same swimming: a letter about both is about both.
   local function swim(more) return plus({ title = "Swimming", about = { "Theo", "Lena" } }, more) end
   local function two() for i, who in ipairs({ THEO, LENA }) do event(300 + i, "Swimming", "2026-11-03", { owner = who, time = "15:00", repeats = "weekly", location = "Pool" }) end end

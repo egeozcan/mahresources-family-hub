@@ -112,7 +112,7 @@ function W.say_bare(result, env, all, changed)
             for _, recipe in ipairs(read.empty) do put(empty, recipe.name) end
         end
     end
-    if #none > 0 then result.message = result.message .. " No recipe yet: " .. FH.shopping.names(none) .. "." end
+    if #none > 0 then result.message = result.message:gsub(" No recipe yet%.", "", 1) .. " No recipe yet: " .. FH.shopping.names(none) .. "." end
     if #empty > 0 then result.message = result.message .. " No ingredients yet: " .. FH.shopping.names(empty) .. "." end
     if #meant > 0 then result.message = result.message .. " Did you mean " .. FH.shopping.names(meant) .. "?" end
     if #buy == 0 then return end

@@ -955,6 +955,16 @@ After the sixteenth one, which took series to another weekday and back, gave two
 - "Until 12:15 now, and on the last day until 15:00": the hub had 15:00 for all days, so the second line was "there already", and gone after Save. It is compared with what the first one makes of it.
 - Left as it is: a part of a camp before the letter's first day stays, and the page says so.
 
+After the seventeenth one, which put two weeks of holiday care and the modules of a course into the hub, and moved one of them:
+
+- **The first of two weeks moves, and the second was gone.** A weekend between them made one camp of the two, so that a move took the others along. How long it is in the letter says what
+  moves; without its end only a day that was taken out makes one of two. A change of one week leaves the next one, and "now only from 5 to 9 April" has a button for it, which is not pressed.
+- **"Small gym" was "Gym"**, "Hall 12" was "Hall 1", and the letter was "in the hub already". A place is compared by its words. "The gym" still is "Gym, Example School".
+- **Three appointments of one name at 15:00**, and a letter with a new date and without the old one: whichever she chose, the last of them moved. The answers differ by their day now.
+- "Every Tuesday, until 9 February", without a first day, ends what the hub has every Tuesday. For an event it asked for a day, for a to-do it said nothing.
+- A text field that is reached with the keyboard is not behind the bar with Save. The marks of a list ("- Tomatoes") are not written on the shopping list.
+- Left as it is: a letter that begins two trainings a week and gives both another hall later on asks again when it is read a second time.
+
 What sixty entries cost, with 300 events and 300 to-dos in the hub: the page 2.6 seconds, Save about 3. With thirty, which is as many as the AI gives at once, the page takes 0.9.
 
 ### With a real model

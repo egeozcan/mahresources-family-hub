@@ -424,7 +424,12 @@ function R.value(f, v, people)
         table.sort(out)
         return #out > 0 and out or nil
     elseif f.type == "lines" then
-        local out = some_of(f.max and in_pieces(v, f.max) or v, R.LINES, function(line) return R.tame(line, f.max or A.TITLE_MAX) end, true)
+        -- (The marks of a list are no part of what is on it. "1. FC Example" is one, "1.5 kg flour" is not.)
+        local function unmarked(line)
+            line = type(line) == "string" and line:gsub("^%s*\226\128\162%s*", ""):gsub("^%s*[%-%*]%s+", ""):gsub("^%s*%[[ xX]?%]%s+", "") or line
+            return line
+        end
+        local out = some_of(f.max and in_pieces(v, f.max) or v, R.LINES, function(line) return R.tame(unmarked(line), f.max or A.TITLE_MAX) end, true)
         return #out > 0 and out or nil
     elseif f.type == "people" then
         if v == "all" then return v end
