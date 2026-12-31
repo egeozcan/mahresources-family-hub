@@ -122,13 +122,25 @@ local function with_files(out, carrier, id, files, env)
     return undo and join(out, { undo = undo, message = #ids == 1 and (files[1].image and "The photo is kept with it." or "The PDF is kept with it.") or "The files are kept with it." }) or out
 end
 
+-- A block of days that comes again, "Monday to Friday, every other week": the first day of the one that has `day`.
+local function block_of(item, day, env)
+    if not (again(item) and item.first and item.last and item.last > item.first) then return nil end
+    local m = A.entry("group", item.id, "event", env.tax).meta
+    for i = 0, D.diff(item.first, item.last) do
+        local first = D.add(day, -i)
+        if D.next_round(m.date, m.repeats, first, nil, m.repeats_until) == first then return first end
+    end
+    return item.first
+end
+
 -- One day of something is off: a round of what repeats, a day of several, or all of it.
 local function take_off(item, day, env)
     local key = item.carrier .. " " .. U.int(item.id) .. " " .. (day or "")
     env.taken_off = env.taken_off or {}
     if env.taken_off[key] then return {} end
     env.taken_off[key] = true
-    if again(item) and item.last and item.first and item.last > item.first then return A.OPS.block_day({ rule = item.rule, id = item.id, only = item.first, day = day, to = "skip" }, env) end
+    local block = day and block_of(item, day, env)
+    if block then return A.OPS.block_day({ rule = item.rule, id = item.id, only = block, day = day, to = "skip" }, env) end
     if day and (again(item) or item.only or item.last and item.first and item.last > item.first) then return A.OPS.skip({ rule = item.rule, id = item.id, date = day }, env) end
     return A.OPS.delete({ carrier = item.carrier, id = item.id, dated = item.carrier == "event" }, env)
 end
@@ -368,10 +380,20 @@ function DO.series(v, does, files, env)
     return out
 end
 function DO.ends(v, does, files, env)
-    local item = does.item
+    local item, out = does.item, nil
+    local parts = parts_of(item, env)
+    if parts[1] and parts[1].date > does.on then
+        -- It ends before it has begun: none of it takes place.
+        for _, one in ipairs(parts) do
+            local gone = A.OPS.delete({ carrier = item.carrier, id = one.id, dated = item.carrier == "event" }, env)
+            out = out and join(out, gone) or gone
+        end
+        for _, one in ipairs(each_other(does)) do out = join(out, DO.ends(v, one, nil, env)) end
+        return out
+    end
     local off = does.off and DO.off(v, does.off, nil, env) or nil
     -- (`split`: the one that has this day may end then as it is, and only those after it go.)
-    local out = A.OPS.move({ rule = item.rule, id = item.id, span = "every", repeats_until = does.on, split = true, among = does.also ~= nil or does.among }, env)
+    out = A.OPS.move({ rule = item.rule, id = item.id, span = "every", repeats_until = does.on, split = true, among = does.also ~= nil or does.among }, env)
     if out.message == "" then out.message = A.brief(item.name) .. ": until " .. D.short(does.on, env.today) .. "." end
     if off then out = join(off, out) end
     out = join(out, add(item, nil, does.fields, env))
@@ -382,10 +404,11 @@ end
 
 -- The days on which one entry is called off; none when it goes as a whole.
 local function days_off(v, does, env)
-    local item, from = does.item, does.only or does.date
-    local to, last = does.to or from, item.last or item.first
+    local item, last = does.item, does.item.last or does.item.first
     local several = item.first and last and last > item.first
-    local all = {}
+    -- (`only` is the round, and of a block that is its first day.)
+    local from = not several and does.only or does.date
+    local to, all = does.to or from, {}
     if does.days then return does.days end
     if again(item) and from and not several then
         local row = A.entry((A.stored_as(item.carrier)), item.id, item.carrier, env.tax)
@@ -402,13 +425,19 @@ function DO.off(v, does, _, env)
     local todo, out, offers = {}, nil, {}
     for _, one in ipairs({ does, unpack(does.also or {}) }) do
         local days, item = days_off(v, one, env), one.item
-        for _, day in ipairs(days) do todo[#todo + 1] = { day = day, run = function() return take_off(item, day, env) end } end
-        if #days == 0 then
-            todo[#todo + 1] = { day = item.date, run = function()
-                if again(item) and item.first and (item.last or "") > item.first then return A.OPS.skip({ rule = item.rule, id = item.id, date = item.first }, env) end
-                return A.OPS.delete({ carrier = item.carrier, id = item.id, dated = item.carrier == "event" }, env)
-            end }
+        local cut, length = env.cut and env.cut[item.id], item.first and item.last and D.diff(item.first, item.last) + 1 or 1
+        -- All of a block of days: of one that comes again only this time, and where it was cut before, each of its parts.
+        if #days == 0 and length > 1 and (cut or again(item)) then for i = 1, length do days[i] = D.add(item.first, i - 1) end end
+        local weeks = {}
+        for _, day in ipairs(length > 1 and not cut and again(item) and days or {}) do
+            local first = block_of(item, day, env)
+            weeks[first] = (weeks[first] or 0) + 1
+            if weeks[first] == length then todo[#todo + 1] = { day = first, run = function() return A.OPS.skip({ rule = item.rule, id = item.id, date = first }, env) end } end
         end
+        for _, day in ipairs(days) do
+            if (weeks[block_of(item, day, env) or ""] or 0) < length then todo[#todo + 1] = { day = day, run = function() return take_off(item, day, env) end } end
+        end
+        if #days == 0 then todo[#todo + 1] = { day = item.date, run = function() return A.OPS.delete({ carrier = item.carrier, id = item.id, dated = item.carrier == "event" }, env) end } end
     end
     table.sort(todo, function(a, b) return tostring(a.day) < tostring(b.day) end)
     for _, one in ipairs(todo) do

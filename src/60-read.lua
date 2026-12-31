@@ -349,7 +349,7 @@ local function number(v, f)
 end
 
 -- A time as papers print it: "19.30", "19:30 Uhr", "8 Uhr 15", "21 Uhr", "7 pm", "1930", "from 15:00", "ca. 15 Uhr".
-local ABOUT = { ab = true, um = true, ca = true, gegen = true, von = true, bis = true, from = true, at = true, about = true, around = true, by = true, till = true, ["until"] = true }
+local ABOUT = { ab = true, um = true, ca = true, gegen = true, von = true, from = true, at = true, about = true, around = true, by = true }
 local function clock(v)
     v = trim(v):lower():gsub("^(%l+)%.?%s+", function(word) return ABOUT[word] and "" or nil end)
     v = v:gsub("^(%d%d?:%d%d):%d%d$", "%1"):gsub("%s*uhr%s*", "h")
@@ -364,18 +364,36 @@ local function clock(v)
     return H.event_time({ time = h .. ":" .. (m or "00") })
 end
 
--- "15:00-17:00" and "15 bis 17 Uhr" are two times, and one that the hub cannot read ("after the break") is said in words.
+-- "15:00-17:00" and "15 bis 17 Uhr" are two times, and with "3-5 pm" the first one is in the afternoon as well. Something to
+-- do "by 12:00" is due then, where an event only ends.
+local HALF = "[ap]%.?%s?m%.?$"
 local function settle_time(e, raw, field)
-    local said = field.time and type(raw.time) == "string" and trim(raw.time) or ""
-    if e.time or said == "" then return end
-    local from, to = said:gsub("\226\128[\147\148]", "-"):match("^(.-%d.-)%s*%-%s*(.+)$")
+    local said = field.time and not e.time and type(raw.time) == "string" and trim(raw.time):lower() or ""
+    if e.kind == "todo" then
+        e.time = e.time or clock(said:match("^bis%s+(.+)$") or said:match("^until%s+(.+)$") or said:match("^till%s+(.+)$") or "")
+        return
+    end
+    said = said:gsub("\226\128[\147\148]", "-")
+    local from, to = said:match("^(.-%d.-)%s*%-%s*(.+)$")
     if not from then from, to = said:match("^(.-%d.-)%s+bis%s+(.+)$") end
     if not from then from, to = said:match("^(.-%d.-)%s+to%s+(.+)$") end
-    if from and clock(from) and clock(to) then
-        e.time, e.time_to = clock(from), field.time_to and (e.time_to or clock(to)) or nil
-    elseif field.details and (e.details or not raw.n) and not (e.details or ""):lower():find(said:lower(), 1, true) then
-        e.details = R.tame((e.details and e.details .. "\n" or "") .. "Time: " .. said, field.details.max or R.LONG, true)
+    local first, last = from and clock(from), from and clock(to)
+    -- ("15:00 - open end" begins at three, and "2 - 3 hours" at no time.)
+    if not first or not last and not from:find("%d[:.]%d%d") then return end
+    local half = not from:match(HALF) and to:match(HALF)
+    if half then
+        first = clock(from .. half) or first
+        if first > last then first = clock(from .. "am") or first end
     end
+    e.time, e.time_to = first, field.time_to and (e.time_to or last) or nil
+end
+
+-- What stands where the time should be, and is none that the hub can read ("after the break"), is kept in words.
+local NO_WORDS = { none = true, null = true, unknown = true, unbekannt = true, keine = true, na = true, tba = true, tbd = true }
+local function say_time(e, raw)
+    local said, field = type(raw.time) == "string" and R.tame(raw.time, 80) or "", R.KIND[e.kind].field
+    if e.time or not (field.time and field.details) or not said:find("[%w\128-\255]") or NO_WORDS[(said:lower():gsub("%A", ""))] then return end
+    if not (e.details or ""):lower():find(said:lower(), 1, true) then e.details = R.tame((e.details and e.details .. "\n" or "") .. "Time: " .. said, field.details.max or R.LONG, true) end
 end
 
 -- "Glue stick, 2 exercise books, scissors" in one line that is too long for the list is one thing after the other.
@@ -568,7 +586,7 @@ local function clean(raw, k, people, files)
         end
     end
     settle_time(e, raw, R.KIND[k.key].field)
-    for _, name in ipairs({ "time", "time_to", "details" }) do if e[name] then named[name] = named[name] or true end end
+    for _, name in ipairs({ "time", "time_to" }) do if e[name] then named[name] = named[name] or true end end
     local firm = FIRM[k.key]
     if firm and not named[firm] then
         e[firm] = firm_of(raw)
@@ -756,6 +774,8 @@ function R.check(reply, env, opts)
         end
         local free = e and is_free(e)
         if e and not (opts.correction and raw.n) then give_name(e, raw) end
+        -- (In a correction what is said here takes the place of what is there: only with the details that it brings.)
+        if e and (e.details or not (opts.correction and raw.n)) then say_time(e, raw) end
         if e and not opts.correction then settle_last_day(e, named) end
         if e and opts.correction then
             e.n = type(raw.n) == "number" and raw.n or nil
@@ -789,15 +809,20 @@ end
 -- What a new day brings along: the weekday that was printed with the old one is no reason to ask any more.
 local WITH_DAY = { "weekday", "day_words", "day_from" }
 
--- A small model repeats what is there, without its number. (Two tickets at one price are two, as in `tidy`.)
+-- A small model repeats what is there, without its number: as it was sent to it (R.now), or as it had said it itself, where
+-- she has not changed that. (Two tickets at one price are two, as in `tidy`.)
 local function repeated(d, reading, env)
     settle_days(d, reading.letter_date, env.today)
-    for _, e in ipairs(R.PAPERS[d.kind] and {} or reading.entries) do
-        local same = e.kind == d.kind and not e.out
-        for _, f in ipairs(same and R.KIND[d.kind].fields or {}) do
-            if FH.json.encode({ e[f.name] }) ~= FH.json.encode({ d[f.name] }) then same = false end
+    local function same(a, b)
+        for _, f in ipairs(R.KIND[d.kind].fields) do
+            if FH.json.encode({ a[f.name] }) ~= FH.json.encode({ b[f.name] }) then return false end
         end
-        if same then return true end
+        return true
+    end
+    local new = R.now(d, { about = reading.side.about }, env)
+    for _, e in ipairs(R.PAPERS[d.kind] and {} or reading.entries) do
+        local now = R.now(e, reading.side, env)
+        if now.kind == d.kind and not e.out and (same(now, new) or not next(now.hers) and same(e, d)) then return true end
     end
     return false
 end

@@ -1454,4 +1454,36 @@ do
   eq(e.date .. tostring(e.repeats_until), "2027-03-22nil", "and one of once")
 end
 
+do -- Times as they are printed, and what stands there and is none
+  local env = environment()
+  local function check(entries) return R.check({ entries = entries }, env, { files = 1 }).entries end
+  local function read(time, more)
+    local e = { n = 1, kind = "event", title = "Football", date = "2027-01-20", day_from = "full", time = time }
+    for k, v in pairs(more or {}) do e[k] = v end
+    e = check({ e })[1]
+    return tostring(e.time) .. " " .. tostring(e.time_to) .. " " .. tostring(e.details)
+  end
+  for said, want in pairs({
+    ["3-5 pm"] = "15:00 17:00", ["3-5pm"] = "15:00 17:00", ["3.30-5.00pm"] = "15:30 17:00", ["7 to 9 pm"] = "19:00 21:00", ["from 3 to 5 pm"] = "15:00 17:00", ["11-1 pm"] = "11:00 13:00", ["11.30-12.30 pm"] = "11:30 12:30",
+    ["9-11 am"] = "09:00 11:00", ["9 am - 1 pm"] = "09:00 13:00", ["15-17 Uhr"] = "15:00 17:00", ["15:00 - open end"] = "15:00 nil", ["ab 9 Uhr"] = "09:00 nil",
+  }) do eq((read(said):match("^%S+ %S+")), want, said) end
+  eq(read("after the break"), "nil nil Time: after the break", "the first reading has numbers as well")
+  eq(read("bis 12:30 Uhr"), "nil nil Time: bis 12:30 Uhr", "when it ends is not when it begins")
+  eq(read("2 - 3 hours"), "nil nil Time: 2 - 3 hours", "nor is how long it takes")
+  for _, none in ipairs({ "none", "N/A", "-", "?", "unbekannt", "TBD" }) do eq(read(none, { details = "In the hall." }), "nil nil In the hall.", none) end
+  eq(check({ { kind = "todo", title = "Bring the cake", date = "2027-01-20", time = "bis 12:30 Uhr" } })[1].time, "12:30", "something to do by then")
+  eq(tostring(check({ { kind = "event", date = "2027-01-20", time = "after the break", quote = "Concert after the break" } })[1].title):find("Time:", 1, true), nil, "and it is no name")
+
+  -- A correction that says again what it was sent, as it was sent.
+  local function corrected(entries, side, again)
+    local reading = { id = "r", kind = "letter", state = "open", entries = check(entries), side = { entries = side.entries or {}, about = side.about }, files = {} }
+    return R.merge(reading, R.check({ entries = again }, env, { correction = true }), env).entries
+  end
+  local function slip(more) local e = { kind = "todo", title = "Hand in the slip", date = "2027-01-13", day_from = "full", about = { "Theo" } } for k, v in pairs(more or {}) do e[k] = v end return e end
+  local function trip(more) local e = { kind = "event", title = "Trip to the zoo", date = "2027-01-20", day_from = "full", time = "08:00", about = { "Theo" } } for k, v in pairs(more or {}) do e[k] = v end return e end
+  eq(#corrected({ trip(), slip() }, {}, { trip({ n = 1, details = "Packed lunch." }), slip({ title = "Theo: Hand in the slip" }) }), 2, "whose it is stands in front of it there")
+  eq(#corrected({ trip(), slip() }, { entries = { ["1"] = { fields = { time = "08:30" } } } }, { trip({ time = "08:30" }) }), 2, "and what she has changed is in it")
+  eq(#corrected({ trip() }, { entries = { ["1"] = { fields = { date = "2027-01-21" } } } }, { trip() }), 2, "but what she has moved away may be there as well")
+end
+
 H.finish()

@@ -187,6 +187,8 @@ function R.known(env, entries, begun)
             item.row = by_id[(item.rule == "trip_start" and "trips" or "events") .. U.int(item.id)]
             if item.row and not K.is_gone(env, item.id) then
                 item.name = item.row.name or ""
+                -- (The agenda says it from the second day on.)
+                if item.last and not item.first then item.first = item.date end
                 known.on[item.date] = known.on[item.date] or {}
                 table.insert(known.on[item.date], item)
             end

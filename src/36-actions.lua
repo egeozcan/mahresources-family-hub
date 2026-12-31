@@ -2324,7 +2324,7 @@ local function move_round(kind, row, args, env)
         local nxt, changes = A.next_due(row.meta, env.today)
         if not nxt then A.fail("That one was moved or skipped already. Reload the page.") end
         changes.skips = (type(row.meta.skips) == "string" and row.meta.skips ~= "" and (row.meta.skips .. ", ") or "") .. round
-        undo = { next_round(kind, row, changes, env) }
+        undo = { (next_round(kind, row, changes, env)) }
     else undo = { skip_round(kind, row, round, nil, date) } end
     -- On its own page nothing else would say that there are more of these.
     local front = often and ("Only this time, in place of " .. D.short(round, env.today) .. ". It comes " .. often .. ".") or nil

@@ -842,6 +842,19 @@ After the ninth one, which found nothing that a family would lose without seeing
 - A shift that moves to a day that has it already takes the old one off. What is there already is not "at the same time" as itself. The first day of a contract
   stays as it is where a paper gives another one.
 
+After the tenth one, which read that last commit again:
+
+- **The first days of a block of shifts** were called off, or one of them moved, and the whole block went. The tests take off every stretch of days now, of a block that is
+  there once and of one that comes every week, and count what is left.
+- **"Closed on 1 February"**, of a holiday care that goes on until the 5th, is a question: all of it, or only that day? Where the letter names another of its days as well, it is about the days.
+- **The middle of a week that comes again** could not be called off or changed. It takes that week out of the series and leaves its other days. "On Wednesday in hall 2"
+  stands in the text of that week, and the other days stay where they are.
+- **A job in turns** whose turn is due could not be changed "only this time", by a letter or by hand.
+- What a letter says about Thursday, of a job of every Tuesday, is a question. So is the second slip of that name in one letter, when the first one is there.
+- "3-5 pm" is in the afternoon at both ends, "until 12:30" is no beginning, and "N/A" is nothing.
+- A correction that repeats what it was sent does not double it, also where the hub had put a name in front, or she had changed something.
+- What ends before it begins is taken off as a whole, and the page says that. Before, it could not be saved.
+
 What sixty entries cost, with 300 events and 300 to-dos in the hub: the page 2.6 seconds, Save about 3. With thirty, which is as many as the AI gives at once, the page takes 0.9.
 
 ### With a real model

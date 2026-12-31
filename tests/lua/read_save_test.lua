@@ -413,7 +413,17 @@ do -- called off: days of a trip, weeks of a course, and jobs
   local T = { "Theo" }
   reset()
   event(50, "Class trip", "2027-01-18", { ends_on = "2027-01-20", owner = THEO })
-  there_and_back("a trip of three days", { { title = "Class trip", date = "2027-01-18", cancelled = true, about = T } }, nil, function(out) eq(out.message, "Removed Class trip, Mon 18 Jan to Wed 20 Jan.", "is off as a whole when its first day is named") end)
+  local before = dump()
+  for label, want in pairs({ ["All of it"] = "Removed Class trip, Mon 18 Jan to Wed 20 Jan.", ["Only Mon 18 Jan"] = "Class trip: not on Mon 18 Jan. The other days stay." }) do
+    local id = letter({ { title = "Class trip", date = "2027-01-18", cancelled = true, about = T } })
+    eq(view_of(id).entries[1].notices[1].text, q("Class trip") .. " is from 18 January to 20 January. Is all of it called off?", "its first day says no more")
+    press(id, 1, "old", label)
+    eq(save(id).message, want, label)
+    undo(id)
+    eq(dump(), before, label .. ": and back")
+  end
+  there_and_back("all its days", { { title = "Class trip", date = "2027-01-18", ends_on = "2027-01-20", cancelled = true, about = T } }, nil, function(out) eq(out.message, "Removed Class trip, Mon 18 Jan to Wed 20 Jan.", "is off as a whole") end)
+  there_and_back("the first and the last", { { title = "Class trip", date = "2027-01-18", cancelled = true, about = T }, { title = "Class trip", date = "2027-01-20", cancelled = true, about = T } }, nil, function() eq(find("Class trip").meta.date .. tostring(find("Class trip").meta.ends_on), "2027-01-19nil", "are off, and not all of it") end)
   there_and_back("a day of it", { { title = "Class trip", date = "2027-01-19", cancelled = true, about = T } }, nil, function(out) eq(out.message, "Class trip: not on Tue 19 Jan. The other days stay.", "alone") end)
   there_and_back("a trip that moves", { { title = "Class trip", date = "2027-01-25", old_date = "2027-01-18", change = "once", about = T } }, nil, function() eq(find("Class trip").meta.date .. find("Class trip").meta.ends_on, "2027-01-252027-01-27", "with all of its days") end)
   reset()
@@ -2384,6 +2394,155 @@ do -- One time of a to-do that comes again: what the letter says is about that t
     for _, row in ipairs(lib.rows) do if row.name == "Pack the gym bag" and tostring(row.description):find("swimming", 1, true) then seen, e.on = seen + 1, row.meta.due end end
     eq(seen .. " " .. tostring(e.on), "1 2027-01-12", "but that week")
   end)
+end
+
+do -- Days of one block that are called off: any of them, of one that is there once and of one that comes every week.
+  local HOURS = { care = {}, shift = { shift = "late" } }
+  -- The days of February on which it takes place, as the calendar shows them.
+  local function on(name)
+    local known, out = R.known(env_of(), { { kind = "event", date = "2027-02-01", ends_on = "2027-02-28", cancelled = true } }), {}
+    for i = 1, 28 do
+      local day = ("2027-02-%02d"):format(i)
+      for _, item in ipairs(known.on[day] or {}) do if item.name == name then out[#out + 1] = ("%d"):format(i) end end
+    end
+    return table.concat(out, " ")
+  end
+  local function block(what, repeats)
+    reset()
+    local name = what == "shift" and "Late shift" or "Holiday care"
+    event(300, name, "2027-02-01", { ends_on = "2027-02-05", time = "14:00", time_to = "22:00", owner = what == "shift" and JONAS or THEO, kind = what == "shift" and "shift" or nil, repeats = repeats })
+    return name
+  end
+  local function off(what, name, from, to)
+    return { title = name, shift = HOURS[what].shift, about = { what == "shift" and "Jonas" or "Theo" }, date = ("2027-02-%02d"):format(from), ends_on = to ~= from and ("2027-02-%02d"):format(to) or nil, cancelled = true }
+  end
+  local function left(repeats, ...)
+    local gone, out = {}, {}
+    for _, one in ipairs({ ... }) do for day = one[1], one[2] do gone[day] = one.new and "new" or "gone" end end
+    for day = 1, repeats and 28 or 7 do if gone[day] == "new" or not gone[day] and (day - 1) % 7 < 5 then out[#out + 1] = ("%d"):format(day) end end
+    return table.concat(out, " ")
+  end
+  for _, what in ipairs({ "care", "shift" }) do
+    for _, repeats in ipairs({ false, "weekly" }) do
+      local name = block(what, repeats or nil)
+      local before, tag = dump(), what .. (repeats and ", every week, " or ", ")
+      -- (One day alone of a camp, its first one, may be all of it: she is asked.)
+      for from = 1, 5 do
+        for to = from, repeats and 12 or 5 do
+          if to ~= 6 and to ~= 7 then
+            local id = letter({ off(what, name, from, to) })
+            if view_of(id).open then press(id, 1, "old", "Only Mon 1 Feb") end
+            local out, status = save(id)
+            eq(status, 200, tag .. from .. " to " .. to .. ": " .. tostring(out.error))
+            eq(on(name), left(repeats, { from, to }), tag .. from .. " to " .. to)
+            undo(id)
+            eq(dump(), before, tag .. from .. " to " .. to .. ": and back")
+          end
+        end
+      end
+      -- In the order of the days, and in any other.
+      for _, parts in ipairs({ { { 1, 2 }, { 3, 3 }, { 5, 5 } }, { { 3, 3 }, { 1, 2 }, { 5, 5 } }, { { 4, 5 }, { 1, 2 } }, { { 3, 3 }, { 1, 5 } } }) do
+        local entries = {}
+        for i, one in ipairs(parts) do entries[i] = off(what, name, one[1], one[2]) end
+        local id = letter(entries)
+        local out, status = save(id)
+        eq(status, 200, tag .. "in parts: " .. tostring(out.error))
+        eq(on(name), left(repeats, unpack(parts)), tag .. "in parts")
+        undo(id)
+        eq(dump(), before, tag .. "in parts: and back")
+      end
+    end
+  end
+  block("care", "weekly")
+  local id = letter({ off("care", "Holiday care", 1, 12) })
+  eq(view_of(id).entries[1].notices[1].text, "Called off: " .. q("Holiday care") .. ", 10 times from Mon 1 Feb to Fri 12 Feb.", "")
+  eq(save(id).message, "Holiday care: not from Mon 1 Feb to Fri 5 Feb. Holiday care: not from Mon 8 Feb to Fri 12 Feb.", "two weeks, and not ten days")
+
+  -- Other things that a letter says of one day in the middle of such a week.
+  local function wednesday(more) local e = { title = "Holiday care", about = { "Theo" }, date = "2027-02-03", change = "once" } for k, v in pairs(more) do e[k] = v end return e end
+  for _, repeats in ipairs({ false, "weekly" }) do
+    local name = block("care", repeats or nil)
+    there_and_back("in hall 2 on Wednesday", { wednesday({ location = "Hall 2" }) }, nil, function()
+      eq(on(name), left(repeats), "it takes place as before")
+      local said = 0
+      for _, row in ipairs(lib.rows) do
+        if tostring(row.description):find("3 February, Hall 2", 1, true) then said = said + 1 end
+        eq(row.name == name and row.meta.location or nil, nil, "the other days are not in hall 2")
+      end
+      eq(said, 1, "and says where it is that day")
+    end)
+    id = letter({ wednesday({ date = "2027-02-06", old_date = "2027-02-03" }) })
+    eq(view_of(id).entries[1].open, "old", "one of its days goes to Saturday: all of it is asked about")
+  end
+  id = letter({ wednesday({ bring = { "Swimming things" } }) })
+  eq(view_of(id).entries[1].notices[1].text, "In the hub already, every Mon. New, only from Mon 1 Feb to Fri 5 Feb: what to bring.", "")
+  -- The early shift takes the place of one day, whichever that is.
+  for _, repeats in ipairs({ false, "weekly" }) do
+    for day = 1, 5 do
+      local name = block("shift", repeats or nil)
+      there_and_back("an early one on the " .. day, { { title = "Early shift", shift = "early", about = { "Jonas" }, date = "2027-02-0" .. day, time = "06:00", time_to = "14:00" } }, nil, function()
+        eq(on(name) .. " | " .. on("Early shift"), left(repeats, { day, day }) .. " | " .. day, "")
+      end)
+      block("shift", repeats or nil)
+      there_and_back("the late one of the " .. day .. " goes to Saturday", { { title = "Late shift", shift = "late", about = { "Jonas" }, date = "2027-02-06", old_date = "2027-02-0" .. day, change = "once" } }, nil, function()
+        eq(on(name), left(repeats, { day, day }, { 6, 6, new = true }), "")
+      end)
+    end
+  end
+  -- Monday's goes to a Saturday that has one.
+  block("shift")
+  event(301, "Late shift", "2027-02-06", { time = "14:00", time_to = "22:00", kind = "shift", owner = JONAS })
+  there_and_back("to where one is", { { title = "Late shift", shift = "late", about = { "Jonas" }, date = "2027-02-06", old_date = "2027-02-01", change = "once" } }, nil, function()
+    eq(on("Late shift"), "2 3 4 5 6", "only Monday's goes")
+  end)
+  -- A roster that has nothing on the first day of such a week.
+  block("shift", "weekly")
+  local function roster(kind, from, to) return { title = kind .. " shift", shift = kind:lower(), about = { "Jonas" }, date = from, ends_on = to, time = kind == "Late" and "14:00" or "06:00", time_to = kind == "Late" and "22:00" or "14:00" } end
+  id = letter({ roster("Early", "2027-01-26", "2027-01-29"), roster("Late", "2027-02-02", "2027-02-05"), roster("Early", "2027-02-06") })
+  press(id, nil, "gone", "Take it off")
+  local out, status = save(id)
+  eq(status, 200, "a free Monday: " .. tostring(out.error))
+  eq(on("Late shift"), left(true, { 1, 1 }), "is free")
+end
+
+do -- A job in turns, on a day on which somebody's turn is due: the hub makes two of it, the one of this time and the rest.
+  for _, turns in ipairs({ { JONAS, "in turns with Mira" }, { MIRA, "in turns with Jonas" }, { MIRA, "in turns with Jonas, a week each" } }) do
+    reset()
+    todo(170, "Take out the paper", "2027-01-05", { repeats = "weekly", owner = turns[1], with = turns[2] })
+    local e = { kind = "todo", title = "Take out the paper", date = "2027-01-05", details = "The cardboard as well this time.", about = { "Mira" } }
+    there_and_back(turns[2] .. ": more about this time", { e }, nil, function()
+      falsy(tostring(W.find("note", 170).description):find("cardboard", 1, true), "and not every week")
+      eq(W.find("note", 170).meta.due, "2027-01-12", "")
+    end)
+    there_and_back(turns[2] .. ": this time at another hour", { { kind = "todo", title = "Take out the paper", date = "2027-01-05", time = "08:00", change = "once", about = { "Mira" } } }, nil, function() end)
+  end
+  -- A day that is none of its days, or on which another entry of the letter has it already.
+  reset()
+  todo(170, "Pack the gym bag", "2027-01-05", { repeats = "weekly", owner = MIRA })
+  local id = letter({ { kind = "todo", title = "Pack the gym bag", date = "2027-01-14", details = "With swimming things this time.", about = { "Theo" } } })
+  eq(view_of(id).entries[1].notices[1].text, q("Pack the gym bag") .. " is there already, every Tue, and not on Thu 14 Jan. Is it the same? New: more about it.", "")
+  eq(view_of(id).entries[1].open, "there", "")
+  reset()
+  todo(171, "Hand in the slip", "2027-01-08", { owner = MIRA })
+  local function slip(day) return { kind = "todo", title = "Hand in the slip", date = day, about = { "Theo" } } end
+  id = letter({ slip("2027-01-08"), slip("2027-01-11") })
+  eq(view_of(id).entries[2].open, "there", "two slips in one letter, and one of them is there")
+  eq(view_of(letter({ slip("2027-01-11") })).entries[1].open, nil, "one slip, three days later")
+end
+
+do -- What ends before it has begun.
+  reset()
+  event(300, "Swimming", "2027-02-02", { time = "15:00", owner = THEO, repeats = "weekly" })
+  event(301, "Swimming", "2027-01-07", { time = "16:00", owner = THEO, repeats = "weekly" })
+  local over = { title = "Swimming", about = { "Theo" }, change = "for_good", cancelled = true, date = "2027-02-01" }
+  there_and_back("one runs, and one would begin", { over }, nil, function()
+    eq(W.find("group", 300), nil, "it does not begin")
+    eq(W.find("group", 301).meta.repeats_until, "2027-01-31", "and the other one ends")
+  end)
+  reset()
+  event(300, "Swimming", "2027-02-02", { time = "15:00", owner = THEO, repeats = "weekly" })
+  eq(view_of(letter({ over })).entries[1].notices[1].text, q("Swimming") .. " does not take place at all.", "")
+  there_and_back("none of it", { over }, nil, function() eq(W.find("group", 300), nil, "") end)
 end
 
 H.finish()
