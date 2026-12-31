@@ -157,11 +157,16 @@ end
 -- another day of that week goes to the part that has it. What is about single rounds of a series is saved
 -- before the series itself changes: afterwards they may not be among its days (`after`: they are, and are to be as the others
 -- by then). Of two changes the one that begins first comes
--- first: "from 22 February in hall 2" leaves "in April in hall 3" alone. Else as the letter has it.
+-- first: "from 22 February in hall 2" leaves "in April in hall 3" alone. A camp gets its last day before one of its days
+-- is off: afterwards it is two. Else as the letter has it.
 local function in_order(todo)
     local at = {}
-    local first = { new = 1, off = 2, series = 4 }
-    for i, one in ipairs(todo) do at[one] = { one.does.after and 5 or first[one.does.what] or 3, one.does.what == "series" and one.does.from or "", i } end
+    local first = { new = 0, off = 2, series = 4 }
+    for i, one in ipairs(todo) do
+        local does = one.does
+        local ends = does.item and not does.item.repeats and not does.only and ((does.set or {}).ends_on or (does.fields or {}).ends_on)
+        at[one] = { does.after and 5 or ends and 1 or first[does.what] or 3, one.does.what == "series" and one.does.from or "", i }
+    end
     table.sort(todo, function(a, b)
         for i, x in ipairs(at[a]) do if x ~= at[b][i] then return x < at[b][i] end end
         return false

@@ -202,4 +202,26 @@ do -- a page that somebody has made to hold the hub up: a time with a thousand d
   eq(recipe.title .. tostring(recipe.cook_minutes) .. tostring(recipe.prep_minutes), "Rice20nil", "the rest of the recipe is read")
 end
 
+do -- the same with a run of spaces, which a pattern for the end of a text begins anew at each of them, and with five thousand steps
+  -- (Decoded already: the decoder of these tests is none for texts of this length, and that of the host is not in Lua.)
+  local decode, node = mah.json.decode, nil
+  mah.json.decode = function() return node end
+  local function read(ingredient, steps)
+    node = { ["@type"] = "Recipe", name = "Rice", recipeIngredient = { ingredient }, recipeInstructions = steps }
+    return P.read('<script type="application/ld+json">{}</script>', "https://example.org/x").recipe
+  end
+  local before = os.clock()
+  local recipe = read("1 cup" .. (" "):rep(20000) .. "rice", ("<p>a"):rep(10000))
+  truthy(os.clock() - before < 5, "all of it is read in no time")
+  eq(recipe.title, "Rice", "")
+  local many = {}
+  for i = 1, 5000 do many[i] = "a" end
+  recipe = read("1 cup rice", many)
+  mah.json.decode = decode
+  eq(recipe.lines[1], "1 cup rice", "")
+  local _, steps = recipe.steps:gsub("%d+%. a", "")
+  truthy(steps > 100 and steps <= P.LINES, "as many steps as a recipe may have: " .. steps)
+  eq("[" .. FH.util.trim(" \t\n a  b \r\n") .. FH.util.trim("  ") .. FH.util.trim(nil) .. FH.util.trim(7) .. "]", "[a  b7]", "")
+end
+
 H.finish()

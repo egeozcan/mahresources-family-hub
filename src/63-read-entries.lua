@@ -198,6 +198,10 @@ local function by_box(v, does, files, env)
     for i, part in ipairs(parts) do
         local read = as_typed(v, env)
         if part then read.date, read.ends_on = part.from, part.to ~= part.from and part.to or nil end
+        if part and read.skips then
+            local left = P.from_day(read.skips, part.from)
+            read.skips = #left > 0 and left or nil
+        end
         if i == 1 and does.instead then read.hint = "In place of " .. shift_words(does.instead, env) .. "." end
         local one = A.save(read, { touched = "kind", resource_ids = i == 1 and ids or nil, fresh = i == 1 and fresh or nil }, env, false)
         if i == 1 and read.saved_as then one = with_pdfs(one, v.kind, read.saved_as, files, env) end
@@ -205,7 +209,14 @@ local function by_box(v, does, files, env)
         out = out and join(out, one) or one
     end
     if first and #others > 0 then A.cut_off(first, others, env) end
-    if first and #off > 0 and v.repeats then out = S.not_on(out, { carrier = "event", rule = "event_date", id = first, name = v.title }, off, env) end
+    if first and v.repeats then
+        local item, from = { carrier = "event", rule = "event_date", id = first, name = v.title }, parts[1] and parts[1].from or v.date
+        if #off > 0 then out = S.not_on(out, item, P.from_day(off, from), env) end
+        -- (The days that were there before it are said on the page.)
+        local said = out.message
+        out = S.not_on(out, item, P.from_day(does.had or {}, from), env)
+        out.message = said
+    end
     env.instead, env.one_more, env.ended = nil, nil, nil
     -- (The shift that goes is about another entry, and its undo stands behind.)
     for _, item in ipairs(does.instead or {}) do
@@ -315,6 +326,8 @@ end
 -- The same for whom else it is, each in its own way.
 local function for_others(v, does, out, env)
     for _, one in ipairs(does.also or {}) do out = join(out, DO[one.what](v, one, nil, env)) end
+    -- (Last, or what is new of the other child's would go to the first part of what is left of it.)
+    if does.off then out = join(out, DO.off(v, does.off, nil, env)) end
     return out
 end
 
@@ -325,7 +338,6 @@ function DO.add(v, does, files, env)
     if f.repeats_until then out = join(out, A.OPS.move({ rule = item.rule, id = item.id, span = "every", repeats_until = f.repeats_until }, env)) end
     local at = went_to(out, item, only, key, env)
     out = not_on(out, item, f.not_on, env)
-    if does.off then out = join(out, DO.off(v, does.off, nil, env)) end
     return for_others(v, does, with_files(out, item.carrier, at, files, env), env)
 end
 
@@ -351,10 +363,13 @@ function DO.change(v, does, files, env)
         args.location, args.ends_on, args.exact, args.span = set.location, set.ends_on or does.ends_on, does.ends_on ~= nil or nil, (again(item) or set.repeats) and "every" or nil
         args.repeats, args.repeats_until = set.repeats, set.repeats_until or f.repeats_until
         out = unless_done(A.OPS.move, args, env)
+        if args.ends_on and not again(item) then
+            env.ends_by_now = env.ends_by_now or {}
+            env.ends_by_now[item.id] = args.ends_on
+        end
         out = not_on(join(out, add(item, nil, f, env)), item, f.not_on, env)
     end
     at = at or went_to(out, item, only, key, env)
-    if does.off then out = join(out, DO.off(v, does.off, nil, env)) end
     return for_others(v, does, with_files(out, item.carrier, at, files, env), env)
 end
 DO.move = DO.change
@@ -399,7 +414,7 @@ end
 -- One part of a series, from `one.from` on. With `does.back` it is as before behind the last day, and then the part has
 -- become up to three entries. Returns what was done and the entry that is the changed one.
 local function change_part(one, does, stop, env)
-    local part, set, event = one.item, does.set or {}, one.item.carrier == "event"
+    local part, set, event = one.item, one.set or does.set or {}, one.item.carrier == "event"
     local old, repeats, back, last = part.row.meta, one.same and part.repeats or does.repeats, nil, nil
     if does.back then
         local after = D.add(does.on, 1)
@@ -556,9 +571,17 @@ function DO.off(v, does, _, env)
     local todo, out, offers = {}, nil, {}
     for _, one in ipairs({ does, unpack(does.also or {}) }) do
         local days, item = days_off(v, one, env), one.days and #one.days > 0 and S.as_block(one.item, env) or one.item
+        -- (The same letter ends it before that day.)
+        local ended = env.ends_by_now and env.ends_by_now[item.id]
+        local over = false
+        if ended and #days > 0 then
+            local left = {}
+            for _, day in ipairs(days) do if day <= ended then left[#left + 1] = day end end
+            over, days = #left == 0, left
+        end
         local cut, length = env.cut and env.cut[item.id], item.first and item.last and D.diff(item.first, item.last) + 1 or 1
         -- All of a block of days: of one that comes again only this time, and where it was cut before, each of its parts.
-        if #days == 0 and length > 1 and (cut or again(item)) then for i = 1, length do days[i] = D.add(item.first, i - 1) end end
+        if #days == 0 and not over and length > 1 and (cut or again(item)) then for i = 1, length do days[i] = D.add(item.first, i - 1) end end
         local weeks = {}
         for _, day in ipairs(length > 1 and not cut and again(item) and days or {}) do
             local first = block_of(item, day, env)
@@ -568,7 +591,8 @@ function DO.off(v, does, _, env)
         for _, day in ipairs(days) do
             if (weeks[block_of(item, day, env) or ""] or 0) < length then todo[#todo + 1] = { day = day, run = function() return take_off(item, day, env) end } end
         end
-        if #days == 0 then todo[#todo + 1] = { day = item.date, run = function() return take_off(item, nil, env) end } end
+        if over then todo[#todo + 1] = { day = item.date, run = function() return { message = A.brief(item.name) .. ": it ends before that day." } end }
+        elseif #days == 0 then todo[#todo + 1] = { day = item.date, run = function() return take_off(item, nil, env) end } end
     end
     table.sort(todo, function(a, b) return tostring(a.day) < tostring(b.day) end)
     for _, one in ipairs(todo) do

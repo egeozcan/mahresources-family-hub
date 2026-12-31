@@ -1236,6 +1236,19 @@ function A.stand_ins(carrier, kind, row, env)
     return ahead, past
 end
 
+-- The same of a part of a series: when it was divided, those of its earlier part stayed with the later one, which has the id
+-- that all of them name.
+function A.stand_ins_of_part(rule, kind, row, before, env)
+    local out = A.stand_ins(rule.carrier, kind, { id = row.id, meta = { repeats = before.repeats } }, env)
+    local head, last = U.positive_int(tostring(row.meta.series or ""):match("^%a+ (%d+)$")), before.meta and before.meta.repeats_until
+    if not head or head == row.id or not D.parse(last) or not D.parse(before.date) then return out end
+    for _, one in ipairs(A.stand_ins(rule.carrier, kind, { id = head, meta = { repeats = before.repeats } }, env)) do
+        local its = tostring(one.meta.round or one.meta[rule.field])
+        if its >= before.date and its <= last then out[#out + 1] = one end
+    end
+    return out
+end
+
 -- "Sat 9 Jan and Sat 16 Jan", and of a week that is somebody else's "the days Helga was doing it (22 to 29 Jan)". The second
 -- value is true for more than one day.
 function A.days_of(rows, env)
@@ -3119,7 +3132,7 @@ local function follow(out, rule, kind, row, before, now, env)
     local new_time = now.span == "every" and now.time ~= nil and now.time ~= (before.time or "")
     local new_place = now.span == "every" and now.location ~= nil and (row.meta.location or "") ~= (before.meta.location or "")
     local own = env.apart or { time = {}, location = {} }
-    for _, one in ipairs(A.stand_ins(rule.carrier, kind, { id = row.id, meta = { repeats = before.repeats } }, env)) do
+    for _, one in ipairs(A.stand_ins_of_part(rule, kind, row, before, env)) do
         -- What was changed for one time before the round this begins with is about the series as it was.
         -- (What is left of a week with a day taken out has no `round` of its own: it is about the days it is on.)
         local its = tostring(one.meta.round or one.meta[rule.field])

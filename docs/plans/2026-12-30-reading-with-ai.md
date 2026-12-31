@@ -913,6 +913,27 @@ After the fourteenth one, which read the same way and sent thousands of made-up 
 - Left as they are: which one ends, when the letter begins one of that name too and says "it is off from 27 January"; a shift with only its end takes its beginning from the hub, and not
   from another shift of the same letter.
 
+After the fifteenth one, which did the same with camps, courses in parts, two children and weekly shifts:
+
+- **A change that goes back**: hall 2 from 2 February and hall 1 again from 2 March. The second change was compared with the hub of today, which has hall 1, and was "there already".
+  Each change is compared with what the ones before it make of the series.
+- **Theo's and Lena's entries of one name and hour** had one value for both answers, so that a press on "Theo" changed Lena's. The answers differ now, name whose it is, and the tests
+  look at every question for two answers of one value. What is off for both is taken off both, and a trip that only Theo has is offered for Lena.
+- **A camp that ends sooner, goes on for longer, begins sooner or moves**, with one of its days off in the same letter: the day stayed, or a day came twice. The new end comes first, then
+  the day. Read again, nothing is new.
+- **A shift of every week** with a day off in its first week, or one of whose days the hub has, lost that weekday for good. "Every Saturday, 6 to 27 February" is four Saturdays.
+- **A course that is at another hour since February**: a day off, the hall and what to bring go to all of its parts. So does a day that was changed for one time, also when the series is
+  changed by hand.
+- **A second contract with the same company** that begins on the same day, or prints no first day, is a question where the price or the last day differs. So is a second vaccination on one day with a reminder of its own.
+- **A hostile recipe page**: a long run of spaces was not read after two and a half minutes, and thousands of paragraphs ended in an error. Such a page takes two seconds at most now, and a
+  recipe has 300 steps at most.
+- An "Early shift" that the AI does not call a shift is found again.
+- **Theo's swimming ends, and the hub has only Jonas's**: that one was ended, and the page did not say whose it was. It is a question with his name in it now.
+- Random letters against a random hub, with random answers (750 of each): none ends in an error, and what is undone is as it was. About one in thirty is refused by Save with the name of the
+  entry, nothing is saved then, and those that were looked at contradict themselves.
+- Left as they are: what to bring "from 2 February on" is for a second training of the same letter as well, and the page says so with "Only every Tue" beside it; the days of a weekly shift that are
+  there already are looked for eight weeks ahead.
+
 What sixty entries cost, with 300 events and 300 to-dos in the hub: the page 2.6 seconds, Save about 3. With thirty, which is as many as the AI gives at once, the page takes 0.9.
 
 ### With a real model

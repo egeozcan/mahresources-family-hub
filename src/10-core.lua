@@ -30,9 +30,18 @@ function FH.util.ulen(text)
     return n
 end
 
+-- (Byte by byte from both ends: "%s+$" begins anew at each space, and takes minutes for a text with a run of ten thousand.)
 function FH.util.trim(s)
     if s == nil then return "" end
-    return (tostring(s):gsub("^%s+", ""):gsub("%s+$", ""))
+    s = tostring(s)
+    local first, last = 1, #s
+    local function blank(at)
+        local b = s:byte(at)
+        return b == 32 or b ~= nil and b >= 9 and b <= 13
+    end
+    while first <= last and blank(first) do first = first + 1 end
+    while last >= first and blank(last) do last = last - 1 end
+    return s:sub(first, last)
 end
 
 function FH.util.is_empty(s)

@@ -103,6 +103,7 @@ local function stretches(entries, today)
             local length = e.date and till and math.min(D.diff(e.date, till), e.cancelled and R.OFF_MAX or 100) or 0
             for i = 1, length do add(D.add(e.date, i)) end
             for _, day in ipairs(R.parts.days_off(e)) do add(day) end
+            for _, one in ipairs(e.shift and e.date and e.repeats and R.parts.shift_days(e) or {}) do add(one.day) end
             if e.shift and e.date then
                 first, last = first and first < e.date and first or e.date, last and last > (e.ends_on or e.date) and last or e.ends_on or e.date
             end
@@ -324,8 +325,9 @@ function R.match(e, day, known, env)
     for _, item in ipairs(day and known.on[day] or {}) do
         local whose = whose_is(item, e, env)
         local which = R.shift_of(item.name, item.shift, people)
-        -- (A shift is no parents' evening, whenever it begins; that it is at the same time is said as such.)
-        local may_be = whose ~= "other" and shift == (which ~= nil)
+        -- (A shift is no parents' evening, whenever it begins; that it is at the same time is said as such. "Early shift" is one,
+        -- also where the AI does not say so.)
+        local may_be = whose ~= "other" and (shift == (which ~= nil) or not shift and same_name(e, item, people))
         if may_be and (same_name(e, item, people) or shift and which == e.shift and which ~= "other") then
             alike_ones[#alike_ones + 1] = item
             if whose == "same" or whose == "nobody" and not elsewhere(e, item) then sure[#sure + 1] = item end
@@ -335,7 +337,8 @@ function R.match(e, day, known, env)
     out.all = #sure == #alike_ones and sure or {}
     if e.time and #out.all > 1 then
         local then_on = {}
-        for _, item in ipairs(sure) do if item.time == e.time then then_on[#then_on + 1] = item end end
+        -- (The later days of a camp have no hour of their own.)
+        for _, item in ipairs(sure) do if item.time == e.time or not item.time and item.first and item.first < day then then_on[#then_on + 1] = item end end
         out.all = then_on
     end
     -- (The play at 11:00 and the one at 16:00: what the letter has at 16:00 is the second. Without an hour the place says it.)
@@ -408,7 +411,7 @@ local function as_one(found, all, from)
             local one, is_it = parts[1], item.is_it
             for _, part in ipairs(found) do if key and series(part) == key then is_it = is_it or part.is_it end end
             if one then
-                one.parts, one.same_name = parts, is_it
+                one.parts, one.same_name, one.grown = parts, is_it, item.grown
                 out[#out + 1] = one
             end
         end
@@ -470,16 +473,21 @@ end
 
 -- What comes again and again under this name, for one of those it is about: that of the same day and time first.
 local function series_of(e, known, env)
-    local out, all, from = {}, e.kind == "todo" and known.todos or known.series, e.date or env.today
+    local out, all, from, theirs = {}, e.kind == "todo" and known.todos or known.series, e.date or env.today, false
     for _, item in ipairs(all) do
         local whose = whose_is(item, e, env)
         -- (Of one that was changed before, a part that is over says as well that it is the one.)
         local over = item.until_day and item.until_day < from and (item.row and meta(item.row).series or "") == ""
         if item.repeats and item.date and not item.done and whose ~= "other" and not over and (same_name(e, item, env.people) or e.change and R.shares(e.title, item.name, env.people)) then
             item.is_it = same_name(e, item, env.people)
+            -- (Theo's swimming, and the hub has Jonas's: he may take him there, or swim himself. She is asked.)
+            item.grown = e.kind ~= "todo" and whose == "grown" and type(e.about) == "table" and #e.about > 0 or nil
+            if whose == "same" and item.is_it then theirs = true end
             table.insert(out, item)
         end
     end
+    -- (With one of his own that is the one.)
+    for i = #out, 1, -1 do if theirs and out[i].grown then table.remove(out, i) end end
     return as_one(out, all, from)
 end
 
@@ -600,6 +608,20 @@ function P.stretches_of(v)
     end
     return out
 end
+function P.from_day(days, from)
+    local out = {}
+    for _, day in ipairs(days) do if day >= from then out[#out + 1] = day end end
+    return out
+end
+-- The days of a shift, each with the first one of its round: { day, round }. Of one that comes again those of eight weeks.
+function P.shift_days(v)
+    local out = {}
+    local length = v.ends_on and math.min(D.diff(v.date, v.ends_on), v.repeats and 6 or 100) or 0
+    for _, round in ipairs(v.repeats and D.occurrences(v.date, v.repeats, v.date, D.add(v.date, 56), nil, v.repeats_until) or { v.date }) do
+        for i = 0, length do out[#out + 1] = { day = D.add(round, i), round = round } end
+    end
+    return out
+end
 -- Whether something of the hub takes place on that day, a later day of its week too.
 function P.has_day(item, day)
     local m = meta(item.row or {})
@@ -637,7 +659,9 @@ end
 -- the 5th by now. Where each of its days is there or called off in the letter, `all_there` says so, and `begins` is the first
 -- one that is there, when that is a later one.
 function P.without_its_days_off(v, all, known, env)
-    if v.kind ~= "event" or v.shift or v.repeats or v.cancelled or v.old_date or not v.date or not v.ends_on or v.ends_on <= v.date then return v end
+    if v.kind ~= "event" or v.shift or v.repeats or v.cancelled or not v.date or not v.ends_on or v.ends_on <= v.date then return v end
+    -- (Moved, and that was done when nothing is left where it was.)
+    for _, item in ipairs(v.old_date and known.on[v.old_date] or {}) do if same_name(v, item, env.people) and whose_is(item, v, env) ~= "other" then return v end end
     local off, any, first = {}, false, nil
     for _, day in ipairs(P.days_off(v)) do off[day], any = true, true end
     for _, e in ipairs(all) do

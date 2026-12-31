@@ -16,6 +16,7 @@ P.LINKS = 3
 P.BYTES = 2 * 1024 * 1024
 P.JSON = 400000                -- bytes of it that are looked at as JSON, everybody waits meanwhile
 P.TEXT = 60000           -- characters of a page that go to an AI
+P.LINES = 300              -- steps, and lines of ingredients: no recipe has more, and a page may say it a hundred thousand times
 local DEPTH = 8
 
 -- ---------------------------------------------------------------------------
@@ -137,6 +138,8 @@ local function as_it_is(text) return text end
 local function text_of(v)
     if type(v) == "number" then return tostring(v) end
     if type(v) ~= "string" then return "" end
+    -- (Cut before anything looks at it: a replacement in the host's Lua copies all of the text.)
+    if #v > 40000 then v = v:sub(1, 40000):gsub("[\192-\255][\128-\191]*$", "") end
     v = decode(decode(v))
     if v:find("<", 1, true) then v = plain(v, 20000, as_it_is, true) end
     return trim(v)
@@ -285,6 +288,7 @@ local function steps_of(v)
     local function step(text)
         text = text .. "\n"
         for line in text:gmatch("([^\n]*)\n") do
+            if n >= P.LINES then break end
             line = trim(line):gsub("^%d+[%.%)]%s+", ""):gsub("^[%-%*\226][\128\162]*%s+", "")
             if line ~= "" then
                 n = n + 1
@@ -293,6 +297,7 @@ local function steps_of(v)
         end
     end
     local function walk(one, depth)
+        if n >= P.LINES then return end
         if type(one) ~= "table" then return step(text_of(one)) end
         if depth > DEPTH then return end
         if one[1] ~= nil then
@@ -310,7 +315,7 @@ local function steps_of(v)
     end
     walk(v, 1)
     if n == 1 and #out == 1 then return (out[1]:gsub("^1%. ", "")) end
-    return table.concat(out, "\n")
+    return joined(out, "\n")
 end
 
 local function name_of(node) return R.tame(text_of(node.name) ~= "" and text_of(node.name) or text_of(node.headline), 200) end
@@ -323,6 +328,7 @@ local function lines_of(node)
             line = trim(line):gsub("^[%-%*]%s+", ""):gsub("^\226[\128-\159][\128-\191]%s+", "")
             if line ~= "" then out[#out + 1] = line end
         end
+        if #out >= P.LINES then break end
     end
     return out
 end

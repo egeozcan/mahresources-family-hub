@@ -78,7 +78,9 @@ local function covers(off, it, v)
         local item, day = one.item, it.part and v.date or it.item.date
         if item and item.carrier == it.carrier and U.int(item.id) == U.int(it.id) then
             if not day or not one.date then return true end
-            if one.days then return contains(one.days, day) end
+            -- (The first day of a camp that the letter has with its other days is one day of it.)
+            local last = v.ends_on and v.ends_on > day and v.ends_on or day
+            if one.days then return contains(one.days, day) and contains(one.days, last) end
             return day >= one.date and day <= (one.to or one.date == item.first and item.last or one.date)
         end
     end

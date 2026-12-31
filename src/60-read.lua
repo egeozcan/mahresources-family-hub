@@ -512,7 +512,7 @@ local function first_from(day, from, most)
 end
 
 -- "Mondays, from 22 February to 8 March": the last day is that of the rounds, and no event of every week lasts two weeks. It
--- may stand in both fields. A shift from Monday to Friday is one of these days, however it is said, and of "every weekday"
+-- may stand in both fields. A shift "every day" from Monday to Friday is one of these days, and of "every weekday"
 -- the weekends between are off. (`hers`: the last day of the rounds is what she has typed, also when that is none.)
 local function settle_rounds(e, hers)
     if not e.repeats or not e.date or not e.ends_on or not R.KIND[e.kind].field.repeats_until then return end
@@ -522,7 +522,7 @@ local function settle_rounds(e, hers)
         if e.repeats_until and (not second or second > e.repeats_until) then e.repeats, e.repeats_until = nil, nil end
         return
     end
-    if e.shift then
+    if e.shift and (e.repeats == "daily" or e.repeats == "weekdays") then
         local off = { unpack(e.not_on or {}) }
         for i = 0, e.repeats == "weekdays" and math.min(D.diff(e.date, e.ends_on), 100) or -1 do
             local day = D.add(e.date, i)
