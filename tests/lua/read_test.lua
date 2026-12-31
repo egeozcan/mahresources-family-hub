@@ -402,9 +402,11 @@ do -- another time on the same day, an evening that is Mira's, nobody's, two on 
   reset()
   event(50, "Parents' evening", "2027-01-19", { time = "19:00", owner = THEO })
   event(51, "Parents' evening", "2027-01-19", { time = "20:00" })
-  local two = one({ title = "Parents' evening", date = "2027-01-19", time = "19:00" })
+  local two = one({ title = "Parents' evening", date = "2027-01-19" })
   eq(two.open, "there", "two of that name on one day are asked about")
   eq(says(two, "there"), "Is it one of these?", "")
+  two = one({ title = "Parents' evening", date = "2027-01-19", time = "19:00" })
+  eq(two.does.what .. ": " .. says(two, "there"), "nothing: In the hub already: \226\128\156Parents' evening\226\128\157, Tue 19 Jan 19:00, Theo.", "but the one at that hour is it")
 end
 
 do -- a word in common, also inside a longer one; the same time; something else on that day

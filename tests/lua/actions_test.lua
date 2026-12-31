@@ -5376,6 +5376,21 @@ do
   send(r.undo)
   r = send({ op = "skip", rule = "event_date", id = shifts.id, date = "2027-02-01" })
   eq(r.message, "Jonas early shift: not from Mon 1 Feb to Fri 5 Feb.", "all five")
+  send(r.undo)
+  -- What is left of a week with a day off stays when all of them change, and does not go when they end later.
+  send({ op = "capture", text = "no early shift on 3 February" })
+  r = send({ op = "move", rule = "event_date", id = shifts.id, span = "every", time = "07:00" })
+  eq(r.message, "Jonas early shift: now at 07:00, from now on. Mon 1 Feb and Thu 4 Feb stay as they are.", "another hour for all")
+  eq(blocks(), "2027-02-01>2027-02-02 06:00 true, 2027-02-04>2027-02-05 06:00 true", "")
+  send(r.undo)
+  eq(blocks() .. " " .. shifts.meta.time, "2027-02-01>2027-02-02 06:00 true, 2027-02-04>2027-02-05 06:00 true 06:00", "undone")
+  r = send({ op = "move", rule = "event_date", id = shifts.id, span = "every", repeats_until = "2027-06-28" })
+  eq(r.message .. " " .. blocks(), "Jonas early shift: until Mon 28 Jun 2027. 2027-02-01>2027-02-02 06:00 true, 2027-02-04>2027-02-05 06:00 true", "they end in June")
+  send(r.undo)
+  r = send({ op = "move", rule = "event_date", id = shifts.id, span = "every", repeats_until = "2027-01-20" })
+  eq(blocks(), "", "and before that week: it goes along")
+  send(r.undo)
+  eq(blocks(), "2027-02-01>2027-02-02 06:00 true, 2027-02-04>2027-02-05 06:00 true", "undone")
   lib.group[shifts.id] = nil
   calendar()
 

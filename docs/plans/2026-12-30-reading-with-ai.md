@@ -855,6 +855,19 @@ After the tenth one, which read that last commit again:
 - A correction that repeats what it was sent does not double it, also where the hub had put a name in front, or she had changed something.
 - What ends before it begins is taken off as a whole, and the page says that. Before, it could not be saved.
 
+After the eleventh one, which read all of it once more:
+
+- **Two entries of one letter could go into one entry of the hub, and one of them was lost**: a play at 11:00 and at 16:00 where the hub had it without an hour, three instalments and one job
+  without a day, two numbers of one school. `src/61-read-one-each.lua` looks through all of them together: what cannot go into the same one is a new one, and the page says which one the
+  hub's is. "17:00 is off" and "at 19:00" are read together as well.
+- **Some days of a camp**, "from Wednesday to Friday at 10:00", changed all of it. They stand in its text now. The first day may be all of it, so that is a question.
+- **Two things about one week that comes again**, a day off and something to bring on another day, could not be saved. What is called off comes first now, and the rest goes to the part that has its day.
+- "No holiday care from Wednesday 10 February on" leaves Monday and Tuesday of that week.
+- What is called off for good and is no series was "not in the hub". A series that is in two parts can end before either of them.
+- "All of it, or only that day?" is asked as well when the letter has another name for the camp, and for two children.
+- A weekly job that is called off without a day is a question: this time, or from now on?
+- By hand: a week with a day taken out was lost when its series got a later last day, and another hour for the whole series could not be saved.
+
 What sixty entries cost, with 300 events and 300 to-dos in the hub: the page 2.6 seconds, Save about 3. With thirty, which is as many as the AI gives at once, the page takes 0.9.
 
 ### With a real model

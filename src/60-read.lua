@@ -384,6 +384,10 @@ local function settle_time(e, raw, field)
     if half then
         first = clock(from .. half) or first
         if first > last then first = clock(from .. "am") or first end
+    elseif last and last < first and from:match(HALF) and not to:match(HALF) then
+        -- "3 pm - 5" ends in the afternoon as well, and "9 am - 1" after noon.
+        local later = clock(to .. " pm")
+        if later and later > first then last = later end
     end
     e.time, e.time_to = first, field.time_to and (e.time_to or last) or nil
 end

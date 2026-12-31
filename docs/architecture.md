@@ -79,7 +79,7 @@ notice, so `compat_test.lua` looks for it.
 | 55-memories-save | C | saving, changing and deleting memories and photos |
 | 56-memories-library | C | photos that came into the library another way: their days, and into the album |
 | 60-read | C | `FH.read`: what an AI has read, before anybody has looked at it: the kinds and their fields, the form of an answer (`R.schema`), what the AI is told (`R.instructions`), how its text is tamed (`R.tame`) and checked (`R.check`) |
-| 61-read-match, 61-read-notices, 61-read-files | C | What of a letter is in the hub already (`R.known`, `R.match`), what is said and asked about each entry (`R.view`), and which file goes with which entry. No writes, no HTML |
+| 61-read-match, 61-read-notices, 61-read-one-each, 61-read-files | C | What of a letter is in the hub already (`R.known`, `R.match`), what is said and asked about each entry (`R.view`), that two of them do not go into one (`R.one_each`), and which file goes with which entry. No writes, no HTML |
 | 61-read-tasks | C | The four tasks for the host's agent, and `FH.readings`: what is kept of an answer |
 | 62-read-page | C | The page `read`: the start, the check page, what was saved, and the ways to it from the box, the inbox and Shopping |
 | 63-read-entries, 63-read-papers, 63-read-save, 63-read-undo | C | The ops `read_save` and `read_undo`, and `file_paper` for a file that is the entry itself |

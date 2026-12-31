@@ -319,7 +319,12 @@ function R.match(e, day, known, env)
         for _, item in ipairs(sure) do if item.time == e.time then then_on[#then_on + 1] = item end end
         out.all = then_on
     end
-    if #sure == 1 and #alike_ones == 1 then out.sure = sure[1] else
+    -- (The play at 11:00 and the one at 16:00: what the letter has at 16:00 is the second. Without an hour the place says it.)
+    local exact = {}
+    for _, item in ipairs(not (e.old_date or e.cancelled) and sure or {}) do
+        if e.time and item.time == e.time or not e.time and (e.location or "") ~= "" and (item.location or "") ~= "" and same_place(e.location, item.location) then exact[#exact + 1] = item end
+    end
+    if #exact == 1 then out.sure = exact[1] elseif #sure == 1 and #alike_ones == 1 then out.sure = sure[1] else
         for i = #alike_ones, 1, -1 do table.insert(out.likely, 1, alike_ones[i]) end
     end
     return out
@@ -516,6 +521,34 @@ function R.match_paper(e, known, env)
         if i == 1 and one.points >= 80 and alone then out.sure = one.row elseif #out.likely < 4 and not out.sure then out.likely[#out.likely + 1] = one.row end
     end
     return out
+end
+
+local P = R.parts
+-- Whether an entry is about some days of a camp only: "in" for its later ones, and "may be" for its first ones, which is
+-- what is said of all of it as well.
+function P.some_days(v, item)
+    local first, last, till = item.first, item.last or item.first, v.ends_on or v.date
+    if item.carrier ~= "event" or not first or not v.date or v.old_date or v.change and v.change ~= "once" or v.date < first or till > last then return nil end
+    if v.date > first then return (not v.ends_on or v.time or v.location or v.details or v.bring) and "in" or nil end
+    return till < last and "may be" or nil
+end
+-- Of what comes every Sunday, one on a Friday is not about all of them either.
+function P.not_its_day(v, item)
+    return v.kind == "todo" and item.repeats and not v.repeats and v.date and item.date and v.date ~= item.date or false
+end
+function P.partly(v, item) return P.some_days(v, item) and v.change ~= nil or P.not_its_day(v, item) end
+-- "3 February", or "3 February to 5 February".
+function P.its_days(v) return D.day_month(v.date) .. (v.ends_on and v.ends_on > v.date and " to " .. D.day_month(v.ends_on) or "") end
+-- Whether all of that is within one block of days that comes again, "Monday to Friday, every week".
+function P.in_one_block(v, item)
+    for _, part in ipairs(item.parts) do
+        local ends_on = day_of(meta(part.row).ends_on)
+        for i = 0, ends_on and ends_on > part.date and D.diff(part.date, ends_on) or -1 do
+            local first = D.add(v.date, -i)
+            if takes_place(part, first) and v.ends_on <= D.add(first, D.diff(part.date, ends_on)) then return true end
+        end
+    end
+    return false
 end
 
 for name, fn in pairs({ next_of = next_of, same_end = same_end, stretch = stretch, low = low, meta = meta, day_of = day_of, code = code, same_name = same_name, whose_is = whose_is, same_place = same_place, elsewhere = elsewhere, same_number = same_number, same_code = same_code, coming = coming, series_of = series_of, takes_place = takes_place }) do

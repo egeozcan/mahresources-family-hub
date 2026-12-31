@@ -679,8 +679,13 @@ local function entered_already(read, env)
     local todo = read.kind == "todo"
     local day = read.date and D.lit(read.date)
     if not todo and (read.kind ~= "event" or not day) then return false end
-    -- "Dentist" of Theo and "Dentist" of Lena are two.
-    local function alike(row) return not FH.asks.is_gone(env, row.id) and tostring(row.name):lower() == read.title:lower() and not (row.ownerId and read.person_id and row.ownerId ~= read.person_id) end
+    -- (A letter that has two of that name on that day: FH.read.one_each.)
+    if env.one_more then return false end
+    -- "Dentist" of Theo and "Dentist" of Lena are two. (`env.instead`: what this one takes the place of.)
+    local function alike(row)
+        for _, one in ipairs(env.instead or {}) do if one.id == row.id then return false end end
+        return not FH.asks.is_gone(env, row.id) and tostring(row.name):lower() == read.title:lower() and not (row.ownerId and read.person_id and row.ownerId ~= read.person_id)
+    end
     local clause = day and ((todo and "meta.due = " or "meta.date = ") .. day) or '(meta.due IS NULL OR meta.due = "")'
     local field, open = todo and "due" or "date", todo and " AND " .. FH.rules.TODO_OPEN or ""
     local function is_open(row) return not (todo and row.meta.status == "done") end
@@ -3111,7 +3116,9 @@ local function follow(out, rule, kind, row, before, now, env)
     local new_time = now.span == "every" and now.time ~= nil and now.time ~= (before.time or "")
     for _, one in ipairs(A.stand_ins(rule.carrier, kind, { id = row.id, meta = { repeats = before.repeats } }, env)) do
         -- What was changed for one time before the round this begins with is about the series as it was.
-        local sooner_one = D.parse(now.only) and tostring(one.meta.round) < now.only
+        -- (What is left of a week with a day taken out has no `round` of its own: it is about the days it is on.)
+        local its = tostring(one.meta.round or one.meta[rule.field])
+        local sooner_one = D.parse(now.only) and its < now.only
         local goes = not sooner_one and (new_time or shift % 7 ~= 0) and not now.gone and not renamed and now.person_id == nil and now.with == nil and now.repeats_until == nil and A.goes_along(one, rule.field, before.time, shift, env)
         if goes then
             local changes, was = {}, one.meta[rule.field]
@@ -3122,7 +3129,7 @@ local function follow(out, rule, kind, row, before, now, env)
             if goes ~= was and goes >= (row.meta[rule.field] or "") and not skips:find(goes, 1, true) then A.join_undo(undo, A.set_meta(kind, row, { skips = (skips ~= "" and skips .. ", " or "") .. goes })) end
             A.join_undo(undo, A.set_meta(kind, one, changes))
             moves[#moves + 1] = D.short(goes, env.today)
-        elseif D.parse(now.repeats_until) and tostring(one.meta.round) > now.repeats_until then
+        elseif D.parse(now.repeats_until) and its > now.repeats_until then
             A.join_undo(undo, A.OPS.delete({ carrier = rule.carrier, id = one.id, once = true, along = true }, env).undo)
             gone[#gone + 1] = one
         else
@@ -3132,7 +3139,8 @@ local function follow(out, rule, kind, row, before, now, env)
             end
             -- Where its round is by now (FH.away.carry), or false when there is none any more.
             local at = row.carried and row.carried[one.meta.round]
-            if now.span == "every" and (now.time ~= nil or now.date ~= nil or now.person_id ~= nil or now.with ~= nil) and (at ~= nil or tostring(one.meta.round) >= (now.only or env.today)) then
+            local concerns = now.span == "every" and (now.time ~= nil or now.date ~= nil or now.person_id ~= nil or now.with ~= nil) and (at ~= nil or its >= (now.only or env.today))
+            if concerns and not one.meta.round then stay[#stay + 1] = one elseif concerns then
                 local round, changes, owner = at or at == nil and D.add(one.meta.round, shift) or one.meta.round, {}, nil
                 -- Only its day was changed: whoever has the others from now on has this one, too.
                 -- Not where it was given to somebody by hand.

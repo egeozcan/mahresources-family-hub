@@ -7,7 +7,7 @@ local W = dofile("tests/lua/writable.lua")
 local eq, truthy, falsy = H.eq, H.truthy, H.falsy
 local A, R, N = FH.actions, FH.read, FH.readings
 local lib, post, reset, dump, file = W.lib, W.post, W.reset, W.dump, W.file
-local MIRA, JONAS, THEO, HELGA = W.MIRA, W.JONAS, W.THEO, W.HELGA
+local MIRA, JONAS, THEO, HELGA, LENA = W.MIRA, W.JONAS, W.THEO, W.HELGA, W.LENA
 local MIRAS = W.MIRAS
 local JONASES = { userId = 12, username = "jonas", role = "editor" }
 
@@ -108,6 +108,11 @@ local function group(carrier, id, name, meta, more)
   local row = W.row(carrier, id, name, meta, more)
   row.tags, row.linked = {}, { notes = {}, groups = {} }
   return row
+end
+-- The same entry with more in it.
+local function plus(entry, more)
+  for key, value in pairs(more or {}) do entry[key] = value end
+  return entry
 end
 local function find(name)
   local out = nil
@@ -1862,7 +1867,7 @@ do -- Two trainings a week, a camp, a shift: what a letter means of all that is 
   eq(find("Football camp").meta.date .. " " .. find("Football camp").meta.ends_on, "2027-01-31 2027-02-05", "goes until the same day")
   told("a camp in another week", camp, { date = "2027-02-08", ends_on = "2027-02-12", old_date = "2027-02-01", change = "once" }, "Moves " .. q("Football camp") .. ", 1 February to 5 February, to 8 February to 12 February.", "Move it", "Football camp", "2027-01-25", "2027-02-20",
     "02-08 09:00 Gym, 02-09 - Gym, 02-10 - Gym, 02-11 - Gym, 02-12 - Gym")
-  told("one day of a camp has a time of its own", camp, { date = "2027-02-03", time = "13:00", location = "Pool", details = "Bring a towel." }, "In the hub already: " .. q("Football camp") .. ", Theo. New: more about it.", "Add to it", "Football camp", "2027-02-02", "2027-02-05",
+  told("one day of a camp has a time of its own", camp, { date = "2027-02-03", time = "13:00", location = "Pool", details = "Bring a towel." }, "In the hub already: " .. q("Football camp") .. ", Theo. New: 3 February 13:00, Pool, more about it.", "Add to it", "Football camp", "2027-02-02", "2027-02-05",
     "02-02 - Gym, 02-03 - Gym, 02-04 - Gym")
 end
 
@@ -2526,7 +2531,8 @@ do -- A job in turns, on a day on which somebody's turn is due: the hub makes tw
   todo(171, "Hand in the slip", "2027-01-08", { owner = MIRA })
   local function slip(day) return { kind = "todo", title = "Hand in the slip", date = day, about = { "Theo" } } end
   id = letter({ slip("2027-01-08"), slip("2027-01-11") })
-  eq(view_of(id).entries[2].open, "there", "two slips in one letter, and one of them is there")
+  local second = view_of(id).entries[2]
+  eq(second.does.what .. ": " .. tostring(second.open) .. ": " .. second.notices[1].text, "new: nil: " .. q("Hand in the slip") .. " in the hub is the one for Fri 8 Jan. This is a new one.", "two slips in one letter, and one of them is there")
   eq(view_of(letter({ slip("2027-01-11") })).entries[1].open, nil, "one slip, three days later")
 end
 
@@ -2543,6 +2549,226 @@ do -- What ends before it has begun.
   event(300, "Swimming", "2027-02-02", { time = "15:00", owner = THEO, repeats = "weekly" })
   eq(view_of(letter({ over })).entries[1].notices[1].text, q("Swimming") .. " does not take place at all.", "")
   there_and_back("none of it", { over }, nil, function() eq(W.find("group", 300), nil, "") end)
+end
+
+do -- Two entries of one letter that fit one entry of the hub: each finds its own, and neither is lost.
+  -- What is there of a name: its day, hour and place, one after the other.
+  local function there(name)
+    local out = {}
+    for _, row in ipairs(lib.rows) do
+      local m = row.meta
+      if (row.name or ""):gsub("^Theo: ", "") == name then
+        out[#out + 1] = (m.phone or (m.date or m.due or "-"):sub(6) .. (m.ends_on and ".." .. m.ends_on:sub(6) or "")) .. (m.time and " " .. m.time or "") .. (m.location and " " .. m.location or "")
+      end
+    end
+    table.sort(out)
+    return table.concat(out, ", ")
+  end
+  local THERE = "In the hub already: "
+  local function two(what, setup, entries, says, name, want)
+    reset()
+    setup()
+    local id = letter(entries)
+    for n, text in pairs(says) do eq(view_of(id).entries[n].notices[1].text, text, what .. ": " .. n) end
+    reset()
+    setup()
+    there_and_back(what, entries, nil, function(out)
+      eq(there(name), want, what .. ": both are there")
+      falsy(FH.json.encode(out):find("twice", 1, true), what .. ": and no word of the same being there twice")
+      for i, one in ipairs(view_of(letter(entries)).entries) do eq(one.does.what .. tostring(one.open), "nothingnil", what .. ": read once more, " .. i .. " is there") end
+    end)
+  end
+  local function play(more) return plus({ title = "Nativity play", date = "2027-01-23", about = { "Lena" } }, more) end
+  two("a play, twice on one day", function() event(300, "Nativity play", "2027-01-23", { owner = LENA }) end, { play({ time = "11:00" }), play({ time = "16:00" }) },
+    { THERE .. q("Nativity play") .. ", Lena. New: 11:00.", q("Nativity play") .. " in the hub is the one at 11:00. This is a new one." }, "Nativity play", "01-23 11:00, 01-23 16:00")
+  two("the second is there", function() event(300, "Nativity play", "2027-01-23", { time = "16:00", owner = LENA }) end, { play({ time = "11:00" }), play({ time = "16:00" }) },
+    { q("Nativity play") .. " in the hub is the one at 16:00. This is a new one.", THERE .. q("Nativity play") .. ", Sat 23 Jan 16:00, Lena." }, "Nativity play", "01-23 11:00, 01-23 16:00")
+  two("typed for nobody", function() event(300, "Nativity play", "2027-01-23", { time = "16:00" }) end, { play({ time = "11:00" }), play({ time = "16:00" }) },
+    { q("Nativity play") .. " in the hub is the one at 16:00. This is a new one." }, "Nativity play", "01-23 11:00, 01-23 16:00")
+  two("in two places", function() event(300, "Nativity play", "2027-01-23", { owner = LENA }) end, { play({ location = "Church" }), play({ location = "Hall 2" }) },
+    { [2] = q("Nativity play") .. " in the hub is the one Church. This is a new one." }, "Nativity play", "01-23 Church, 01-23 Hall 2")
+  two("every week, and one week twice", function() event(300, "Nativity play", "2027-01-02", { owner = LENA, repeats = "weekly" }) end, { play({ time = "11:00" }), play({ time = "16:00" }) },
+    {}, "Nativity play", "01-02, 01-23 11:00, 01-23 16:00")
+  local function pay(day, more) return plus({ kind = "todo", title = "Pay the instalment", date = day, about = { "Theo" } }, more) end
+  two("three instalments, and a job without a day", function() todo(300, "Pay the instalment", nil, { owner = MIRA }) end, { pay("2027-02-01"), pay("2027-03-01"), pay("2027-04-01") },
+    { q("Pay the instalment") .. " is there already, without a day.", q("Pay the instalment") .. " in the hub is the one for Mon 1 Feb. This is a new one." }, "Pay the instalment", "02-01, 03-01, 04-01")
+  two("a day before and a day after", function() todo(300, "Pay the instalment", "2027-02-03", { owner = MIRA }) end, { pay("2027-02-02"), pay("2027-02-05") }, {}, "Pay the instalment", "02-02, 02-05")
+  local function school(phone, details) return { kind = "contact", company = "Example School", phone = phone, details = details } end
+  two("two numbers of one school", function() group("institution", 300, "Example School", { kind = "school" }) end, { school("030 5550101", "Office"), school("030 5550102", "After-school care") },
+    { [2] = q("Example School") .. " in the hub is the one with 030 5550101. This is a new one." }, "Example School", "030 5550101, 030 5550102")
+  -- What only adds to it goes into the same one.
+  reset()
+  event(300, "Nativity play", "2027-01-23", { owner = LENA })
+  local id = letter({ play({ time = "16:00" }), play({ bring = { "Costume" } }) })
+  eq(select(2, save(id)), 200, "")
+  eq(there("Nativity play") .. " " .. tostring(find("Nativity play").description:find("Costume", 1, true) ~= nil), "01-23 16:00 true", "one play, and what to bring")
+  -- "Not at 16:00 but at 17:00", as two entries.
+  for _, repeats in ipairs({ false, "weekly" }) do
+    reset()
+    event(300, "Nativity play", repeats and "2027-01-02" or "2027-01-23", { time = "16:00", owner = LENA, repeats = repeats or nil })
+    there_and_back("off at four, on at five", { play({ time = "16:00", cancelled = true }), play({ time = "17:00" }) }, nil, function() eq(there("Nativity play"), repeats and "01-02 16:00, 01-23 17:00" or "01-23 17:00", "") end)
+  end
+  -- Two that call one job off, and two that move it to the same day.
+  reset()
+  todo(300, "Pay the instalment", nil, { owner = MIRA })
+  id = letter({ pay("2027-02-01", { cancelled = true }), pay("2027-03-01", { cancelled = true }) })
+  press(id, 1, "old", "Take it off")
+  press(id, 2, "old", "Take it off")
+  eq(select(2, save(id)), 200, "one job is called off twice")
+  eq(there("Pay the instalment"), "", "")
+  reset()
+  todo(300, "Pay the instalment", "2027-02-03", { owner = MIRA })
+  id = letter({ pay("2027-02-02"), pay("2027-02-02", { details = "In cash." }) })
+  eq(select(2, save(id)), 200, "moved twice to the same day")
+  eq(there("Pay the instalment"), "02-02", "")
+  -- "The camp moves", and one of its days as it was is off.
+  reset()
+  event(300, "Football camp", "2027-02-01", { ends_on = "2027-02-04", owner = THEO })
+  id = letter({ { title = "Football camp", about = { "Theo" }, date = "2027-02-04", cancelled = true }, { title = "Football camp", about = { "Theo" }, date = "2027-02-11", old_date = "2027-02-01", change = "once" } })
+  eq(view_of(id).entries[1].notices[1].text, q("Football camp") .. " goes to another day in this letter.", "")
+  eq(view_of(id).entries[2].notices[1].text, "Moves " .. q("Football camp") .. ", 1 February to 4 February, to 11 February to 14 February.", "all that moves is named")
+  eq(select(2, save(id)), 200, "")
+  eq(there("Football camp"), "02-11..02-14", "")
+end
+
+do -- What is said of some days of a camp, and of all of it.
+  local function camp(repeats) reset() event(300, "Holiday care", "2027-02-01", { ends_on = "2027-02-05", time = "08:00", location = "School", owner = THEO, repeats = repeats or nil }) end
+  local function care(more) return plus({ title = "Holiday care", about = { "Theo" }, change = "once" }, more) end
+  local function line(id) return (tostring(W.find("group", id or 300).description):match("Holiday care, .*$")) end
+  for what, case in pairs({
+    ["the last three days"] = { { date = "2027-02-03", ends_on = "2027-02-05", time = "10:00" }, "3 February to 5 February, 10:00" },
+    ["two in the middle"] = { { date = "2027-02-02", ends_on = "2027-02-03", location = "Museum" }, "2 February to 3 February, Museum" },
+    ["one in the middle"] = { { date = "2027-02-03", location = "Museum" }, "3 February, Museum" },
+  }) do
+    camp()
+    there_and_back(what, { care(case[1]) }, nil, function(_, id)
+      eq(line(), "Holiday care, " .. case[2], what)
+      eq(W.find("group", 300).meta.time .. W.find("group", 300).meta.location .. W.find("group", 300).meta.ends_on, "08:00School2027-02-05", what .. ": and all of it stays as it was")
+      eq(view_of(id).entries[1].does.what, "nothing", "")
+    end)
+    eq(view_of(letter({ care(case[1]) })).entries[1].notices[1].text, "In the hub already: " .. q("Holiday care") .. ", Theo. New: " .. case[2] .. ".", what .. ": is said")
+  end
+  -- The first day may be all of it, and it may not.
+  for _, repeats in ipairs({ false, "weekly" }) do
+    for label, want in pairs({ ["All of it"] = "Museum", ["Only Mon 1 Feb"] = "School" }) do
+      camp(repeats)
+      local id = letter({ care({ date = "2027-02-01", location = "Museum" }) })
+      eq(view_of(id).entries[1].notices[1].text, q("Holiday care") .. ", 08:00, Theo, is from 1 February to 5 February. Museum instead of School. Is that for all of it?", "")
+      eq(view_of(id).entries[1].open, "there", "")
+      press(id, 1, "there", repeats and label == "All of it" and "All of these days" or label)
+      eq(select(2, save(id)), 200, label)
+      local row = nil
+      for _, one in ipairs(lib.rows) do if one.name == "Holiday care" and (not repeats or one.meta.round_of) then row = one end end
+      eq(row.meta.location, want, label)
+      eq(line(row.id), want == "School" and "Holiday care, 1 February, Museum" or nil, label)
+    end
+  end
+  camp()
+  local id = letter({ care({ date = "2027-02-01", ends_on = "2027-02-02", time = "10:00" }) })
+  press(id, 1, "there", "Only 1 February to 2 February")
+  eq(select(2, save(id)), 200, "the first two days")
+  eq(line(), "Holiday care, 1 February to 2 February, 10:00", "")
+  -- Called off under another name, or for two children: all of it, or that day?
+  for _, title in ipairs({ "Care in the holidays", "Ferienbetreuung" }) do
+    for label, left in pairs({ ["All of it"] = "", ["Only Mon 1 Feb"] = "2027-02-02 to 2027-02-05" }) do
+      camp()
+      id = letter({ { title = title, about = { "Theo" }, date = "2027-02-01", cancelled = true } })
+      press(id, 1, "old", label)
+      eq(select(2, save(id)), 200, title)
+      local row = find("Holiday care")
+      eq(row and row.meta.date .. " to " .. row.meta.ends_on or "", left, title .. ": " .. label)
+    end
+  end
+  for label, left in pairs({ ["All of that"] = 0, ["Only Mon 1 Feb"] = 2 }) do
+    camp()
+    event(301, "Holiday care", "2027-02-01", { ends_on = "2027-02-05", owner = LENA })
+    id = letter({ { title = "Holiday care", about = { "Theo", "Lena" }, date = "2027-02-01", cancelled = true } })
+    eq(view_of(id).entries[1].notices[1].text, q("Holiday care") .. ", Lena, 1 February to 5 February; " .. q("Holiday care") .. ", Theo, 1 February to 5 February. Is all of that called off?", "")
+    press(id, 1, "old", label)
+    eq(select(2, save(id)), 200, "")
+    local n = 0
+    for _, row in ipairs(lib.rows) do if row.name == "Holiday care" then n = n + 1 eq(row.meta.date, "2027-02-02", "") end end
+    eq(n, left, "of two children: " .. label)
+  end
+  -- One day of a week is off, and there is something to bring on another one.
+  for _, repeats in ipairs({ false, "weekly" }) do
+    for _, turned in ipairs({ false, true }) do
+      camp(repeats)
+      local off, bring = care({ date = "2027-02-02", cancelled = true }), care({ date = "2027-02-04", bring = { "Swimming things" } })
+      there_and_back("a day off and a day to bring something", turned and { bring, off } or { off, bring }, nil, function()
+        local with = {}
+        for _, row in ipairs(lib.rows) do if tostring(row.description):find("Swimming things", 1, true) then with[#with + 1] = row.meta.date .. " to " .. row.meta.ends_on end end
+        eq(table.concat(with, ", "), "2027-02-03 to 2027-02-05", "stands with the part that has this day")
+      end)
+    end
+  end
+  -- "None from Wednesday on" leaves Monday and Tuesday of that week.
+  camp("weekly")
+  there_and_back("it ends in the middle of a week", { { title = "Holiday care", about = { "Theo" }, date = "2027-02-10", change = "for_good", cancelled = true } }, nil, function(out)
+    eq(out.message, "Holiday care: until Tue 9 Feb.", "")
+    local days = {}
+    for _, row in ipairs(lib.rows) do if row.name == "Holiday care" then
+      for i = 0, FH.dates.diff(row.meta.date, row.meta.ends_on) do
+        for _, at in ipairs(row.meta.repeats and FH.dates.occurrences(row.meta.date, row.meta.repeats, "2027-02-01", "2027-03-01", row.meta.skips, row.meta.repeats_until) or { row.meta.date }) do days[#days + 1] = FH.dates.add(at, i):sub(9) end
+      end
+    end end
+    table.sort(days)
+    eq(table.concat(days, " "), "01 02 03 04 05 08 09", "")
+  end)
+end
+
+do -- What is called off for good and is no series, what ends where an earlier part ended, and a job that is off without a day.
+  local function off(more) return plus({ title = "Swimming", about = { "Theo" }, change = "for_good", cancelled = true }, more) end
+  reset()
+  event(300, "Swimming", "2027-02-05", { time = "15:00", owner = THEO })
+  there_and_back("one event", { off({ date = "2027-02-05" }) }, nil, function() eq(find("Swimming"), nil, "") end)
+  reset()
+  todo(300, "Swimming", "2027-02-05", { owner = MIRA })
+  there_and_back("one job", { off({ kind = "todo", date = "2027-02-05" }) }, nil, function() eq(find("Swimming"), nil, "") end)
+  reset()
+  event(300, "Swimming", "2027-02-02", { time = "15:00", owner = THEO, repeats = "weekly" })
+  eq(select(2, save(letter({ { title = "Swimming", about = { "Theo" }, date = "2027-03-09", change = "for_good", repeats = "weekly", location = "Hall 1" } }))), 200, "in the other hall from March on")
+  local id = letter({ off({ date = "2027-03-09" }) })
+  eq(view_of(id).entries[1].notices[1].text, q("Swimming") .. " ends on 8 March.", "it was there before that")
+  there_and_back("the second part does not come", { off({ date = "2027-03-09" }) }, nil, function()
+    eq(find("Swimming").meta.date .. " " .. find("Swimming").meta.repeats_until, "2027-02-02 2027-03-08", "")
+    eq(find("Swimming").meta.location, nil, "")
+  end)
+  there_and_back("neither of its parts comes", { off({ date = "2027-02-01" }) }, nil, function() eq(find("Swimming"), nil, "") end)
+  for label, due in pairs({ ["Only Tue 5 Jan"] = "2027-01-12", ["From now on"] = "gone" }) do
+    reset()
+    todo(300, "Water the plants", "2027-01-05", { repeats = "weekly", owner = MIRA })
+    id = letter({ { kind = "todo", title = "Water the plants", cancelled = true, about = { "Theo" } } })
+    eq(view_of(id).entries[1].notices[1].text, q("Water the plants") .. ", every Tue, is called off.", "")
+    press(id, 1, "old", label)
+    eq(select(2, save(id)), 200, label)
+    eq((find("Water the plants") or { meta = { due = "gone" } }).meta.due, due, label)
+  end
+  -- Monday's is done, and the letter has Monday's and Wednesday's.
+  reset()
+  local done = todo(300, "Practise spelling", "2027-01-04", { owner = MIRA })
+  done.meta.status, done.meta.done_on = "done", "2026-12-30"
+  local function practise(day) return { kind = "todo", title = "Practise spelling", date = day, about = { "Theo" } } end
+  local view = view_of(letter({ practise("2027-01-04"), practise("2027-01-06") }))
+  eq(view.entries[1].does.what .. " " .. view.entries[2].does.what, "nothing new", "")
+  eq(view_of(letter({ practise("2027-01-06") })).entries[1].does.what, "nothing", "alone it may be the same slip")
+  -- One of two is chosen: it goes to the letter's day, and that is said.
+  reset()
+  todo(300, "Practise spelling", "2027-01-04", { owner = MIRA })
+  todo(301, "Practise spelling", "2027-01-05", { owner = MIRA })
+  id = letter({ plus(practise("2027-01-07"), { time = "18:00" }) })
+  press(id, 1, "there", q("Practise spelling") .. ", Tue 5 Jan, Mira")
+  eq(view_of(id).entries[1].notices[2].text, q("Practise spelling") .. ": to Thu 7 Jan, new: 18:00.", "")
+  eq(select(2, save(id)), 200, "")
+  eq(W.find("note", 301).meta.due .. " " .. W.find("note", 301).meta.time .. " " .. W.find("note", 300).meta.due, "2027-01-07 18:00 2027-01-04", "")
+  -- A weekly job, and one on another day: the hour of that one is not the hour of all.
+  reset()
+  todo(300, "Practise spelling", "2027-01-05", { repeats = "weekly", owner = MIRA })
+  id = letter({ plus(practise("2027-01-07"), { time = "18:00" }) })
+  eq(view_of(id).entries[1].notices[1].text, q("Practise spelling") .. " is there already, every Tue, and not on Thu 7 Jan. Is it the same? New: 7 January 18:00.", "")
+  press(id, 1, "there", "Add to it")
+  eq(select(2, save(id)), 200, "")
+  eq(tostring(find("Practise spelling").meta.time), "nil", "")
 end
 
 H.finish()
