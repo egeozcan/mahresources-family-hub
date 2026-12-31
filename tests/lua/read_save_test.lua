@@ -3216,4 +3216,70 @@ do -- Two receipts of one day in one letter, on a photo each, are two.
   eq(#saved(id), 2, "")
 end
 
+do -- Both children swim on that day, and nobody's name is on the letter: each of them can be meant, or both.
+  local function hub(time)
+    reset()
+    event(300, "Swimming", "2027-01-05", { owner = THEO, time = "16:00", repeats = "weekly" })
+    event(301, "Swimming", "2027-01-05", { owner = LENA, time = time or "17:00", repeats = "weekly" })
+  end
+  local function off() return { { title = "Swimming", date = "2027-02-02", cancelled = true } } end
+  local function answered(about) return letter(off(), { side = { about = about, answers = {} } }) end
+  local function left() return calendar("Swimming", "2027-01-30", "2027-02-10") end
+  hub()
+  local before = dump()
+  local id = letter(off())
+  local note = view_of(id).entries[1].notices[1]
+  eq(note.text, "On Tue 2 Feb the hub has " .. q("Swimming") .. ", 16:00, Theo and " .. q("Swimming") .. ", 17:00, Lena. Is it one of them?", "")
+  local labels = {}
+  for i, choice in ipairs(note.choices) do labels[i] = choice.label end
+  eq(table.concat(labels, " | "), q("Swimming") .. ", 16:00, Theo | " .. q("Swimming") .. ", 17:00, Lena | Both | Neither | Leave it out", "")
+  for label, after in pairs({ ["Both"] = "02-09 16:00, 02-09 17:00", [q("Swimming") .. ", 17:00, Lena"] = "02-02 16:00, 02-09 16:00, 02-09 17:00" }) do
+    id = letter(off())
+    press(id, 1, "old", label)
+    local reading = reading_of(id)
+    reading.side.about = {}
+    N.save(env_of(), reading)
+    eq(select(2, save(id)), 200, label)
+    eq(left(), after, "")
+    eq(undo(id).message, "Undone.", "")
+    eq(dump(), before, "")
+  end
+  -- "Everyone" says that it is both.
+  hub("16:00")
+  id = answered("all")
+  eq(view_of(id).entries[1].notices[1].text, "Called off: " .. q("Swimming") .. ", Theo, Tue 2 Feb; " .. q("Swimming") .. ", Lena, Tue 2 Feb.", "")
+  eq(select(2, save(id)), 200, "")
+  eq(left(), "02-09 16:00, 02-09 16:00", "")
+end
+
+do -- What changes for both children: an hour, a day, for good. Each keeps what is not said to change, and read again it is there.
+  local function hub()
+    reset()
+    event(300, "Swimming", "2027-01-05", { owner = THEO, time = "16:00", repeats = "weekly" })
+    event(301, "Swimming", "2027-01-05", { owner = LENA, time = "17:00", repeats = "weekly" })
+  end
+  local function both(more) return { plus({ title = "Swimming", date = "2027-02-02", about = { "Theo", "Lena" } }, more) } end
+  for _, one in ipairs({
+    { { time = "15:00", change = "once" }, "there", "02-02 15:00, 02-02 15:00, 02-09 16:00, 02-09 17:00" },
+    { { location = "Lake", change = "once" }, "there", "02-02 16:00 Lake, 02-02 17:00 Lake, 02-09 16:00, 02-09 17:00" },
+    { { old_date = "2027-02-02", date = "2027-02-04", change = "once" }, "old", "02-04 16:00, 02-04 17:00, 02-09 16:00, 02-09 17:00" },
+    { { time = "15:00", change = "for_good", repeats = "weekly" }, "series", "02-02 15:00, 02-02 15:00, 02-09 15:00, 02-09 15:00" },
+  }) do
+    hub()
+    local before = dump()
+    local id = letter(both(one[1]))
+    press(id, 1, one[2], "Both")
+    eq(select(2, save(id)), 200, one[3])
+    eq(calendar("Swimming", "2027-01-30", "2027-02-10"), one[3], "")
+    eq(view_of(letter(both(one[1]))).entries[1].does.what, "nothing", "read again it is there")
+    eq(undo(id).message, "Undone.", "")
+    eq(dump(), before, "")
+  end
+  hub()
+  local id = letter(both({ time = "15:00", change = "for_good", repeats = "weekly" }))
+  local labels = {}
+  for i, choice in ipairs(view_of(id).entries[1].notices[1].choices) do labels[i] = choice.label end
+  eq(labels[1] .. " | " .. labels[2], q("Swimming") .. ", Theo, every Tue 16:00 | " .. q("Swimming") .. ", Lena, every Tue 17:00", "whose it is stands there")
+end
+
 H.finish()

@@ -275,6 +275,12 @@ local function not_on(out, item, days, env)
     return #left > 0 and join(out, { message = "Not on " .. FH.shopping.names(left) .. "." }) or out
 end
 
+-- The same for whom else it is, each in its own way.
+local function for_others(v, does, out, env)
+    for _, one in ipairs(does.also or {}) do out = join(out, DO[one.what](v, one, nil, env)) end
+    return out
+end
+
 function DO.add(v, does, files, env)
     local item, only, key = round_of(v, does, env)
     local f = does.fields or {}
@@ -282,7 +288,7 @@ function DO.add(v, does, files, env)
     if f.repeats_until then out = join(out, A.OPS.move({ rule = item.rule, id = item.id, span = "every", repeats_until = f.repeats_until }, env)) end
     out = not_on(out, item, f.not_on, env)
     if does.off then out = join(out, DO.off(v, does.off, nil, env)) end
-    return with_files(out, item.carrier, went_to(out, item, only, key, env), files, env)
+    return for_others(v, does, with_files(out, item.carrier, went_to(out, item, only, key, env), files, env), env)
 end
 
 -- What an entry before this one has changed in the same way already is no reason to refuse all of them.
@@ -308,7 +314,7 @@ function DO.change(v, does, files, env)
         out = not_on(join(out, add(item, nil, f, env)), item, f.not_on, env)
     end
     if does.off then out = join(out, DO.off(v, does.off, nil, env)) end
-    return with_files(out, item.carrier, went_to(out, item, only, key, env), files, env)
+    return for_others(v, does, with_files(out, item.carrier, went_to(out, item, only, key, env), files, env), env)
 end
 DO.move = DO.change
 

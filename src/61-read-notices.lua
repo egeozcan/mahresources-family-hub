@@ -389,6 +389,26 @@ local function tell_of(look, taken)
     elseif taken.tells then look.say("becomes", taken.tells) end
 end
 
+-- The swimming of two children, and the letter is for both of them, or nobody's name is on it: the choice of all, as the
+-- `choices` for each of `items` have it. nil where these are not one thing. (`apart`: each has to be somebody else's.)
+function P.for_each(items, choices, apart)
+    local out, tells, seen = {}, {}, {}
+    for i, item in ipairs(items) do
+        local does = choices[i] and choices[i].does
+        if not does or #items ~= #choices or low(item.name) ~= low(items[1].name) or item.carrier == "trip" or apart and (item.carrier ~= "event" or not item.owner_id or seen[item.owner_id]) then return nil end
+        seen[item.owner_id or 0] = true
+        for _, one in ipairs(does.what ~= "nothing" and { does, unpack(does.also or {}) } or {}) do
+            one = FH.util.copy(one)
+            one.also = nil
+            out[#out + 1] = one
+        end
+        tells[#tells + 1] = choices[i].tells
+    end
+    if #items < 2 then return nil end
+    if #out > 1 then out[1].also = { unpack(out, 2) } end
+    return { value = "each", label = #items == 2 and "Both" or "All of them", does = out[1] or { what = "nothing" }, tells = tells[1] and table.concat(tells, " ") or nil }
+end
+
 -- What comes on the day, or on any day of that name: sure, likely, several, or something else.
 local function look_for_same(look, known, env)
     local v, today = look.v, env.today
@@ -420,6 +440,14 @@ local function look_for_same(look, known, env)
                 choices[i].tells = #becomes > 0 and quoted(item.name) .. ": " .. table.concat(becomes, ", ") .. "." or nil
             end
         end
+        local both = P.for_each(m.likely, choices, true)
+        if both and both.does.what == "nothing" then
+            local names = {}
+            for i, item in ipairs(m.likely) do names[i] = named({ name = item.name, owner_id = item.owner_id }, env) end
+            look.say("there", "In the hub already: " .. FH.shopping.names(names) .. ".")
+            return look.nothing()
+        end
+        choices[#choices + 1] = both
         choices[#choices + 1] = { value = "new", label = "No, a new one" }
         tell_of(look, look.ask("there", "Is it one of these?", choices))
     elseif #m.others > 0 then
@@ -470,6 +498,8 @@ local function called_off(v, known, env, day, all)
         -- (Only of Tuesdays, where the letter says so.)
         if (not to or on >= today) and not (v.only_every and to and D.next_round(day, v.only_every, on) ~= on) then
             local m = R.match(v, on, known, env)
+            -- (She said that the letter is about everyone: the swimming of each.)
+            for _, item in ipairs(v.all and #m.all == 0 and m.likely or {}) do if low(item.name) == low(v.title) then m.all[#m.all + 1] = item end end
             for _, item in ipairs(m.all) do
                 local key = item.carrier .. " " .. U.int(item.id)
                 if not by[key] then
@@ -479,7 +509,7 @@ local function called_off(v, known, env, day, all)
                 table.insert(by[key].days, item.repeats and on or item.date)
             end
             for _, item in ipairs(#m.all == 0 and m.likely or {}) do
-                local key = to and low(item.name) .. " " .. tostring(item.owner_id) or #maybe
+                local key = to and low(item.name) .. " " .. tostring(item.owner_id) or item
                 if not maybe[key] then maybe[#maybe + 1], maybe[key] = item, true end
             end
         end
@@ -669,7 +699,9 @@ local function look_for_old(look, known, env, day, verb)
         for i, item in ipairs(found) do
             if i <= 6 then
                 names[i] = quoted(item.name)
-                for k, other in ipairs(found) do if k ~= i and other.name == item.name and other.time ~= item.time then names[i] = quoted(item.name) .. (item.time and " " .. item.time or "") end end
+                for k, other in ipairs(found) do
+                    if k ~= i and other.name == item.name then names[i] = other.owner_id ~= item.owner_id and named(item, env) or other.time ~= item.time and item.time and quoted(item.name) .. " " .. item.time or names[i] end
+                end
                 if off and day and not v.ends_on and on_first_day(v, item, env) then
                     names[i], said = names[i] .. ", " .. trip_days(item, today), named(item, env) .. ", " .. trip_days(item, today)
                     days_only[i] = { only_that_day({ { item = item, does = does(item), first_day = true } }) }
@@ -701,6 +733,8 @@ local function look_for_old(look, known, env, day, verb)
                 table.insert(choices, i + 1, { value = value_of("day", found[i], found), label = whose and whose .. "only " .. D.short(day, today) or "Only " .. D.short(day, today), does = one[1] })
             end
         end
+        -- (The swimming of two children, and nobody's name on the letter: it may be off for both.)
+        choices[#choices + 1] = P.for_each(found, choices, not off)
         choices[#choices + 1] = { value = "neither", label = #found == 1 and (off and "No" or "No, a new one") or "Neither" }
         local text
         if #found == 1 and sure_of then
@@ -1081,13 +1115,19 @@ local function look_for_series(look, known, env, all)
         if #in_time > 0 then found = in_time end
         for i, item in ipairs(found) do
             local does = change(item, other and P.next_of(item, v.date) or nil)
-            choices[i] = { value = value_of("then", item, found) .. "|" .. item.date, label = quoted(item.name) .. ", " .. rhythm(item.repeats, item.date, item.time), does = does }
+            local whose = false
+            for _, two in ipairs(found) do whose = whose or low(two.name) == low(item.name) and two.owner_id ~= item.owner_id end
+            choices[i] = { value = value_of("then", item, found) .. "|" .. item.date, label = (whose and named({ name = item.name, owner_id = item.owner_id }, env) or quoted(item.name)) .. ", " .. rhythm(item.repeats, item.date, item.time), does = does }
             if low(item.name) == low(found[1].name) then all_of[#all_of + 1] = does end
         end
         if other and #all_of == #found then
             local first = FH.util.copy(all_of[1])
             first.also = { unpack(all_of, 2) }
             table.insert(choices, 1, { value = "all", label = several(#found), does = first })
+        else
+            local same_day = true
+            for _, item in ipairs(found) do same_day = same_day and on_its_weekday(item, v) end
+            choices[#choices + 1] = same_day and P.for_each(found, choices, true) or nil
         end
         choices[#choices + 1] = as_well
         look.ask("series", "From " .. D.short(v.date, today) .. " " .. (other and "on" .. (v.location and ": " .. v.location or "") or rhythm(v.repeats or found[1].repeats, v.date, v.time)) .. ". Which one changes?", choices)
