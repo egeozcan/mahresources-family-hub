@@ -77,7 +77,9 @@ local function as_typed(v, env)
         read.person_id, read.note = v.whose, below(v.details or "", both)
         return read
     end
-    read.ends_on, read.time_to, read.location, read.event_kind = v.ends_on, v.time_to, v.location, v.event_kind
+    read.ends_on, read.time_to, read.location, read.event_kind = v.ends_on, v.time and v.time_to, v.location, v.event_kind
+    -- (An event has no end without a beginning: "ends at 11:00" goes into its text.)
+    if v.time_to and not v.time then read.note = below(P.until_text(v), v.details or "") end
     if v.all then read.with = FH.rules.ALL_OF_US return read end
     read.person_id = about[1]
     local with = names_of({ unpack(about, 2) }, env)
@@ -368,8 +370,29 @@ local function change_part(one, does, stop, env)
         for name, ids in pairs(apart) do if (single.meta[name] or "") ~= (old[name] or "") then ids[single.id] = true end end
     end
     local other = repeats ~= part.repeats
+    -- "From 16 February on", and that day was changed by itself: the series goes on behind it, and what of that day is as it
+    -- was before is as the others.
+    local first_ones, days = {}, {}
+    for _, single in ipairs(one.same and not other and A.stand_ins(part.carrier, A.stored_as(part.carrier), part.row, env) or {}) do
+        local meta, changes = single.meta, {}
+        local round = tostring(meta.round or meta[event and "date" or "due"])
+        if D.parse(does.since) and round >= does.since and round < one.first then
+            if set.time and (meta.time or "") == (old.time or "") then changes.time, changes.time_to = set.time, set.time_to or old.time_to and H.shifted(old.time_to, old.time, set.time) or nil end
+            if event and set.location and (meta.location or "") == (old.location or "") then changes.location = set.location end
+            if next(changes) then
+                first_ones[#first_ones + 1] = A.set_meta(A.stored_as(part.carrier), single, changes)
+                days[#days + 1] = D.short(meta[event and "date" or "due"], env.today)
+            end
+        end
+    end
+    env.on = back and does.on or nil
     local out, at = move({ only = one.first, date = one.from, repeats = other and repeats or nil, repeats_until = stop, time = set.time, time_to = set.time_to, location = set.location }), part
+    env.on = nil
     if out.message == "" then out.message = nil end
+    if #first_ones > 0 then
+        out.undo = A.undo_with(out.undo, first_ones, true)
+        out.message = FH.util.trim((out.message or "") .. " " .. FH.shopping.names(days) .. " as well.")
+    end
     if back then
         out = join(out, not_on_days(part, A.entry(A.stored_as(part.carrier), part.id, part.carrier, env.tax).meta.skips, function(iso) return iso > does.on end, env))
         env.apart = apart

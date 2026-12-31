@@ -726,7 +726,11 @@
         behind = false;
         for (const part of partsOf(nextPage)) {
           const old = byId(part.id);
-          if (drawn.get(part.id) === part.outerHTML) continue;
+          if (drawn.get(part.id) === part.outerHTML) {
+            // (A tick that has changed nothing does not stand.)
+            if (!waiting.length) for (const box of old.querySelectorAll('[data-read-on]')) box.checked = box.defaultChecked;
+            continue;
+          }
           if (old.contains(active) && writes(active) && part.querySelector(`#${CSS.escape(active.id)}`) || old.querySelector('[data-read-refused]')) {
             behind ||= !old.querySelector('[data-read-refused]');
             continue;

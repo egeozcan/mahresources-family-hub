@@ -7014,6 +7014,36 @@ do -- "Hall 5 from now on": a day that was only moved is there as well, and one 
   eq(send(r.undo).message .. places(), "Undone." .. before, "and back")
 end
 
+do -- "Room 5 from now on", and nothing else, of a block of days that comes every week and has had a day taken out.
+  reset()
+  lib.breaks, lib.ask_all = true, true
+  local theo = add("group", "person", "Theo Example", { role = "child", birthday = "2020-05-02" })
+  local ME = { userId = 1, username = "mira", role = "editor" }
+  local care = add("group", "event", "Holiday care", { date = "2026-12-07", ends_on = "2026-12-11", time = "14:00", time_to = "16:00", location = "Room 1", repeats = "weekly" }, theo)
+  local function send(op)
+    lib.calendar = {}
+    for id, row in pairs(lib.group) do lib.calendar[id] = row end
+    return post(op, ME)
+  end
+  local function places()
+    local out = {}
+    for _, row in pairs(lib.group) do if row.meta.round_of == care then out[#out + 1] = row.meta.date .. " " .. tostring(row.meta.location) end end
+    table.sort(out)
+    return table.concat(out, ", ")
+  end
+  eq(select(2, send({ op = "block_day", rule = "event_date", id = care, only = "2027-01-04", day = "2027-01-06", to = "skip" })), 200, "")
+  local before = places()
+  eq(before, "2027-01-04 Room 1, 2027-01-07 Room 1", "")
+  for what, more in pairs({ alone = {}, ["with a new name"] = { name = "Afternoon care" }, ["with a new hour"] = { time = "15:00" } }) do
+    local op = { op = "move", rule = "event_date", id = care, span = "every", location = "Room 5" }
+    for k, v in pairs(more) do op[k] = v end
+    local r, status = send(op)
+    eq(status, 200, what)
+    eq(places(), "2027-01-04 Room 5, 2027-01-07 Room 5", what .. ": the rest of that week goes along")
+    eq(send(r.undo).message .. places(), "Undone." .. before, "and back")
+  end
+end
+
 -- Metadata survives a round trip through Lua -------------------------------------------------
 eq(A.encode_meta({ a = {}, b = { c = {} }, d = { "x" } }), '{"d":["x"]}', "empty tables are dropped, lists stay lists")
 eq(A.encode_meta({ a = { {}, "x", false } }), '{"a":[{},"x",false]}', "an empty entry does not break a list")

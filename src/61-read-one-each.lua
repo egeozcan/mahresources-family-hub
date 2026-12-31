@@ -2,11 +2,12 @@
 -- time. Each is right by itself, and Save would lose one of the two: the hub's goes to one of them, and the others are new.
 -- No writes here.
 --
---   FH.read.one_each(views, known, env, again)   looks through what FH.read.notices gave for all entries, with what each was
+--   FH.read.one_each(views, known, env, again, begin)   looks through what FH.read.notices gave for all entries, with what each was
 --                                                 looked at with, and has those that come second looked at again without
 --                                                 what the first one takes. `again(i, known, unsure, goes_on)`:
 --                                                 `unsure` when the letter has the one that is there as well, `goes_on` is
---                                                 the day on which the letter has it again after a gap
+--                                                 the day on which the letter has it again after a gap. `begin()` gives what
+--                                                 is known with the series that the letter begins
 
 local R, P, U, D = FH.read, FH.read.parts, FH.ui, FH.dates
 local contains, copy = FH.util.contains, FH.util.copy
@@ -63,7 +64,7 @@ local function apart(a, b, today)
         return nil
     end
     if a.part or b.part then return nil end
-    if (x.kind == "todo" or a.one.does.what == "move" or b.one.does.what == "move") and x.date and y.date and x.date ~= y.date then return "for " .. D.short(x.date, today) end
+    if (x.kind == "todo" and not (x.repeats and y.repeats) or a.one.does.what == "move" or b.one.does.what == "move") and x.date and y.date and x.date ~= y.date then return "for " .. D.short(x.date, today) end
     if x.time and y.time and x.time ~= y.time then return "at " .. x.time end
     if x.location and y.location and not (x.maybe_there or y.maybe_there) and not P.same_place(x.location, y.location) then return x.location end
     if x.time == y.time and x.time_to and y.time_to and x.time_to ~= y.time_to then return "until " .. x.time_to end
@@ -128,16 +129,20 @@ end
 
 -- Who keeps it: what is said to change, then what is there as it is, then who only adds something, then the first.
 local RANK = { nothing = 1, add = 2, fill = 2, change = 3, move = 4 }
-local function rank(one) return (one.entry.change or one.entry.old_date) and 0 or RANK[one.does.what] or 5 end
+local function rank(one)
+    if one.entry.change or one.entry.old_date then return 0 end
+    -- (Of two people of one school the one with fewer things that differ is the one that is there.)
+    return (RANK[one.does.what] or 5) + math.min(#(one.does.differs or {}), 9) / 10
+end
 
-function R.one_each(views, known, env, again)
+function R.one_each(views, known, env, again, begin)
     -- What of the hub is not for an entry any more: { [i] = { what `takes` gives, … } }.
     local gone, asked = {}, {}
     local function without(i)
         local out = {}
         for k, v in pairs(known[i]) do out[k] = v end
         local function stays(id, carrier, round, series, name)
-            for _, it in ipairs(gone[i]) do if it.carrier == carrier and (U.int(it.id) == U.int(id) and (carrier == "todo" or not it.round or it.round == round) or it.series and it.series == series or it.name and it.name == low(name)) then return false end end
+            for _, it in ipairs(gone[i]) do if it.carrier == carrier and (U.int(it.id) == U.int(id) and (carrier == "todo" or not it.round or it.round == round) or it.series and it.series == series or it.name and it.name == low(name) and U.int(id):sub(1, 1) ~= "-") then return false end end
             return true
         end
         out.on, out.todos = {}, {}
@@ -176,7 +181,7 @@ function R.one_each(views, known, env, again)
         if does.what ~= "nothing" and it.item and covers(off.does, it, one.entry) then
             local set, fields = does.set or {}, does.fields or {}
             looked[one] = true
-            if not it.part and (does.what == "move" or set.time or set.location or fields.time or fields.location) then
+            if not it.part and (one.entry.on == true or does.what == "move" or set.time or set.location or fields.time or fields.location) then
                 leave(it.i, it, name_of(it) .. (it.item.time and " " .. it.item.time or "") .. " is called off in this letter.")
             else
                 one.does, one.ticked = { what = "nothing" }, false
@@ -202,13 +207,26 @@ function R.one_each(views, known, env, again)
     -- "Ends on 16 February", and something of that name after it: that is a new one. Where the letter only lists it, from 1 to 5
     -- and from 8 to 12 February, it does not end in between: what is off are the days between. (`goes_on`)
     local function look_after(i, looked)
+        local function lasts(v) return v.repeats or v.ends_on or v.change == "for_good" end
         for _, over in ipairs(ends_of(views[i])) do
+            -- With "again from 2 March to 30 March" in it, the 9th is one of these: of the one that is there, or of the new one.
+            local again_from, comes = nil, nil
+            for k, one in ipairs(views) do
+                local v = one.entry
+                if k ~= i and lasts(v) and v.date and v.date > over.on and not v.cancelled and (low(v.title) == low(over.item.name) or low(v.title) == low(views[i].entry.title)) then
+                    if one.does.what == "new" and one.ticked and v.repeats then comes = { v.date, v.repeats_until }
+                    elseif not again_from or v.date < again_from then again_from = v.date end
+                end
+            end
             local goes_on = nil
             for k, one in ipairs({ unpack(views) }) do
                 for _, it in ipairs(k ~= i and not looked[one] and about(one) or {}) do
-                    if it.day and it.day > over.on and same_one(it.item, over.item) and not looked[one] then
-                        if over.for_good or not (one.entry.repeats or one.entry.ends_on or one.entry.change == "for_good") then
+                    local long = lasts(one.entry)
+                    local its = not over.for_good and not long and again_from and it.day and it.day >= again_from
+                    if it.day and it.day > over.on and same_one(it.item, over.item) and not looked[one] and not its then
+                        if over.for_good or not long then
                             looked[one] = true
+                            if not long and comes and it.day >= comes[1] and not (comes[2] and it.day > comes[2]) then known[k] = begin() or known[k] end
                             leave(k, { carrier = it.item.carrier, id = it.item.id, name = low(it.item.name) }, name_of(it.item) .. " ends on " .. D.day_month(over.on) .. " in this letter.")
                             if views[k].does.what == "new" then views[k].does.ended = { id = over.item.id, on = over.on } end
                             goes_on_as(views[k], it.item)

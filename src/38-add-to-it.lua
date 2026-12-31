@@ -118,6 +118,12 @@ A.op("entry_add", function(args, env)
         local undo = next(changes) and A.set_meta(kind, row, changes) or nil
         local under = more and put_under(kind, row, more) or nil
         out = { undo = undo and under and A.one_undo(undo, under) or undo or under }
+        -- What was changed for one time takes place there as well, where it has no place of its own.
+        local along = {}
+        for _, one in ipairs(carrier == "event" and changes.location and FH.rules.event_repeats(row.meta) and A.stand_ins("event", kind, { id = row.id, meta = { repeats = row.meta.repeats } }, env) or {}) do
+            if (one.meta.location or "") == "" then along[#along + 1] = A.set_meta(kind, one, { location = changes.location }) end
+        end
+        if #along > 0 then out.undo = A.undo_with(out.undo, along, true) end
     end
     local kept = photos and FH.memories.keep_beside(env, args, carrier, id, round ~= nil) or nil
     if kept and kept.undo then

@@ -880,6 +880,22 @@ After the twelfth one, which read the changes of the one before:
 - "Moved from the 3rd to the 8th", and the hub's job is for the 18th: that is a question. A shift with only its end printed keeps its beginning.
 - Left as they are: a camp cut down to one day keeps its hour, a day taken out of the middle leaves the hour with the first part, and of two ends in one letter the last one stands.
 
+After the thirteenth one, which read the changes of the one before and more of the rest:
+
+- **A new place alone, "from now on"**, for a block of days of every week with a day taken out, gave "Something went wrong". What is left of that week goes along now.
+- **"17:00 is off, it is at 19:00", read a second time**, took off the one at 19:00. What is called off at another hour than the hub's is a question now, and no question where the letter
+  has the hub's as well.
+- **An end without a beginning** ("school ends at 11:00") stood on the check page and was lost by Save. It goes into the text, for a new event, one that is there, and a shift.
+- **A day in the second of two stretches** was taken for one after the end, and a job in two stretches was there twice. "On the 1st and the 2nd bring a bike" no longer cuts a camp of five days.
+- **A camp and one of its days that is off, in one letter**: the camp was saved with that day, and a second reading put a day back that was off. The other entries of a letter know a camp that
+  it begins, as they did a series.
+- **Two lasting changes in one letter**, read again: the first one was offered for the time of the second. And a lasting change that begins on a day that was changed by hand takes that day along
+  in what was still as before.
+- Another contact person than the hub's is a question, and a new contact where the letter has both.
+- Undo of one line whose entry another line of the letter has removed said "Undone" and did nothing. It says now which one comes first.
+- Left as they are: Undo of a lasting change alone, when a later line of the letter changed one of its days, is refused with the offer to take it back all the same; a series that is deleted by
+  hand between the check and Save becomes single events, and the message says so.
+
 What sixty entries cost, with 300 events and 300 to-dos in the hub: the page 2.6 seconds, Save about 3. With thirty, which is as many as the AI gives at once, the page takes 0.9.
 
 ### With a real model

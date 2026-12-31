@@ -529,6 +529,8 @@ local P = R.parts
 -- what is said of all of it as well.
 function P.some_days(v, item)
     local first, last, till = item.first, item.last or item.first, v.ends_on or v.date
+    -- (One of its last days may be off.)
+    if v.all_there and last and till > last then till = last end
     if item.carrier ~= "event" or not first or not v.date or v.old_date or v.change and v.change ~= "once" or v.date < first or till > last then return nil end
     if v.date > first then return (not v.ends_on or v.time or v.location or v.details or v.bring) and "in" or nil end
     return till < last and "may be" or nil
@@ -537,9 +539,37 @@ end
 function P.not_its_day(v, item)
     return v.kind == "todo" and item.repeats and not v.repeats and v.date and item.date and v.date ~= item.date or nil
 end
+-- "Camp from 1 to 5 February, not on the 3rd", read a second time: the hub has it from the 1st to the 2nd and from the 4th to
+-- the 5th by now. Where each of its days is there or called off in the letter, `all_there` says so, and `begins` is the first
+-- one that is there, when that is a later one.
+function P.without_its_days_off(v, all, known, env)
+    if v.kind ~= "event" or v.shift or v.repeats or v.cancelled or v.old_date or not v.date or not v.ends_on or v.ends_on <= v.date then return v end
+    local off, any, first = {}, false, nil
+    for _, e in ipairs(all) do
+        if e.n ~= v.n and e.kind == v.kind and e.cancelled and not e.out and e.date and low(e.title) == low(v.title) then
+            for i = 0, math.min(e.ends_on and D.diff(e.date, e.ends_on) or 0, 60) do off[D.add(e.date, i)], any = true, true end
+        end
+    end
+    for i = 0, any and math.min(D.diff(v.date, v.ends_on), 60) or -1 do
+        local day, there = D.add(v.date, i), false
+        for _, item in ipairs(known.on[day] or {}) do if same_name(v, item, env.people) and whose_is(item, v, env) ~= "other" then there = true end end
+        if there and not first then first = day end
+        if not there and not off[day] then return v end
+    end
+    v.all_there = first ~= nil or nil
+    if first and first > v.date then v.begins = first end
+    return v
+end
 function P.partly(v, item) return P.some_days(v, item) and v.change ~= nil or P.not_its_day(v, item) end
 -- "10:00", "08:00–12:00" or "until 12:00".
 function P.hours(v) return v.time and v.time .. (v.time_to and "\226\128\147" .. v.time_to or "") or "until " .. v.time_to end
+-- "Ms Berg" is Anna Berg.
+function P.same_person(a, b)
+    local function last(name) return low(name):match("(%S+)%s*$") or "" end
+    return last(a) == last(b)
+end
+-- "Until 12:00.", as a text has it where there is no beginning.
+function P.until_text(v) return "Until " .. v.time_to .. "." end
 -- The days after one and before another; none where these are only a weekend.
 function P.days_between(last, first, today, shift)
     local out, only_weekend = {}, not shift

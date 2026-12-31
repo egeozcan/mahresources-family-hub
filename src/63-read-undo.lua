@@ -66,6 +66,18 @@ local function id_now(kind, id, env)
     return other and not now_of(kind, id) and other or id
 end
 
+-- Whether another line of this letter has taken off what this one had changed: it comes back with that line.
+local function gone_with_another(kind, id, env)
+    for _, line in ipairs(env.reading.saved or {}) do
+        for _, step in ipairs(line.steps or {}) do
+            for _, op in ipairs(step.ops or {}) do
+                if op.op == "recreate" and op.was and U.int(op.was) == U.int(id) and A.stored_as(op.carrier) == kind then return true end
+            end
+        end
+    end
+    return false
+end
+
 -- Runs an undo op on what is there by now. What is gone counts as undone.
 local TARGET = { restore = function(op) return op.kind end, file_back = function() return "resource" end, recipe_undo = function() return "note" end, recipe_back = function() return "note" end, read_unmake = function() return "group" end,
     files_back = function() return "group" end, remove = function(op) return (A.stored_as(op.carrier)) end, entry_unhold = function(op) return (A.stored_as(op.carrier)) end, shop_take_back = function() return "note" end }
@@ -97,7 +109,10 @@ local function take_back(op, anyway, env)
         if op.id then op.id = id_now(TARGET[op.op](op), op.id, env) end
         local id = op.id or op.list
         local row = id and now_of(TARGET[op.op](op), id)
-        if not row then return {} end
+        if not row then
+            if op.op == "restore" and id and gone_with_another(op.kind, id, env) then A.fail(env.one_line and "Another line of this letter took the rest of it off. Take that back first." or "changed") end
+            return {}
+        end
         -- The rounds of a series before some day, and the rest of it is gone by now: there is nothing they could go back into.
         if op.part_of and not now_of(TARGET[op.op](op), id_now(TARGET[op.op](op), op.part_of, env)) then
             if anyway then return {} end
@@ -154,6 +169,7 @@ A.op("read_undo", function(args, env)
     table.sort(list, function(a, b) return a.step.at > b.step.at end)
     reading.back_as = reading.back_as or {}
     env.reading, env.back_as, env.theirs = reading, reading.back_as, S.touched(reading, env)
+    env.one_line = only ~= nil
     local drop, said, stays, left = {}, "", {}, {}
     env.dropping = drop
     for _, one in ipairs(list) do

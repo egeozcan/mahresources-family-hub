@@ -698,6 +698,7 @@ local function entered_already(read, env)
         local meta = row.meta
         local at = (todo and meta.due or meta.date)
         if alike(row) and D.parse(at) and not (D.parse(meta.repeats_until) and D.diff(read.date, meta.repeats_until) < 0)
+            and not (D.parse(read.until_day) and read.until_day < at)
             and (meta.repeats ~= "weekly" or read.repeats ~= "weekly" or D.weekday(at) == D.weekday(read.date)) then
             return " It was there already, " .. (FH.hub.repeats_label(meta.repeats, at, meta.school_days) or "again and again") .. ", so now it is there twice.", row
         end
@@ -3107,7 +3108,8 @@ end
 -- The rounds that were put on another day, when the series they stand in for changes: what ends
 -- before them takes them along, a new name is theirs as well, and so is a new place, where they were in the old one. Of the
 -- rest it is said that they stay as they are. (`env.apart`: { time, location }, each with the ids of those that had one of
--- their own before an earlier step of the same change.)
+-- their own before an earlier step of the same change; `env.on`: until when it is
+-- meant.)
 local function follow(out, rule, kind, row, before, now, env)
     -- The usual day of a round goes along when the series moves to another weekday.
     local shift = now.span == "every" and D.parse(now.date) and D.diff(now.only or before.date, now.date) or 0
@@ -3122,6 +3124,8 @@ local function follow(out, rule, kind, row, before, now, env)
         -- (What is left of a week with a day taken out has no `round` of its own: it is about the days it is on.)
         local its = tostring(one.meta.round or one.meta[rule.field])
         local sooner_one = D.parse(now.only) and its < now.only
+        -- (Of a change for a while only what lies in it is said.)
+        local told = not (env.on and its > env.on)
         local goes = not sooner_one and (new_time or shift % 7 ~= 0) and not now.gone and not renamed and now.person_id == nil and now.with == nil and now.repeats_until == nil and not own.time[one.id] and A.goes_along(one, rule.field, before.time, shift, env)
         local there = new_place and not sooner_one and not own.location[one.id] and (one.meta.location or "") == (before.meta.location or "") and (row.meta.location or A.NONE) or nil
         if goes then
@@ -3132,7 +3136,7 @@ local function follow(out, rule, kind, row, before, now, env)
             local skips = tostring(row.meta.skips or "")
             if goes ~= was and goes >= (row.meta[rule.field] or "") and not skips:find(goes, 1, true) then A.join_undo(undo, A.set_meta(kind, row, { skips = (skips ~= "" and skips .. ", " or "") .. goes })) end
             A.join_undo(undo, A.set_meta(kind, one, changes))
-            moves[#moves + 1] = D.short(goes, env.today)
+            if told then moves[#moves + 1] = D.short(goes, env.today) end
         elseif D.parse(now.repeats_until) and its > now.repeats_until then
             A.join_undo(undo, A.OPS.delete({ carrier = rule.carrier, id = one.id, once = true, along = true }, env).undo)
             gone[#gone + 1] = one
@@ -3144,13 +3148,13 @@ local function follow(out, rule, kind, row, before, now, env)
             -- Where its round is by now (FH.away.carry), or false when there is none any more.
             local at = row.carried and row.carried[one.meta.round]
             local concerns = now.span == "every" and (now.time ~= nil or now.date ~= nil or now.person_id ~= nil or now.with ~= nil) and (at ~= nil or its >= (now.only or env.today))
-            if concerns and not one.meta.round then
+            if (concerns or there) and not one.meta.round then
                 -- (Of a week with a day taken out only that day is another one: a new hour and place are for the others, too.)
                 local changes = { location = there }
                 if new_time and shift == 0 and not own.time[one.id] and (one.meta.time or "") == (before.time or "") then changes.time, changes.time_to = row.meta.time or A.NONE, row.meta.time_to or one.meta.time_to and A.NONE or nil end
                 if next(changes) then
                     A.join_undo(undo, A.set_meta(kind, one, changes))
-                    moves[#moves + 1] = D.short(its, env.today)
+                    if told then moves[#moves + 1] = D.short(its, env.today) end
                 else stay[#stay + 1] = one end
             elseif concerns or there then
                 local round, changes, owner = at or at == nil and D.add(one.meta.round, shift) or one.meta.round, { location = there }, nil
@@ -3172,7 +3176,7 @@ local function follow(out, rule, kind, row, before, now, env)
                 end
                 -- (What is like that already does not stay behind.)
                 local same_now = shift == 0 and now.person_id == nil and now.with == nil and now.repeats == nil and (not new_time or one.meta.time == row.meta.time) and (not new_place or there or one.meta.location == row.meta.location)
-                if there and same_now then moves[#moves + 1] = D.short(one.meta[rule.field], env.today)
+                if there and same_now then moves[#moves + 1] = told and D.short(one.meta[rule.field], env.today) or nil
                 elseif there and not FH.util.contains(along, one) then along[#along + 1] = one end
                 if not same_now and not FH.util.contains(along, one) and not FH.util.contains(timed, one) then stay[#stay + 1] = one end
                 local usual = D.short(round):match("^%a+") .. (row.meta.time and (" " .. row.meta.time) or "")
