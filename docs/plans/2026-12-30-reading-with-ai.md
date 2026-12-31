@@ -812,6 +812,23 @@ After the seventh one:
 - An account that is limited to one child could not save a photo with what is nobody's. It belongs to that child's part now, also from the box.
 - Without JavaScript the read page says that it needs it, and a letter that is sent nevertheless does not end up in the address.
 
+After the eighth one:
+
+- **"New training times: Tuesdays 16:30, Thursdays 18:00."** The AI calls both a change. Where the hub knew one of them or none, the second took the place of
+  the first, and one weekday was gone without a question. Entries of one letter that are on different weekdays stand beside each other now: each is about
+  the series that is nearest to it, and what is left over is new. Where the second begins weeks later it may be instead of the first or as well,
+  so that is a question.
+- **"From 18:30 on Thursdays"** goes to Thursday's series when the hub has one on Tuesdays too, also when that Thursday is a day off.
+- **"In hall 2 for three weeks"** with one series every week and one every second week gave both the rhythm of the first. Each keeps its own.
+- **Save writes in an order that cannot fail**: what is new, then days off and single days, then what changes for good, by its day. "Thursday goes to Friday" and
+  "two weeks off" in one letter were refused, in whichever order they stood.
+- **What the parent has answered counts for the rest of the letter.** "Tuesday, 6 January" is one of two days; the change further down went by the one not chosen.
+- "The dentist moves to the 23rd", and it is there on the 23rd already: the address and what to bring were lost. They go with the one that is there.
+- **What is off for one child is off for all who are in that entry**, and the page says so: "That takes it off for Theo as well."
+- **In the box, a pasted letter is longer than its field**, and its hidden end follows the field now: a second paste, something written over it, an undo. Signed out
+  meanwhile, what was changed on the check page is kept on the device and sent the next time.
+- Several thousand random letters were compared again: the same letter by the same name and by one that is only similar, in one piece and in several.
+
 What sixty entries cost, with 300 events and 300 to-dos in the hub: the page 2.6 seconds, Save about 3. With thirty, which is as many as the AI gives at once, the page takes 0.9.
 
 ### With a real model

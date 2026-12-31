@@ -153,28 +153,17 @@ local function kept_before(reading, env)
     return out
 end
 
--- What is about single rounds of a series is saved before the series itself changes: afterwards they are not among its days.
--- Of two changes the one that begins first comes first: "from 22 February in hall 2" leaves "in April in hall 3" alone.
+-- What is new comes first: another entry may be about what this letter begins. What is about single rounds of a series is saved
+-- before the series itself changes: afterwards they are not among its days. Of two changes the one that begins first comes
+-- first: "from 22 February in hall 2" leaves "in April in hall 3" alone. Else as the letter has it.
 local function in_order(todo)
-    local out = {}
-    for _, one in ipairs(todo) do
-        local at, item = #out + 1, one.does.item
-        for i = #out, 1, -1 do
-            local does = out[i].does
-            if item and does.what == "series" and does.item.carrier == item.carrier and (does.item.id == item.id or does.item.series and does.item.series == item.series)
-                and (one.does.what ~= "series" or one.does.from < does.from) then at = i end
-        end
-        table.insert(out, at, one)
-    end
-    -- What changes a series that this letter begins comes after all that is new.
-    local first, last = {}, {}
-    for _, one in ipairs(out) do
-        local item = one.does.item
-        local to = item and U.int(item.id):sub(1, 1) == "-" and last or first
-        to[#to + 1] = one
-    end
-    for _, one in ipairs(last) do first[#first + 1] = one end
-    return first
+    local at = {}
+    for i, one in ipairs(todo) do at[one] = { one.does.what == "new" and 1 or one.does.what == "series" and 3 or 2, one.does.what == "series" and one.does.from or "", i } end
+    table.sort(todo, function(a, b)
+        for i, x in ipairs(at[a]) do if x ~= at[b][i] then return x < at[b][i] end end
+        return false
+    end)
+    return todo
 end
 
 -- Everything there is to know before the first write: { view, open, todo = the entries, files = for each file its entry }.

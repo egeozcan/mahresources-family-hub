@@ -2148,4 +2148,183 @@ do -- A shift on another day now: only that one goes, and the new one has its ho
   eq(view_of(id).entries[1].notices[1].text, "Moved from Sat 9 Jan; the hub has no such shift on that day.", "one that the hub does not have is said")
 end
 
+do -- "New training times", several weekdays in one letter, and what else goes with what is there.
+  local function football(more)
+    local out = { title = "Football", about = { "Theo" } }
+    for k, v in pairs(more) do out[k] = v or nil end
+    return out
+  end
+  local function days(from, to) local out = {} for _, row in ipairs(lib.rows) do if row.categoryId == category("event") then
+    for i = 0, FH.dates.diff(from, to) do
+      local day, m = FH.dates.add(from, i), row.meta
+      if m.repeats and day >= m.date and FH.dates.next_round(m.date, m.repeats, day, m.skips, m.repeats_until) == day or not m.repeats and m.date == day then out[#out + 1] = day:sub(6) .. " " .. tostring(m.time) .. (m.location and " " .. m.location or "") end
+    end
+  end end table.sort(out) return table.concat(out, ", ") end
+  local function texts(id, n) local out = {} for i, note in ipairs(view_of(id).entries[n or 1].notices) do out[i] = note.text end return table.concat(out, " / ") end
+  local function labels(id, n, key)
+    for _, note in ipairs(view_of(id).entries[n].notices) do if note.key == key then local out = {} for i, c in ipairs(note.choices) do out[i] = c.label .. (c.chosen and "*" or "") end return table.concat(out, " | ") end end
+    return nil
+  end
+  -- Saves an entry list, says what is there then, and takes it back.
+  local function then_there(what, entries, from, to, want, before_save)
+    local before = dump()
+    local id = letter(entries)
+    if before_save then before_save(id) end
+    local out, status = save(id)
+    eq(status, 200, what .. ": " .. tostring(out.error))
+    eq(days(from, to), want, what)
+    undo(id)
+    eq(dump(), before, what .. ": and back")
+    return id
+  end
+  local function tuesday(more) return event(101, "Football", "2026-10-06", more) end
+
+  -- Tuesday and Thursday, each called a change or not, and the hub knows Tuesday, Thursday, both or none: both are there.
+  local TWO = "01-12 16:30, 01-14 18:00, 01-19 16:30, 01-21 18:00"
+  for marks = 0, 3 do
+    for known = 0, 3 do
+      for order = 1, 2 do
+        reset()
+        if known % 2 == 1 then event(101, "Football", "2026-10-06", { repeats = "weekly", time = "16:30", owner = THEO }) end
+        if known >= 2 then event(102, "Football", "2026-10-08", { repeats = "weekly", time = "18:00", owner = THEO }) end
+        local tue = football({ date = "2027-01-12", weekday = "tuesday", repeats = "weekly", time = "16:30", change = marks % 2 == 1 and "for_good" })
+        local thu = football({ date = "2027-01-14", weekday = "thursday", repeats = "weekly", time = "18:00", change = marks >= 2 and "for_good" })
+        local id = letter(order == 1 and { tue, thu } or { thu, tue })
+        local what = "marks " .. marks .. ", known " .. known .. ", order " .. order
+        falsy(view_of(id).open, what .. ": nothing to ask")
+        if known < 3 then eq(select(2, save(id)), 200, what) end
+        eq(days("2027-01-10", "2027-01-22"), TWO, what)
+      end
+    end
+  end
+  -- Another hour on Tuesdays, and Thursday is new.
+  reset()
+  tuesday({ repeats = "weekly", time = "17:00", owner = THEO })
+  local TUE, THU = football({ date = "2027-01-12", weekday = "tuesday", repeats = "weekly", time = "16:30", change = "for_good" }), football({ date = "2027-01-14", weekday = "thursday", repeats = "weekly", time = "18:00", change = "for_good" })
+  then_there("new times", copies(TUE, THU), "2027-01-10", "2027-01-22", TWO)
+  -- (Also where the letter leaves out that Thursday is every week.)
+  local short = copies(TUE, THU)
+  short[2].repeats = nil
+  then_there("new times, said shortly", short, "2027-01-10", "2027-01-22", TWO)
+  -- Both have other hours: each entry is about its own weekday.
+  event(102, "Football", "2026-10-08", { repeats = "weekly", time = "17:00", owner = THEO })
+  then_there("both at another hour", copies(TUE, THU), "2027-01-10", "2027-01-22", TWO)
+  then_there("only Thursday's", copies(THU), "2027-01-10", "2027-01-22", "01-12 17:00, 01-14 18:00, 01-19 17:00, 01-21 18:00")
+  -- What is there and not in the letter may be what goes: she says so.
+  reset()
+  event(103, "Football", "2026-10-09", { repeats = "weekly", time = "17:00", owner = THEO })
+  local id = letter(copies(TUE, THU))
+  for n = 1, 2 do eq(labels(id, n, "series"), "From then on | Only this time | As well | Leave it out", "Friday's is not taken for one of them") end
+  -- "Tuesdays, and from February on Thursdays": instead, or as well?
+  reset()
+  local LATER = football({ date = "2027-02-04", weekday = "thursday", repeats = "weekly", time = "18:00", change = "for_good" })
+  id = letter(copies(football({ date = "2027-01-12", weekday = "tuesday", repeats = "weekly", time = "16:30" }), LATER))
+  eq(texts(id, 2), q("Football") .. ", every Tue 16:30: from Thu 4 Feb every Thu 18:00.", "")
+  eq(labels(id, 2, "series"), "From then on | Only this time | As well | Leave it out", "that is for her to say")
+  press(id, 2, "series", "From then on")
+  eq(select(2, save(id)), 200, "")
+  eq(days("2027-01-25", "2027-02-12"), "01-26 16:30, 02-04 18:00, 02-11 18:00", "instead")
+
+  -- In another hall for three weeks, and one is every week and the other every two: each keeps its own.
+  reset()
+  event(101, "Football", "2026-10-05", { repeats = "biweekly", time = "17:00", location = "Gym", owner = THEO })
+  event(102, "Football", "2026-10-07", { repeats = "weekly", time = "17:00", location = "Gym", owner = THEO })
+  local HALL = football({ date = "2027-02-08", ends_on = "2027-02-26", location = "Hall 2", change = "once" })
+  then_there("two rhythms", copies(HALL), "2027-02-01", "2027-03-08",
+    "02-03 17:00 Gym, 02-08 17:00 Hall 2, 02-10 17:00 Hall 2, 02-17 17:00 Hall 2, 02-22 17:00 Hall 2, 02-24 17:00 Hall 2, 03-03 17:00 Gym, 03-08 17:00 Gym")
+  HALL.title = "Football training"
+  then_there("two rhythms, by another name", copies(HALL), "2027-02-01", "2027-03-03",
+    "02-03 17:00 Gym, 02-08 17:00 Gym, 02-10 17:00 Hall 2, 02-17 17:00 Hall 2, 02-22 17:00 Gym, 02-24 17:00 Hall 2, 03-03 17:00 Gym", function(one) press(one, 1, "series", q("Football") .. ", every Wed 17:00") end)
+
+  -- Thursday's goes to Fridays, and two weeks are off, in whatever order.
+  reset()
+  tuesday({ repeats = "weekly", time = "17:00", owner = THEO })
+  event(102, "Football", "2026-10-08", { repeats = "weekly", time = "17:00", owner = THEO })
+  local FRIDAYS, OFF = football({ date = "2027-01-29", old_date = "2027-01-28", weekday = "friday", repeats = "weekly", time = "17:00", change = "for_good" }), football({ date = "2027-02-08", ends_on = "2027-02-19", cancelled = true })
+  for _, entries in ipairs({ copies(FRIDAYS, OFF), copies(OFF, FRIDAYS) }) do
+    then_there("another weekday and two weeks off", entries, "2027-01-25", "2027-02-26", "01-26 17:00, 01-29 17:00, 02-02 17:00, 02-05 17:00, 02-23 17:00, 02-26 17:00")
+  end
+  -- And what is off is also what the letter begins further down.
+  reset()
+  tuesday({ repeats = "weekly", time = "17:00", owner = THEO })
+  then_there("off before it begins", { football({ date = "2027-02-01", ends_on = "2027-02-12", cancelled = true }), football({ date = "2027-01-07", weekday = "thursday", repeats = "weekly", time = "17:00" }) }, "2027-01-25", "2027-02-18",
+    "01-26 17:00, 01-28 17:00, 02-16 17:00, 02-18 17:00", function(one) press(one, 2, "series", "As well") end)
+
+  -- The letter says Tuesday, and 6 January is a Wednesday. What changes in it goes by what she has answered.
+  reset()
+  local BEGIN = football({ date = "2027-01-06", weekday = "tuesday", repeats = "weekly", time = "17:00", location = "Hall 1" })
+  then_there("the day that she has chosen", copies(BEGIN, football({ date = "2027-02-01", location = "Hall 2", change = "for_good" })), "2027-01-26", "2027-02-10", "01-26 17:00 Hall 1, 02-02 17:00 Hall 2, 02-09 17:00 Hall 2",
+    function(one) press(one, 1, "weekday", "Tue 5 Jan") end)
+  then_there("and a week off", copies(BEGIN, football({ date = "2027-02-01", ends_on = "2027-02-05", cancelled = true })), "2027-01-26", "2027-02-10", "01-26 17:00 Hall 1, 02-09 17:00 Hall 1",
+    function(one) press(one, 1, "weekday", "Tue 5 Jan") end)
+
+  -- Moved to a day where it is already: what else the letter says goes with that one.
+  reset()
+  event(103, "Dentist", "2027-02-16", { time = "09:00", owner = THEO })
+  event(104, "Dentist", "2027-02-23", { time = "11:00", owner = THEO })
+  local before = dump()
+  local MOVED = { title = "Dentist", about = { "Theo" }, date = "2027-02-23", old_date = "2027-02-16", change = "once", time = "11:00", location = "Example Street 9", bring = { "insurance card" }, details = "Second floor, ring twice." }
+  for _, case in ipairs({ { "Take it off", 1 }, { "Leave it", 2 } }) do
+    id = letter(copies(MOVED))
+    eq(texts(id):match("^[^/]*%?"), q("Dentist") .. " is on Tue 23 Feb already, at 11:00. New: Example Street 9, what to bring, more about it. What about Tue 16 Feb?", "")
+    press(id, 1, "old", case[1])
+    eq(select(2, save(id)), 200, "")
+    local row = W.find("group", 104)
+    eq(row.meta.location, "Example Street 9", case[1])
+    truthy(row.description:find("ring twice", 1, true) and row.description:find("insurance card", 1, true), case[1] .. ": " .. tostring(row.description))
+    local dentists = 0
+    for _, one in ipairs(lib.rows) do if one.name == "Dentist" then dentists = dentists + 1 end end
+    eq(dentists, case[2], case[1] .. ": the old one")
+    undo(id)
+    eq(dump(), before, "")
+  end
+
+  -- "From Thursday 28 January", which is off anyway: that is Thursday's from the next one on, and never Friday's.
+  reset()
+  tuesday({ repeats = "weekly", time = "17:00", location = "Gym", owner = THEO })
+  event(102, "Football", "2026-10-08", { repeats = "weekly", time = "17:00", location = "Gym", skips = "2027-01-28", owner = THEO })
+  event(103, "Football", "2026-10-09", { repeats = "weekly", time = "17:00", location = "Gym", owner = THEO })
+  then_there("a Thursday that is off", { football({ date = "2027-01-28", weekday = "thursday", location = "Hall 2", change = "for_good" }) }, "2027-01-26", "2027-02-05",
+    "01-26 17:00 Gym, 01-29 17:00 Gym, 02-02 17:00 Gym, 02-04 17:00 Hall 2, 02-05 17:00 Gym")
+  then_there("the same, said by its time", { football({ date = "2027-01-28", repeats = "weekly", time = "17:00", location = "Hall 2", change = "for_good" }) }, "2027-01-26", "2027-02-05",
+    "01-26 17:00 Gym, 01-29 17:00 Gym, 02-02 17:00 Gym, 02-04 17:00 Hall 2, 02-05 17:00 Gym")
+  -- By a name that is only similar she is asked about Thursday's, and in a time in which Friday's is not at all nobody asks for it.
+  id = letter({ { title = "Football training", about = { "Theo" }, date = "2027-02-04", weekday = "thursday", location = "Hall 2", change = "for_good" } })
+  eq(texts(id), q("Football") .. ", every Thu 17:00: from Thu 4 Feb Hall 2 instead of Gym.", "Thursday's")
+  eq(labels(id, 1, "series"), "From then on | Only this time | As well | Leave it out", "and it is a question")
+  id = letter({ { title = "Football training", about = { "Theo" }, date = "2027-02-02", ends_on = "2027-02-11", location = "Hall 2", change = "once" } })
+  eq(labels(id, 1, "series"), "All of them | " .. q("Football") .. ", every Tue 17:00 | " .. q("Football") .. ", every Thu 17:00 | " .. q("Football") .. ", every Fri 17:00 | As well | Leave it out", "")
+  W.find("group", 103).meta.skips = "2027-02-05"
+  id = letter({ { title = "Football training", about = { "Theo" }, date = "2027-02-02", ends_on = "2027-02-11", location = "Hall 2", change = "once" } })
+  eq(labels(id, 1, "series"), "Both | " .. q("Football") .. ", every Tue 17:00 | " .. q("Football") .. ", every Thu 17:00 | As well | Leave it out", "")
+  -- "In hall 2 from Thursday on, and not on that day": only this time is no contradiction to be refused.
+  reset()
+  tuesday({ repeats = "weekly", time = "17:00", location = "Gym", owner = THEO })
+  id = letter({ football({ date = "2027-01-12", repeats = "weekly", location = "Hall 2", change = "for_good", not_on = { "2027-01-12", "2027-01-19" } }) })
+  press(id, 1, "series", "Only this time")
+  eq(select(2, save(id)), 200, "")
+  eq(days("2027-01-10", "2027-01-27"), "01-12 17:00 Hall 2, 01-26 17:00 Gym", "")
+
+  -- For Lena, and Theo is there with her.
+  reset()
+  tuesday({ repeats = "weekly", time = "17:00", owner = THEO, with = "Lena" })
+  id = letter({ { title = "Football", about = { "Lena" }, date = "2027-01-12", cancelled = true } })
+  eq(texts(id), "Called off: " .. q("Football") .. ", Tue 12 Jan. / That takes it off for Theo as well.", "it is off for both")
+  id = letter({ { title = "Football", about = { "Lena" }, date = "2027-01-12", weekday = "tuesday", repeats = "weekly", time = "18:00", change = "for_good" } })
+  truthy(texts(id):find("That changes it for Theo as well.", 1, true), texts(id))
+  id = letter({ { title = "Football", about = { "Lena", "Theo" }, date = "2027-01-12", cancelled = true } })
+  falsy(texts(id):find("as well", 1, true), "nobody else")
+  -- Begun for both in the same letter, and changed for one.
+  reset()
+  id = letter({ { title = "Rowing", about = { "Theo", "Lena" }, date = "2027-01-05", weekday = "tuesday", repeats = "weekly", time = "17:00" }, { title = "Rowing", about = { "Lena" }, date = "2027-01-19", cancelled = true } })
+  eq(texts(id, 2), "Called off: " .. q("Rowing") .. ", Tue 19 Jan. / That takes it off for Theo as well.", "Lena goes along there")
+
+  -- "No football training for two weeks", and there is a football of that name and one that is only football.
+  reset()
+  tuesday({ repeats = "weekly", time = "17:00", owner = THEO })
+  event(102, "Football training", "2026-10-08", { repeats = "weekly", time = "17:00", owner = THEO })
+  id = letter({ { title = "Football training", about = { "Theo" }, date = "2027-02-08", ends_on = "2027-02-19", cancelled = true } })
+  eq(texts(id), "Called off: " .. q("Football training") .. ", Thu 11 Feb and Thu 18 Feb. / " .. q("Football") .. ", 17:00, Theo, stays as it is.", "what is not meant is said")
+end
+
 H.finish()

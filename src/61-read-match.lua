@@ -513,6 +513,6 @@ function R.match_paper(e, known, env)
     return out
 end
 
-for name, fn in pairs({ next_of = next_of, same_end = same_end, stretch = stretch, low = low, meta = meta, day_of = day_of, code = code, same_name = same_name, same_place = same_place, elsewhere = elsewhere, same_number = same_number, same_code = same_code, coming = coming, series_of = series_of, takes_place = takes_place }) do
+for name, fn in pairs({ next_of = next_of, same_end = same_end, stretch = stretch, low = low, meta = meta, day_of = day_of, code = code, same_name = same_name, whose_is = whose_is, same_place = same_place, elsewhere = elsewhere, same_number = same_number, same_code = same_code, coming = coming, series_of = series_of, takes_place = takes_place }) do
     R.parts[name] = fn
 end

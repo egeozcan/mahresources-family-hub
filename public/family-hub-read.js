@@ -22,7 +22,7 @@
     }).catch(() => null);
     if (!response || [502, 503, 504].includes(response.status)) throw Object.assign(new Error('The connection was lost. Try again.'), { lost: true });
     const answer = await response.json().catch(() => null);
-    if (!response.ok || !answer) throw Object.assign(new Error(answer?.error || 'The server did not accept that. Reload the page and try again.'), { answer, status: response.status });
+    if (!response.ok || !answer) throw Object.assign(new Error(answer?.error || 'The server did not accept that. Reload the page and try again.'), { answer, status: response.status, away: response.status === 401 || response.redirected });
     return answer;
   }
 
@@ -83,19 +83,53 @@
       const photos = byId('fh-capture-photos');
       const button = byId('fh-capture-read');
       // What was pasted, with its lines. The field shows it in one line and cuts a letter off at 1,000 characters: `shown`
-      // is what it made of it, and `cut` what it has no room for.
+      // is what it made of it, and `cuts` what it had no room for: { at, left, text, glued }, where in the field it was cut
+      // off, how many of the letters right before that are still there, and whether it was in the middle of a word.
+      const NEAR = 20;
       let pasted = '';
       let shown = '';
-      let cut = '';
+      let cuts = [];
+      let whole = [];
+      let last = '';
+      // While something is pasted: what is to be done once the field has it.
+      let settle = null;
       let first = null;
-      // What was changed in the field since then counts: a sentence that was taken out is not to go.
-      const words = () => {
-        if (line.value === shown) return pasted;
-        // (It may be cut in the middle of a word.)
-        const goesOn = cut && line.value.endsWith(shown.slice(-9));
-        return `${line.value.split(' / ').join('\n')}${cut && !goesOn ? '\n' : ''}${cut}`.trim();
+      const forget = () => { pasted = shown = ''; cuts = whole = []; settle = null; };
+      // The cuts after `more` letters were put where `from` to `to` were. The end of a letter goes with what stands before
+      // it: when that is taken out, written over or undone, it is not to go either.
+      const moved = (from, to, more) => cuts.map((one) => {
+        const taken = Math.max(0, Math.min(to, one.at) - Math.max(from, one.at - one.left));
+        const at = from >= one.at ? one.at : to < one.at ? one.at + more - (to - from) : from;
+        return { ...one, at, left: one.left - taken, glued: one.glued && !taken };
+      }).filter(({ left }) => left > 0);
+      const follow = () => {
+        settle?.();
+        const now = line.value;
+        if (now === last) return;
+        const most = Math.min(now.length, last.length);
+        let from = 0;
+        while (from < most && now[from] === last[from]) from += 1;
+        let same = 0;
+        while (same < most - from && now[now.length - 1 - same] === last[last.length - 1 - same]) same += 1;
+        cuts = now === shown ? whole : moved(from, last.length - same, now.length - same - from);
+        last = now;
       };
-      const forget = () => { pasted = shown = cut = ''; };
+      // What the field says, with these texts where they belong.
+      const put = (texts) => {
+        const field = (from, to) => line.value.slice(from, to).split(' / ').join('\n');
+        let out = '';
+        let from = 0;
+        for (const { at, till = at, text, glued } of texts) {
+          out += `${field(from, at)}${glued ? '' : '\n'}${text}\n`;
+          from = till;
+        }
+        return (out + field(from)).trim();
+      };
+      // What was changed in the field since then counts.
+      const words = () => {
+        follow();
+        return line.value === shown ? pasted : put(cuts);
+      };
       // The end of `text` behind as many letters as `part` has.
       const behind = (text, part) => {
         let left = part.replace(/\s/g, '').length;
@@ -115,21 +149,27 @@
         const text = (event.clipboardData?.getData('text') ?? '').trim();
         if (!text || !pasted && text.length <= 300 && text.split('\n').length < 5) return;
         const { value, selectionStart: from, selectionEnd: to } = line;
-        const [before, after] = [value.slice(0, from), value.slice(to)];
-        const behindAll = from === value.length;
-        // Written over what is in the field, to its end: what it had no room for goes with it.
-        if (!behindAll && !after) cut = '';
-        const all = (behindAll ? [words(), text] : [before, text, after, cut]).map((one) => one.trim()).filter(Boolean).join('\n');
-        // What the field takes of it is there after the event.
-        setTimeout(() => {
-          const rest = event.defaultPrevented ? '' : behind(text, line.value.slice(before.length, line.value.length - after.length));
-          cut = (behindAll ? [cut, rest] : [rest, cut]).filter(Boolean).join('\n');
-          pasted = all;
-          shown = line.value;
+        const before = words();
+        cuts = moved(from, to, 0);
+        settle = () => {
+          settle = null;
+          last = line.value;
+          const till = last.length - (value.length - to);
+          const rest = event.defaultPrevented ? '' : behind(text, last.slice(from, till));
+          const early = cuts.filter(({ at }) => at <= from);
+          const late = cuts.filter(({ at }) => at > from).map((one) => ({ ...one, at: one.at + till - from }));
+          pasted = from === value.length ? `${before}\n${text}`.trim() : put([...early, { at: from, till, text }, ...late]);
+          if (rest) early.push({ at: till, left: Math.min(NEAR, till - from || till) || 1, text: rest, glued: till > from });
+          cuts = whole = [...early, ...late];
+          shown = last;
           showWay();
-        });
+        };
+        // (A field that is full takes nothing and says nothing.)
+        setTimeout(() => settle?.());
       }, true);
+      line.addEventListener('beforeinput', ({ inputType }) => { if (inputType !== 'insertFromPaste') settle?.(); });
       line.addEventListener('input', () => {
+        follow();
         if (line.value.trim()) return;
         forget();
         showWay();
@@ -487,6 +527,10 @@
           } catch (error) {
             if (error.lost || error.status >= 500) {
               setLost(true);
+              return false;
+            }
+            if (error.away) {
+              hub.say(`You are signed out. ${kept ? 'What you changed is kept on this device, and sent when you open this page again.' : 'Leave this page open and sign in in another tab, or what you changed is lost.'}`, { bad: true });
               return false;
             }
             waiting = waiting.slice(some.length);

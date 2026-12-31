@@ -224,12 +224,13 @@ local function not_on(out, item, days, env)
     return #left > 0 and join(out, { message = "Not on " .. FH.shopping.names(left) .. "." }) or out
 end
 
-function DO.add(_, does, files, env)
+function DO.add(v, does, files, env)
     local item, only, key = round_of(does, env)
     local f = does.fields or {}
     local out = add(item, only, f, env) or {}
     if f.repeats_until then out = join(out, A.OPS.move({ rule = item.rule, id = item.id, span = "every", repeats_until = f.repeats_until }, env)) end
     out = not_on(out, item, f.not_on, env)
+    if does.off then out = join(out, DO.off(v, does.off, nil, env)) end
     return with_files(out, item.carrier, went_to(out, item, only, key, env), files, env)
 end
 

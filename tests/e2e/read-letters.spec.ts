@@ -191,6 +191,19 @@ test('without a connection it is kept on the device, and sent when there is one'
   await ctx.close();
 });
 
+test('signed out meanwhile, she changes it all the same, and it is there once she is signed in', async ({ browser }) => {
+  const { ctx, page } = await own(browser, reading!);
+  const url = await toCheck(page, reading!.ai, letter(false), { files: photo });
+  const cookies = await ctx.cookies();
+  await ctx.clearCookies();
+  await page.uncheck('#read-2-on');
+  await expect(page.locator('#fh-toast')).toContainText('You are signed out. What you changed is kept on this device');
+  await ctx.addCookies(cookies);
+  await Promise.all([change(page), page.goto(url)]);
+  await expect(page.locator('#read-2-on')).not.toBeChecked();
+  await ctx.close();
+});
+
 test('what cannot be used is said at its field, and holds Save', async ({ browser }) => {
   const { ctx, page } = await own(browser, reading!);
   await toCheck(page, reading!.ai, { letter: 'Receipt', entries: [{ n: 1, kind: 'receipt', title: 'Receipt Example Drugstore', date: day(-1), day_from: 'full', amount: 12.5, store: 'Example Drugstore', files: [1] }] }, { files: photo });
@@ -317,6 +330,41 @@ test('what is changed in a pasted text is what goes out', async ({ browser }) =>
   expect(text).not.toContain('First of all');
   expect(text.match(/We look at many things\./g)).toHaveLength(60);
   expect(text.match(/The end of the letter\./g)).toHaveLength(1);
+
+  // Behind it something else is pasted, and both go whole.
+  await page.goto(HUB_PATH);
+  await line.fill('');
+  await paste(long);
+  await paste('And from the club: football is off.');
+  await line.fill((await line.inputValue()).replace('First of all: ', ''));
+  text = await sent();
+  expect(text.match(/We look at many things\./g)).toHaveLength(60);
+  expect(text).toMatch(/The end of the letter\.\s+And from the club: football is off\./);
+
+  // What the field has no room for is not to be seen there. It goes when what stands before it is written over, undone or
+  // taken out.
+  const others: [string, () => Promise<void>][] = [
+    ['Dentist Theo tomorrow 9:00', async () => { await line.selectText(); await page.keyboard.type('Dentist Theo tomorrow 9:00'); }],
+    ['Only for Theo.', async () => { await page.keyboard.press('ControlOrMeta+Z'); }],
+    ['Only for Theo. First of all', async () => {
+      await line.evaluate((el: HTMLInputElement) => el.setSelectionRange('Only for Theo. First of all'.length, el.value.length));
+      await page.keyboard.press('Delete');
+    }],
+    ['And from the club: football is off.', async () => { await line.selectText(); await paste('And from the club: football is off.'); }],
+  ];
+  for (const [stays, change] of others) {
+    await page.goto(HUB_PATH);
+    await line.fill('');
+    await line.pressSequentially('Only for Theo.');
+    await line.press('Space');
+    await paste(long);
+    await change();
+    await expect(line).toHaveValue(new RegExp(`${stays}\\s?$`));
+    text = await sent();
+    expect(text).toContain(stays);
+    expect(text).not.toContain('We look at many things.');
+    expect(text).not.toContain('The end of the letter.');
+  }
 
   // Untouched it goes as it was written, line by line.
   await page.goto(HUB_PATH);
