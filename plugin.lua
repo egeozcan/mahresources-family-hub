@@ -47906,12 +47906,14 @@ local function named(name) return { title = name, kind = "event" } end
 -- nil when it has something under this very name.
 local function candidates(v, known, env)
     local out, theirs, from = {}, false, v.date or env.today
+    -- ("Kindergarten" at 8:00, and "Day care" is at 8:00 on that day.)
+    local function at_its_hour(item) return v.kind == "event" and v.time ~= nil and v.date ~= nil and item.repeats and item.time == v.time and P.next_of(item, v.date) == v.date end
     local function add(item, list)
         local whose = P.whose_is(item, v, env)
         if whose == "other" or R.shift_of(item.name, nil, env.people) then return true end
         if P.same_name(v, item, env.people) then return false end
         local over = item.until_day and item.until_day < from and (P.meta(item.row or {}).series or "") == ""
-        if over or item.done or (known.named or {})[P.low(item.name)] or not R.shares(v.title, item.name, env.people) then return true end
+        if over or item.done or (known.named or {})[P.low(item.name)] or not R.shares(v.title, item.name, env.people) and not at_its_hour(item) then return true end
         local one = nil
         for _, other in ipairs(out) do if P.same_name(named(other.name), item, env.people) then one = other end end
         if not one then
@@ -48027,7 +48029,8 @@ function P.called(all, known, env)
     for _, v in ipairs(all) do
         local said = title_of(v)
         -- (Six dates of a course are not asked about six times, either.)
-        local often = said and by[said].n > 2
+        -- (And what is closed on six days is asked about there.)
+        local often = said and by[said].n > 2 and not P.closed_name(v)
         if said and (v.repeats or v.change == "for_good" or v.cancelled and v.weekday or often or v.ends_on and v.date and v.ends_on > v.date and not v.cancelled) then
             local found, any = candidates(v, known, env), often
             for i, one in ipairs(found or {}) do if i <= MOST and decides(v, one) then any = true end end
@@ -49994,6 +49997,8 @@ local function look_at_same(look, item, env, sure, all)
         if choices[1].does.what == "nothing" then choices[1].label = sure and "Leave it" or "Yes, it is" end
         text = text .. " In the letter it is " .. hers.short .. "'s."
     end
+    -- "Project week, 1 to 5 February", at the hour of what comes on the first of these days only.
+    if not sure and P.first_of_them(v, item) and does.what ~= "nothing" then choices[1].label = "Change only " .. D.short(v.date, today) end
     local taken = look.ask("there", text, choices)
     -- ("Pay 68 euros", and there it is "Pay 62 euros".)
     if taken and taken.value ~= "new" and P.other_number(v.title, item.name) then
@@ -50043,6 +50048,18 @@ function P.names_of(items, env)
     local names = {}
     for i, item in ipairs(items) do names[i] = named({ name = item.name, owner_id = item.owner_id }, env) end
     return "In the hub already: " .. FH.shopping.names(names) .. "."
+end
+
+-- Whether an entry is about several days of what comes again and again, of which only the first is looked at here, and whether
+-- it comes again itself, in another way than what is there or only from a later day on.
+function P.first_of_them(v, item)
+    return v.kind == "event" and item.repeats and not v.repeats and v.ends_on and v.date and v.ends_on > v.date and not (item.last and item.last > (item.first or item.date)) or false
+end
+function P.not_from_now(v, item, today)
+    if v.kind ~= "event" or not v.repeats or not v.date or not item.repeats then return false end
+    -- (`item` is the round of that day.)
+    local next_one = D.next_round(day_of(meta(item.row or {}).date) or item.date, item.repeats, today, nil, item.until_day)
+    return v.repeats ~= item.repeats or next_one ~= nil and next_one < v.date
 end
 
 -- What comes on the day, or on any day of that name: sure, likely, several, or something else.
@@ -50098,16 +50115,20 @@ local function look_for_same(look, known, env)
                 local as_it_ends = FH.util.copy(v)
                 as_it_ends.time_to = v.time_to or P.its_end(v, item, known)
                 local new = compare(as_it_ends, item, today, P.partly(v, item))
-                choices[i] = { value = value_of("add", item, m.others), label = "It is " .. (#m.others == 1 and "this one" or quoted(item.name)), does = add_to(v, item, new),
+                local it_is = { value = value_of("add", item, m.others), label = "It is " .. (#m.others == 1 and "this one" or quoted(item.name)), does = add_to(v, item, new),
                     tells = (new.other or new.news) and quoted(item.name) .. ": " .. (new.other or "") .. (new.other and new.news and ", " or "") .. (new.news and "new " .. new.news or "") .. "." or nil }
                 if #m.others == 1 then becomes = new.other end
                 -- "Closing day", 15 February, no school, and that is a day on which there is day care.
                 local off, its = nil, nil
                 if v.no_school and item.repeats then off, its = P.off_then(v, item, known, env, look.all) end
-                if off then choices[i] = { value = value_of("off", item, m.others), label = "Only take " .. names[i] .. " off", does = off, tells = "Called off: " .. its .. "." } end
+                if off then it_is = { value = value_of("off", item, m.others), label = "Only take " .. names[i] .. " off", does = off, tells = "Called off: " .. its .. "." }
+                elseif P.first_of_them(v, item) then it_is.label = "Change only " .. (#m.others > 1 and quoted(item.name) .. " " or "") .. D.short(v.date, today) end
+                -- (Of what comes again another way, or only from later on, this would change all rounds from now on.)
+                if off or not P.not_from_now(v, item, today) then choices[#choices + 1] = it_is end
             end
         end
-        if v.change == "once" and not v.old_date then
+        if #choices == 0 then look.say("also", "On that day there is also: " .. FH.shopping.names(names) .. ".", true)
+        elseif v.change == "once" and not v.old_date then
             -- Something changes on that day, and in another language it has another name.
             choices[#choices + 1] = { value = "new", label = "No, a new one" }
             tell_of(look, look.ask("there", "This changes something. On that day there is " .. FH.shopping.names(names) .. ". Is it " .. (#names == 1 and "this one?" or "one of them?") .. (becomes and " " .. first_up(becomes) .. "." or ""), choices))

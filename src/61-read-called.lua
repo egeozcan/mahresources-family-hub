@@ -20,12 +20,14 @@ local function named(name) return { title = name, kind = "event" } end
 -- nil when it has something under this very name.
 local function candidates(v, known, env)
     local out, theirs, from = {}, false, v.date or env.today
+    -- ("Kindergarten" at 8:00, and "Day care" is at 8:00 on that day.)
+    local function at_its_hour(item) return v.kind == "event" and v.time ~= nil and v.date ~= nil and item.repeats and item.time == v.time and P.next_of(item, v.date) == v.date end
     local function add(item, list)
         local whose = P.whose_is(item, v, env)
         if whose == "other" or R.shift_of(item.name, nil, env.people) then return true end
         if P.same_name(v, item, env.people) then return false end
         local over = item.until_day and item.until_day < from and (P.meta(item.row or {}).series or "") == ""
-        if over or item.done or (known.named or {})[P.low(item.name)] or not R.shares(v.title, item.name, env.people) then return true end
+        if over or item.done or (known.named or {})[P.low(item.name)] or not R.shares(v.title, item.name, env.people) and not at_its_hour(item) then return true end
         local one = nil
         for _, other in ipairs(out) do if P.same_name(named(other.name), item, env.people) then one = other end end
         if not one then
@@ -141,7 +143,8 @@ function P.called(all, known, env)
     for _, v in ipairs(all) do
         local said = title_of(v)
         -- (Six dates of a course are not asked about six times, either.)
-        local often = said and by[said].n > 2
+        -- (And what is closed on six days is asked about there.)
+        local often = said and by[said].n > 2 and not P.closed_name(v)
         if said and (v.repeats or v.change == "for_good" or v.cancelled and v.weekday or often or v.ends_on and v.date and v.ends_on > v.date and not v.cancelled) then
             local found, any = candidates(v, known, env), often
             for i, one in ipairs(found or {}) do if i <= MOST and decides(v, one) then any = true end end

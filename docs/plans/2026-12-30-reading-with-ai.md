@@ -1023,6 +1023,24 @@ And what more letters of that kind showed, tried before the next review:
   "On that day there is also: *Day care* 08:00" is "Only take *Day care* 08:00 off". What is said of school itself is a day without school, as before.
 - "From February on from Monday to Thursday", and the hub has every weekday: "In the letter it is not on Fri.", with "Not any more, from Fri 5 Feb on" and "It stays as it is". It only said that it stays.
 
+After the twentieth one, only what was wrong and would not be noticed. From here on no kind of letter is added before the hub is in use:
+
+- **A year's closing days**, three or more entries "Day care closed": she was asked whether that is "Day care", and yes left it on and wrote the reasons into it. Each is "Called off" now, as one or two were.
+- **"Kindergarten", "Training", "Lessons"** at the very hour of "Day care", "Football", "School": "Change it" changed other weekdays than the letter's, or all from now on instead of from the letter's day.
+  It is the question that a similar name gets, "Is this your *Day care*, Theo, every weekday 08:00?", and yes changes the days of the letter from its day on.
+- **"Project week, 1–5 February"** at the hour of school changed only the Monday, and did not say so. The same question, and all five days; where only the first can be meant the button says "Change only Mon 1 Feb".
+- Under another name *and* at another hour the page only says "On that day there is also: *Football* 17:00", where the change is one from a later day on. The button beside it changed it from now on.
+
+Known, and left as it is; the page or the line after Save says it, unless noted:
+
+- "Tuesdays from 1 February", which is a Monday, under a similar name: it is added beside what is there. The line after Save names both.
+- "No training 8–19 February", called off under another name than the hub's: "the hub has nothing on that day", though it has. A single day is asked about. The same for "Training ends on 16 March".
+- "Day care closes early, 13:00", with that hour as the beginning: the change that is offered is the wrong way round.
+- Day care as three entries, for Monday, Tuesday and Wednesday, without hours: that Thursday and Friday are missing is not said. In one entry it is asked.
+- "Pay 245 euros for the class trip", and the hub has "Pay for the class trip" for another day: a second to-do, and nothing says so.
+- Three Saturdays of "Football match" are asked about as "Football", and yes gives them that name.
+- "Take it off" for a week names only its first day, a duty that moved and changed hands offers only the move, and a payment that is there already keeps its old amount.
+
 What sixty entries cost, with 300 events and 300 to-dos in the hub: the page 2.6 seconds, Save about 3. With thirty, which is as many as the AI gives at once, the page takes 0.9.
 
 ### With a real model

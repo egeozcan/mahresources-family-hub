@@ -4784,6 +4784,58 @@ do -- Letters about some of the weekdays, about something that has another name 
     eq(calendar("Day care", "2027-02-12", "2027-02-16"), there, "")
   end
 
+  do -- A year's closing days are three or more of one title, and each is a day off.
+    reset()
+    event(301, "Day care", "2026-09-07", { owner = THEO, repeats = "weekdays", time = "08:00", time_to = "16:00" })
+    local function closed(day, why, last) return { title = "Day care closed", date = day, ends_on = last, details = why, about = { "Theo" } } end
+    goes("a list of closing days", { closed("2027-02-08", "Rose Monday"), closed("2027-05-07", "Bridge day"), closed("2027-08-02", "Summer", "2027-08-13") }, {}, function()
+      eq(calendar("Day care", "2027-02-05", "2027-02-09"), "02-05 08:00-16:00, 02-09 08:00-16:00", "")
+      eq(calendar("Day care", "2027-05-06", "2027-05-10"), "05-06 08:00-16:00, 05-10 08:00-16:00", "")
+      eq(calendar("Day care", "2027-07-30", "2027-08-16"), "07-30 08:00-16:00, 08-16 08:00-16:00", "")
+    end)
+  end
+
+  do -- "Kindergarten", "Training" and "Project week" at the hour of "Day care", "Football" and "School": the same question
+    -- as for a name that is nearly the hub's, and then the days of the letter, from its day on.
+    local function day_care() event(301, "Day care", "2026-09-07", { owner = THEO, repeats = "weekdays", time = "08:00", time_to = "16:00" }) end
+    local function yes(tag, e, hub, check)
+      reset()
+      hub()
+      local one = { e }
+      eq(first(one).open, "called", tag)
+      goes(tag, one, { { 1, "called", "Yes, it is" } }, check)
+    end
+    yes("Fridays", { title = "Kindergarten", date = "2027-02-05", weekday = "friday", repeats = "weekly", time = "08:00", time_to = "14:00", about = { "Theo" } }, day_care, function()
+      eq(calendar("Day care", "2027-01-29", "2027-02-01"), "01-29 08:00-16:00, 02-01 08:00-16:00", "")
+      eq(calendar("Day care", "2027-02-04", "2027-02-09"), "02-04 08:00-16:00, 02-05 08:00-14:00, 02-08 08:00-16:00, 02-09 08:00-16:00", "")
+    end)
+    local function football() event(301, "Football", "2026-09-01", { owner = THEO, repeats = "weekly", time = "17:00", time_to = "18:00", location = "Hall 1" }) end
+    yes("from a day on", { title = "Training", date = "2027-02-02", weekday = "tuesday", repeats = "weekly", time = "17:00", time_to = "18:30", about = { "Theo" } }, football, function()
+      eq(calendar("Football", "2027-01-26", "2027-02-09"), "01-26 17:00-18:00 Hall 1, 02-02 17:00-18:30 Hall 1, 02-09 17:00-18:30 Hall 1", "")
+    end)
+    yes("all of its days", { title = "Project week", date = "2027-02-01", ends_on = "2027-02-05", time = "08:00", time_to = "12:00", about = { "Theo" } }, day_care, function()
+      eq(calendar("Day care", "2027-01-29", "2027-02-08"), "01-29 08:00-16:00, 02-01 08:00-12:00, 02-02 08:00-12:00, 02-03 08:00-12:00, 02-04 08:00-12:00, 02-05 08:00-12:00, 02-08 08:00-16:00", "")
+    end)
+    -- At another hour the page says what is there, and has no button that would change it from now on.
+    local function also(e, hub)
+      reset()
+      hub()
+      local note = said(first({ e }), "also")
+      return note and note.text .. " " .. (note.choices and note.choices[1].label or "-") or "nothing"
+    end
+    local there = "On that day there is also: " .. q("Football") .. " 17:00. "
+    local training = { title = "Training", date = "2027-02-02", repeats = "weekly", time = "17:30", about = { "Theo" } }
+    eq(also(training, football), there .. "-", "")
+    training.date = "2027-01-05"
+    eq(also(training, football), there .. "It is this one", "from the next one on")
+    -- And of a week of days it says that this is about the first.
+    local week = { title = "Project week", date = "2027-02-01", ends_on = "2027-02-05", time = "08:30", time_to = "12:00", about = { "Theo" } }
+    eq(also(week, day_care), "On that day there is also: " .. q("Day care") .. " 08:00. Change only Mon 1 Feb", "")
+    reset()
+    football()
+    eq(said(first({ { title = "Sports camp", date = "2027-02-02", ends_on = "2027-02-06", time = "17:00", time_to = "19:00", about = { "Theo" } } }), "there").choices[1].label, "Change only Tue 2 Feb", "")
+  end
+
   -- "No school" is said once.
   reset()
   eq(select(2, save(letter({ { title = "No school (instead of open day)", date = "2027-02-01", no_school = true, about = { "Lena" } } }))), 200, "")
