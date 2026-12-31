@@ -281,7 +281,8 @@ function R.match(e, day, known, env)
             if whose_is(item, e, env) ~= "other" and not (item.repeats and item.date ~= day and (e.cancelled or e.old_date)) then
                 local same = same_name(e, item, people)
                 if item.done then
-                    if same and not item.repeats then out.done = item end
+                    local was = out.done
+                    if same and not item.repeats and (not was or item.date == day or was.date ~= day and tostring(item.done_on) >= tostring(was.done_on)) then out.done = item end
                 elseif same then
                     alike_ones[#alike_ones + 1] = item
                     if item.date == day then today_ones[#today_ones + 1] = item end
@@ -290,6 +291,8 @@ function R.match(e, day, known, env)
         end
         -- Who owns a to-do is who does it, so one that Mira has taken is the same one all the same.
         out.sure = #today_ones == 1 and today_ones[1] or #alike_ones == 1 and alike_ones[1] or nil
+        -- (What is called off for the 20th may still be another one than that for the 8th.)
+        if out.sure and e.cancelled and day and out.sure.date and out.sure.date ~= day then out.sure = nil end
         out.all = out.sure and { out.sure } or today_ones
         for _, item in ipairs(out.sure and {} or today_ones) do if whose_is(item, e, env) ~= "same" then out.all = {} end end
         if not out.sure then for _, item in ipairs(alike_ones) do out.likely[#out.likely + 1] = item end end

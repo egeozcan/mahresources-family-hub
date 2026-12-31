@@ -2327,4 +2327,63 @@ do -- "New training times", several weekdays in one letter, and what else goes w
   eq(texts(id), "Called off: " .. q("Football training") .. ", Thu 11 Feb and Thu 18 Feb. / " .. q("Football") .. ", 17:00, Theo, stays as it is.", "what is not meant is said")
 end
 
+do -- A roster that has changed, over one block of days: some of it goes, and some of it has another shift now.
+  local function shift(kind, from, to) local at = ({ early = { "06:00", "14:00" }, late = { "14:00", "22:00" }, night = { "22:00", "06:00" } })[kind] return { title = kind:gsub("^%l", string.upper) .. " shift", shift = kind, date = from, ends_on = to, time = at[1], time_to = at[2], about = { "Jonas" } } end
+  local function nights() return event(150, "Night shift", "2027-01-15", { ends_on = "2027-01-17", time = "22:00", time_to = "06:00", kind = "shift", owner = JONAS }) end
+  local before
+  local function changed(what, entries, want)
+    reset()
+    nights()
+    before = dump()
+    local id = letter(entries)
+    for _, note in ipairs(view_of(id).top) do if note.question then press(id, nil, note.key, note.choices[1].label) end end
+    local out, status = save(id)
+    eq(status, 200, what .. ": " .. tostring(out.error))
+    eq(days_of("Early shift") .. " | " .. days_of("Late shift") .. " | " .. days_of("Night shift"), want, what)
+    undo(id)
+    eq(dump(), before, what .. ": and back")
+  end
+  for order = 1, 2 do
+    local list = { shift("early", "2027-01-11", "2027-01-13"), shift("late", "2027-01-16"), shift("late", "2027-01-19") }
+    if order == 2 then list[1], list[3] = list[3], list[1] end
+    changed("the middle day is another one, order " .. order, list, "01-11-01-13 | 01-16, 01-19 | ")
+  end
+  changed("only the middle day stays", { shift("early", "2027-01-11", "2027-01-13"), shift("night", "2027-01-16"), shift("late", "2027-01-19") }, "01-11-01-13 | 01-19 | 01-16")
+
+  -- The same with what a letter calls off: the middle of a week first, then its beginning, then its end.
+  reset()
+  event(160, "Holiday care", "2027-02-01", { ends_on = "2027-02-05", time = "08:00", owner = THEO })
+  local function off(from, to) return { title = "Holiday care", about = { "Theo" }, date = from, ends_on = to, cancelled = true } end
+  there_and_back("three times a part of one week", { off("2027-02-03"), off("2027-02-01", "2027-02-02"), off("2027-02-05") }, nil, function()
+    eq(days_of("Holiday care"), "02-04", "one day is left")
+  end)
+
+  -- The late shift goes to a day that has one already: then only the old one goes.
+  reset()
+  event(151, "Late shift", "2027-01-11", { time = "14:00", time_to = "22:00", kind = "shift", owner = JONAS })
+  event(152, "Late shift", "2027-01-12", { time = "14:00", time_to = "22:00", kind = "shift", owner = JONAS })
+  local moved = shift("late", "2027-01-12")
+  moved.old_date, moved.change = "2027-01-11", "once"
+  there_and_back("moved to where one is", { moved }, nil, function() eq(days_of("Late shift"), "01-12", "one is left") end)
+  local id = letter({ moved })
+  local notices = view_of(id).entries[1].notices
+  eq(notices[1].text .. " " .. #notices, q("Late shift") .. " is on Tue 12 Jan already. What about Mon 11 Jan? 1", "and it is not at the same time as itself")
+  press(id, 1, "old", "Leave it")
+  eq(view_of(id).entries[1].ticked, false, "nothing to do then")
+end
+
+do -- One time of a to-do that comes again: what the letter says is about that time.
+  reset()
+  todo(170, "Pack the gym bag", "2027-01-05", { repeats = "weekly", owner = MIRA })
+  local e = { kind = "todo", title = "Pack the gym bag", date = "2027-01-12", details = "With swimming things this time.", about = { "Theo" } }
+  local id = letter({ e })
+  eq(view_of(id).entries[1].notices[1].text, "In the hub already, every Tue. New, only on Tue 12 Jan: more about it.", "")
+  there_and_back("only that time", { e }, nil, function()
+    falsy(tostring(W.find("note", 170).description):find("swimming", 1, true), "not every week")
+    local seen = 0
+    for _, row in ipairs(lib.rows) do if row.name == "Pack the gym bag" and tostring(row.description):find("swimming", 1, true) then seen, e.on = seen + 1, row.meta.due end end
+    eq(seen .. " " .. tostring(e.on), "1 2027-01-12", "but that week")
+  end)
+end
+
 H.finish()

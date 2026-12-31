@@ -348,9 +348,11 @@ local function number(v, f)
     return math.floor(v * 100 + 0.5) / 100
 end
 
--- A time as papers print it: "19.30", "19:30 Uhr", "8 Uhr 15", "21 Uhr", "7 pm", "1930".
+-- A time as papers print it: "19.30", "19:30 Uhr", "8 Uhr 15", "21 Uhr", "7 pm", "1930", "from 15:00", "ca. 15 Uhr".
+local ABOUT = { ab = true, um = true, ca = true, gegen = true, von = true, bis = true, from = true, at = true, about = true, around = true, by = true, till = true, ["until"] = true }
 local function clock(v)
-    v = trim(v):lower():gsub("^(%d%d?:%d%d):%d%d$", "%1"):gsub("%s*uhr%s*", "h")
+    v = trim(v):lower():gsub("^(%l+)%.?%s+", function(word) return ABOUT[word] and "" or nil end)
+    v = v:gsub("^(%d%d?:%d%d):%d%d$", "%1"):gsub("%s*uhr%s*", "h")
     local half = v:match("(%l)%.?%s?m%.?$")
     v = trim(half and v:gsub("%s*%l%.?%s?m%.?$", "") or v)
     local h, m = v:match("^(%d%d?)%s*[:.h]%s*(%d%d)h?$")
@@ -360,6 +362,20 @@ local function clock(v)
     if not h or half and (h < 1 or h > 12) then return nil end
     if half then h = h % 12 + (half == "p" and 12 or 0) end
     return H.event_time({ time = h .. ":" .. (m or "00") })
+end
+
+-- "15:00-17:00" and "15 bis 17 Uhr" are two times, and one that the hub cannot read ("after the break") is said in words.
+local function settle_time(e, raw, field)
+    local said = field.time and type(raw.time) == "string" and trim(raw.time) or ""
+    if e.time or said == "" then return end
+    local from, to = said:gsub("\226\128[\147\148]", "-"):match("^(.-%d.-)%s*%-%s*(.+)$")
+    if not from then from, to = said:match("^(.-%d.-)%s+bis%s+(.+)$") end
+    if not from then from, to = said:match("^(.-%d.-)%s+to%s+(.+)$") end
+    if from and clock(from) and clock(to) then
+        e.time, e.time_to = clock(from), field.time_to and (e.time_to or clock(to)) or nil
+    elseif field.details and (e.details or not raw.n) and not (e.details or ""):lower():find(said:lower(), 1, true) then
+        e.details = R.tame((e.details and e.details .. "\n" or "") .. "Time: " .. said, field.details.max or R.LONG, true)
+    end
 end
 
 -- "Glue stick, 2 exercise books, scissors" in one line that is too long for the list is one thing after the other.
@@ -551,6 +567,8 @@ local function clean(raw, k, people, files)
             if v == false and f.name == "auto_renews" then e.auto_renews = false end
         end
     end
+    settle_time(e, raw, R.KIND[k.key].field)
+    for _, name in ipairs({ "time", "time_to", "details" }) do if e[name] then named[name] = named[name] or true end end
     local firm = FIRM[k.key]
     if firm and not named[firm] then
         e[firm] = firm_of(raw)
@@ -771,6 +789,19 @@ end
 -- What a new day brings along: the weekday that was printed with the old one is no reason to ask any more.
 local WITH_DAY = { "weekday", "day_words", "day_from" }
 
+-- A small model repeats what is there, without its number. (Two tickets at one price are two, as in `tidy`.)
+local function repeated(d, reading, env)
+    settle_days(d, reading.letter_date, env.today)
+    for _, e in ipairs(R.PAPERS[d.kind] and {} or reading.entries) do
+        local same = e.kind == d.kind and not e.out
+        for _, f in ipairs(same and R.KIND[d.kind].fields or {}) do
+            if FH.json.encode({ e[f.name] }) ~= FH.json.encode({ d[f.name] }) then same = false end
+        end
+        if same then return true end
+    end
+    return false
+end
+
 -- Puts the differences of a corrected answer into a reading, { entries, side }. What it does not name stays. A field that
 -- she had changed by hand keeps her value, unless the answer names that very field: that is the later word, and hers is
 -- kept in `had`, for "you had 21 Jan". Marks what is new by now in `changed`.
@@ -827,8 +858,7 @@ function R.merge(reading, answer, env)
             if d.files[1] then e.files = d.files end
             if not next(e.changed) then e.changed = nil end
             if not next(e.had) then e.had = nil end
-        elseif says_something(d) and last < R.MAX_ALL then
-            settle_days(d, reading.letter_date, env.today)
+        elseif says_something(d) and last < R.MAX_ALL and not repeated(d, reading, env) then
             last = last + 1
             d.n, d.new = last, true
             reading.entries[#reading.entries + 1] = d

@@ -829,6 +829,19 @@ After the eighth one:
   meanwhile, what was changed on the check page is kept on the device and sent the next time.
 - Several thousand random letters were compared again: the same letter by the same name and by one that is only similar, in one piece and in several.
 
+After the ninth one, which found nothing that a family would lose without seeing it:
+
+- **A roster that changes the middle of a block of shifts**, while the days before and after it go, could not be saved: the days that were taken off last
+  were looked for under a row that had gone in the same save.
+- **"Hand in the slip" was done in December**, and the letter in January has one of the same name: that is a new one now, ticked, and the page says that the other
+  was done. One of that name which is still open, for a day more than three days away, is a question; before, it was moved. So is a to-do that is called off for
+  a day it does not have.
+- "With swimming things this time" about a to-do of every week goes to that one time, as it does with an event.
+- "15:00-17:00" and "from 15:00" in the field for the time are read, and what is no time ("after the break") is kept in the details.
+- A correction in which the AI repeats what is there without its number does not double it.
+- A shift that moves to a day that has it already takes the old one off. What is there already is not "at the same time" as itself. The first day of a contract
+  stays as it is where a paper gives another one.
+
 What sixty entries cost, with 300 events and 300 to-dos in the hub: the page 2.6 seconds, Save about 3. With thirty, which is as many as the AI gives at once, the page takes 0.9.
 
 ### With a real model

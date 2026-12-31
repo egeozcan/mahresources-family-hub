@@ -269,19 +269,22 @@ end
 -- What Save does with something that is there: puts in what is new, or changes the time or the place; `only` is the day
 -- of the one round it goes to.
 local function add_to(v, item, new)
-    return { what = new.other and "change" or new.news and "add" or "nothing", item = ref(item), set = new.other and new.set or nil, fields = new.fields, only = item.repeats and v.kind == "event" and not v.repeats and item.date or nil }
+    return { what = new.other and "change" or new.news and "add" or "nothing", item = ref(item), set = new.other and new.set or nil, fields = new.fields, only = item.repeats and not v.repeats and v.date and item.date or nil }
 end
 
 -- Something that stands there and is the same, or may be: what is new about it, and whether that is added or changed.
 local function look_at_same(look, item, env, sure, all)
     local v, today, new = look.v, env.today, compare(look.v, item, env.today)
-    local again, does = item.repeats and v.kind == "event" and not v.repeats, add_to(v, item, new)
+    local again, does = item.repeats and not v.repeats and v.date and item.date ~= nil, add_to(v, item, new)
     local where = named(item, env) .. (item.repeats and ", " .. every(item) or "")
     local moves, news = v.kind == "todo" and v.date and item.date ~= v.date and not (item.repeats and item.date), new.news and " New: " .. new.news .. "." or ""
     local label, text = new.other and "Change it" or new.news and "Add to it" or "Yes, it is"
+    -- "Bring the money" by the 18th is seldom the one of the 8th, where the letter does not say that anything changes. (A
+    -- few days are the same slip, read another way.)
+    local other_one = moves and item.date and not v.change and not v.old_date and math.abs(D.diff(item.date, v.date)) > 3
     if moves then
         does = { what = "move", item = does.item, from = item.date, to = v.date, set = new.set, fields = new.fields, news = new.news }
-        text, label = quoted(item.name) .. " is there already, " .. (item.date and "for " .. D.short(item.date, today) or "without a day") .. "." .. news, (item.date and "Move it to " or "Put it on ") .. D.short(v.date, today)
+        text, label = quoted(item.name) .. " is there already, " .. (item.date and "for " .. D.short(item.date, today) or "without a day") .. "." .. (other_one and " Is it the same?" or "") .. news, (item.date and "Move it to " or "Put it on ") .. D.short(v.date, today)
     elseif sure and does.what == "nothing" then
         look.say("there", there_already(item) .. (item.repeats and ", " .. every(item) or "") .. ": " .. named(item, env, not (v.repeats and item.repeats)) .. ".")
         return look.nothing()
@@ -294,8 +297,8 @@ local function look_at_same(look, item, env, sure, all)
         text = there_already(item) .. ": " .. where .. "." .. (new.other and " " .. first_up(new.other) .. "." or "") .. news
     end
     local taken = look.ask("there", text, {
-        { value = value_of("add", item, all), label = label, chosen = sure or nil, does = does },
-        { value = "new", label = sure and "A new one" or "No, a new one" },
+        { value = value_of("add", item, all), label = label, chosen = sure and not other_one or nil, does = does },
+        { value = "new", label = sure and not other_one and "A new one" or "No, a new one" },
     })
     if taken and look.out.does.what == "nothing" then look.out.ticked = false end
     return taken
@@ -313,11 +316,16 @@ end
 local function look_for_same(look, known, env)
     local v, today = look.v, env.today
     local m, choices = R.match(v, v.date, known, env), {}
-    if m.sure then
+    -- One that was done covers a letter that is read again, and not the next slip of that name.
+    local done, on = m.done, m.done and (m.done.done_on or m.done.date)
+    local over = done and (not v.date or done.date == v.date or on and on >= v.date)
+    if m.sure and not (over and v.date and m.sure.date ~= v.date) then
         look_at_same(look, m.sure, env, true)
-    elseif m.done and #m.likely == 0 then
-        look.say("there", quoted(m.done.name) .. " is done" .. (m.done.done_on and ", on " .. D.day_month(m.done.done_on) or "") .. ".")
+    elseif over and #m.likely == 0 then
+        look.say("there", quoted(done.name) .. " is done" .. (done.done_on and ", on " .. D.day_month(done.done_on) or "") .. ".")
         look.nothing()
+    elseif done and #m.likely == 0 then
+        look.say("there", quoted(done.name) .. " was done" .. (done.done_on and " on " .. D.day_month(done.done_on) or "") .. ". This is a new one, for " .. D.short(v.date, today) .. ".")
     elseif #m.likely == 1 then
         look_at_same(look, m.likely[1], env, false)
     elseif #m.likely > 1 then
@@ -484,6 +492,7 @@ local function look_for_old(look, known, env, day, verb)
         -- there it is, and only the first one is off. "Tuesday's is on Thursday", where there is one anyway, may be both.
         local there = not whole and v.date and R.match(v, v.date, known, env).sure
         if there and there.date == v.date and (not v.time or v.time == there.time) then
+            look.there = there
             local other, off_it, new = U.int(there.id) ~= U.int(item.id), { what = "off", item = ref(item), date = item.date, only = item.repeats and (item.first or item.date) or nil }, compare(v, there, today)
             -- What else the letter says goes with the one that is there.
             local more = add_to(v, there, new)
@@ -915,7 +924,7 @@ local function look_at_shift(look, known, env)
     for i = 0, v.ends_on and math.min(D.diff(v.date, v.ends_on), 100) or 0 do
         local day = D.add(v.date, i)
         local there = R.shift_on(v, day, known, env)
-        if there and there.same then same = same + 1 else
+        if there and there.same then same, look.there = same + 1, there.item else
             local part = parts[#parts]
             if part and D.add(part.to, 1) == day then part.to = day else parts[#parts + 1] = { from = day, to = day } end
             if there and day >= today then
@@ -930,7 +939,12 @@ local function look_at_shift(look, known, env)
         instead[1].day, instead[1].only = v.old_date, (moved.repeats or moved.part) and true or nil
         table.insert(words, 1, quoted(moved.name) .. (moved.time and " " .. moved.time or "") .. ", " .. D.short(v.old_date, today))
     end
-    if #parts == 0 then
+    if #parts == 0 and moved then
+        local off = { what = "off", item = ref(moved), date = v.old_date, to = v.old_date, only = moved.repeats and (moved.first or moved.date) or nil, days = { v.old_date } }
+        look.ask("old", quoted(moved.name) .. " is on " .. D.short(v.date, today) .. " already. What about " .. D.short(v.old_date, today) .. "?", { { value = "off", label = "Take it off", chosen = true, does = off }, { value = "leave", label = "Leave it", does = { what = "nothing" } } })
+        if look.out.does.what == "nothing" then look.out.ticked = false end
+        return
+    elseif #parts == 0 then
         look.say("there", "In the hub already.")
         return look.nothing()
     end
@@ -1112,10 +1126,12 @@ local function look_at_there(look, known, env)
         choices[#choices + 1] = { value = "new", label = "No, a new one" }
         look.ask("there", #rows == 1 and "Is this your " .. quoted(rows[1].name) .. "?" or "Is it one of these?", choices)
     end
-    -- A field with another value: the printed one is newer where it is surely this one, and hers stays where it may be.
+    -- A field with another value: the printed one is newer where it is surely this one, and hers stays where it may be. (A
+    -- first day is none that changes: "from 1 February" is the new price.)
     local does = look.out.does
     for _, d in ipairs(does.what == "fill" and does.differs or {}) do
-        local taken = look.ask("field:" .. d.name, d.text, { { value = "printed", label = "Take the printed one", chosen = m.sure and true or nil }, { value = "hers", label = "Keep it as it is", chosen = not m.sure or nil } })
+        local newer = m.sure and d.name ~= "starts_on"
+        local taken = look.ask("field:" .. d.name, d.text, { { value = "printed", label = "Take the printed one", chosen = newer or nil }, { value = "hers", label = "Keep it as it is", chosen = not newer or nil } })
         d.take = taken.value == "printed"
         if d.take then does.fields[d.of] = d.printed end
     end
@@ -1195,7 +1211,7 @@ function R.notices(entry, known, env, all, seen)
         local gone, does = {}, look.out.does
         local others = for_others(v, does, env)
         if others then look.say("others", others) end
-        if does.item then gone[does.item.carrier .. ":" .. U.int(does.item.id)] = true end
+        for _, item in ipairs({ does.item or look.there, look.there }) do gone[item.carrier .. ":" .. U.int(item.id)] = true end
         for _, one in ipairs(does.instead or {}) do gone[one.carrier .. ":" .. U.int(one.id)] = true end
         -- (What she is asked about is not at the same time as itself.)
         for _, note in ipairs(look.out.notices) do

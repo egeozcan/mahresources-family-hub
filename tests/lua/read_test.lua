@@ -433,16 +433,32 @@ do -- to-dos: another day, done lately, lunch money every month
   eq(moved.does.what .. " " .. moved.does.from .. " " .. moved.does.to, "move 2027-01-12 2027-01-13", "a deadline that is there for another day")
   eq(says(moved, "there"), "\226\128\156Theo: hand in the form\226\128\157 is there already, for Tue 12 Jan.", "")
   eq(buttons(moved, "there"), "Move it to Wed 13 Jan* | A new one", "")
+  -- Weeks later it may be the next slip of that name: that is for her to say.
+  local later = one({ kind = "todo", title = "Hand in the form", date = "2027-01-28" })
+  eq(says(later, "there"), "\226\128\156Theo: hand in the form\226\128\157 is there already, for Tue 12 Jan. Is it the same?", "")
+  eq(tostring(later.open) .. ": " .. buttons(later, "there"), "there: Move it to Thu 28 Jan | No, a new one | Leave it out", "")
+  eq(buttons(one({ kind = "todo", title = "Hand in the form", date = "2027-01-28", cancelled = true }), "old"), "Take it off | No | Leave it out", "what is off on the 28th may be another one")
+  eq(buttons(one({ kind = "todo", title = "Hand in the form", date = "2027-01-12", cancelled = true }), "old"), "Take it off* | Leave it", "")
   reset()
   todo(60, "Theo: hand in the form", "2027-01-13", { owner = MIRA })
   eq(one({ kind = "todo", title = "Hand in the form", date = "2027-01-13" }).does.what, "nothing", "who does it is not whom it is about")
   todo(61, "Lena: pay the trip", "2027-01-13")
   eq(one({ kind = "todo", title = "Pay the trip", date = "2027-01-13" }).does.what, "new", "another child's is another one")
   reset()
-  todo(60, "Theo: hand in the form", "2026-12-20", { status = "done", done_on = "2026-12-22" })
+  todo(60, "Theo: hand in the form", "2027-01-13", { status = "done", done_on = "2026-12-22" })
   local done = one({ kind = "todo", title = "Hand in the form", date = "2027-01-13" })
   eq(says(done, "there"), "\226\128\156Theo: hand in the form\226\128\157 is done, on 22 December.", "one that was ticked off lately")
   eq(done.ticked, false, "is not ticked again")
+  -- (With another one of that name still to do.)
+  todo(62, "Theo: hand in the form", "2027-01-28")
+  eq(one({ kind = "todo", title = "Hand in the form", date = "2027-01-13" }).does.what, "nothing", "also where the next one is there")
+  -- The next slip of that name is another one, and a deadline of its own.
+  reset()
+  todo(60, "Theo: hand in the form", "2026-12-20", { status = "done", done_on = "2026-12-22" })
+  local nxt = one({ kind = "todo", title = "Hand in the form", date = "2027-01-13" })
+  eq(says(nxt, "there"), "\226\128\156Theo: hand in the form\226\128\157 was done on 22 December. This is a new one, for Wed 13 Jan.", "the next slip of that name")
+  eq(nxt.does.what .. " " .. tostring(nxt.ticked) .. " " .. tostring(nxt.open), "new true nil", "is ticked, and no question")
+  eq(one({ kind = "todo", title = "Hand in the form" }).does.what, "nothing", "without a day it is the one that is done")
   reset()
   todo(60, "Theo: lunch money", "2027-01-05", { repeats = "monthly" })
   eq(one({ kind = "todo", title = "Lunch money", date = "2027-02-05", repeats = "monthly" }).does.what, "nothing", "lunch money every month")
@@ -851,6 +867,14 @@ do -- a contract: the last day to cancel
   eq(paper({ kind = "contract", provider = "Example Gym", cancel_by = "2027-05-01", ends_on = "2027-08-15", notice = 1, notice_unit = "months" }).entry.cancel_by, "2027-05-01", "a printed day is taken as it is")
 end
 
+do -- a contract that is there, and a paper whose first day is that of the new price
+  reset()
+  row("contract", 90, "Electricity", { kind = "utilities", provider = "Example Power", cost = 80, billing = "monthly", starts_on = "2024-03-01" })
+  local priced = paper({ kind = "contract", provider = "Example Power", contract_kind = "utilities", amount = 89.5, starts_on = "2027-02-01" })
+  eq(buttons(priced, "field:starts_on"), "Take the printed one | Keep it as it is*", "hers stays")
+  eq(buttons(priced, "field:amount"), "Take the printed one* | Keep it as it is", "and the price is the new one")
+end
+
 do -- a contract that is there: a new price
   reset()
   row("contract", 90, "Electricity", { kind = "utilities", provider = "Example Power", customer_number = "K 1234", cost = 80, billing = "monthly" })
@@ -1129,7 +1153,44 @@ do
   local time = R.KIND.event.field.time
   local function read(v) return tostring(R.value(time, v, {})) end
   for said, want in pairs({ ["19.30"] = "19:30", ["19:30 Uhr"] = "19:30", ["8 Uhr 15"] = "08:15", ["21 Uhr"] = "21:00", ["7 pm"] = "19:00", ["7:30 p.m."] = "19:30", ["12 am"] = "00:00", ["1930"] = "19:30",
-    ["19:30:00"] = "19:30", ["8h30"] = "08:30", ["8"] = "08:00", ["24:00"] = "nil", ["25.10"] = "nil", ["13 pm"] = "nil", ["ca. 8"] = "nil", ["9-10"] = "nil" }) do eq(read(said), want, said) end
+    ["19:30:00"] = "19:30", ["8h30"] = "08:30", ["8"] = "08:00", ["24:00"] = "nil", ["25.10"] = "nil", ["13 pm"] = "nil", ["ca. 8"] = "08:00", ["ab 15 Uhr"] = "15:00", ["From 3 pm"] = "15:00", ["9-10"] = "nil", ["noon"] = "nil", ["Raum 8"] = "nil" }) do eq(read(said), want, said) end
+end
+
+-- Two times in one field are two, and what is no time at all is said in words.
+do
+  reset()
+  local function read(time, more)
+    local e = { kind = "event", title = "Fair", date = "2027-01-21", day_from = "full", time = time }
+    for k, v in pairs(more or {}) do e[k] = v end
+    local got = R.check({ entries = { e } }, environment(), {}).entries[1]
+    return tostring(got.time) .. " " .. tostring(got.time_to) .. " " .. tostring(got.details)
+  end
+  eq(read("15:00-17:00"), "15:00 17:00 nil", "")
+  eq(read("15 \226\128\147 17 Uhr"), "15:00 17:00 nil", "")
+  eq(read("9 bis 10.30 Uhr"), "09:00 10:30 nil", "")
+  eq(read("15:00-17:00", { time_to = "18:00" }), "15:00 18:00 nil", "")
+  eq(read("after the break", { details = "In the hall." }), "nil nil In the hall.\nTime: after the break", "")
+  eq(read("noon", { details = "At noon, in the hall." }), "nil nil At noon, in the hall.", "that is there already")
+  eq(read(""), "nil nil nil", "")
+  local slip = R.check({ entries = { { kind = "contact", save_as = "person", person = "Kim Example", time = "noon" } } }, environment(), {}).entries[1]
+  eq(tostring(slip and slip.details), "nil", "only of what has a time")
+end
+
+-- A correction that repeats all of it, without the numbers.
+do
+  reset()
+  local env = environment()
+  local function answer()
+    return { entries = { { kind = "event", title = "Trip to the zoo", date = "2027-01-20", day_from = "full", time = "08:00", about = { "Theo" } }, { kind = "todo", title = "Hand in the slip", date = "2027-01-13", day_from = "full" },
+      { kind = "receipt", store = "Example Store", amount = 5, date = "2027-01-02" } } }
+  end
+  local reading = { entries = R.check(answer(), env, {}).entries, side = {} }
+  local again = answer()
+  again.entries[2].time = "12:00"
+  R.merge(reading, R.check(again, env, { correction = true }), env)
+  local titles = {}
+  for i, e in ipairs(reading.entries) do titles[i] = (e.title or e.store) .. (e.new and "+" or "") end
+  eq(table.concat(titles, ", "), "Trip to the zoo, Hand in the slip, Example Store, Hand in the slip+, Example Store+", "only what differs is new, and two receipts at one price are two")
 end
 
 -- What was bought or done lies behind us; a letter is about what comes.

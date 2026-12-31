@@ -2185,7 +2185,10 @@ function A.bin_round(args) return tostring(args.rule):match("^bin_day (%d%d%d%d%
 A.op("skip", function(args, env)
     if A.bin_round(args) then return A.OPS.bins({ id = args.id, date = A.bin_round(args), skip = true }, env) end
     local rule, _, kind = rule_of(args, "move")
-    return A.skip_item(rule, kind, A.entry(kind, args.id, rule.carrier, env.tax), A.need_date(args.date), env)
+    local id, date = U.positive_int(args.id), A.need_date(args.date)
+    -- (Of a block of days that this save has cut, what is left under its own id may be gone by now, and another part has the day.)
+    local part = rule.id == "event_date" and env.cut and env.cut[id] and A.part_on({ id = id, meta = {} }, date, env) or nil
+    return A.skip_item(rule, kind, part or A.entry(kind, args.id, rule.carrier, env.tax), date, env)
 end)
 
 -- One day of what comes every day: skipped, or given to somebody (args.to).
