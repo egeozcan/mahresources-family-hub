@@ -110,8 +110,12 @@ local function stretches(entries, today)
             if e.shift and e.date then
                 first, last = first and first < e.date and first or e.date, last and last > (e.ends_on or e.date) and last or e.ends_on or e.date
             end
-            -- Moved, and nobody says from where: whatever is coming may be meant.
-            if e.change and not e.old_date then for i = 0, K.AHEAD - 1 do add(D.add(today, i)) end end
+            -- Moved, and nobody says from where: whatever is coming may be meant, and what is around the new day, however far
+            -- away ("the class trip in June is a week later").
+            if e.change and not e.old_date then
+                for i = 0, K.AHEAD - 1 do add(D.add(today, i)) end
+                for i = -R.AROUND, e.date and not e.repeats and not e.shift and R.AROUND or -R.AROUND - 1 do if D.add(e.date, i) > today then add(D.add(e.date, i)) end end
+            end
         end
     end
     -- Of a roster also the days between its shifts, for what is there and no longer on it.
@@ -127,6 +131,7 @@ end
 
 R.OFF_MAX = 200      -- days in a row that may be called off at once
 R.GAP = 4            -- days that may lie between two parts of one camp
+R.AROUND = 45        -- days before and after the new day of something that was moved
 R.SHIFT_BACK = 60    -- days in which the last shift of a kind says when the next one is
 R.DONE_BACK = 30     -- days for which a to-do that is done is still told of
 
@@ -134,7 +139,8 @@ R.DONE_BACK = 30     -- days for which a to-do that is done is still told of
 -- series, todos, shifts, institutions, persons, contracts, id_documents, recipes }.
 function R.known(env, entries, begun)
     local tax, today, list, want = env.tax, env.today, {}, {}
-    local known = { on = {}, series = {}, todos = {}, shifts = {} }
+    local known = { on = {}, series = {}, todos = {}, shifts = {}, named = {} }
+    for _, e in ipairs(entries) do if e.title then known.named[low(e.title)] = true end end
     local people = {}
     for i, p in ipairs(env.people) do people[i] = { id = p.id, name = p.name } end
     local names = {}
@@ -165,6 +171,18 @@ function R.known(env, entries, begun)
             for _, one in ipairs(SHIFTS) do for i = 2, 3 do any[#any + 1] = 'name ~ "' .. one[i] .. '"' end end
             add("shifts", of("event") .. " AND (" .. table.concat(any, " OR ") .. ') AND meta.time != "" AND meta.date >= ' .. D.lit(D.add(today, -R.SHIFT_BACK)) .. " ORDER BY meta.date DESC", false, "event", function(m, row) return H.event_time(m) and R.shift_of(row.name, m.kind == "shift", env.people) end)
         end
+    end
+    -- (A course that is there as single dates, for what the letter says of all of them.)
+    local courses = {}
+    for _, e in ipairs(entries) do
+        if e.kind == "event" and not e.shift and (e.repeats or e.change or e.cancelled and not e.date) and e.title and not courses[low(e.title)] then
+            courses[#courses + 1], courses[low(e.title)] = "name ~ " .. W.quoted(e.title), true
+        end
+    end
+    if #courses > 0 and of("event") then
+        add("courses", of("event") .. " AND (" .. table.concat(courses, " OR ") .. ") AND meta.date >= " .. D.lit(today) .. " ORDER BY meta.date ASC", false, "event", function(m, row)
+            for title in pairs(courses) do if type(title) == "string" and low(row.name):find(title, 1, true) then return (day_of(m.date) or "") >= today end end
+        end)
     end
     if want.todo and of("todo") then
         add("todos", of("todo") .. " AND " .. FH.rules.TODO_OPEN .. " ORDER BY id ASC", true, "todo", function(m) return m.status ~= "done" end)
@@ -220,6 +238,17 @@ function R.known(env, entries, begun)
                 location = m.location, owner_id = row.ownerId, repeats = m.repeats, until_day = day_of(m.repeats_until), company = FH.rules.company(m.with, people), with = m.with }
         end
     end
+    R.parts.by_weekday(known, entries, env)
+    -- (Not what stands in for one round of a series.)
+    known.singles = {}
+    for _, row in ipairs(rows("courses")) do
+        local m = meta(row)
+        if (m.repeats or "") == "" and not m.round_of and day_of(m.date) and not K.is_gone(env, row.id) then
+            known.singles[#known.singles + 1] = { id = row.id, carrier = "event", rule = "event_date", name = row.name or "", title = row.name or "", row = row, date = day_of(m.date), last = day_of(m.ends_on) or day_of(m.date), time = H.event_time(m),
+                time_to = H.event_time({ time = m.time_to }), location = m.location, owner_id = row.ownerId, company = FH.rules.company(m.with, people), with = m.with }
+        end
+    end
+    table.sort(known.singles, function(a, b) return a.date < b.date or a.date == b.date and a.id < b.id end)
     for _, key in ipairs({ "todos", "done" }) do
         for _, row in ipairs(rows(key)) do
             row = FH.rules.as_of(row, today, env.people)
@@ -277,17 +306,20 @@ end
 -- Whether what the hub has and what the letter says is one place, `changed` where the letter says that something changes. "The
 -- gym" is "Gym, Example School". "Small gym" is not "Gym", "Hall 12" is not "Hall 1", and neither is "Hall 2" "Hall".
 local ARTICLE, OTHER = {}, {}
-for word in ("the a an der die das dem den im in at am"):gmatch("%S+") do ARTICLE[word] = true end
+for word in ("the a an der die das dem den im in at am zur zum beim"):gmatch("%S+") do ARTICLE[word] = true end
 for word in ("small big large little old new upper lower north south east west main other left right first second third outdoor indoor outer inner front back "
-    .. "klein kleine kleiner kleines gro\195\159 gro\195\159e gro\195\159er gro\195\159es alt alte alter altes neu neue neuer neues ober obere oberer unter untere unterer nord s\195\188d ost "
-    .. "andere anderer anderes linke linker rechte rechter erste erster zweite zweiter dritte dritter vordere vorderer hintere hinterer"):gmatch("%S+") do OTHER[word] = true end
+    .. "nord s\195\188d ost links rechts oben unten vorne hinten ii iii iv"):gmatch("%S+") do OTHER[word] = word end
+-- ("In der kleinen Turnhalle" is "kleine Turnhalle".)
+for word in ("klein gro\195\159 alt neu ober unter ander link recht erst zweit dritt vorder hinter mittler n\195\182rdlich s\195\188dlich \195\182stlich westlich"):gmatch("%S+") do
+    for _, ending in ipairs({ "", "e", "er", "es", "en", "em" }) do OTHER[word .. ending] = OTHER[word .. ending] or word end
+end
 local function same_place(has, said, changed)
     local function words(text)
         local out = {}
         -- (What comes after a comma, or "of the …", says more of the same place.)
         text = low(text):gsub("\226\128\147", "-"):gsub("%s[%-/]+%s", " , "):gsub("[,;:%(%)|]", " , ")
         for _, word in ipairs({ "of", "at", "in", "der", "des", "im" }) do text = text:gsub("%s" .. word .. "%s+", " , ") end
-        for word in text:gmatch("%S+") do if word == "," and out[#out] ~= "," and #out > 0 or word ~= "," and not (ARTICLE[word] and (#out == 0 or out[#out] == ",")) then out[#out + 1] = word end end
+        for word in text:gmatch("%S+") do if word == "," and out[#out] ~= "," and #out > 0 or word ~= "," and not (ARTICLE[word] and (#out == 0 or out[#out] == ",")) then out[#out + 1] = OTHER[word] or word end end
         if out[#out] == "," then out[#out] = nil end
         return out
     end
@@ -300,6 +332,8 @@ local function same_place(has, said, changed)
         local same = true
         for k = 1, #short do if long[i + k - 1] ~= short[k] then same = false end end
         local before, after = long[i - 1] or ",", long[i + #short] or ","
+        -- ("Gym (small)" is not the gym, either.)
+        if after == "," and OTHER[long[i + #short + 1]] then same = false end
         if same and not OTHER[before] and not OTHER[after] and not before:find("%d") and not after:find("%d") and (#after > 1 or after == ",") then return true end
     end
     return false
@@ -361,7 +395,8 @@ function R.match(e, day, known, env)
         if may_be and (same_name(e, item, people) or shift and which == e.shift and which ~= "other") then
             alike_ones[#alike_ones + 1] = item
             if whose == "same" or whose == "nobody" and not elsewhere(e, item) then sure[#sure + 1] = item end
-        elseif may_be and (R.shares(e.title, item.name, people) or e.time and e.time == item.time) then out.likely[#out.likely + 1] = item
+        -- (What another entry of the letter calls by its name is not this one.)
+        elseif may_be and not (known.named or {})[low(item.name)] and (R.shares(e.title, item.name, people) or e.time and e.time == item.time) then out.likely[#out.likely + 1] = item
         elseif may_be then out.others[#out.others + 1] = item end
     end
     -- (Theo's is Theo's, and that Jonas has one of the same name is nothing to the letter, unless his is at its hour.)
@@ -491,6 +526,8 @@ local function round_near(part, day)
         for _, at in ipairs(D.occurrences(part.date, part.repeats, D.add(day, -62), day, skips, part.until_day)) do before = at end
         -- ("From Monday the 8th on Mondays": Friday the 5th is of the week before, and stays.)
         if before and after and before < day and tostring(part.repeats):find("week", 1, true) and D.week_start(before) ~= D.week_start(day) then before = nil end
+        -- (And of what comes every weekday Friday stays, when it is on Saturdays from the next day on.)
+        if after and part.repeats == "weekdays" and before and before < day then before = nil end
         return before, after
     end
     local before, after = around(nil)
@@ -503,6 +540,11 @@ end
 -- `repeats` each part keeps its own.
 local function stretch(parts, does)
     local out = {}
+    -- (All of it, when no day is said.)
+    if not does.from then
+        does = FH.util.copy(does)
+        does.from = parts[1] and parts[1].date or "1900-01-01"
+    end
     for _, part in ipairs(parts) do
         local since = part.date > does.from and part.date or does.from
         if (not part.until_day or part.until_day >= since) and not (does.on and since > does.on) then
@@ -525,7 +567,9 @@ local function series_of(e, known, env)
         local whose = whose_is(item, e, env)
         -- (Of one that was changed before, a part that is over says as well that it is the one.)
         local over = item.until_day and item.until_day < from and (item.row and meta(item.row).series or "") == ""
-        if item.repeats and item.date and not item.done and whose ~= "other" and not over and (same_name(e, item, env.people) or e.change and R.shares(e.title, item.name, env.people)) then
+        -- (What has the very name of another entry of the letter is that one: "Robotics club" is not "Chess club".)
+        local like = e.change and not (known.named or {})[low(item.name)] and R.shares(e.title, item.name, env.people)
+        if item.repeats and item.date and not item.done and whose ~= "other" and not over and (same_name(e, item, env.people) or like) then
             item.is_it = same_name(e, item, env.people)
             -- (Theo's swimming, and the hub has Jonas's: he may take him there, or swim himself. She is asked.)
             item.grown = e.kind ~= "todo" and whose == "grown" and type(e.about) == "table" and #e.about > 0 or nil

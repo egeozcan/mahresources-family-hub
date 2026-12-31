@@ -693,13 +693,17 @@ local function entered_already(read, env)
         if alike(row) then return " The same was there already, so now it is there twice.", row end
     end
     -- What repeats may be due on another day by now, or come at another rhythm. Mondays and
-    -- Thursdays are two entries on purpose.
+    -- Thursdays are two entries on purpose, and so are weekdays and Saturdays.
+    local function other_days(meta, at)
+        local days = read.repeats == "weekly" and FH.read.parts.weekdays_of(meta.repeats, at) or nil
+        return days ~= nil and not days[D.weekday(read.date)]
+    end
     for _, row in ipairs(read.repeats and day and A.look_up(read.kind, ' AND meta.repeats != ""' .. open .. " ORDER BY name ASC", 100, env, function(row) return is_open(row) and (row.meta.repeats or "") ~= "" end) or {}) do
         local meta = row.meta
         local at = (todo and meta.due or meta.date)
         if alike(row) and D.parse(at) and not (D.parse(meta.repeats_until) and D.diff(read.date, meta.repeats_until) < 0)
             and not (D.parse(read.until_day) and read.until_day < at)
-            and (meta.repeats ~= "weekly" or read.repeats ~= "weekly" or D.weekday(at) == D.weekday(read.date)) then
+            and not other_days(meta, at) then
             return " It was there already, " .. (FH.hub.repeats_label(meta.repeats, at, meta.school_days) or "again and again") .. ", so now it is there twice.", row
         end
     end
@@ -2495,6 +2499,8 @@ local function split_series(kind, row, args, env)
     end
     return { undo = undo, copy = { op = "remove", carrier = event and "event" or "todo", id = copy.id, part_of = row.id }, from = target }
 end
+
+A.split_series = split_series
 
 -- Another date, time, person or company. Of something that repeats only the round
 -- `only` names changes, unless args.span is "every".

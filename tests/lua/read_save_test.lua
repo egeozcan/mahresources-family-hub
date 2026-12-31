@@ -104,7 +104,7 @@ local function saved(id) return reading_of(id).saved or {} end
 local function event(id, name, date, more)
   more = more or {}
   local meta = { date = date }
-  for _, key in ipairs({ "time", "time_to", "location", "ends_on", "repeats", "repeats_until", "skips", "with", "kind" }) do meta[key] = more[key] end
+  for _, key in ipairs({ "time", "time_to", "location", "ends_on", "repeats", "repeats_until", "skips", "with", "kind", "series", "round_of", "round", "called_off" }) do meta[key] = more[key] end
   local row = W.row("event", id, name, meta, more)
   row.tags, row.linked = {}, { notes = {}, groups = {} }
   return row
@@ -1917,7 +1917,7 @@ do -- A series and what changes in it, in one letter: the second is about the fi
     "01-12 17:00 Hall 1, 01-19 17:00 Hall 2, 01-26 17:00 Hall 1", "2027-01-12", "2027-01-26")
   both("none for two weeks", { date = "2027-02-01", ends_on = "2027-02-12", cancelled = true }, "Called off: " .. q("Choir") .. ", Tue 2 Feb and Tue 9 Feb.", "01-26 17:00 Hall 1, 02-16 17:00 Hall 1", "2027-01-26", "2027-02-16")
   both("the last one", { date = "2027-02-09", cancelled = true, change = "for_good" }, q("Choir") .. " ends on 8 February.", "01-26 17:00 Hall 1, 02-02 17:00 Hall 1", "2027-01-26", "2027-02-16")
-  both("one on another day", { date = "2027-01-21", old_date = "2027-01-19", time = "16:00", change = "once" }, "Moves " .. q("Choir") .. ", Tue 19 Jan, to Thu 21 Jan.", "01-12 17:00 Hall 1, 01-21 16:00 Hall 1, 01-26 17:00 Hall 1", "2027-01-12", "2027-01-26")
+  both("one on another day", { date = "2027-01-21", old_date = "2027-01-19", time = "16:00", change = "once" }, "Moves " .. q("Choir") .. ", Tue 19 Jan, to Thu 21 Jan, 16:00.", "01-12 17:00 Hall 1, 01-21 16:00 Hall 1, 01-26 17:00 Hall 1", "2027-01-12", "2027-01-26")
 
   -- Two weekdays are two trainings, and the week off is about both.
   reset()
@@ -2115,7 +2115,7 @@ do -- Moved to a day where it is already.
   end
   -- At another hour it is one more.
   local _, one = moved({ time = "15:00" })
-  eq(one.notices[1].text, "Moves " .. q("Dentist") .. ", Tue 16 Feb, to Tue 23 Feb.", "")
+  eq(one.notices[1].text, "Moves " .. q("Dentist") .. ", Tue 16 Feb, to Tue 23 Feb, 15:00.", "")
   -- He has moved it himself: nothing is left to do.
   reset()
   event(103, "Dentist", "2027-02-23", { time = "09:00", owner = THEO })
@@ -2491,7 +2491,7 @@ do -- Days of one block that are called off: any of them, of one that is there o
     eq(view_of(id).entries[1].open, "old", "one of its days goes to Saturday: all of it is asked about")
   end
   id = letter({ wednesday({ bring = { "Swimming things" } }) })
-  eq(view_of(id).entries[1].notices[1].text, "In the hub already, every Mon. New, only from Mon 1 Feb to Fri 5 Feb: what to bring.", "")
+  eq(view_of(id).entries[1].notices[1].text, "In the hub already, every weekday. New, only from Mon 1 Feb to Fri 5 Feb: what to bring.", "")
   -- The early shift takes the place of one day, whichever that is.
   for _, repeats in ipairs({ false, "weekly" }) do
     for day = 1, 5 do
@@ -3396,6 +3396,25 @@ do -- One series ends, and one of that name begins again, with changes of its ow
   end
 end
 
+do -- From Tuesdays to Mondays, back to Tuesdays, and then at another hour: all of it is there when the letter is read again.
+  local function ball(more) return mix({ title = "Football", about = { "Theo" }, repeats = "weekly" }, more) end
+  local function entries()
+    return {
+      ball({ date = "2027-02-01", weekday = "monday", time = "16:00", change = "for_good" }),
+      ball({ date = "2027-02-23", weekday = "tuesday", place = "Hall 1", change = "for_good" }),
+      ball({ date = "2027-03-09", weekday = "tuesday", place = "Gym", time = "18:00" }),
+    }
+  end
+  reset()
+  event(300, "Football", "2026-11-03", { owner = THEO, time = "16:00", place = "Hall 1", repeats = "weekly" })
+  local id = letter(entries())
+  for i = 1, 2 do press(id, i, "series", "From then on") end
+  eq(select(2, save(id)), 200, "")
+  local text = calendar("Football", "2027-01-25", "2027-03-17")
+  eq(text, "01-26 16:00, 02-01 16:00, 02-08 16:00, 02-15 16:00, 02-23 16:00, 03-02 16:00, 03-09 18:00, 03-16 18:00", "")
+  for i, one in ipairs(view_of(letter(entries())).entries) do eq(one.does.what, "nothing", "it is all there, " .. i) end
+end
+
 do -- A course that goes on at another hour from a day on: its end is that of the later part, and the hour of that stays.
   local function ball(more) return mix({ title = "Football", about = { "Theo" }, date = "2027-02-16", time = "16:00", repeats = "weekly" }, more) end
   local later = { date = "2027-03-02", time = "17:00", repeats = NIL, change = "for_good" }
@@ -3761,6 +3780,57 @@ do -- Theo's swimming, and the hub has one of that name for Jonas: he may take h
   eq(tostring(one.open) .. " " .. one.does.what, "nil nothing", "it is there")
 end
 
+do -- "The castle visit is a week later", months ahead, and nobody says from when: that is the one which is there, before what only
+  -- shares a word with it.
+  reset()
+  for i = 1, 6 do event(310 + i, "Castle book " .. i, "2027-01-1" .. i, { owner = THEO }) end
+  event(300, "Castle visit", "2027-05-10", { owner = THEO, ends_on = "2027-05-12", location = "Lake house" })
+  local id = letter({ { title = "Castle visit", about = { "Theo" }, date = "2027-05-17", ends_on = "2027-05-19", change = "once" } })
+  local mine = q("Castle visit") .. ", Mon 10 May, Theo"
+  eq(view_of(id).entries[1].notices[1].choices[1].label, mine, "")
+  press(id, 1, "old", mine)
+  eq(select(2, save(id)), 200, "")
+  eq(calendar("Castle visit", "2027-05-01", "2027-05-31"), "05-17 Lake house, 05-18 Lake house, 05-19 Lake house", "")
+  -- The same for two children, there once for each of them.
+  reset()
+  event(300, "Sports day", "2027-06-11", { owner = THEO, time = "09:00" })
+  event(301, "Sports day", "2027-06-11", { owner = LENA, time = "09:00" })
+  id = letter({ { title = "Sports day", about = { "Theo", "Lena" }, date = "2027-06-18", change = "once" } })
+  press(id, 1, "old", "Both")
+  eq(select(2, save(id)), 200, "")
+  eq(calendar("Sports day", "2027-06-01", "2027-06-30"), "06-18 09:00, 06-18 09:00", "")
+end
+
+do -- "Chess club ends, and Robotics club begins", read a second time: the new one is not what ends.
+  reset()
+  event(300, "Chess club", "2026-09-10", { owner = THEO, time = "14:00", repeats = "weekly" })
+  local function both()
+    return letter({ { title = "Chess club", about = { "Theo" }, date = "2027-01-28", cancelled = true, change = "for_good" },
+      { title = "Robotics club", about = { "Theo" }, date = "2027-02-04", time = "14:00", repeats = "weekly" } })
+  end
+  eq(select(2, save(both())), 200, "")
+  local again = view_of(both())
+  eq(again.entries[1].does.what .. " " .. again.entries[2].does.what, "nothing nothing", "")
+end
+
+do -- A match in place of the training, read a second time: the match is not what is called off.
+  reset()
+  event(300, "Football", "2027-01-07", { owner = THEO, time = "17:00", repeats = "weekly" })
+  local function match()
+    return letter({ { title = "Match against Blue Stars", about = { "Theo" }, date = "2027-01-14", time = "17:00" }, { title = "Football", about = { "Theo" }, date = "2027-01-14", cancelled = true } })
+  end
+  eq(select(2, save(match())), 200, "")
+  local again = view_of(match())
+  eq(again.entries[1].does.what .. " " .. again.entries[2].does.what, "nothing nothing", "")
+end
+
+do -- With another beginning the end moves along, and the page says so.
+  reset()
+  event(300, "Judo", "2027-01-05", { owner = THEO, time = "15:00", time_to = "16:00", repeats = "weekly" })
+  local one = view_of(letter({ { title = "Judo", about = { "Theo" }, date = "2027-02-02", time = "17:00", repeats = "weekly", change = "for_good" } })).entries[1]
+  eq(one.notices[1].text, q("Judo") .. ", every Tue 15:00: from Tue 2 Feb every Tue 17:00, until 18:00.", "")
+end
+
 do -- A second training that the letter begins has the place that is printed for it, whatever it says of the first one.
   reset()
   event(300, "Football", "2027-01-05", { owner = THEO, time = "16:00", location = "Hall 1", repeats = "weekly" })
@@ -3784,7 +3854,7 @@ do
       local m = row.meta
       if row.name == name and m.date then
         -- (The hour of a camp is the one it begins at, on its first day.)
-        local what = table.concat({ name == "Holiday care" and "all day" or m.time or "all day", m.location or "-", NAMES[row.ownerId] or "nobody" }, " ")
+        local what = table.concat({ name == "Holiday care" and "all day" or name == "Day care" and m.time .. "-" .. m.time_to or m.time or "all day", m.location or "-", NAMES[row.ownerId] or "nobody" }, " ")
         for _, at in ipairs(m.repeats and FH.dates.occurrences(m.date, m.repeats, from, FH.dates.add(to, 1), m.skips, m.repeats_until) or { m.date }) do
           for i = 0, m.ends_on and FH.dates.diff(m.date, m.ends_on) or 0 do
             local day = FH.dates.add(at, i)
@@ -3898,11 +3968,11 @@ do
   end
 
   -- "Small gym" is not "Gym", and "Hall 12" is not "Hall 1".
-  for has, says in pairs({ Gym = "Small gym", ["Hall 1"] = "Hall 12", Hall = "Hall 2", ["Sports hall"] = "Old sports hall", ["Example School"] = "Example School, gym", ["Room 3"] = "Room 3a" }) do
+  for has, says in pairs({ Gym = "Small gym", ["Hall 1"] = "Hall 12", Hall = "Hall 2", ["Sports hall"] = "Old sports hall", ["Example School"] = "Example School, gym", ["Room 3"] = "Room 3a", Turnhalle = "in der kleinen Turnhalle", ["Practice"] = "Practice (small)" }) do
     case("from " .. has .. " to " .. says, function() event(300, "Football", "2026-11-03", { owner = THEO, time = "16:00", repeats = "weekly", location = has }) end,
       function() return { ball({ date = "2027-02-02", weekday = "tuesday", location = says }) } end, {}, "Football", "2027-01-26", "2027-02-09", "16:00 " .. has .. " Theo: 01-26; 16:00 " .. says .. " Theo: 02-02 02-09", true)
   end
-  for has, says in pairs({ ["Gym, Example School"] = "the gym", ["Example School, gym"] = "Gym", ["Gym of the Example School"] = "gym", ["Practice Dr. Sample"] = "Dr. Sample" }) do
+  for has, says in pairs({ ["Gym, Example School"] = "the gym", ["Example School, gym"] = "Gym", ["Gym of the Example School"] = "gym", ["Practice Dr. Sample"] = "Dr. Sample", ["Kleine Turnhalle"] = "in der kleinen Turnhalle" }) do
     reset()
     event(300, "Football", "2026-11-03", { owner = THEO, time = "16:00", repeats = "weekly", location = has })
     eq(view_of(letter({ ball({ date = "2027-02-02", weekday = "tuesday", location = says }) })).entries[1].does.what, "nothing", says .. " is " .. has)
@@ -4015,6 +4085,295 @@ do
   case("a day off within what comes on weekdays", function() event(301, "After-school care", "2027-01-04", { owner = THEO, time = "13:00", repeats = "weekdays" }) end,
     function() return { care({ title = "After-school care", date = "2027-02-15", ends_on = "2027-02-26", not_on = { "2027-02-22" } }) } end, {}, "After-school care", "2027-02-17", "2027-02-25",
     "13:00 - Theo: 02-17 02-18 02-19 02-23 02-24 02-25", true)
+
+  do -- Day care on every weekday, and a letter that is about its Fridays. The other days stay as they are.
+    local function day(more) return plus({ title = "Day care", about = { "Lena" } }, more) end
+    local function friday(more) return day(plus({ date = "2027-02-05", weekday = "friday", repeats = "weekly" }, more)) end
+    local function weekdays(more) return function() event(301, "Day care", "2026-11-02", plus({ owner = LENA, time = "08:00", time_to = "16:00", repeats = "weekdays" }, more)) end end
+    local function block() event(301, "Day care", "2026-11-02", { owner = LENA, time = "08:00", time_to = "16:00", repeats = "weekly", ends_on = "2026-11-06" }) end
+    local function five() for i = 1, 5 do event(300 + i, "Day care", "2026-11-0" .. i + 1, { owner = LENA, time = "08:00", time_to = "16:00", repeats = "weekly" }) end end
+    local function cares(what, hub, entries, answers, want, again) case(what, hub, entries, answers, "Day care", "2027-02-01", "2027-02-12", want, again ~= false) end
+    local MON_TO_THU, BEFORE = "02-01 02-02 02-03 02-04 02-08 02-09 02-10 02-11", "02-01 02-02 02-03 02-04 02-05"
+    local FRIDAYS = "08:00-16:00 - Lena: " .. MON_TO_THU .. "; 08:00-14:00 - Lena: 02-05 02-12"
+    for what, hub in pairs({ weekdays = weekdays(), ["a block"] = block, five = five }) do
+      cares("Fridays until 14:00: " .. what, hub, function() return { friday({ time_to = "14:00", change = "for_good" }) } end, {}, FRIDAYS)
+      cares("without a word of a change: " .. what, hub, function() return { friday({ time_to = "14:00" }) } end, {}, FRIDAYS)
+      cares("from 1 February on: " .. what, hub, function() return { friday({ date = "2027-02-01", time_to = "14:00", change = "for_good" }) } end, {}, FRIDAYS)
+      cares("the new hours of all days: " .. what, hub, function()
+        return { day({ date = "2027-02-01", ends_on = "2027-02-04", repeats = "weekly", time = "08:00", time_to = "16:00", change = "for_good" }), friday({ time = "08:00", time_to = "14:00", change = "for_good" }) }
+      end, {}, FRIDAYS)
+      cares("not on Fridays: " .. what, hub, function() return { friday({ cancelled = true, change = "for_good" }) } end, {}, "08:00-16:00 - Lena: " .. MON_TO_THU)
+      cares("Monday to Thursday until 15:00: " .. what, hub, function() return { day({ date = "2027-02-01", ends_on = "2027-02-04", repeats = "weekly", time_to = "15:00", change = "for_good" }) } end, {},
+        "08:00-15:00 - Lena: " .. MON_TO_THU .. "; 08:00-16:00 - Lena: 02-05 02-12")
+      cares("all of it until 15:00: " .. what, hub, function() return { day({ date = "2027-02-08", repeats = "weekdays", time_to = "15:00", change = "for_good" }) } end, {},
+        "08:00-16:00 - Lena: " .. BEFORE .. "; 08:00-15:00 - Lena: 02-08 02-09 02-10 02-11 02-12")
+      cares("a week as a block until 15:00: " .. what, hub, function() return { day({ date = "2027-02-08", ends_on = "2027-02-12", repeats = "weekly", time_to = "15:00", change = "for_good" }) } end, {},
+        "08:00-16:00 - Lena: " .. BEFORE .. "; 08:00-15:00 - Lena: 02-08 02-09 02-10 02-11 02-12")
+      cares("Fridays, and from the 8th on all days, of which one is off: " .. what, hub, function()
+        return { friday({ time_to = "14:00", change = "for_good" }), day({ date = "2027-02-08", time_to = "15:00", repeats = "weekdays", change = "for_good" }), day({ date = "2027-02-10", cancelled = true }) }
+      end, {}, "08:00-16:00 - Lena: 02-01 02-02 02-03 02-04; 08:00-14:00 - Lena: 02-05; 08:00-15:00 - Lena: 02-08 02-09 02-11 02-12", false)
+      -- "Closed on Wednesdays" may be the next one, or all of them: she says so.
+      local function closed() return { day({ date = "2027-02-03", weekday = "wednesday", repeats = "weekly", cancelled = true }) } end
+      cares("closed on Wednesdays: " .. what, hub, closed, { { 1, "series", "From then on" } }, "08:00-16:00 - Lena: 02-01 02-02 02-04 02-05 02-08 02-09 02-11 02-12")
+      cares("closed on one Wednesday: " .. what, hub, closed, { { 1, "series", "Only Wed 3 Feb" } }, "08:00-16:00 - Lena: 02-01 02-02 02-04 02-05 02-08 02-09 02-10 02-11 02-12", false)
+    end
+    reset()
+    weekdays()()
+    local got = view_of(letter({ friday({ time_to = "14:00" }) })).entries[1]
+    eq(got.notices[1].text .. " " .. got.notices[2].text, q("Day care") .. ", every Fri 08:00: from Fri 5 Feb until 14:00 instead of 16:00. On Mon, Tue, Wed and Thu it stays as it is.", "and that is what she reads")
+
+    -- What was changed or skipped of it before stays with its weekday, and so do whose turn it is and its last day.
+    cares("with days of their own", function()
+      weekdays({ skips = "2027-02-09, 2027-02-10, 2027-02-12", called_off = "2027-02-09" })()
+      event(302, "Day care", "2027-02-10", { owner = LENA, time = "10:00", time_to = "12:00", round_of = 301, round = "2027-02-10" })
+      event(303, "Day care", "2027-02-12", { owner = LENA, time = "09:00", time_to = "12:00", round_of = 301, round = "2027-02-12" })
+    end, function() return { friday({ time_to = "14:00", change = "for_good" }) } end, {}, "08:00-16:00 - Lena: 02-01 02-02 02-03 02-04 02-08 02-11; 08:00-14:00 - Lena: 02-05; 10:00-12:00 - Lena: 02-10; 09:00-12:00 - Lena: 02-12")
+    cares("not on Fridays, and one of them was changed", function()
+      weekdays({ skips = "2027-02-12" })()
+      event(303, "Day care", "2027-02-12", { owner = LENA, time = "09:00", time_to = "12:00", round_of = 301, round = "2027-02-12" })
+    end, function() return { friday({ cancelled = true, change = "for_good" }) } end, {}, "08:00-16:00 - Lena: " .. MON_TO_THU)
+    cares("it ends on the 9th", weekdays({ repeats_until = "2027-02-09" }), function() return { friday({ time_to = "14:00", change = "for_good" }) } end, {}, "08:00-16:00 - Lena: 02-01 02-02 02-03 02-04 02-08 02-09; 08:00-14:00 - Lena: 02-05")
+    cares("it begins on the 8th", function() event(301, "Day care", "2027-02-08", { owner = LENA, time = "08:00", time_to = "16:00", repeats = "weekdays" }) end, function() return { friday({ time_to = "14:00", change = "for_good" }) } end, {},
+      "08:00-16:00 - Lena: 02-08 02-09 02-10 02-11; 08:00-14:00 - Lena: 02-12")
+    cares("a later part of it", function()
+      weekdays({ repeats_until = "2027-02-05", series = "group 301" })()
+      event(302, "Day care", "2027-02-08", { owner = LENA, time = "09:00", time_to = "16:00", repeats = "weekdays", series = "group 301" })
+    end, function() return { friday({ time_to = "14:00", change = "for_good" }) } end, {}, "08:00-16:00 - Lena: 02-01 02-02 02-03 02-04; 08:00-14:00 - Lena: 02-05; 09:00-16:00 - Lena: 02-08 02-09 02-10 02-11; 09:00-14:00 - Lena: 02-12")
+    cares("until the 5th only", weekdays(), function() return { friday({ time_to = "14:00", repeats_until = "2027-02-05", change = "once" }) } end, "first", "08:00-16:00 - Lena: 02-01 02-02 02-03 02-04 02-08 02-09 02-10 02-11 02-12; 08:00-14:00 - Lena: 02-05", false)
+    cares("two children", function()
+      weekdays()()
+      event(311, "Day care", "2026-11-02", { owner = THEO, time = "08:00", time_to = "16:00", repeats = "weekdays" })
+    end, function() return { friday({ time_to = "14:00", change = "for_good", about = { "Lena", "Theo" } }) } end, {},
+      "08:00-16:00 - Lena: " .. MON_TO_THU .. "; 08:00-16:00 - Theo: " .. MON_TO_THU .. "; 08:00-14:00 - Lena: 02-05 02-12; 08:00-14:00 - Theo: 02-05 02-12")
+
+    -- Several of its days in one letter: each has its own, and none of them takes that of another.
+    local ALL = "08:00-16:00 - Lena: "
+    local function on(date, weekday, more) return day(plus({ date = date, weekday = weekday, repeats = "weekly", change = "for_good" }, more)) end
+    for what, hub in pairs({ weekdays = weekdays(), ["a block"] = block, five = five }) do
+      cares("Mondays and Wednesdays: " .. what, hub, function() return { on("2027-02-01", "monday", { time_to = "13:00" }), on("2027-02-01", "wednesday", { time_to = "13:00" }) } end, {},
+        "08:00-13:00 - Lena: 02-01 02-03 02-08 02-10; " .. ALL .. "02-02 02-04 02-05 02-09 02-11 02-12")
+      cares("Wednesdays until 14:00, and later not on Tuesdays: " .. what, hub, function() return { on("2027-02-03", "wednesday", { time_to = "14:00" }), on("2027-02-08", "tuesday", { cancelled = true }) } end, {},
+        ALL .. "02-01 02-02 02-04 02-05 02-08 02-11 02-12; 08:00-14:00 - Lena: 02-03 02-10")
+      cares("Mondays off, and later Wednesdays until 14:00: " .. what, hub, function() return { on("2027-02-01", "monday", { cancelled = true }), on("2027-02-10", "wednesday", { time_to = "14:00" }) } end, {},
+        ALL .. "02-02 02-03 02-04 02-05 02-09 02-11 02-12; 08:00-14:00 - Lena: 02-10")
+      cares("one week on Mondays, and Fridays for good: " .. what, hub, function() return { on("2027-02-01", "monday", { change = "once", repeats_until = "2027-02-07", time_to = "13:00" }), on("2027-02-05", "friday", { time_to = "14:00" }) } end, {},
+        "08:00-13:00 - Lena: 02-01; " .. ALL .. "02-02 02-03 02-04 02-08 02-09 02-10 02-11; 08:00-14:00 - Lena: 02-05 02-12", false)
+    end
+    cares("all days, and one of them otherwise for a while", weekdays({ skips = "2027-02-03" }), function()
+      return { day({ date = "2027-02-01", repeats = "weekdays", time_to = "15:00", change = "for_good" }), on("2027-02-05", "friday", { change = "once", repeats_until = "2027-02-07", time_to = "13:00" }) }
+    end, {}, "08:00-15:00 - Lena: 02-01 02-02 02-04 02-08 02-09 02-10 02-11 02-12; 08:00-13:00 - Lena: 02-05", false)
+    cares("one week of it, in which one of the days is off", weekdays({ skips = "2027-02-03" }), function() return { day({ date = "2027-02-01", repeats = "weekdays", time_to = "15:00", change = "once", repeats_until = "2027-02-05" }) } end, {},
+      "08:00-15:00 - Lena: 02-01 02-02 02-04 02-05; " .. ALL .. "02-08 02-09 02-10 02-11 02-12", false)
+    -- What is changed from the first day of a later part on is no change of what was before.
+    local function parted(more)
+      return function()
+        weekdays({ repeats_until = "2027-02-05", series = "group 301" })()
+        event(302, "Day care", "2027-02-08", plus({ owner = LENA, time = "08:00", time_to = "17:00", repeats = "weekdays", series = "group 301" }, more))
+      end
+    end
+    cares("Mondays from the first day of a later part on", parted(), function() return { on("2027-02-08", "monday", { time_to = "14:00" }) } end, {},
+      ALL .. BEFORE .. "; 08:00-14:00 - Lena: 02-08; 08:00-17:00 - Lena: 02-09 02-10 02-11 02-12")
+    cares("Fridays, and all days from the first day of a later part on", parted(), function() return { on("2027-02-05", "friday", { time_to = "14:00" }), day({ date = "2027-02-08", repeats = "weekdays", time_to = "13:00", change = "for_good" }) } end, {},
+      ALL .. "02-01 02-02 02-03 02-04; 08:00-14:00 - Lena: 02-05; 08:00-13:00 - Lena: 02-08 02-09 02-10 02-11 02-12")
+    cares("for one week, and one of its days for good from the next one on", weekdays(), function() return { day({ date = "2027-02-01", repeats = "weekdays", time_to = "15:00", change = "once", repeats_until = "2027-02-07" }), on("2027-02-08", "monday", { time_to = "14:00" }) } end, {},
+      "08:00-15:00 - Lena: " .. BEFORE .. "; 08:00-14:00 - Lena: 02-08; " .. ALL .. "02-09 02-10 02-11 02-12", false)
+    -- (Read a second time, and that day was off: the first one of them comes later, and that is what the letter is about.)
+    cares("the first one is off", weekdays({ skips = "2027-02-02" }), function() return { on("2027-02-01", "tuesday", { time_to = "14:00" }), on("2027-02-01", "friday", { time_to = "14:00" }) } end, {},
+      ALL .. "02-01 02-03 02-04 02-08 02-10 02-11; 08:00-14:00 - Lena: 02-05 02-09 02-12")
+    -- Read a second time: what the letter itself says of a later time is no reason to change it back.
+    for what, hub in pairs({ weekdays = weekdays(), ["a block"] = block, five = five }) do
+      cares("Fridays, and then all days: " .. what, hub, function() return { on("2027-02-05", "friday", { time_to = "14:00" }), day({ date = "2027-02-08", ends_on = "2027-02-12", repeats = "weekly", time_to = "12:30", change = "for_good" }) } end, {},
+        ALL .. "02-01 02-02 02-03 02-04; 08:00-14:00 - Lena: 02-05; 08:00-12:30 - Lena: 02-08 02-09 02-10 02-11 02-12")
+      cares("all days, and Fridays otherwise for two weeks: " .. what, hub, function() return { day({ date = "2027-01-25", ends_on = "2027-01-29", repeats = "weekly", time_to = "14:00", change = "for_good" }), on("2027-02-05", "friday", { time_to = "12:30", change = "once", repeats_until = "2027-02-14" }) } end, {},
+        "08:00-14:00 - Lena: " .. MON_TO_THU .. "; 08:00-12:30 - Lena: 02-05 02-12")
+      cares("Mondays, and not on Wednesdays, and not on Thursdays: " .. what, hub, function() return { on("2027-02-01", "monday", { time_to = "14:00" }), on("2027-02-03", "wednesday", { cancelled = true }), on("2027-02-04", "thursday", { cancelled = true }) } end, {},
+        "08:00-14:00 - Lena: 02-01 02-08; " .. ALL .. "02-02 02-05 02-09 02-12")
+    end
+    cares("the first Tuesday is off, and the next one is in the week of the next change", weekdays({ skips = "2027-02-02" }), function()
+      return { on("2027-02-01", nil, { ends_on = "2027-02-04", time_to = "14:00" }), on("2027-02-08", nil, { ends_on = "2027-02-12", time = "09:00", time_to = "15:00" }) }
+    end, {}, "08:00-14:00 - Lena: 02-01 02-03 02-04; " .. ALL .. "02-05; 09:00-15:00 - Lena: 02-08 02-09 02-10 02-11 02-12")
+    cares("all days, and all of them once more, without a word of how often", weekdays({ skips = "2027-02-08" }), function()
+      return { day({ date = "2027-02-01", repeats = "weekdays", time_to = "14:00", change = "for_good" }), day({ date = "2027-02-08", time = "09:00", time_to = "15:00", change = "for_good" }), on("2027-02-10", "wednesday", { cancelled = true }) }
+    end, {}, "08:00-14:00 - Lena: " .. BEFORE .. "; 09:00-15:00 - Lena: 02-09 02-11 02-12")
+    case("Tuesdays, and then until 12:30, without a word of which days", function()
+      weekdays({ repeats_until = "2027-02-05", series = "group 301" })()
+      event(302, "Day care", "2027-02-08", { owner = LENA, time = "08:00", time_to = "17:00", repeats = "weekdays", series = "group 301" })
+    end, function()
+      return { on("2027-02-02", "tuesday", { time = "09:00", time_to = "15:00" }), day({ date = "2027-02-15", time_to = "12:30", change = "for_good" }) }
+    end, {}, "Day care", "2027-02-01", "2027-02-17", ALL .. "02-01 02-03 02-04 02-05; 09:00-15:00 - Lena: 02-02 02-09; 08:00-17:00 - Lena: 02-08 02-10 02-11 02-12; 08:00-12:30 - Lena: 02-15 02-17; 09:00-12:30 - Lena: 02-16", true)
+    cares("not on Tuesdays, of which only a later part has some", function()
+      weekdays({ repeats_until = "2027-02-05", series = "group 301", skips = "2027-02-02" })()
+      event(302, "Day care", "2027-02-08", { owner = LENA, time = "08:00", time_to = "17:00", repeats = "weekdays", series = "group 301" })
+    end, function() return { on("2027-02-02", "tuesday", { cancelled = true }) } end, {}, ALL .. "02-01 02-03 02-04 02-05; 08:00-17:00 - Lena: 02-08 02-10 02-11 02-12")
+    -- "Every weekday from 7:30 to 15:30, and on Fridays …": what the line for Fridays does not say is as on the other days.
+    for what, hub in pairs({ weekdays = weekdays(), ["a block"] = block, five = five }) do
+      for how, all in pairs({ weekdays = { repeats = "weekdays" }, ["a block"] = { ends_on = "2027-02-05", repeats = "weekly" }, ["no word of which days"] = {} }) do
+        local function every_day(more) return day(plus(plus({ date = "2027-02-01", time = "07:30", time_to = "15:30", change = "for_good" }, all), more)) end
+        local text = how .. ", " .. what
+        cares("until 13:00: " .. text, hub, function() return { every_day(), on("2027-02-05", "friday", { time_to = "13:00" }) } end, {}, "07:30-15:30 - Lena: " .. MON_TO_THU .. "; 07:30-13:00 - Lena: 02-05 02-12")
+        cares("until 13:00, and Friday first: " .. text, hub, function() return { on("2027-02-05", "friday", { time_to = "13:00" }), every_day() } end, {}, "07:30-15:30 - Lena: " .. MON_TO_THU .. "; 07:30-13:00 - Lena: 02-05 02-12")
+        cares("in the forest: " .. text, hub, function() return { every_day(), on("2027-02-05", "friday", { location = "Forest" }) } end, {}, "07:30-15:30 - Lena: " .. MON_TO_THU .. "; 07:30-15:30 Forest Lena: 02-05 02-12")
+        cares("closed: " .. text, hub, function() return { every_day(), on("2027-02-05", "friday", { cancelled = true }) } end, {}, "07:30-15:30 - Lena: " .. MON_TO_THU)
+        cares("only until 14:00, and Mondays in the forest: " .. text, hub, function() return { every_day({ time = NIL, time_to = "14:00" }), on("2027-02-01", "monday", { location = "Forest" }) } end, {},
+          "08:00-14:00 Forest Lena: 02-01 02-08; 08:00-14:00 - Lena: 02-02 02-03 02-04 02-05 02-09 02-10 02-11 02-12")
+      end
+    end
+    -- The same for two children, each with an entry of their own: both are named.
+    reset()
+    weekdays()()
+    event(302, "Day care", "2026-11-02", { owner = THEO, time = "08:00", time_to = "15:00", repeats = "weekdays" })
+    one = view_of(letter({ on("2027-02-05", "friday", { cancelled = true, about = { "Lena", "Theo" } }) })).entries[1]
+    eq(one.notices[1].text, q("Day care") .. ", Lena and Theo, every Fri, ends on 4 February.", "")
+    -- Lunch from Monday to Thursday, and a letter that has it on Fridays too: a day more, and never a block that begins on Fridays.
+    local MON_TO_FRI, FOUR = "02-01 02-02 02-03 02-04 02-05 02-08 02-09 02-10 02-11 02-12", "02-01 02-02 02-03 02-04 02-08 02-09 02-10 02-11"
+    local function four(more) return function() event(301, "Day care", "2026-11-02", plus({ owner = LENA, time = "08:00", time_to = "16:00", repeats = "weekly", ends_on = "2026-11-05" }, more)) end end
+    for how, all in pairs({ weekdays = { repeats = "weekdays" }, ["a block"] = { ends_on = "2027-02-05", repeats = "weekly" } }) do
+      for _, word in ipairs({ "for_good", NIL }) do
+        cares("Fridays too: " .. how, four(), function() return { day(plus({ date = "2027-02-01", change = word }, all)) } end, {}, "08:00-16:00 - Lena: " .. MON_TO_FRI)
+      end
+      cares("Fridays too, and until 14:00: " .. how, four(), function() return { day(plus({ date = "2027-02-01", time_to = "14:00", change = "for_good" }, all)) } end, {}, "08:00-14:00 - Lena: " .. MON_TO_FRI)
+      cares("Fridays too, and it is over on 5 February: " .. how, four({ repeats_until = "2027-02-05" }), function() return { day(plus({ date = "2027-02-01", change = "for_good" }, all)) } end, {}, "08:00-16:00 - Lena: 02-01 02-02 02-03 02-04 02-05")
+    end
+    local function fridays(more) return { day(plus({ date = "2027-02-05", weekday = "friday", repeats = "weekly", change = "for_good" }, more)) } end
+    for _, word in ipairs({ "for_good", NIL }) do
+      reset()
+      four()()
+      local id = letter(fridays({ change = word }))
+      one = view_of(id).entries[1]
+      eq(one.notices[1].text .. " " .. tostring(one.ticked), q("Day care") .. " is every Mon, Tue, Wed and Thu 08:00. Is this false", "")
+    end
+    cares("on Fridays, as well", four(), fridays, { { 1, "series", "As well" } }, "08:00-16:00 - Lena: " .. MON_TO_FRI)
+    cares("on Fridays until 13:00, as well", four(), function() return fridays({ time = "08:00", time_to = "13:00" }) end, { { 1, "series", "As well" } }, "08:00-16:00 - Lena: " .. FOUR .. "; 08:00-13:00 - Lena: 02-05 02-12")
+    cares("on Fridays, instead", four(), fridays, { { 1, "series", "Instead" } }, "08:00-16:00 - Lena: 02-01 02-02 02-03 02-04 02-05 02-12")
+    -- (And of what is every weekday the Friday before stays.)
+    cares("on Saturdays, instead", weekdays(), function() return { day({ date = "2027-02-06", weekday = "saturday", repeats = "weekly", change = "for_good" }) } end, { { 1, "series", "Instead" } }, "08:00-16:00 - Lena: 02-01 02-02 02-03 02-04 02-05 02-06")
+    reset()
+    weekdays()()
+    local on_saturdays = letter({ day({ date = "2027-02-06", weekday = "saturday", repeats = "weekly", change = "for_good" }) })
+    press(on_saturdays, 1, "series", "As well")
+    eq(save(on_saturdays).message, "Event " .. q("Day care") .. " added for Lena, Sat 6 Feb 08:00\226\128\14716:00, every week.", "it is not there twice")
+    -- "From February on Mondays and Tuesdays" changes nothing of the others, and says so.
+    reset()
+    four()()
+    one = view_of(letter({ day({ date = "2027-02-01", ends_on = "2027-02-02", repeats = "weekly", change = "for_good" }) })).entries[1]
+    eq(one.does.what .. ": " .. one.notices[1].text .. " " .. (one.notices[2] or {}).text, "nothing: In the hub already, every Mon and Tue: " .. q("Day care") .. ". On Wed and Thu it stays as it is.", "")
+    -- What the hub has begins weeks after what the letter tells of: it is not the same, and nothing of it changes.
+    for what, more in pairs({ weekdays = { "2027-02-22", { repeats = "weekdays" } }, ["one weekday"] = { "2027-02-24", { repeats = "weekly" } }, ["a block"] = { "2027-02-22", { ends_on = "2027-02-26", repeats = "weekly" } } }) do
+      for how, said in pairs({ none = { change = NIL }, once = { change = "once" } }) do
+        reset()
+        event(301, "Day care", more[1], plus({ owner = LENA, time = "08:00", time_to = "16:00" }, more[2]))
+        local text = what .. ", " .. how
+        local id = letter({ on("2027-02-03", "wednesday", plus({ time = "08:00", time_to = "14:00", repeats_until = "2027-02-17" }, said)) })
+        if view_of(id).entries[1].open then press(id, 1, "old", "No, a new one") end
+        eq(select(2, save(id)), 200, text)
+        eq(calendar("Day care", "2027-02-01", "2027-02-21"), "02-03 08:00-14:00, 02-10 08:00-14:00, 02-17 08:00-14:00", text)
+        for _, row in ipairs(lib.rows) do if row.id == 301 and row.entity_type == "group" then eq(tostring(row.meta.repeats_until) .. " " .. row.meta.time_to, "nil 16:00", text .. ": the other one is as it was") end end
+      end
+      reset()
+      event(301, "Day care", more[1], plus({ owner = LENA, time = "08:00", time_to = "16:00" }, more[2]))
+      eq(view_of(letter({ on("2027-02-03", "wednesday", { change = NIL }) })).entries[1].open, "series", what .. ": it is not there on 3 February yet, she says what it is")
+    end
+    -- The last of its Tuesdays is off, and the letter changes the Tuesdays from then on: there is none left.
+    reset()
+    event(301, "Day care", "2026-11-03", { owner = LENA, time = "08:00", time_to = "16:00", repeats = "weekly", repeats_until = "2027-02-09", skips = "2027-02-09" })
+    got = view_of(letter({ on("2027-02-09", "tuesday", { time_to = "14:00" }) })).entries[1]
+    eq(got.does.what .. ": " .. got.notices[1].text, "new: " .. q("Day care") .. ", every Tue, is over by then.", "nothing of what was before changes")
+    cares("not on Tuesdays, and the first one is off", weekdays({ skips = "2027-02-02", repeats_until = "2027-02-10" }), function() return { on("2027-02-02", "tuesday", { cancelled = true }) } end, {}, ALL .. "02-01 02-03 02-04 02-05 02-08 02-10")
+
+    -- The first letter of all: Friday is not there twice, and it says nothing new when it is read again.
+    cares("nothing is there yet", function() end, function() return { day({ date = "2027-02-01", repeats = "weekdays", time = "08:00", time_to = "16:00" }), friday({ time = "08:00", time_to = "14:00" }) } end, {}, FRIDAYS)
+    -- Which of its days is not said: she is asked, and each answer does what it says.
+    local function no_weekday() return { friday({ time_to = "14:00", change = "for_good", weekday = false }) } end
+    cares("only that weekday", weekdays(), no_weekday, { { 1, "series", "Only on Fri, from then on" } }, FRIDAYS, false)
+    cares("each weekday", weekdays(), no_weekday, { { 1, "series", "Every weekday, from then on" } }, "08:00-16:00 - Lena: 02-01 02-02 02-03 02-04; 08:00-14:00 - Lena: 02-05 02-08 02-09 02-10 02-11 02-12", false)
+
+    -- A chore is one entry on all of its days, and none of them goes without a word.
+    for _, more in ipairs({ { details = "Twice" }, { cancelled = true } }) do
+      reset()
+      todo(301, "Feed the cat", "2026-12-31", { repeats = "weekdays" })
+      got = view_of(letter({ plus({ kind = "todo", title = "Feed the cat", date = "2027-01-08", weekday = "friday", repeats = "weekly", change = "for_good" }, more) })).entries[1]
+      eq(tostring(got.open) .. ": " .. got.notices[#got.notices].text, "series: " .. q("Feed the cat") .. " is one to-do, every weekday. A change is for all of its days.", "a chore")
+    end
+  end
+
+  do -- A course that the hub has as single dates.
+    local function lesson(more) return plus({ title = "Swimming course", about = { "Theo" } }, more) end
+    local function lessons(more) return lesson(plus({ weekday = "tuesday", repeats = "weekly" }, more)) end
+    local function dates(...)
+      local all = { ... }
+      return function() for i, at in ipairs(all) do event(300 + i, "Swimming course", "2027-" .. at, { owner = THEO, time = "16:00", time_to = "17:00", location = "Pool" }) end end
+    end
+    local FIVE = dates("01-12", "01-19", "01-26", "02-02", "02-09")
+    local function course(what, hub, entries, answers, want, again) case(what, hub, entries, answers, "Swimming course", "2027-01-01", "2027-03-01", want, again ~= false) end
+    reset()
+    FIVE()
+    for _, entry in ipairs({ lessons({ date = "2027-01-12", repeats_until = "2027-02-09", time = "16:00" }), lessons({ date = "2027-01-12", repeats_until = "2027-02-09" }), lessons({ repeats_until = "2027-02-09" }) }) do
+      local got = view_of(letter({ entry })).entries[1]
+      eq(got.does.what .. ": " .. got.notices[1].text, "nothing: In the hub already: " .. q("Swimming course") .. ", Theo, 5 times from Tue 12 Jan to Tue 9 Feb.", "it is there")
+    end
+    course("a later hour from then on", FIVE, function() return { lesson({ date = "2027-01-26", time = "17:00", change = "for_good" }) } end, {}, "16:00 Pool Theo: 01-12 01-19; 17:00 Pool Theo: 01-26 02-02 02-09")
+    course("the same as a series", FIVE, function() return { lessons({ date = "2027-01-26", time = "17:00", change = "for_good" }) } end, {}, "16:00 Pool Theo: 01-12 01-19; 17:00 Pool Theo: 01-26 02-02 02-09")
+    course("another place", FIVE, function() return { lessons({ date = "2027-02-02", location = "Hall 2", change = "for_good" }) } end, {}, "16:00 Pool Theo: 01-12 01-19 01-26; 16:00 Hall 2 Theo: 02-02 02-09")
+    course("it lasts longer, and one is off", dates("01-12", "01-19", "01-26"), function() return { lessons({ date = "2027-01-12", repeats_until = "2027-02-09", not_on = { "2027-02-02" } }) } end, {}, "16:00 Pool Theo: 01-12 01-19 01-26 02-09")
+    course("it ends sooner", FIVE, function() return { lesson({ repeats_until = "2027-01-26", change = "for_good" }) } end, {}, "16:00 Pool Theo: 01-12 01-19 01-26", false)
+    course("off for good", FIVE, function() return { lesson({ date = "2027-01-26", cancelled = true, change = "for_good" }) } end, {}, "16:00 Pool Theo: 01-12 01-19", false)
+    course("on Thursdays from then on", FIVE, function() return { lesson({ date = "2027-01-28", weekday = "thursday", repeats = "weekly", change = "for_good" }) } end, {}, "16:00 Pool Theo: 01-12 01-19 01-28 02-04 02-11", false)
+    -- One of them has an hour of its own: from that one on it is about the others as well, and what is added is as the letter has it.
+    local function own_hour(at) return function() FIVE() for _, row in ipairs(lib.rows) do if row.meta and row.meta.date == "2027-" .. at and row.name == "Swimming course" then row.meta.time, row.meta.time_to = "15:00", "16:00" end end end end
+    course("from the one with its own hour on", own_hour("01-26"), function() return { lesson({ date = "2027-01-26", time = "17:00", change = "for_good" }) } end, {}, "16:00 Pool Theo: 01-12 01-19; 17:00 Pool Theo: 01-26 02-02 02-09")
+    course("another place, also for the one with its own hour", own_hour("02-02"), function() return { lesson({ date = "2027-01-26", location = "Lake", change = "for_good" }) } end, {}, "16:00 Pool Theo: 01-12 01-19; 16:00 Lake Theo: 01-26 02-09; 15:00 Lake Theo: 02-02")
+    course("it lasts longer, and the last one has its own hour", own_hour("02-09"), function() return { lessons({ date = "2027-01-12", repeats_until = "2027-02-16", time = "16:00" }) } end, {}, "16:00 Pool Theo: 01-12 01-19 01-26 02-02 02-16; 15:00 Pool Theo: 02-09")
+    course("one date alone", FIVE, function() return { lesson({ date = "2027-01-26", time = "17:00", change = "once" }) } end, {}, "16:00 Pool Theo: 01-12 01-19 02-02 02-09; 17:00 Pool Theo: 01-26")
+    course("and then every week", FIVE, function() return { lessons({ date = "2027-01-12", time = "16:00" }) } end, { { 1, "after", "Every Tue after that" } }, "16:00 Pool Theo: 01-12 01-19 01-26 02-02 02-09 02-16 02-23")
+
+    -- "Emma's party is cancelled", without its day: the hub has one.
+    local function party(more) return plus({ title = "Emma's party", about = { "Lena" } }, more) end
+    local function hub() event(301, "Emma's party", "2027-01-23", { owner = LENA, time = "14:00" }) end
+    case("called off without a day", hub, function() return { party({ cancelled = true }) } end, {}, "Emma's party", "2027-01-01", "2027-03-01", "")
+    reset()
+    hub()
+    event(302, "Emma's party", "2027-01-30", { owner = LENA, time = "14:00" })
+    eq(view_of(letter({ party({ cancelled = true }) })).entries[1].open, "day", "of two she is asked")
+  end
+
+  do -- Two trainings a week, and a day that is not printed; holidays with a training of their own; two letters in another order.
+    local function training_on(more) return plus({ title = "Football", about = { "Theo" } }, more) end
+    local function twice_a_week()
+      event(301, "Football", "2026-11-03", { owner = THEO, time = "16:00", repeats = "weekly", location = "Hall 1" })
+      event(302, "Football", "2026-11-05", { owner = THEO, time = "17:00", repeats = "weekly", location = "Hall 1" })
+    end
+    local function on_tuesday(more) return training_on(plus({ weekday = "tuesday", repeats = "weekly", change = "for_good" }, more)) end
+    local function on_thursday(more) return training_on(plus({ weekday = "thursday", repeats = "weekly", change = "for_good" }, more)) end
+    local function training(what, entries, want, again) case(what, twice_a_week, entries, {}, "Football", "2027-01-04", "2027-01-15", want, again ~= false) end
+    training("a hall for each", function() return { on_tuesday({ location = "Hall 2" }), on_thursday({ location = "Hall 3" }) } end, "16:00 Hall 2 Theo: 01-05 01-12; 17:00 Hall 3 Theo: 01-07 01-14")
+    training("a hall for one", function() return { on_tuesday({ location = "Hall 2" }) } end, "16:00 Hall 2 Theo: 01-05 01-12; 17:00 Hall 1 Theo: 01-07 01-14")
+    training("an hour for each", function() return { on_tuesday({ time = "16:30" }), on_thursday({ time = "18:00" }) } end, "16:30 Hall 1 Theo: 01-05 01-12; 18:00 Hall 1 Theo: 01-07 01-14")
+
+    local function weekly() event(301, "Football", "2026-11-03", { owner = THEO, time = "16:00", repeats = "weekly", location = "Hall 1" }) end
+    local function no_training() return training_on({ date = "2027-03-29", ends_on = "2027-04-09", cancelled = true }) end
+    local function extra(day, more) return training_on(plus({ date = day, time = "10:00", weekday = FH.dates.weekday_name(day) }, more)) end
+    local function holidays(what, entries, answers, want, again) case(what, weekly, entries, answers, "Football", "2027-03-22", "2027-04-14", want, again ~= false) end
+    holidays("two extra ones", function() return { no_training(), extra("2027-03-31"), extra("2027-04-07") } end, {}, "16:00 Hall 1 Theo: 03-23 04-13; 10:00 - Theo: 03-31 04-07")
+    holidays("they are named first", function() return { extra("2027-03-31"), extra("2027-04-07"), no_training() } end, {}, "16:00 Hall 1 Theo: 03-23 04-13; 10:00 - Theo: 03-31 04-07")
+    holidays("one on its own weekday", function() return { no_training(), extra("2027-03-30") } end, {}, "16:00 Hall 1 Theo: 03-23 04-13; 10:00 - Theo: 03-30")
+    holidays("another weekday for so long", function() return { no_training(), extra("2027-03-31", { repeats = "weekly", repeats_until = "2027-04-09" }) } end, { { 2, "series", "As well" } }, "16:00 Hall 1 Theo: 03-23 04-13; 10:00 - Theo: 03-31 04-07", false)
+    holidays("on another day instead", function() return { no_training(), extra("2027-03-31", { change = "once" }) } end, "first", "16:00 Hall 1 Theo: 03-23 04-13; 10:00 - Theo: 03-31")
+    holidays("a camp of that name in it", function() return { no_training(), training_on({ date = "2027-04-06", ends_on = "2027-04-08", time = "09:00", time_to = "15:00" }) } end, "first", "16:00 Hall 1 Theo: 03-23 04-13; 09:00 - Theo: 04-06 04-07 04-08")
+
+    -- An older letter that is read after a newer one is no change of the newer one.
+    reset()
+    weekly()
+    local function from(day, hour) return { on_tuesday({ date = day, time = hour }) } end
+    for _, entries in ipairs({ from("2027-01-26", "17:00"), from("2027-03-02", "18:00") }) do eq(select(2, save(letter(entries))), 200, "") end
+    local again = view_of(letter(from("2027-01-26", "17:00"))).entries[1]
+    eq(again.does.what, "nothing", "the older letter again: " .. again.notices[1].text)
+
+    -- "Add to it" says what it adds before she says yes, and what is moved says to which hour.
+    reset()
+    event(301, "PE", "2026-11-03", { owner = THEO, time = "10:00", repeats = "weekly" })
+    local pe = view_of(letter({ training_on({ title = "Swimming lessons", weekday = "tuesday", repeats = "weekly", date = "2027-02-02", repeats_until = "2027-03-09", time = "10:00", time_to = "11:30" }) })).entries[1]
+    eq(pe.notices[1].text, "Is this your " .. q("PE") .. ", 10:00, Theo, every Tue? New: until 11:30, until 9 March.", "")
+  end
 end
 
 do -- Shifts: one of every week in place of another one of every week, and one of which the letter leaves out all days.

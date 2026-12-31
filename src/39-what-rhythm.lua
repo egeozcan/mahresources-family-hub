@@ -450,7 +450,13 @@ local function there_already(read, args, env, but)
     local out = changed(all[1], read, env, day, nil)
     -- "Judo every Tuesday 15:00" with its hour is one more of the kind.
     if not out or not out.op or read.time and read.repeats == "weekly" and all[1].rows[1].row.meta.repeats == "weekly" then return nil end
-    return { one = all[1], op = out.op, twice = all[1].title:lower() == read.title:lower() and " It was there already, " .. days_text(all[1]) .. ", so now it is there twice." or nil, text = "“" .. A.brief(all[1].title) .. "” is there already, " .. days_text(all[1]) .. ".", label = "Change it to " .. out.says }
+    -- ("Swimming on Saturdays", and it is every weekday: that is not there twice.)
+    local comes = read.repeats ~= "weekly"
+    for _, entry in ipairs(all[1].rows) do
+        local days = FH.read.parts.weekdays_of(entry.row.meta.repeats, entry.begins, D.parse(entry.row.meta.ends_on) and entry.row.meta.ends_on or nil)
+        if not days or days[D.weekday(read.date)] then comes = true end
+    end
+    return { one = all[1], op = out.op, twice = comes and all[1].title:lower() == read.title:lower() and " It was there already, " .. days_text(all[1]) .. ", so now it is there twice." or nil, text = "“" .. A.brief(all[1].title) .. "” is there already, " .. days_text(all[1]) .. ".", label = "Change it to " .. out.says }
 end
 
 function K.preview(read, args, env)

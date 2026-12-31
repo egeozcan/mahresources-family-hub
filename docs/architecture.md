@@ -79,10 +79,10 @@ notice, so `compat_test.lua` looks for it.
 | 55-memories-save | C | saving, changing and deleting memories and photos |
 | 56-memories-library | C | photos that came into the library another way: their days, and into the album |
 | 60-read | C | `FH.read`: what an AI has read, before anybody has looked at it: the kinds and their fields, the form of an answer (`R.schema`), what the AI is told (`R.instructions`), how its text is tamed (`R.tame`) and checked (`R.check`) |
-| 61-read-match, 61-read-notices, 61-read-one-each, 61-read-files | C | What of a letter is in the hub already (`R.known`, `R.match`), what is said and asked about each entry (`R.view`), that two of them do not go into one (`R.one_each`), and which file goes with which entry. No writes, no HTML |
+| 61-read-match, 61-read-notices, 61-read-course, 61-read-weekdays, 61-read-one-each, 61-read-files | C | What of a letter is in the hub already (`R.known`, `R.match`), what is said and asked about each entry (`R.view`), a course that is there as single dates (`P.look_at_course`), a letter that is about some weekdays of what comes on several (`P.look_at_weekdays`), that two of them do not go into one (`R.one_each`), and which file goes with which entry. No writes, no HTML |
 | 61-read-tasks | C | The four tasks for the host's agent, and `FH.readings`: what is kept of an answer |
 | 62-read-page | C | The page `read`: the start, the check page, what was saved, and the ways to it from the box, the inbox and Shopping |
-| 63-read-entries, 63-read-papers, 63-read-save, 63-read-undo | C | The ops `read_save` and `read_undo`, and `file_paper` for a file that is the entry itself |
+| 63-read-entries, 63-read-weekdays, 63-read-papers, 63-read-save, 63-read-undo | C | The ops `read_save` and `read_undo`, what comes "every weekday" and becomes one entry for each of them (`S.divide`), and `file_paper` for a file that is the entry itself |
 | 64-recipe-page | C | `FH.recipe_page`: a recipe out of a web page (`application/ld+json`), without an AI, or the page's plain text |
 | 64-recipe-form | C | `FH.week`: the form of a recipe filled in from its page, a photo, a PDF, a name or a pasted text: the ways in, what was read, "What is on the photo?" on the page of a recipe |
 | 65-from-recipes | C | `FH.from_recipes`: "From recipes" on Shopping, the op `recipes_need` (which ones, for how many) and `recipes_shop` (one list of what they need, onto the shopping list) |

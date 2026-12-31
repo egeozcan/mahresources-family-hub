@@ -38,7 +38,7 @@ local function may_take(one)
     end
     return out
 end
-local function key_of(it) return it.carrier .. ":" .. U.int(it.id) .. ":" .. (it.round or "") end
+local function key_of(it) return it.carrier .. ":" .. U.int(it.id) .. ":" .. (it.round or it.item and it.item.one_of and "on " .. it.item.one_of or "") end
 
 -- What a contact, a contract or an ID has once. (Another name or kind of it is only said in another way.)
 local function said_once(kind)
@@ -79,7 +79,8 @@ local function covers(off, it, v)
         if item and item.carrier == it.carrier and U.int(item.id) == U.int(it.id) then
             if not day or not one.date then return true end
             -- (The first day of a camp that the letter has with its other days is one day of it.)
-            local last = v.ends_on and v.ends_on > day and v.ends_on or day
+            -- (A round of what comes again and again is one day, however long that is which takes its place.)
+            local last = v.ends_on and v.ends_on > day and not it.round and v.ends_on or day
             if one.days then return contains(one.days, day) and contains(one.days, last) end
             return day >= one.date and day <= (one.to or one.date == item.first and item.last or one.date)
         end
@@ -87,9 +88,12 @@ local function covers(off, it, v)
     return false
 end
 
--- Whether two are one in the hub: the same entry, or parts of one series.
-local function same_one(a, b)
-    return a.carrier == b.carrier and (U.int(a.id) == U.int(b.id) or (a.series or "") ~= "" and a.series == b.series)
+-- Whether two are one in the hub, on the day `day`: the same entry, or parts of one series. (Of what comes every weekday the
+-- Fridays and the Mondays are two, where the letter is about some of them, see src/61-read-weekdays.lua.)
+local function same_one(a, b, day)
+    if a.one_of and b.one_of and a.one_of ~= b.one_of or day and (a.one_of or b.one_of or D.weekday(day)) ~= D.weekday(day) then return false end
+    local function key(item) return (item.series or ""):gsub("/%d$", "") end
+    return a.carrier == b.carrier and (U.int(a.id) == U.int(b.id) or key(a) ~= "" and key(a) == key(b))
 end
 -- What of the hub an entry is about on some day or from it on: { { item, day } }.
 local function about(one, for_good)
@@ -126,15 +130,21 @@ end
 -- "The camp moves", and one of its days as it was is called off: that goes along, and there is nothing to take off any more.
 -- What is left of `does`, nil when it is nothing.
 local function but_for(does, it)
-    local left = {}
+    local left, fewer = {}, false
     for _, one in ipairs({ does, unpack(does.also or {}) }) do
-        if not (one.item.carrier == it.carrier and U.int(one.item.id) == U.int(it.id) and one.only == it.round) then
+        local its = one.item.carrier == it.carrier and U.int(one.item.id) == U.int(it.id)
+        -- (Off for two weeks, and one of its rounds in these goes to another day: the others are off.)
+        local days = its and one.days and it.round and contains(one.days, it.round) and {} or nil
+        for _, day in ipairs(days and one.days or {}) do if day ~= it.round then days[#days + 1] = day end end
+        if days then fewer = true end
+        if days and #days > 0 or not days and not (its and one.only == it.round) then
             left[#left + 1] = FH.util.copy(one)
             left[#left].also = nil
+            if days then left[#left].days, left[#left].date, left[#left].only = days, days[1], days[1] end
         end
     end
     if #left > 1 then left[1].also = { unpack(left, 2) } end
-    return left[1], #left == 1 + #(does.also or {})
+    return left[1], not fewer and #left == 1 + #(does.also or {})
 end
 
 -- Who keeps it: what is said to change, then what is there as it is, then who only adds something, then the first.
@@ -151,18 +161,20 @@ function R.one_each(views, known, env, again, begin)
     local function without(i)
         local out = {}
         for k, v in pairs(known[i]) do out[k] = v end
-        local function stays(id, carrier, round, series, name)
-            for _, it in ipairs(gone[i]) do if it.carrier == carrier and (U.int(it.id) == U.int(id) and (carrier == "todo" or not it.round or it.round == round) or it.series and it.series == series or it.name and it.name == low(name) and U.int(id):sub(1, 1) ~= "-") then return false end end
+        local function stays(id, carrier, round, series, name, day)
+            for _, it in ipairs(gone[i]) do if it.carrier == carrier and (it.one_of or day) == day and (U.int(it.id) == U.int(id) and (carrier == "todo" or not it.round or it.round == round) or it.series and it.series == series or it.name and it.name == low(name) and U.int(id):sub(1, 1) ~= "-") then return false end end
             return true
         end
         out.on, out.todos = {}, {}
         for day, items in pairs(known[i].on) do
             out.on[day] = {}
-            for _, item in ipairs(items) do if stays(item.id, item.carrier, item.first or item.date, series_of(item), item.name) then table.insert(out.on[day], item) end end
+            for _, item in ipairs(items) do if stays(item.id, item.carrier, item.first or item.date, series_of(item), item.name, D.weekday(day)) then table.insert(out.on[day], item) end end
         end
         for _, item in ipairs(known[i].todos) do if stays(item.id, "todo", nil, series_of(item), item.name) then table.insert(out.todos, item) end end
         out.series = {}
-        for _, item in ipairs(known[i].series) do if stays(item.id, item.carrier, nil, series_of(item), item.name) then table.insert(out.series, item) end end
+        for _, item in ipairs(known[i].series) do if stays(item.id, item.carrier, nil, series_of(item), item.name, item.one_of) then table.insert(out.series, item) end end
+        out.singles = {}
+        for _, item in ipairs(known[i].singles or {}) do if stays(item.id, item.carrier, item.date, nil, item.name) then table.insert(out.singles, item) end end
         for key, carrier in pairs({ institutions = "institution", persons = "person", contracts = "contract", id_documents = "id_document", recipes = "recipe" }) do
             out[key] = {}
             for _, row in ipairs(known[i][key] or {}) do if stays(row.id, carrier, nil) then table.insert(out[key], row) end end
@@ -243,11 +255,11 @@ function R.one_each(views, known, env, again, begin)
                 for _, it in ipairs(k ~= i and not looked[one] and about(one, over.for_good) or {}) do
                     local long = lasts(one.entry)
                     local its = not over.for_good and not long and again_from and it.day and it.day >= again_from
-                    if it.day and it.day > over.on and same_one(it.item, over.item) and not looked[one] and not its then
+                    if it.day and it.day > over.on and same_one(it.item, over.item, it.day) and not looked[one] and not its then
                         if over.for_good or not long then
                             looked[one] = true
                             if comes and comes.k ~= k and it.day >= comes[1] and not (comes[2] and it.day > comes[2]) then known[k] = begin() or known[k] end
-                            leave(k, { carrier = it.item.carrier, id = it.item.id, name = low(it.item.name) }, name_of(it.item) .. " ends on " .. D.day_month(over.on) .. " in this letter.")
+                            leave(k, { carrier = it.item.carrier, id = it.item.id, name = low(it.item.name), one_of = over.item.one_of }, name_of(it.item) .. " ends on " .. D.day_month(over.on) .. " in this letter.")
                             if views[k].does.what == "new" then views[k].does.ended = { id = over.item.id, on = over.on } end
                             goes_on_as(views[k], it.item)
                             local now = views[k]
@@ -272,7 +284,7 @@ function R.one_each(views, known, env, again, begin)
         local its = there and one.at or one.ticked and GOES_IN[does.what] and does or {}
         for _, other in ipairs(its.only and views or {}) do
             for _, series in ipairs(other ~= one and other.ticked and other.does.what == "series" and { other.does, unpack(other.does.also or {}) } or {}) do
-                if same_one(series.item, its.item) and not series.repeats and series.from <= its.only and not (series.on and series.on < its.only) then
+                if same_one(series.item, its.item, its.only) and not series.repeats and (series.from or "") <= its.only and not (series.on and series.on < its.only) then
                     local now, set, said = series.set or {}, copy(its.set or {}), {}
                     if now.time and v.time and now.time ~= v.time then set.time, set.time_to = v.time, v.time_to end
                     if now.time_to and v.time_to then set.time_to = v.time_to end

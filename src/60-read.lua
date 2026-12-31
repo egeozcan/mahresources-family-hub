@@ -238,6 +238,9 @@ end
 -- 3. Text and values
 -- ---------------------------------------------------------------------------
 
+-- What stands before an item of a list: dashes, dots, boxes and ticks.
+local MARKS = { "\226\128[\147\148\162\163]", "\194\183", "\226\152[\144-\146]", "\226\156[\147\148]", "\226\150[\160\161\170\171]", "\226\151[\139\143\166]" }
+
 -- What a stranger's text may not bring along: a description is rendered as Markdown and then looked through for
 -- shortcodes, HTML and mentions. Brackets that begin one of these become others; what cannot be seen goes. The renderer
 -- would turn "&#91;" back into one, so that a space comes behind such an "&". That is the last thing done to a text and only
@@ -426,8 +429,9 @@ function R.value(f, v, people)
     elseif f.type == "lines" then
         -- (The marks of a list are no part of what is on it. "1. FC Example" is one, "1.5 kg flour" is not.)
         local function unmarked(line)
-            line = type(line) == "string" and line:gsub("^%s*\226\128\162%s*", ""):gsub("^%s*[%-%*]%s+", ""):gsub("^%s*%[[ xX]?%]%s+", "") or line
-            return line
+            if type(line) ~= "string" then return line end
+            for _, mark in ipairs(MARKS) do line = line:gsub("^%s*" .. mark .. "%s*", "") end
+            return (line:gsub("^%s*[%-%*]%s+", ""):gsub("^%s*%-([^%d%s%-])", "%1"):gsub("^%s*%[[ xX]?%]%s+", ""))
         end
         local out = some_of(f.max and in_pieces(v, f.max) or v, R.LINES, function(line) return R.tame(unmarked(line), f.max or A.TITLE_MAX) end, true)
         return #out > 0 and out or nil
@@ -748,7 +752,9 @@ local function tidy(entries)
     local function whose(e) return type(e.about) == "table" and table.concat(e.about, ",") or e.about or "" end
     for _, e in ipairs(entries) do
         local key, series = {}, nil
-        for name, value in pairs(e) do if not LEAVES[name] then key[#key + 1] = name .. "=" .. FH.json.encode({ value }) end end
+        -- ("On Mondays and Wednesdays from 22 February" may be two entries with that day: two weekdays are two.)
+        local on = (e.repeats == "weekly" or e.repeats == "biweekly") and e.weekday and (not e.date or D.weekday_name(e.date) ~= e.weekday)
+        for name, value in pairs(e) do if not LEAVES[name] or on and name == "weekday" then key[#key + 1] = name .. "=" .. FH.json.encode({ value }) end end
         table.sort(key)
         key = not R.PAPERS[e.kind] and table.concat(key, "\n") or nil
         for _, one in ipairs(e.cancelled and e.date and not e.ends_on and not e.repeats and e.change ~= "for_good" and entries or {}) do

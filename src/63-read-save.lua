@@ -157,16 +157,18 @@ end
 -- another day of that week goes to the part that has it. What is about single rounds of a series is saved
 -- before the series itself changes: afterwards they may not be among its days (`after`: they are, and are to be as the others
 -- by then). Of two changes the one that begins first comes
--- first: "from 22 February in hall 2" leaves "in April in hall 3" alone. A camp gets its last day before one of its days
+-- first: "from 22 February in hall 2" leaves "in April in hall 3" alone. Of two from one day the one that is for a while is
+-- the second. A camp gets its last day before one of its days
 -- is off: afterwards it is two. Else as the letter has it.
 local function in_order(todo)
     local at = {}
     local first = { new = 0, off = 2, series = 4 }
     for i, one in ipairs(todo) do
         local does = one.does
-        local ends = false
+        local ends, from = false, does.what == "series" and does.from or nil
+        for _, d in ipairs(does.what == "change" and does.also or {}) do if d.what == "series" and not (from and from <= d.from) then from = d.from end end
         for _, d in ipairs({ does, unpack(does.also or {}) }) do if d.item and not d.item.repeats and not d.only and ((d.set or {}).ends_on or (d.fields or {}).ends_on or d.what == "move" and d.ends_on) then ends = true end end
-        at[one] = { does.after and 5 or ends and 1 or first[does.what] or 3, one.does.what == "series" and one.does.from or "", i }
+        at[one] = { does.after and 5 or ends and 1 or from and 4 or first[does.what] or 3, from or "", from and does.on and 1 or 0, i }
     end
     table.sort(todo, function(a, b)
         for i, x in ipairs(at[a]) do if x ~= at[b][i] then return x < at[b][i] end end

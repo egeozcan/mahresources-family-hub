@@ -965,6 +965,32 @@ After the seventeenth one, which put two weeks of holiday care and the modules o
 - A text field that is reached with the keyboard is not behind the bar with Save. The marks of a list ("- Tomatoes") are not written on the shopping list.
 - Left as it is: a letter that begins two trainings a week and gives both another hall later on asks again when it is read a second time.
 
+After the eighteenth one, which read the letters of a day care and of a swimming course:
+
+- **"On Fridays until 14:00 from 5 February"**, and the hub has day care every weekday: Monday to Thursday were gone after Save. A letter that names some weekdays is about these, and the page says that
+  the others stay. Save makes one entry for each weekday from that day on, as "on some days only" does by hand, with the days that were skipped or changed, whose turn it is and later parts of it. It is the same for
+  "not on Fridays any more", for what the hub has as a block of five days or as five entries, and for "every weekday until 15:00", which is one line for all five. "Closed on Wednesdays", and nothing about
+  from when on, is a question. A chore is not divided: a change that names one of its weekdays is a question, which says that it is for all of them.
+- **A course that is there as single dates** ("12, 19 and 26 January", as a letter lists them): "every Tuesday until 9 February" put it there twice, and "from the 26th at 17:00" changed one date of three.
+  They are looked at together: what is there, what changes for which of them, which dates are missing, and whether it goes on after the last one.
+- **"Tuesdays in hall 2, Thursdays in hall 3"**, without a day, put Thursdays into hall 2. A printed weekday stays when the hub knows the next day.
+- **No training in the holidays, but on these two Wednesdays**: read a second time, the two Wednesdays were called off. What the letter itself puts there is not what it calls off. And with a camp
+  of the same name in these holidays Save refused the letter.
+- "In der kleinen Turnhalle" was "Turnhalle". An older letter that is read after a newer one is no change of the newer one.
+- "Is this your PE?" says what a yes would do: "until 9 March" ends it. What moves says to which hour.
+- "Emma's party is cancelled", without its day, is the one that the hub has. "On Fridays, from 1 February", a Monday, begins on the first Friday. More marks of a list are not written on the shopping list.
+- Then letters made by chance, with one to three changes for some weekdays each, against a calendar that is worked out by itself: every entry of the letter, Save, the letter once more, and Undo. They found
+  what no letter in the tests had: two changes for different weekdays with one date were one; ending the Tuesdays forgot what the letter says of the Wednesdays; a change went into an earlier part of a
+  series; a letter read a second time took back what its own later entries say; and a series that has ended, or only begins weeks later, counted as the one that is there.
+- **Lunch from Monday to Thursday, and a letter that has it from Monday to Friday**: that was "in the hub already", and Friday was lost. Now it is added like the others, with the new hour where there is one.
+  "On Fridays" alone made the block of four days begin on Fridays. It is a question now: as well, or instead?
+- **"The class trip is a week later"**, months ahead and without its old date, was added beside the old one, since only the next 120 days were looked at. The days around the new date are looked at as well now.
+  When it is there once for each child, "Both" is one of the answers.
+- **Another beginning of a series moves its end along**, and the page says to when.
+- **"Every weekday from 7:30 to 15:30, and on Fridays until 13:00"**, in one letter: what the line for Fridays does not say is as on the other days, so that they begin at 7:30 as well. And "not on Fridays"
+  beside it takes them out, also when the letter is read a second time, which had offered to put them back.
+- Left as it is: the same note read twice is saved twice.
+
 What sixty entries cost, with 300 events and 300 to-dos in the hub: the page 2.6 seconds, Save about 3. With thirty, which is as many as the AI gives at once, the page takes 0.9.
 
 ### With a real model

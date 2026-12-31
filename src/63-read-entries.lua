@@ -325,10 +325,46 @@ end
 
 -- The same for whom else it is, each in its own way.
 local function for_others(v, does, out, env)
-    for _, one in ipairs(does.also or {}) do out = join(out, DO[one.what](v, one, nil, env)) end
+    local same = {}
+    for _, one in ipairs(does.also or {}) do
+        local more, its = DO[one.what](v, one, nil, env), one.item or {}
+        -- (What is said of each of many dates is said once.)
+        if (more.message or "") ~= "" and tostring(out.message):find(more.message, 1, true) then
+            local p = its.owner_id ~= (does.item or {}).owner_id and FH.hub.person_in(env, its.owner_id) or nil
+            local of = p and p.short or not again(its) and its.date and D.short(one.to or its.date, env.today) or nil
+            more.message = nil
+            if of and not contains(same, of) then same[#same + 1] = of end
+        end
+        out = join(out, more)
+    end
+    if #same > 0 then out.message = out.message .. " The same for " .. FH.shopping.names(same) .. "." end
     -- (Last, or what is new of the other child's would go to the first part of what is left of it.)
     if does.off then out = join(out, DO.off(v, does.off, nil, env)) end
+    if does.more then out = join(out, S.more_dates(does, env)) end
     return out
+end
+
+-- The dates of a course that the letter has and the hub does not, as one more of what is there: `does.more` is
+-- { days = { ... } }, or { from, repeats } for what goes on every week.
+function S.more_dates(does, env)
+    local item, more, ops, words, url = does.item, does.more, {}, {}, nil
+    local kind = A.stored_as(item.carrier)
+    local row = A.entry(kind, item.id, item.carrier, env.tax)
+    local function one(day, repeats, last)
+        local meta = {}
+        for k, value in pairs(row.meta) do meta[k] = value end
+        for _, k in ipairs({ "ends_on", "skipped", "series", "round_of", "round", "skips", "called_off" }) do meta[k] = nil end
+        meta.date, meta.repeats = day, repeats
+        if repeats then meta.repeats_until = last end
+        local made = A.copy_of(kind, row, meta, row.ownerId, env)
+        ops[#ops + 1] = { op = "remove", carrier = item.carrier, id = made.id }
+        url = url or FH.core.entity_url(kind, U.int(made.id))
+        words[#words + 1] = repeats and FH.hub.repeats_label(repeats, day) .. " from " .. D.short(day, env.today) .. " on" or D.short(day, env.today)
+    end
+    for _, day in ipairs(more.days or {}) do one(day) end
+    if more.from then one(more.from, more.repeats) end
+    for _, one_day in ipairs(more.series or {}) do one(one_day.from, one_day.repeats, more.last) end
+    return { message = "Added: " .. A.brief(item.name) .. " " .. (#words > 6 and #words .. " times from " .. words[1] .. " to " .. words[#words] or FH.shopping.names(words)) .. ".", undo = { op = "undo_all", ops = ops }, url = url }
 end
 
 function DO.add(v, does, files, env)
@@ -449,9 +485,17 @@ local function change_part(one, does, stop, env)
         end
     end
     env.on = back and does.on or nil
-    local out, at = move({ only = one.first, date = one.from, repeats = other and repeats or nil, repeats_until = stop, time = set.time, time_to = set.time_to, location = set.location }), part
+    local last_day = does.length and not one.same and (does.length > 0 and D.add(one.from, does.length) or "") or nil
+    local out, at = move({ only = one.first, date = one.from, ends_on = last_day, exact = last_day ~= nil or nil, repeats = other and repeats or nil, repeats_until = stop, time = set.time, time_to = set.time_to, location = set.location }), part
     env.on = nil
     if out.message == "" then out.message = nil end
+    -- ("every week. Next: Mon 8 Feb. Judo: moved to Sat 6 Feb": the day that counts is the one it moves to.)
+    local name = A.brief(part.name) .. ": "
+    if other and out.message then
+        local rhythm, rest = out.message:match("^(.-)%. Next: [^%.]+%. (.+)$")
+        if not rhythm then rhythm, rest = out.message:match("^(.-)%. (.+)$") end
+        if rest and rhythm:sub(1, #name) == name and rest:sub(1, #name) == name then out.message = rhythm .. ", " .. rest:sub(#name + 1) end
+    end
     if #first_ones > 0 then
         out.undo = A.undo_with(out.undo, first_ones, true)
         out.message = FH.util.trim((out.message or "") .. " " .. FH.shopping.names(days) .. " as well.")
@@ -498,7 +542,28 @@ function DO.series(v, does, files, env)
     if after then out.message = out.message .. " From " .. D.short(after, env.today) .. " on it is as before." end
     out = with_files(out, does.item.carrier, at.id, files, env)
     -- (And its other weekdays.)
-    for _, one in ipairs(each_other(does)) do out = join(out, DO.series(v, one, nil, env)) end
+    local same = {}
+    local function begins(one) return D.short(one.from or one.item.date, env.today) end
+    local function plain(said, one) return (tostring(said):gsub(begins(one), "")) end
+    for _, one in ipairs(each_other(does)) do
+        local more, its = DO[one.what](v, one, nil, env), one.item
+        -- (What is said of each of its days is said once.)
+        if plain(more.message, one) == plain(out.said or out.message, does) then
+            local p = its.owner_id ~= does.item.owner_id and H.person_in(env, its.owner_id)
+            local as = p and "for " .. p.short or "on " .. begins(one):match("^%a+")
+            more.message = nil
+            if not contains(same, as) and as ~= "on " .. D.short(does.from, env.today):match("^%a+") then same[#same + 1] = as end
+        end
+        out.said = out.said or out.message
+        out = join(out, more)
+    end
+    out.said = nil
+    if does.more then out = join(out, S.more_dates({ item = at, more = does.more }, env)) end
+    if #same > 0 then
+        local text = same[1]
+        for i = 2, #same do text = text .. (i == #same and " and " or ", ") .. (same[i]:match("^%a+") == same[i - 1]:match("^%a+") and same[i]:match(" (.*)$") or same[i]) end
+        out.message = out.message .. " The same " .. text .. "."
+    end
     return out
 end
 -- "No holiday care from Wednesday 10 February on", and it is from Monday to Friday: of that week only the days before are left.

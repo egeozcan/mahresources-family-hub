@@ -413,7 +413,7 @@ do -- a word in common, also inside a longer one; the same time; something else 
   reset()
   event(50, "Trip to the museum", "2027-01-15", { owner = THEO })
   local german = one({ title = "Museumsausflug", date = "2027-01-15", time = "08:00" })
-  eq(says(german, "there"), "Is this your \226\128\156Trip to the museum\226\128\157, Theo?", "the museum is in Museumsausflug")
+  eq(says(german, "there"), "Is this your \226\128\156Trip to the museum\226\128\157, Theo? New: 08:00.", "the museum is in Museumsausflug")
   eq(buttons(german, "there"), "Add to it | No, a new one | Leave it out", "a question, since it is only likely")
   falsy(one({ title = "Judo", date = "2027-01-15", time = "17:00" }).open, "Judo has nothing in common with it")
   local other = one({ title = "Judo", date = "2027-01-15" })
@@ -488,7 +488,7 @@ do -- a trip that is moved, with something new to bring
   reset()
   event(50, "Trip to the museum", "2027-01-15", { time = "08:00", owner = THEO, description = "Please bring:\nlunch box" })
   local moved = one({ title = "Trip to the museum", old_date = "2027-01-15", date = "2027-01-22", time = "08:30", change = "once", bring = { "swimming things" } })
-  eq(says(moved, "old"), "Moves \226\128\156Trip to the museum\226\128\157, Fri 15 Jan, to Fri 22 Jan. New: what to bring.", "the change names the entry it is about")
+  eq(says(moved, "old"), "Moves \226\128\156Trip to the museum\226\128\157, Fri 15 Jan, to Fri 22 Jan, 08:30. New: what to bring.", "the change names the entry it is about")
   eq(buttons(moved, "old"), "Move it* | Keep both", "")
   eq(moved.does.what .. moved.does.item.id .. moved.does.from .. moved.does.to, "move502027-01-152027-01-22", "")
   eq(moved.does.set.time .. moved.does.fields.bring[1], "08:30swimming things", "and loses nothing")
@@ -1135,6 +1135,7 @@ do -- what is typed under Change is checked like an answer
   for typed, number in pairs({ ["39,90"] = 39.9, ["39,9 €"] = 39.9, ["1.234,50"] = 1234.5, ["1,234.50"] = 1234.5, ["1.200"] = 1200, ["12"] = 12, ["1.000.000"] = 1000000 }) do eq(R.value(amount, typed, people), number, typed) end
   for _, typed in ipairs({ "-1", "1.23.45", "1,2345", "12 or 13", "", "," }) do eq(R.value(amount, typed, people), nil, typed) end
   eq(R.value(store, "[x]", people), "(x)", "")
+  eq(table.concat(R.value({ type = "lines" }, { "\226\128\147 Milk", "\194\183 Bread", "\226\152\144 Apples", "\226\156\147 Tea", "-Glue", "\226\128\162 2 eggs", "[ ] Soap", "1.5 kg flour", "-5" }, people), ", "), "Milk, Bread, Apples, Tea, Glue, 2 eggs, Soap, 1.5 kg flour, -5", "the marks of a list")
 end
 
 -- A query that fails is no empty library.
