@@ -4,11 +4,15 @@
 --
 --   FH.read.one_each(views, known, env, again)   looks through what FH.read.notices gave for all entries, with what each was
 --                                                 looked at with, and has those that come second looked at again without
---                                                 what the first one takes
+--                                                 what the first one takes. `again(i, known, unsure, goes_on)`:
+--                                                 `unsure` when the letter has the one that is there as well, `goes_on` is
+--                                                 the day on which the letter has it again after a gap
 
 local R, P, U, D = FH.read, FH.read.parts, FH.ui, FH.dates
-local contains = FH.util.contains
+local contains, copy = FH.util.contains, FH.util.copy
+local low = P.low
 
+local function series_of(item) return item.row and type(item.row.meta) == "table" and item.row.meta.series or nil end
 local GOES_IN = { add = true, change = true, move = true }
 
 -- What of the hub an entry goes into, { carrier, id, round, item }; nil when it is new, or left out. (`at` is what is there
@@ -35,8 +39,14 @@ local function may_take(one)
 end
 local function key_of(it) return it.carrier .. ":" .. U.int(it.id) .. ":" .. (it.round or "") end
 
--- What a contact, a contract or an ID has once.
-local ONCE = { "phone", "email", "address", "customer_number", "number", "contact_person", "amount", "starts_on", "ends_on", "expires_on" }
+-- What a contact, a contract or an ID has once. (Another name or kind of it is only said in another way.)
+local function said_once(kind)
+    local out = {}
+    for _, f in ipairs(R.KIND[kind].fields) do
+        if f.of and f.type ~= "lines" and f.name ~= "details" and f.name ~= "provider" and not f.name:find("_kind$") then out[#out + 1] = f.name end
+    end
+    return out
+end
 local function same_value(name, a, b)
     return a == b or name == "phone" and P.same_number(a, b) or type(a) == "string" and type(b) == "string" and P.code(a) == P.code(b)
 end
@@ -47,7 +57,7 @@ local function apart(a, b, today)
     local x, y = a.one.entry, b.one.entry
     if not a.item then
         if x.kind == "recipe" then return "" end
-        for _, name in ipairs(ONCE) do
+        for _, name in ipairs(said_once(x.kind)) do
             if x[name] ~= nil and y[name] ~= nil and not same_value(name, x[name], y[name]) then return type(x[name]) == "string" and not D.parse(x[name]) and "with " .. x[name] or "" end
         end
         return nil
@@ -71,6 +81,35 @@ local function covers(off, it, v)
         end
     end
     return false
+end
+
+-- Whether two are one in the hub: the same entry, or parts of one series.
+local function same_one(a, b)
+    return a.carrier == b.carrier and (U.int(a.id) == U.int(b.id) or (a.series or "") ~= "" and a.series == b.series)
+end
+-- What of the hub an entry is about on some day or from it on: { { item, day } }.
+local function about(one)
+    local out, does = {}, one.does
+    if one.entry.out and one.entry.on ~= true then return out end
+    if does.what == "nothing" then return one.at and { { item = one.at.item, day = one.at.only or one.entry.date } } or out end
+    for _, d in ipairs((one.ticked or one.open) and (GOES_IN[does.what] or does.what == "series") and { does, unpack(does.also or {}) } or {}) do
+        out[#out + 1] = { item = d.item, day = d.only or d.what == "series" and d.from or one.entry.date }
+    end
+    return out
+end
+-- After which day nothing is left of something, by an entry: { { item, on, for_good } }. `for_good`: the letter says that it
+-- ends, and does not only list it until then.
+local function ends_of(one)
+    local out, does = {}, one.does
+    for _, d in ipairs(one.ticked and { does, unpack(does.also or {}) } or {}) do
+        local set, fields = d.set or {}, d.fields or {}
+        if d.what == "ends" or d.what == "series" and d.on and not d.back then out[#out + 1] = { item = d.item, on = d.on, for_good = true }
+        elseif GOES_IN[d.what] and not d.only then
+            local on = set.repeats_until or fields.repeats_until or set.ends_on and d.item.last and set.ends_on < d.item.last and set.ends_on
+            if on then out[#out + 1] = { item = d.item, on = on } end
+        end
+    end
+    return out
 end
 
 -- "The camp moves", and one of its days as it was is called off: that goes along, and there is nothing to take off any more.
@@ -97,16 +136,18 @@ function R.one_each(views, known, env, again)
     local function without(i)
         local out = {}
         for k, v in pairs(known[i]) do out[k] = v end
-        local function stays(id, carrier, round)
-            for _, it in ipairs(gone[i]) do if it.carrier == carrier and U.int(it.id) == U.int(id) and (carrier == "todo" or not it.round or it.round == round) then return false end end
+        local function stays(id, carrier, round, series, name)
+            for _, it in ipairs(gone[i]) do if it.carrier == carrier and (U.int(it.id) == U.int(id) and (carrier == "todo" or not it.round or it.round == round) or it.series and it.series == series or it.name and it.name == low(name)) then return false end end
             return true
         end
         out.on, out.todos = {}, {}
         for day, items in pairs(known[i].on) do
             out.on[day] = {}
-            for _, item in ipairs(items) do if stays(item.id, item.carrier, item.first or item.date) then table.insert(out.on[day], item) end end
+            for _, item in ipairs(items) do if stays(item.id, item.carrier, item.first or item.date, series_of(item), item.name) then table.insert(out.on[day], item) end end
         end
-        for _, item in ipairs(known[i].todos) do if stays(item.id, "todo", nil) then table.insert(out.todos, item) end end
+        for _, item in ipairs(known[i].todos) do if stays(item.id, "todo", nil, series_of(item), item.name) then table.insert(out.todos, item) end end
+        out.series = {}
+        for _, item in ipairs(known[i].series) do if stays(item.id, item.carrier, nil, series_of(item), item.name) then table.insert(out.series, item) end end
         for key, carrier in pairs({ institutions = "institution", persons = "person", contracts = "contract", id_documents = "id_document", recipes = "recipe" }) do
             out[key] = {}
             for _, row in ipairs(known[i][key] or {}) do if stays(row.id, carrier, nil) then table.insert(out[key], row) end end
@@ -119,6 +160,7 @@ function R.one_each(views, known, env, again)
         local one = again(i, without(i))
         if one.does.what == "new" and not one.open then
             one.does.one_more = true
+            for k = #one.notices, 1, -1 do if one.notices[k].key == "nothing_there" then table.remove(one.notices, k) end end
             table.insert(one.notices, 1, { key = "one_more", text = text .. " This is a new one." })
         end
     end
@@ -147,6 +189,74 @@ function R.one_each(views, known, env, again)
         end
     end
 
+    -- What the letter does not say of one that comes after the end is as before.
+    local function goes_on_as(one, item)
+        local v, said = one.entry, {}
+        if one.does.what ~= "new" or one.open then return end
+        if v.change == "for_good" and not v.repeats and v.date and item.repeats then v.repeats, said[1] = item.repeats, FH.hub.repeats_label(item.repeats, v.date) end
+        if not v.time and item.time then v.time, v.time_to, said[#said + 1] = item.time, v.time_to or item.time_to, item.time end
+        if not v.location and (item.location or "") ~= "" then v.location, said[#said + 1] = item.location, item.location end
+        if #said > 0 then one.notices[1].text = one.notices[1].text:gsub("%.$", "") .. ", as before: " .. table.concat(said, ", ") .. "." end
+    end
+
+    -- "Ends on 16 February", and something of that name after it: that is a new one. Where the letter only lists it, from 1 to 5
+    -- and from 8 to 12 February, it does not end in between: what is off are the days between. (`goes_on`)
+    local function look_after(i, looked)
+        for _, over in ipairs(ends_of(views[i])) do
+            local goes_on = nil
+            for k, one in ipairs({ unpack(views) }) do
+                for _, it in ipairs(k ~= i and not looked[one] and about(one) or {}) do
+                    if it.day and it.day > over.on and same_one(it.item, over.item) and not looked[one] then
+                        if over.for_good or not (one.entry.repeats or one.entry.ends_on or one.entry.change == "for_good") then
+                            looked[one] = true
+                            leave(k, { carrier = it.item.carrier, id = it.item.id, name = low(it.item.name) }, name_of(it.item) .. " ends on " .. D.day_month(over.on) .. " in this letter.")
+                            if views[k].does.what == "new" then views[k].does.ended = { id = over.item.id, on = over.on } end
+                            goes_on_as(views[k], it.item)
+                        elseif not goes_on or it.day < goes_on then goes_on = it.day end
+                    end
+                end
+            end
+            if goes_on and not over.for_good and not looked[views[i]] then
+                looked[views[i]] = true
+                again(i, known[i], nil, goes_on)
+            end
+        end
+    end
+
+    -- "From 26 January at 17:00 in hall 5", and on 9 February something else: Save changes the series first, and the 9th is then
+    -- as the others are, but for what the letter says of it (`after`). So a day "at 16:00, as ever" is no longer there already.
+    local function as_the_others(one)
+        local does, v = one.does, one.entry
+        -- (Ticked by hand while it was there already it is no second one either.)
+        local there = does.what == "nothing" and v.on == nil and not v.out or does.what == "new" and v.on == true
+        local its = there and one.at or one.ticked and GOES_IN[does.what] and does or {}
+        for _, other in ipairs(its.only and views or {}) do
+            for _, series in ipairs(other ~= one and other.ticked and other.does.what == "series" and { other.does, unpack(other.does.also or {}) } or {}) do
+                if same_one(series.item, its.item) and not series.repeats and series.from <= its.only and not (series.on and series.on < its.only) then
+                    local now, set, said = series.set or {}, copy(its.set or {}), {}
+                    if now.time and v.time and now.time ~= v.time then set.time, set.time_to = v.time, v.time_to end
+                    if now.time_to and v.time_to then set.time_to = v.time_to end
+                    if now.location and v.location and not v.maybe_there then set.location = v.location end
+                    if now.time and not v.time then said[1] = now.time end
+                    if now.location and not v.location then said[#said + 1] = now.location end
+                    if (series.fields or {}).bring then said[#said + 1] = "what to bring" end
+                    if (series.fields or {}).details then said[#said + 1] = "more about it" end
+                    if not there or next(set) then
+                        if there then
+                            one.ticked = true
+                            for _, note in ipairs(one.notices) do if note.key == "there" then note.text = "Only on " .. D.short(its.only, env.today) .. ": " .. (set.time or set.location) .. ", and not as the others from " .. D.short(series.from, env.today) .. " on." end end
+                        elseif #said > 0 then
+                            table.insert(one.notices, { key = "as_others", text = "As the others from " .. D.short(series.from, env.today) .. " on: " .. FH.shopping.names(said) .. "." })
+                        end
+                        one.does = copy(its)
+                        one.does.what, one.does.set, one.does.fields, one.does.after = (there or does.what == "add" and next(set)) and "change" or does.what, set, its.fields or {}, true
+                        does, its, there = one.does, one.does, false
+                    end
+                end
+            end
+        end
+    end
+
     -- Until nothing is taken twice. (Each time something of the hub is out for one of them.)
     for _ = 1, 20 do
         local by, order, looked = {}, {}, {}
@@ -162,7 +272,8 @@ function R.one_each(views, known, env, again)
                 table.insert(by[key], it)
             end
         end
-        for _, off in ipairs({ unpack(views) }) do
+        for i in ipairs(views) do look_after(i, looked) end
+        for _, off in ipairs(next(looked) and {} or { unpack(views) }) do
             for _, key in ipairs(off.ticked and off.does.what == "off" and order or {}) do
                 for _, it in ipairs(by[key]) do
                     if it.one ~= off and not looked[off] and not looked[it.one] then look_at_off(off, it, looked) end
@@ -205,6 +316,7 @@ function R.one_each(views, known, env, again)
                 end
             end
         end
-        if not next(looked) then return end
+        if not next(looked) then break end
     end
+    for _, one in ipairs(views) do as_the_others(one) end
 end

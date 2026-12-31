@@ -273,7 +273,7 @@ already (`H.leave_away`); Shopping and the ops need one query for it. `put_back`
 An entry that stands in for one round has `round_of` (the series), `round` (the day it
 replaces) and `usual` ("Wed 17:00", for the row). `from_now_on` makes it the rule: the
 series goes on from that round like the stand-in, which is deleted. When a series changes for good, `follow` takes
-the stand-ins along that are not before the first changed round (`only`).
+the stand-ins along that are not before the first changed round (`only`); a new place reaches those that were in the old one.
 
 One changed round of an event, or a later round of a to-do, becomes an entry of
 its own and the series skips that date. A new rhythm (op `move`) starts the count at

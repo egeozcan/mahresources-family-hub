@@ -159,7 +159,7 @@ local function by_box(v, does, files, env)
     local out = nil
     if v.repeats and v.date and v.repeats_until and v.repeats_until < v.date then error({ user = "It would end before it begins. Check the days.", field = "repeats_until" }, 0) end
     local ids, fresh = ids_of(files, true)
-    env.instead, env.one_more = does.instead, does.one_more
+    env.instead, env.one_more, env.ended = does.instead, does.one_more, does.ended
     for i, part in ipairs(does.parts or { false }) do
         local read = as_typed(v, env)
         if part then read.date, read.ends_on = part.from, part.to ~= part.from and part.to or nil end
@@ -168,7 +168,7 @@ local function by_box(v, does, files, env)
         if i == 1 and read.saved_as then one = with_pdfs(one, v.kind, read.saved_as, files, env) end
         out = out and join(out, one) or one
     end
-    env.instead, env.one_more = nil, nil
+    env.instead, env.one_more, env.ended = nil, nil, nil
     -- (The shift that goes is about another entry, and its undo stands behind.)
     for _, item in ipairs(does.instead or {}) do
         local gone = take_off(item, item.day, env)
@@ -197,6 +197,21 @@ end
 
 local DO = S.DO
 
+-- The parts of a series as they are by now, in their order: an entry of the same letter may have divided it just before.
+local function parts_of(item, env)
+    local kind = A.stored_as(item.carrier)
+    local row = A.entry(kind, item.id, item.carrier, env.tax)
+    local out = {}
+    for _, one in ipairs({ row, unpack(A.later_parts(item.carrier, kind, row, "1900-01-01", env)) }) do
+        local m = one.meta
+        if m.status ~= "done" and (m.repeats or "") ~= "" then
+            out[#out + 1] = { id = one.id, rule = item.rule, carrier = item.carrier, name = one.name, row = one, date = P.day_of(m.due) or P.day_of(m.date), time = H.event_time(m), repeats = m.repeats, until_day = P.day_of(m.repeats_until) }
+        end
+    end
+    table.sort(out, function(a, b) return a.date < b.date end)
+    return out
+end
+
 -- The one round of a series that an entry before this one has made: it is an entry of its own by now. So is the part that has
 -- the day of a block of days that was cut before.
 local function round_of(v, does, env)
@@ -206,6 +221,15 @@ local function round_of(v, does, env)
         local fine, row = pcall(A.entry, "group", made or item.id, "event", env.tax)
         local part = A.part_on(fine and row or { id = made or item.id, meta = {} }, v.date, env)
         made = part and part.id or made
+    end
+    if not made and does.after then
+        -- The series has changed before this one, and may be another entry by now.
+        for _, part in ipairs(parts_of(item, env)) do
+            if P.takes_place(part, does.only) then
+                item = copy(item)
+                item.id = part.id
+            end
+        end
     end
     if not made then return item, does.only, key end
     item = copy(item)
@@ -234,6 +258,10 @@ local function has(fields) return next(fields or {}) ~= nil end
 -- The days on which a series does not take place, as if each had been called off by hand.
 local function not_on(out, item, days, env)
     local kind, left = A.stored_as(item.carrier), {}
+    -- (Days of one block, "from 1 to 12 February". One that comes again only by now is none.)
+    local block = #(days or {}) > 0 and (A.entry(kind, item.id, item.carrier, env.tax).meta.repeats or "") == ""
+    for _, day in ipairs(block and days or {}) do out = join(out, { undo = take_off(item, day, env).undo }) end
+    if block then return join(out, { message = "Not " .. (#days > 1 and "from " .. D.day_month(days[1]) .. " to " .. D.day_month(days[#days]) or "on " .. D.day_month(days[1])) .. "." }) end
     for _, day in ipairs(days or {}) do
         local row = A.entry(kind, item.id, item.carrier, env.tax)
         local first = kind == "note" and FH.rules.todo_series(row.meta) or row.meta.date
@@ -292,21 +320,6 @@ local function each_other(does)
     return out
 end
 
--- The parts of a series as they are by now, in their order: an entry of the same letter may have divided it just before.
-local function parts_of(item, env)
-    local kind = A.stored_as(item.carrier)
-    local row = A.entry(kind, item.id, item.carrier, env.tax)
-    local out = {}
-    for _, one in ipairs({ row, unpack(A.later_parts(item.carrier, kind, row, "1900-01-01", env)) }) do
-        local m = one.meta
-        if m.status ~= "done" and (m.repeats or "") ~= "" then
-            out[#out + 1] = { id = one.id, rule = item.rule, carrier = item.carrier, name = one.name, row = one, date = P.day_of(m.due) or P.day_of(m.date), time = H.event_time(m), repeats = m.repeats, until_day = P.day_of(m.repeats_until) }
-        end
-    end
-    table.sort(out, function(a, b) return a.date < b.date end)
-    return out
-end
-
 -- Sets the days on which a series does not take place: those that it has, but for the ones that `drop` says.
 local function not_on_days(part, days, drop, env)
     local kind, left = A.stored_as(part.carrier), {}
@@ -349,12 +362,19 @@ local function change_part(one, does, stop, env)
         if not event then args.location = nil end
         return A.OPS.move(args, env)
     end
+    -- (What had its own hour or place for one day keeps it, also where that is the one of these weeks.)
+    local apart = { time = {}, location = {} }
+    for _, single in ipairs(back and A.stand_ins(part.carrier, A.stored_as(part.carrier), part.row, env) or {}) do
+        for name, ids in pairs(apart) do if (single.meta[name] or "") ~= (old[name] or "") then ids[single.id] = true end end
+    end
     local other = repeats ~= part.repeats
     local out, at = move({ only = one.first, date = one.from, repeats = other and repeats or nil, repeats_until = stop, time = set.time, time_to = set.time_to, location = set.location }), part
     if out.message == "" then out.message = nil end
     if back then
         out = join(out, not_on_days(part, A.entry(A.stored_as(part.carrier), part.id, part.carrier, env.tax).meta.skips, function(iso) return iso > does.on end, env))
+        env.apart = apart
         local then_on = move({ only = last, date = back, repeats = other and part.repeats or nil, time = old.time or "", time_to = old.time_to or "", location = old.location or "" })
+        env.apart = nil
         -- What it is meanwhile is an entry of its own by now.
         local made = ops_of(then_on.undo)[1]
         if made and made.op == "remove" then
@@ -388,7 +408,7 @@ function DO.series(v, does, files, env)
     end
     if ends and list[#list].item.id ~= last.id then out = join(out, A.OPS.move({ rule = last.rule, id = last.id, span = "every", repeats_until = ends, split = true, among = does.also ~= nil or does.among }, env)) end
     local since = "from " .. D.short(does.from, env.today)
-    if not tostring(out.message):find(since, 1, true) then out.message = since:gsub("^f", "F") .. " on: " .. (out.message or "") end
+    if not tostring(out.message):find(since, 1, true) then out.message = since:gsub("^f", "F") .. " on: " .. FH.util.trim(out.message or "") end
     if after then out.message = out.message .. " From " .. D.short(after, env.today) .. " on it is as before." end
     out = with_files(out, does.item.carrier, at.id, files, env)
     -- (And its other weekdays.)

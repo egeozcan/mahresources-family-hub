@@ -860,13 +860,25 @@ After the eleventh one, which read all of it once more:
 - **Two entries of one letter could go into one entry of the hub, and one of them was lost**: a play at 11:00 and at 16:00 where the hub had it without an hour, three instalments and one job
   without a day, two numbers of one school. `src/61-read-one-each.lua` looks through all of them together: what cannot go into the same one is a new one, and the page says which one the
   hub's is. "17:00 is off" and "at 19:00" are read together as well.
-- **Some days of a camp**, "from Wednesday to Friday at 10:00", changed all of it. They stand in its text now. The first day may be all of it, so that is a question.
+- **Some days of a camp**, "from Wednesday to Friday at 10:00", changed all of it. They stand in its text now, with their days. The first day may be all of it, so that is a question.
 - **Two things about one week that comes again**, a day off and something to bring on another day, could not be saved. What is called off comes first now, and the rest goes to the part that has its day.
 - "No holiday care from Wednesday 10 February on" leaves Monday and Tuesday of that week.
 - What is called off for good and is no series was "not in the hub". A series that is in two parts can end before either of them.
 - "All of it, or only that day?" is asked as well when the letter has another name for the camp, and for two children.
 - A weekly job that is called off without a day is a question: this time, or from now on?
 - By hand: a week with a day taken out was lost when its series got a later last day, and another hour for the whole series could not be saved.
+
+After the twelfth one, which read the changes of the one before:
+
+- **When a day of a camp ends** ("Friday only until 12:00") was not said anywhere, and what is on one of its days went into its text without the day. Both stand there with it now, and the
+  same thing to bring on another day is not taken for the one that is there.
+- **"From 26 January in hall 5", and on 9 February something else**: the 9th stayed in the old hall. Save changes the series first now, and then the day, which is like the others but for
+  what the letter says of it. By hand a new place goes along to the days that were changed for one time, too, where they were in the old one.
+- **One thing in two stretches**, two weeks of a camp or a course in two terms: the second one was cut off. The days between are taken off now.
+- **What comes after the end**: "ends on 16 February", and something of that name on the 23rd is a new one, with the hour and the place it had. Reading the letter again does not end that one.
+- Two contact persons, addresses or opening hours are two contacts, and so on for contracts and IDs. When a letter is read again, each finds its own.
+- "Moved from the 3rd to the 8th", and the hub's job is for the 18th: that is a question. A shift with only its end printed keeps its beginning.
+- Left as they are: a camp cut down to one day keeps its hour, a day taken out of the middle leaves the hour with the first part, and of two ends in one letter the last one stands.
 
 What sixty entries cost, with 300 events and 300 to-dos in the hub: the page 2.6 seconds, Save about 3. With thirty, which is as many as the AI gives at once, the page takes 0.9.
 

@@ -336,7 +336,7 @@ function R.shift_on(e, day, known, env)
     for _, item in ipairs(whose and known.on[day] or {}) do
         local which = item.owner_id == whose and R.shift_of(item.name, item.shift, env.people)
         if which then
-            local same = which == e.shift and (not e.time or not item.time or e.time == item.time)
+            local same = which == e.shift and (not e.time or not item.time or e.time == item.time) and (not e.time_to or not item.time_to or e.time_to == item.time_to)
             if same then return { item = item, same = true } end
             found = found or { item = item, same = false }
         end
@@ -493,7 +493,8 @@ function R.match_paper(e, known, env)
         local m, points = meta(row), 0
         if e.kind == "contact" then
             if same_number(e.phone, m.phone) or same_code(e.customer_number, m.client_number) or e.email and low(e.email) == low(m.email) then points = 100
-            elseif low(row.name) == low(e.title) or e.company and low(row.name) == low(e.company) then points = 90
+            -- (Two people of one school are two contacts.)
+            elseif low(row.name) == low(e.title) or e.company and low(row.name) == low(e.company) then points = e.person and low(e.person) == low(m.contact_person) and 100 or 90
             elseif e.address and m.address and code(e.address) == code(m.address) then points = 50
             elseif e.website and host(e.website) and host(e.website) == host(m.website) then points = 45
             elseif R.shares(e.title .. " " .. (e.company or ""), row.name .. " " .. tostring(m.contact_person or ""), env.people) then points = 30
@@ -534,9 +535,21 @@ function P.some_days(v, item)
 end
 -- Of what comes every Sunday, one on a Friday is not about all of them either.
 function P.not_its_day(v, item)
-    return v.kind == "todo" and item.repeats and not v.repeats and v.date and item.date and v.date ~= item.date or false
+    return v.kind == "todo" and item.repeats and not v.repeats and v.date and item.date and v.date ~= item.date or nil
 end
 function P.partly(v, item) return P.some_days(v, item) and v.change ~= nil or P.not_its_day(v, item) end
+-- "10:00", "08:00–12:00" or "until 12:00".
+function P.hours(v) return v.time and v.time .. (v.time_to and "\226\128\147" .. v.time_to or "") or "until " .. v.time_to end
+-- The days after one and before another; none where these are only a weekend.
+function P.days_between(last, first, today, shift)
+    local out, only_weekend = {}, not shift
+    for i = 1, D.diff(last, first) - 1 do
+        local day = D.add(last, i)
+        if day >= today then out[#out + 1] = day end
+        if D.weekday_name(day) ~= "saturday" and D.weekday_name(day) ~= "sunday" then only_weekend = false end
+    end
+    return only_weekend and {} or out
+end
 -- "3 February", or "3 February to 5 February".
 function P.its_days(v) return D.day_month(v.date) .. (v.ends_on and v.ends_on > v.date and " to " .. D.day_month(v.ends_on) or "") end
 -- Whether all of that is within one block of days that comes again, "Monday to Friday, every week".

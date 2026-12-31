@@ -2525,7 +2525,7 @@ do -- A job in turns, on a day on which somebody's turn is due: the hub makes tw
   reset()
   todo(170, "Pack the gym bag", "2027-01-05", { repeats = "weekly", owner = MIRA })
   local id = letter({ { kind = "todo", title = "Pack the gym bag", date = "2027-01-14", details = "With swimming things this time.", about = { "Theo" } } })
-  eq(view_of(id).entries[1].notices[1].text, q("Pack the gym bag") .. " is there already, every Tue, and not on Thu 14 Jan. Is it the same? New: more about it.", "")
+  eq(view_of(id).entries[1].notices[1].text, q("Pack the gym bag") .. " is there already, every Tue, and not on Thu 14 Jan. Is it the same? New: more about 14 January.", "")
   eq(view_of(id).entries[1].open, "there", "")
   reset()
   todo(171, "Hand in the slip", "2027-01-08", { owner = MIRA })
@@ -2769,6 +2769,204 @@ do -- What is called off for good and is no series, what ends where an earlier p
   press(id, 1, "there", "Add to it")
   eq(select(2, save(id)), 200, "")
   eq(tostring(find("Practise spelling").meta.time), "nil", "")
+end
+
+-- Every day of what has this name, as "02-09 16:00 Hall 1".
+local function calendar(name, from, to)
+  local out = {}
+  for _, row in ipairs(lib.rows) do
+    local m = row.meta
+    if row.name == name and (m.date or m.due) then
+      local first = m.date or m.due
+      for _, at in ipairs(m.repeats and FH.dates.occurrences(first, m.repeats, from, FH.dates.add(to, 1), m.skips, m.repeats_until) or { first }) do
+        for i = 0, m.ends_on and FH.dates.diff(first, m.ends_on) or 0 do
+          local day = FH.dates.add(at, i)
+          if day >= from and day <= to then out[#out + 1] = day:sub(6) .. (m.time and " " .. m.time or "") .. (m.time_to and "-" .. m.time_to or "") .. (m.location and " " .. m.location or "") end
+        end
+      end
+    end
+  end
+  table.sort(out)
+  return table.concat(out, ", ")
+end
+
+do -- When a day of a camp ends, what is said of one of its days, and the same on another one.
+  local function camp(more) reset() event(300, "Holiday care", "2027-02-01", plus({ ends_on = "2027-02-05", time = "08:00", time_to = "16:00", owner = THEO }, more)) end
+  local function care(more) return plus({ title = "Holiday care", about = { "Theo" } }, more) end
+  local function text() return tostring(W.find("group", 300).description) end
+  for _, case in ipairs({
+    { { date = "2027-02-05", time_to = "12:00" }, "5 February until 12:00", "Holiday care, 5 February until 12:00" },
+    { { date = "2027-02-05", time = "08:00", time_to = "12:00" }, "5 February 08:00\226\128\14712:00", "Holiday care, 5 February 08:00\226\128\14712:00" },
+    { { date = "2027-02-03", details = "Trip to the forest." }, "more about 3 February", "Holiday care, 3 February: Trip to the forest." },
+    { { date = "2027-02-03", time = "09:00", details = "Trip to the forest." }, "3 February 09:00, more about it", "Holiday care, 3 February 09:00: Trip to the forest." },
+    { { date = "2027-02-03", bring = { "Boots" } }, "what to bring", "Please bring: Boots (3 February)" },
+    { { date = "2027-02-03", ends_on = "2027-02-04", bring = { "Boots" } }, "what to bring", "Please bring: Boots (3 February to 4 February)" },
+  }) do
+    camp()
+    eq(view_of(letter({ care(case[1]) })).entries[1].notices[1].text, "In the hub already: " .. q("Holiday care") .. ", Theo. New: " .. case[2] .. ".", "")
+    there_and_back(case[2], { care(case[1]) }, nil, function(_, id)
+      eq(text(), case[3], case[2])
+      eq(W.find("group", 300).meta.time_to, "16:00", "all of it stays as it was")
+      eq(view_of(id).entries[1].does.what, "nothing", case[2] .. ": is there now")
+    end)
+  end
+  -- On another day it is not there yet, and the 3rd is not the 13th.
+  camp({ ends_on = "2027-02-19" })
+  eq(select(2, save(letter({ care({ date = "2027-02-13", bring = { "Boots" }, details = "Trip to the forest." }) }))), 200, "")
+  for _, more in ipairs({ { bring = { "Boots" } }, { details = "Trip to the forest." } }) do
+    eq(view_of(letter({ care(plus({ date = "2027-02-13" }, more)) })).entries[1].does.what, "nothing", "")
+    eq(view_of(letter({ care(plus({ date = "2027-02-03" }, more)) })).entries[1].does.what, "add", "")
+    eq(view_of(letter({ care(plus({ date = "2027-02-15" }, more)) })).entries[1].does.what, "add", "")
+  end
+  -- Several days in one letter.
+  camp()
+  there_and_back("three days of one camp", { care({ date = "2027-02-02", time = "10:00" }), care({ date = "2027-02-03", time = "11:00", location = "Gym" }), care({ date = "2027-02-05", time_to = "12:00" }) }, nil, function()
+    for _, line in ipairs({ "2 February 10:00", "3 February 11:00, Gym", "5 February until 12:00" }) do truthy(text():find("Holiday care, " .. line, 1, true), line) end
+  end)
+  -- The first day alone: its end is asked about as well, and what the text says for that day is no question.
+  camp()
+  local id = letter({ care({ date = "2027-02-01", time_to = "12:00" }) })
+  eq(view_of(id).entries[1].open, "there", "")
+  press(id, 1, "there", "Only Mon 1 Feb")
+  eq(select(2, save(id)), 200, "")
+  eq(text(), "Holiday care, 1 February until 12:00", "")
+  id = letter({ care({ date = "2027-02-01", time_to = "12:00" }) })
+  eq(tostring(view_of(id).entries[1].open) .. " " .. view_of(id).entries[1].does.what, "nil nothing", "")
+end
+
+do -- One thing in several stretches of days, and what comes after an end.
+  local function care(from, to, more) return plus({ title = "Holiday care", about = { "Theo" }, date = from, ends_on = to }, more) end
+  local both = { care("2027-02-01", "2027-02-05"), care("2027-02-08", "2027-02-12") }
+  reset()
+  event(300, "Holiday care", "2027-02-01", { ends_on = "2027-02-12", owner = THEO })
+  local view = view_of(letter(both))
+  eq(view.entries[1].does.what .. " " .. view.entries[2].does.what, "nothing nothing", "two weeks, and only a weekend between them")
+  for _, turned in ipairs({ false, true }) do
+    reset()
+    event(300, "Holiday care", "2027-02-01", { ends_on = "2027-02-12", owner = THEO })
+    local one, two = care("2027-02-01", "2027-02-03"), care("2027-02-08", "2027-02-12")
+    local id = letter(turned and { two, one } or { one, two })
+    eq(view_of(id).entries[turned and 2 or 1].notices[1].text, "In the hub already: " .. q("Holiday care") .. ", Theo. New: not from 4 February to 7 February.", "")
+    there_and_back("days in between", turned and { two, one } or { one, two }, nil, function(out)
+      eq(out.message:match("Not from[^.]+"), "Not from 4 February to 7 February", "")
+      eq(calendar("Holiday care", "2027-02-01", "2027-02-28"), "02-01, 02-02, 02-03, 02-08, 02-09, 02-10, 02-11, 02-12", "")
+    end)
+  end
+  local function ball(more) return plus({ title = "Football", about = { "Theo" } }, more) end
+  local function series(more) reset() event(300, "Football", "2027-01-05", plus({ time = "16:00", location = "Hall 1", repeats = "weekly", owner = THEO }, more)) end
+  local first = ball({ date = "2027-01-05", repeats = "weekly", repeats_until = "2027-01-19" })
+  series()
+  there_and_back("two terms", { first, ball({ date = "2027-02-09", repeats = "weekly", repeats_until = "2027-02-16", time = "16:00" }) }, nil, function(_, id)
+    eq(calendar("Football", "2027-01-01", "2027-06-01"), "01-05 16:00 Hall 1, 01-12 16:00 Hall 1, 01-19 16:00 Hall 1, 02-09 16:00 Hall 1, 02-16 16:00 Hall 1", "")
+    eq(view_of(id).entries[1].does.what .. " " .. view_of(id).entries[2].does.what, "nothing nothing", "")
+  end)
+  series()
+  there_and_back("from the second term on in another hall", { first, ball({ date = "2027-02-09", location = "Hall 5", change = "for_good" }) }, nil, function()
+    eq(calendar("Football", "2027-01-15", "2027-02-20"), "01-19 16:00 Hall 1, 02-09 16:00 Hall 5, 02-16 16:00 Hall 5", "")
+  end)
+  -- Said to end, or listed until then and only one day after that: what comes later is another one, as before in all that the letter does not say.
+  local ends = ball({ repeats_until = "2027-01-19", change = "for_good" })
+  for what, case in pairs({
+    ["one day"] = { { date = "2027-02-09", time = "18:00" }, "02-09 18:00 Hall 1" },
+    ["one that moves"] = { { date = "2027-02-10", old_date = "2027-02-09", change = "once" }, "02-10 16:00 Hall 1" },
+    ["again and again"] = { { date = "2027-02-09", location = "Hall 5", change = "for_good" }, "02-09 16:00 Hall 5, 02-16 16:00 Hall 5" },
+  }) do
+    for i, before in ipairs({ ends, first }) do
+      for _, turned in ipairs({ false, true }) do
+        if i == 1 or what ~= "again and again" then
+          series()
+          local after = ball(case[1])
+          local new = view_of(letter(turned and { after, before } or { before, after })).entries[turned and 1 or 2]
+          eq(new.does.what .. ": " .. new.notices[1].text:match("^[^,]+"), "new: " .. q("Football") .. " ends on 19 January in this letter. This is a new one", what)
+          there_and_back(what .. " after the end", turned and { after, before } or { before, after }, nil, function(out)
+            eq(calendar("Football", "2027-01-15", "2027-02-20"), "01-19 16:00 Hall 1, " .. case[2], what)
+            falsy(tostring(out.message):find("At that time", 1, true), "it is not in the way of what has ended")
+            for _, line in ipairs(out.lines or {}) do falsy(tostring(line.text):find("At that time", 1, true), "") end
+          end)
+        end
+      end
+    end
+  end
+  -- Read again after that, the one that begins later is not what ends.
+  series()
+  local again = ball({ date = "2027-02-09", location = "Hall 5", change = "for_good" })
+  eq(select(2, save(letter({ ends, again }))), 200, "")
+  view = view_of(letter({ ends, again }))
+  eq(view.entries[1].does.what .. " " .. view.entries[2].does.what, "nothing nothing", "")
+end
+
+do -- A series changes from some day on, and one of its days is another one in the same letter.
+  local function ball(more) return plus({ title = "Football", about = { "Theo" } }, more) end
+  local function series() reset() event(300, "Football", "2027-01-05", { time = "16:00", location = "Hall 1", repeats = "weekly", owner = THEO }) end
+  local now = ball({ date = "2027-01-26", time = "17:00", location = "Hall 5", bring = { "Indoor shoes" }, change = "for_good" })
+  for what, case in pairs({
+    ["another hour"] = { { date = "2027-02-09", time = "18:30", change = "once" }, "02-09 18:30 Hall 5", "Hall 5 and what to bring" },
+    ["another day"] = { { date = "2027-02-10", old_date = "2027-02-09", change = "once" }, "02-10 17:00 Hall 5", "17:00, Hall 5 and what to bring" },
+    ["another place"] = { { date = "2027-02-09", location = "Gym", change = "once" }, "02-09 17:00 Gym", "17:00 and what to bring" },
+    ["something to bring"] = { { date = "2027-02-09", bring = { "2 euros" } }, "02-09 17:00 Hall 5", "17:00, Hall 5 and what to bring" },
+    ["as ever"] = { { date = "2027-02-09", time = "16:00", location = "Hall 1" }, "02-09 16:00 Hall 1" },
+  }) do
+    for _, turned in ipairs({ false, true }) do
+      series()
+      local day = ball(case[1])
+      local list = turned and { day, now } or { now, day }
+      local one = view_of(letter(list)).entries[turned and 1 or 2]
+      eq(one.notices[#one.notices].text, case[3] and "As the others from Tue 26 Jan on: " .. case[3] .. "." or "Only on Tue 9 Feb: 16:00, and not as the others from Tue 26 Jan on.", what)
+      there_and_back(what, list, nil, function()
+        eq(calendar("Football", "2027-01-19", "2027-02-20"), "01-19 16:00 Hall 1, 01-26 17:00 Hall 5, 02-02 17:00 Hall 5, " .. case[2] .. ", 02-16 17:00 Hall 5", what)
+        for _, row in ipairs(lib.rows) do if row.meta.round == "2027-02-09" then truthy(row.description:find("Indoor shoes", 1, true), what .. ": brings the shoes as well") end end
+      end)
+    end
+  end
+  -- One that is as ever is unticked, and stays so.
+  series()
+  local id = letter({ now, ball({ date = "2027-02-09", time = "16:00" }) })
+  change(id, { { n = 2, on = false } })
+  eq(view_of(id).entries[2].ticked, false, "")
+  change(id, { { n = 2, on = true } })
+  eq(view_of(id).entries[2].does.what, "change", "and is no second one when it is ticked again")
+  -- What had a place of its own keeps it after some weeks in another one.
+  series()
+  eq(select(2, save(letter({ ball({ date = "2027-02-16", location = "Gym", change = "once" }) }))), 200, "")
+  there_and_back("some weeks in the gym", { ball({ date = "2027-02-02", repeats_until = "2027-02-16", location = "Gym", change = "for_good" }) }, nil, function()
+    eq(calendar("Football", "2027-01-26", "2027-02-23"), "01-26 16:00 Hall 1, 02-02 16:00 Gym, 02-09 16:00 Gym, 02-16 16:00 Gym, 02-23 16:00 Hall 1", "")
+  end)
+end
+
+do -- Two contacts of one place, a job that moves from another day, and a shift of which only the end is printed.
+  for name, two in pairs({ person = { "Ms Alder", "Mr Birch" }, opening_hours = { "Mon 8-12", "Tue 14-18" }, address = { "Garden Road 1, 10115 Example Town", "Mill Road 5, 10115 Example Town" } }) do
+    reset()
+    group("institution", 400, "Example School", { kind = "school" })
+    local list = {}
+    for i, value in ipairs(two) do list[i] = { kind = "contact", save_as = "institution", title = "Example School", company = "Example School", [name] = value } end
+    local view = view_of(letter(list))
+    eq(view.entries[1].does.what .. " " .. view.entries[2].does.what, "fill new", name .. ": two of them are two contacts")
+    there_and_back(name, list, nil, function(_, id) eq(view_of(id).entries[1].does.what .. " " .. view_of(id).entries[2].does.what, "nothing nothing", name .. ": both are there now") end)
+  end
+  for name, two in pairs({ amount = { 10, 12 }, starts_on = { "2027-01-01", "2027-02-01" }, ends_on = { "2027-12-31", "2028-01-31" } }) do
+    reset()
+    group("contract", 410, "Example Power", { kind = "utilities", provider = "Example Power" })
+    local list = {}
+    for i, value in ipairs(two) do list[i] = { kind = "contract", provider = "Example Power", title = "Power", [name] = value } end
+    local view = view_of(letter(list))
+    eq(view.entries[1].does.what .. " " .. view.entries[2].does.what, "fill new", name .. ": two contracts")
+  end
+  reset()
+  todo(300, "Pay lunch", "2027-01-18", { owner = MIRA })
+  local function moved(from) return { kind = "todo", title = "Pay lunch", date = "2027-01-08", old_date = from or "2027-01-03", change = "once", about = { "Theo" } } end
+  local id = letter({ moved() })
+  eq(view_of(id).entries[1].notices[1].text, "Moves " .. q("Pay lunch") .. ", Mon 18 Jan, to Fri 8 Jan. Is it that one?", "")
+  eq(view_of(id).entries[1].open, "old", "")
+  press(id, 1, "old", "No, a new one")
+  eq(tostring(view_of(id).entries[1].open) .. " " .. view_of(id).entries[1].does.what, "nil new", "and it is asked once")
+  eq(view_of(letter({ moved("2027-01-18") })).entries[1].open, nil, "from its own day it moves")
+  local view = view_of(letter({ { kind = "todo", title = "Pay lunch", date = "2027-01-18", about = { "Theo" } }, moved() }))
+  eq(view.entries[1].does.what .. " " .. view.entries[2].does.what, "nothing new", "the letter has that one as well")
+  reset()
+  event(300, "Early shift", "2027-01-11", { ends_on = "2027-01-15", time = "06:00", time_to = "14:00", kind = "shift", owner = JONAS })
+  there_and_back("only until noon", { { title = "Early shift", about = { "Jonas" }, shift = "early", date = "2027-01-14", time_to = "12:00", change = "once" } }, nil, function()
+    eq(calendar("Early shift", "2027-01-13", "2027-01-15"), "01-13 06:00-14:00, 01-14 06:00-12:00, 01-15 06:00-14:00", "")
+  end)
 end
 
 H.finish()

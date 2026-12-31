@@ -5377,11 +5377,11 @@ do
   r = send({ op = "skip", rule = "event_date", id = shifts.id, date = "2027-02-01" })
   eq(r.message, "Jonas early shift: not from Mon 1 Feb to Fri 5 Feb.", "all five")
   send(r.undo)
-  -- What is left of a week with a day off stays when all of them change, and does not go when they end later.
+  -- What is left of a week with a day off changes with all of them, and does not go when they end later.
   send({ op = "capture", text = "no early shift on 3 February" })
   r = send({ op = "move", rule = "event_date", id = shifts.id, span = "every", time = "07:00" })
-  eq(r.message, "Jonas early shift: now at 07:00, from now on. Mon 1 Feb and Thu 4 Feb stay as they are.", "another hour for all")
-  eq(blocks(), "2027-02-01>2027-02-02 06:00 true, 2027-02-04>2027-02-05 06:00 true", "")
+  eq(r.message, "Jonas early shift: now at 07:00, from now on. Mon 1 Feb and Thu 4 Feb as well.", "another hour for all")
+  eq(blocks(), "2027-02-01>2027-02-02 07:00 true, 2027-02-04>2027-02-05 07:00 true", "")
   send(r.undo)
   eq(blocks() .. " " .. shifts.meta.time, "2027-02-01>2027-02-02 06:00 true, 2027-02-04>2027-02-05 06:00 true 06:00", "undone")
   r = send({ op = "move", rule = "event_date", id = shifts.id, span = "every", repeats_until = "2027-06-28" })
@@ -6976,6 +6976,42 @@ do
   eq(r.message, "Added to “Baltic Sea”: until Fri 5 Feb, Example Island, with Mira, Theo, the details.", "said")
   eq(facts(lib.group[sea], "starts_on", "ends_on", "destination", "with", "status") .. " " .. lib.group[sea].description, "2027-02-01 2027-02-05 Example Island Mira, Theo idea The ferry goes at 10:00.", "and written")
   eq(send(r.undo).message .. facts(lib.group[sea], "ends_on", "destination", "with"), "Undone.nil nil nil", "undone")
+end
+
+do -- "Hall 5 from now on": a day that was only moved is there as well, and one that had a place of its own keeps it.
+  reset()
+  lib.breaks, lib.ask_all = true, true
+  local theo = add("group", "person", "Theo Example", { role = "child", birthday = "2020-05-02" })
+  local ME = { userId = 1, username = "mira", role = "editor" }
+  local ball = add("group", "event", "Football", { date = "2026-12-01", time = "16:00", location = "Hall 1", repeats = "weekly", skips = "2027-01-12, 2027-01-26, 2027-02-02" }, theo)
+  local function single(date, round, time, place)
+    return add("group", "event", "Football", { date = date, time = time, location = place, round = round, round_of = ball, series = lib.group[ball].meta.series, usual = "Tue 16:00" }, theo)
+  end
+  local moved, gym, late = single("2027-01-13", "2027-01-12", "16:00", "Hall 1"), single("2027-01-26", "2027-01-26", "16:00", "Gym"), single("2027-02-02", "2027-02-02", "18:30", "Hall 1")
+  local function facts(row, ...)
+    local out = {}
+    for i, key in ipairs({ ... }) do out[i] = tostring(row.meta[key]) end
+    return table.concat(out, " ")
+  end
+  local function send(op)
+    lib.calendar = {}
+    for id, row in pairs(lib.group) do lib.calendar[id] = row end
+    return post(op, ME)
+  end
+  local function places() return facts(lib.group[moved], "date", "time", "location") .. ", " .. facts(lib.group[gym], "date", "time", "location") .. ", " .. facts(lib.group[late], "date", "time", "location") end
+  local before = places()
+  local r = send({ op = "move", rule = "event_date", id = ball, location = "Hall 5", span = "every" })
+  eq(places(), "2027-01-13 16:00 Hall 5, 2027-01-26 16:00 Gym, 2027-02-02 18:30 Hall 5", "the place goes along where it was the old one")
+  truthy(r.message:find("Wed 13 Jan and Tue 2 Feb as well", 1, true), r.message)
+  eq(send(r.undo).message .. places(), "Undone." .. before, "and back")
+  -- From the 19th on: the one before that stays.
+  r = send({ op = "move", rule = "event_date", id = ball, only = "2027-01-19", location = "Hall 5", span = "every" })
+  eq(places(), "2027-01-13 16:00 Hall 1, 2027-01-26 16:00 Gym, 2027-02-02 18:30 Hall 5", "from some day on")
+  eq(send(r.undo).message .. places(), "Undone." .. before, "and back")
+  -- With a new hour, too: that is for the days on which only the place is another one. What is on another day keeps its hour.
+  r = send({ op = "move", rule = "event_date", id = ball, time = "17:00", location = "Hall 5", span = "every" })
+  eq(places(), "2027-01-13 16:00 Hall 5, 2027-01-26 17:00 Gym, 2027-02-02 18:30 Hall 5", "each of the two by itself")
+  eq(send(r.undo).message .. places(), "Undone." .. before, "and back")
 end
 
 -- Metadata survives a round trip through Lua -------------------------------------------------

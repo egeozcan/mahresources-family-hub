@@ -1009,6 +1009,8 @@ function H.clash_text(env, event)
     -- `gone` is about to be removed for this one, and so is what it takes the place of: { id, day }.
     local function goes(at)
         for _, one in ipairs(env.instead or {}) do if one.id == at.id and (one.day or date) == date then return true end end
+        -- (It ends before that, says the same letter, and the end is written after this.)
+        if env.ended and U.int(env.ended.id) == U.int(at.id) and date > env.ended.on then return true end
         return at.id == event.gone
     end
     for _, at in ipairs(H.agenda(env.today, data, date, D.add(date, 1))) do

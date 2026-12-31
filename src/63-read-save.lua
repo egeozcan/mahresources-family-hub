@@ -155,12 +155,13 @@ end
 
 -- What is new comes first: another entry may be about what this letter begins. Then what is called off, so that what is said of
 -- another day of that week goes to the part that has it. What is about single rounds of a series is saved
--- before the series itself changes: afterwards they are not among its days. Of two changes the one that begins first comes
+-- before the series itself changes: afterwards they may not be among its days (`after`: they are, and are to be as the others
+-- by then). Of two changes the one that begins first comes
 -- first: "from 22 February in hall 2" leaves "in April in hall 3" alone. Else as the letter has it.
 local function in_order(todo)
     local at = {}
     local first = { new = 1, off = 2, series = 4 }
-    for i, one in ipairs(todo) do at[one] = { first[one.does.what] or 3, one.does.what == "series" and one.does.from or "", i } end
+    for i, one in ipairs(todo) do at[one] = { one.does.after and 5 or first[one.does.what] or 3, one.does.what == "series" and one.does.from or "", i } end
     table.sort(todo, function(a, b)
         for i, x in ipairs(at[a]) do if x ~= at[b][i] then return x < at[b][i] end end
         return false
