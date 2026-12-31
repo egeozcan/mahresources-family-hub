@@ -164,7 +164,8 @@ local function in_order(todo)
     local first = { new = 0, off = 2, series = 4 }
     for i, one in ipairs(todo) do
         local does = one.does
-        local ends = does.item and not does.item.repeats and not does.only and ((does.set or {}).ends_on or (does.fields or {}).ends_on)
+        local ends = false
+        for _, d in ipairs({ does, unpack(does.also or {}) }) do if d.item and not d.item.repeats and not d.only and ((d.set or {}).ends_on or (d.fields or {}).ends_on or d.what == "move" and d.ends_on) then ends = true end end
         at[one] = { does.after and 5 or ends and 1 or first[does.what] or 3, one.does.what == "series" and one.does.from or "", i }
     end
     table.sort(todo, function(a, b)

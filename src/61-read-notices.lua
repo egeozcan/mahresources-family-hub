@@ -270,7 +270,7 @@ function P.as_changed(item, changes, day, today)
     table.sort(parts, function(a, b) return a.date < b.date end)
     for i = #parts, 1, -1 do if #parts > 1 and parts[i].until_day and parts[i].until_day < day then table.remove(parts, i) end end
     local out = parts[1]
-    out.parts, out.same_name, out.grown = parts, item.same_name, item.grown
+    out.parts, out.same_name, out.grown, out.by_now = parts, item.same_name, item.grown, true
     return out
 end
 
@@ -524,6 +524,19 @@ function P.for_each(items, choices, apart)
     return { value = "each", label = #items == 2 and "Both" or "All of them", does = out[1] or { what = "nothing" }, tells = tells[1] and table.concat(tells, " ") or nil }
 end
 
+-- "Class trip, Theo and Lena", and the hub has it once for each of them: then both are meant, and there is nothing to ask.
+function P.one_of_each(v, items, both)
+    if not both or type(v.about) ~= "table" or #v.about ~= #items or #items < 2 then return false end
+    for _, item in ipairs(items) do if low(item.name) ~= low(v.title) or not contains(v.about, item.owner_id) then return false end end
+    both.chosen = true
+    return true
+end
+function P.names_of(items, env)
+    local names = {}
+    for i, item in ipairs(items) do names[i] = named({ name = item.name, owner_id = item.owner_id }, env) end
+    return "In the hub already: " .. FH.shopping.names(names) .. "."
+end
+
 -- What comes on the day, or on any day of that name: sure, likely, several, or something else.
 local function look_for_same(look, known, env)
     local v, today = look.v, env.today
@@ -557,15 +570,13 @@ local function look_for_same(look, known, env)
         end
         local both = P.for_each(m.likely, choices, true)
         if both and both.does.what == "nothing" then
-            local names = {}
-            for i, item in ipairs(m.likely) do names[i] = named({ name = item.name, owner_id = item.owner_id }, env) end
-            look.say("there", "In the hub already: " .. FH.shopping.names(names) .. ".")
+            look.say("there", P.names_of(m.likely, env))
             look.those = m.likely
             return look.nothing()
         end
         choices[#choices + 1] = both
         choices[#choices + 1] = { value = "new", label = "No, a new one" }
-        tell_of(look, look.ask("there", "Is it one of these?", choices))
+        tell_of(look, look.ask("there", P.one_of_each(v, m.likely, both) and P.names_of(m.likely, env) or "Is it one of these?", choices))
     elseif #m.others > 0 then
         local names = {}
         for i, item in ipairs(m.others) do
@@ -584,6 +595,178 @@ local function look_for_same(look, known, env)
             tell_of(look, look.ask("also", "On that day there is also: " .. FH.shopping.names(names) .. ".", choices, true))
         end
     end
+end
+
+-- "Holiday care from 29 March to 9 April, bring a bike", and the hub has it from the 29th to the 4th and from the 6th to the 9th,
+-- since a day was taken off, or each week was entered by itself: the letter is about all of it. And one that begins on another
+-- day than the hub has it, which nobody may miss. False when it is nothing of the kind.
+--   look.camps  those that it is about, { parts, sure }, for what comes after its last day (P.look_at_last_part)
+function P.look_at_camp(look, known, env)
+    local v, today = look.v, env.today
+    if v.kind ~= "event" or v.shift or v.repeats or v.old_date or v.cancelled or not (v.date and v.ends_on and v.ends_on > v.date) then return false end
+    local off, camps = P.all_days_off(v, look.all), P.camps_of(v, known, env, v.date, v.ends_on)
+    local function covered(day)
+        for _, e in ipairs(look.all or {}) do
+            if e.n ~= v.n and e.kind == v.kind and not e.out and e.date and e.date <= day and (e.ends_on or e.date) >= day and low(e.title) == low(v.title) then return true end
+        end
+        return false
+    end
+    look.camps = camps
+    local several, later, unsure = false, nil, #camps > 1
+    for _, camp in ipairs(camps) do
+        local days = false
+        for i, part in ipairs(camp.parts) do
+            days = days or part.last > part.first
+            local before = camp.parts[i - 1]
+            if before then
+                several = true
+                -- (Two at the same time, or two that have nothing to do with each other.)
+                local missing = false
+                for k = 1, D.diff(before.last, part.first) - 1 do missing = missing or not off[D.add(before.last, k)] end
+                if part.first <= before.last or missing and D.diff(before.last, part.first) > R.GAP + 1 then return false end
+            end
+        end
+        if not days then return false end
+        camp.first, camp.last = camp.parts[1].first, camp.parts[#camp.parts].last
+        -- (A first or a last day that is off is none.)
+        camp.from, camp.to = v.date, v.ends_on
+        while camp.from < camp.first and off[camp.from] do camp.from = D.add(camp.from, 1) end
+        while camp.to > camp.last and off[camp.to] do camp.to = D.add(camp.to, -1) end
+        if camp.from ~= v.date or camp.to ~= v.ends_on then several = true end
+        camp.later = camp.from > camp.first and camp.first >= today and not covered(camp.first)
+        if not camp.sure then unsure = true end
+    end
+    for _, camp in ipairs(camps) do
+        -- ("From 9 to 11 March in the museum" is about these days of the trip from the 8th to the 12th. The hour and the place
+        -- that it has anyway say nothing.)
+        local first, from, to = camp.parts[1], camp.from, camp.to
+        local said = v.details or v.bring or v.time and v.time ~= first.time or v.location and not (first.location and same_place(first.location, v.location))
+            or v.time_to and first.time_to and v.time_to ~= first.time_to
+        camp.said = said and to <= camp.last
+        camp.inside = said and from > camp.first and (not camp.later or to < camp.last or to == camp.last and not v.change) and v.change ~= "for_good"
+        if camp.later and not camp.inside then later = later or camp end
+    end
+    if #camps == 0 or not several and not later then return false end
+    look.camped = true
+    local begins = nil
+    if later then
+        local taken = look.ask("begins", quoted(later.parts[1].name) .. " begins on " .. D.short(later.first, today) .. " in the hub, and on " .. D.short(v.date, today) .. " in the letter.", {
+            { value = "then", label = "Begin it then", chosen = v.change ~= nil and (v.change == "for_good" or not later.said) or nil }, { value = "leave", label = later.said and "It is about these days" or "Leave its beginning" } })
+        if not taken then return true end
+        begins = taken.value == "then"
+    end
+    -- What is new for one of them: { does, other, news }, with { what = "nothing" } where nothing is.
+    local function look_into(camp)
+        local parts, n, from, to = camp.parts, #camp.parts, camp.from, camp.to
+        if camp.inside or camp.later and not begins and camp.said and v.change ~= "for_good" then
+            for _, part in ipairs(parts) do
+                if part.last >= from then
+                    local new = compare(v, part, today, true)
+                    return { does = add_to(v, part, new), other = new.other, news = new.news }
+                end
+            end
+        end
+        local all = FH.util.copy(v)
+        all.all_there, all.begins, all.date = nil, nil, camp.first
+        all.ends_on = (to > camp.last or n == 1 and not v.all_there) and to or camp.last
+        -- (All of it as if it were one.)
+        local whole = FH.util.copy(parts[1])
+        whole.last, whole.row = camp.last, FH.util.copy(whole.row)
+        whole.row.meta = FH.util.copy(meta(whole.row))
+        whole.row.meta.ends_on = camp.last
+        local new, list, other = compare(all, whole, today, false), {}, {}
+        local begin = (from < camp.first or camp.later and begins) and from or nil
+        if begin then other[1] = "from " .. D.short(begin, today) .. " instead of " .. D.short(camp.first, today) end
+        if new.other then other[#other + 1] = new.other end
+        for i, part in ipairs(parts) do
+            if part.last >= today then
+                local one = FH.util.copy(all)
+                one.date, one.ends_on = part.first, i == n and all.ends_on or part.last
+                if one.ends_on == one.date then one.ends_on = nil end
+                -- (What is left behind a day that is off has no hour of its own.)
+                if i > 1 and not part.time and parts[1].time then one.time, one.time_to = nil, nil end
+                -- (Nor is it new where the letter says of these days what they have.)
+                for _, e in ipairs(n > 1 and look.all or {}) do
+                    if e.n ~= v.n and e.kind == v.kind and not (e.out or e.cancelled or e.repeats or e.old_date) and e.date and e.date <= part.first and (e.ends_on or e.date) >= part.last and low(e.title) == low(v.title) then
+                        if e.location and part.location and same_place(part.location, e.location) then one.location = nil end
+                        if e.time and part.time == e.time or e.time_to and part.time_to == e.time_to then one.time, one.time_to = nil, nil end
+                    end
+                end
+                local its = compare(one, part, today, false)
+                local does = add_to(one, part, its)
+                if i == 1 and begin then
+                    does.what, does.from, does.to, does.ends_on = "move", part.first, begin, one.ends_on or part.last
+                    does.set, does.fields = its.set, its.fields
+                    does.set.ends_on, does.fields.ends_on = nil, nil
+                    for day in pairs(begin < part.first and off or {}) do
+                        if day > begin and day < part.first and day >= today then
+                            does.fields.not_on = does.fields.not_on or {}
+                            if not contains(does.fields.not_on, day) then table.insert(does.fields.not_on, day) end
+                        end
+                    end
+                    if does.fields.not_on then table.sort(does.fields.not_on) end
+                end
+                if i > 1 and its.other and not new.other then other[#other + 1] = "from " .. D.short(part.first, today) .. " on " .. its.other end
+                if does.what ~= "nothing" then list[#list + 1] = does end
+            end
+        end
+        local does = list[1] or { what = "nothing", item = ref(parts[1]) }
+        if #list > 1 then does.also = { unpack(list, 2) } end
+        return { does = does, other = #other > 0 and table.concat(other, ", ") or nil, news = new.news }
+    end
+    local function days_of(camp)
+        local out = {}
+        for i, part in ipairs(camp.parts) do out[i] = part.last > part.first and "from " .. D.day_month(part.first) .. " to " .. D.day_month(part.last) or "on " .. D.day_month(part.first) end
+        return FH.shopping.names(out)
+    end
+    if #camps == 1 then
+        local camp = camps[1]
+        local item, new = camp.parts[1], look_into(camp)
+        local text = (unsure and "Is this your " .. named(item, env) or there_already(item) .. ": " .. named(item, env)) .. ", " .. days_of(camp) .. (unsure and "?" or ".")
+            .. (new.other and " " .. first_up(new.other) .. "." or "") .. (new.news and " New: " .. new.news .. "." or "")
+        look.new_is = (new.other or "") .. (new.other and new.news and ", " or "") .. (new.news or "")
+        if not unsure and new.does.what == "nothing" then
+            look.say("there", text)
+            look.out.at = new.does
+            look.nothing()
+        else
+            local taken = look.ask("there", text, { { value = value_of("add", item), label = unsure and "Yes, it is" or (new.other or new.does.what == "move") and "Change it" or "Add to it", chosen = not unsure or nil, does = new.does },
+                { value = "new", label = unsure and "No, a new one" or "A new one" } })
+            if taken and look.out.does.what == "nothing" then look.out.ticked, look.out.at = false, new.does end
+        end
+    else
+        local items, choices, nothing = {}, {}, true
+        for i, camp in ipairs(camps) do items[i] = camp.parts[1] end
+        for i, camp in ipairs(camps) do
+            local new = look_into(camp)
+            choices[i] = { value = value_of("add", items[i], items), label = named(items[i], env), does = new.does,
+                tells = (new.other or new.news) and P.name_among(items[i], items, env) .. ": " .. (new.other or "") .. (new.other and new.news and ", " or "") .. (new.news and "new: " .. new.news or "") .. "." or nil }
+            if new.does.what ~= "nothing" then nothing = false end
+        end
+        local both = P.for_each(items, choices, true)
+        if both and nothing then
+            look.say("there", P.names_of(items, env))
+            look.those = items
+            look.nothing()
+        else
+            choices[#choices + 1] = both
+            choices[#choices + 1] = { value = "new", label = "No, a new one" }
+            local taken = look.ask("there", P.one_of_each(v, items, both) and P.names_of(items, env) or "Is it one of these?", choices)
+            if taken and taken.does then
+                if look.out.does.what == "nothing" then look.out.ticked = false elseif taken.tells then look.say("becomes", taken.tells) end
+            end
+        end
+    end
+    -- (A day that is off in the hub, and of which the letter says nothing, stays off.)
+    local gaps = {}
+    for _, camp in ipairs(not look.stopped() and look.out.does.what ~= "new" and camps or {}) do
+        for i = 2, camp.inside and 0 or #camp.parts do
+            for _, day in ipairs(P.days_between(camp.parts[i - 1].last, camp.parts[i].first, today)) do if not off[day] and not contains(gaps, day) then gaps[#gaps + 1] = day end end
+        end
+    end
+    table.sort(gaps)
+    if #gaps > 0 then look.say("gaps", "The hub does not have it " .. P.days_text(gaps) .. ", and that stays so.") end
+    return true
 end
 
 local function trip_days(item, today)
@@ -704,9 +887,12 @@ end
 -- the letter says of it.
 function P.look_at_days_off(look, known, env, off_days)
     local v, does, all, by, words = look.v, look.out.does, {}, {}, {}
-    if v.shift or v.cancelled or look.stopped() or not (does.what == "nothing" or does.what == "add" or does.what == "change") then return end
+    if v.shift or v.cancelled or look.stopped() or not (does.what == "nothing" or does.what == "add" or does.what == "change" or does.what == "move" and look.camped) then return end
+    -- (What it adds may say so already.)
+    local said = {}
+    for _, one in ipairs({ does, unpack(does.also or {}) }) do for _, day in ipairs((one.fields or {}).not_on or {}) do said[day] = true end end
     for _, day in ipairs(off_days) do
-        local m, on_it = R.match(v, day, known, env), {}
+        local m, on_it = said[day] and { all = {}, likely = {} } or R.match(v, day, known, env), {}
         -- (Theo's and Lena's, each its own, and the letter is for all children.)
         for _, item in ipairs(#m.all == 0 and look.those and m.likely or {}) do
             for _, one in ipairs(look.those) do if U.int(one.id) == U.int(item.id) then on_it[#on_it + 1] = item end end
@@ -737,20 +923,80 @@ end
 
 -- "Until 10 February", and the hub has it until the 12th, with a day in between that is off already: its last part ends then.
 function P.look_at_last_part(look, known, env)
-    local v, does = look.v, look.out.does
-    if not v.all_there or look.stopped() or not (does.what == "nothing" or does.what == "add" or does.what == "change" or does.what == "off") then return end
-    local last = R.match(v, v.ends_on, known, env).sure
-    if not last or last.repeats or not last.last or last.last <= v.ends_on or last.last < env.today or does.item and does.set and does.set.ends_on then return end
-    local ends = { what = "change", item = ref(last), set = { ends_on = v.ends_on }, fields = {} }
-    if does.what ~= "nothing" then
-        local first = FH.util.copy(does)
-        first.also = { unpack(does.also or {}) }
-        first.also[#first.also + 1] = ends
-        ends = first
+    local v, does, today = look.v, look.out.does, env.today
+    if v.kind ~= "event" or not v.ends_on or v.repeats or v.cancelled or v.shift or v.old_date or look.stopped() or does.what ~= "nothing" and does.what ~= "add" and does.what ~= "change" and does.what ~= "off" and does.what ~= "move" then return end
+    -- (Those that it is about: of two children it may be only one.)
+    local about, ended = {}, {}
+    for _, one in ipairs({ does, look.out.at or {}, unpack(does.also or {}) }) do
+        if one.item then about[one.item.id] = true end
+        if one.item and (one.set or {}).ends_on then ended[one.item.id] = true end
     end
-    look.ask("last", quoted(last.name) .. " is there until " .. D.day_month(last.last) .. ", and the letter ends on " .. D.day_month(v.ends_on) .. ".", {
-        { value = "end", label = "End it then", chosen = true, does = ends }, { value = "leave", label = "Leave it", does = does } })
-    if look.out.does == ends then look.out.ticked = true end
+    for _, item in ipairs(look.those or {}) do about[item.id] = true end
+    local ends, goes_on, till, name = {}, {}, nil, nil
+    for _, camp in ipairs(look.camps or {}) do
+        local its, more = false, P.goes_on_after(camp, v, known, env)
+        for _, part in ipairs(camp.parts) do its = its or about[part.id] end
+        if its and not camp.inside then
+            for _, part in ipairs(#camp.parts > 1 and camp.parts or v.all_there and camp.parts or {}) do
+                if part.last > v.ends_on and part.last >= today and not ended[part.id] then
+                    ends[#ends + 1] = part.first <= v.ends_on and { what = "change", item = ref(part), set = { ends_on = v.ends_on }, fields = {} } or { what = "off", item = ref(part), date = part.first }
+                    till, name = math.max(tonumber((part.last:gsub("%D", ""))), till or 0), part.name
+                end
+            end
+            for _, part in ipairs(more) do
+                -- (What is in another entry of the letter is looked at there.)
+                local its_own = false
+                for _, e in ipairs(look.all or {}) do
+                    if e.n ~= v.n and e.kind == v.kind and not e.out and e.date and e.date <= part.last and (e.ends_on or e.date) >= part.first and low(e.title) == low(v.title) then its_own = true end
+                end
+                if not its_own and part.last >= today and v.change then
+                    ends[#ends + 1] = { what = "off", item = ref(part), date = part.first }
+                    till, name = math.max(tonumber((part.last:gsub("%D", ""))), till or 0), part.name
+                elseif not its_own and part.last >= today then goes_on[#goes_on + 1] = part end
+            end
+        end
+    end
+    for _, part in ipairs(goes_on) do look.say("stays", P.name_among(part, goes_on, env) .. ", " .. P.its_days({ date = part.first, ends_on = part.last }) .. ", stays as it is.", true) end
+    -- "Now from 6 to 9 April", and it was there in the week before, too: that may be another week, or not any more.
+    for _, camp in ipairs(look.camps or {}) do
+        local before = P.goes_on_after(camp, v, known, env, true)
+        local first, all = before[#before], {}
+        for _, part in ipairs(first and about[camp.parts[1].id] and before or {}) do
+            local its_own = false
+            for _, e in ipairs(look.all or {}) do
+                if e.n ~= v.n and e.kind == v.kind and not e.out and e.date and e.date <= part.last and (e.ends_on or e.date) >= part.first and low(e.title) == low(v.title) then its_own = true end
+            end
+            if not its_own and part.first >= today then all[#all + 1] = { what = "off", item = ref(part), date = part.first } end
+        end
+        if #all > 0 and not v.change then look.say("stays", quoted(first.name) .. ", " .. P.its_days({ date = first.first, ends_on = before[1].last }) .. ", stays as it is.", true)
+        elseif #all > 0 and #ends == 0 then
+            local with = all[1]
+            if does.what == "nothing" then with.also = { unpack(all, 2) } else
+                with = FH.util.copy(does)
+                with.also = { unpack(does.also or {}) }
+                for _, one in ipairs(all) do with.also[#with.also + 1] = one end
+            end
+            look.ask("before", quoted(first.name) .. " is there from " .. D.day_month(first.first) .. " on, and the letter begins on " .. D.day_month(v.date) .. ".", {
+                { value = "stays", label = "It stays", chosen = true, does = does }, { value = "off", label = "Take off what is before that", does = with } })
+            if look.out.does == with then look.out.ticked = true end
+        end
+    end
+    if #ends == 0 then return end
+    till = tostring(till):gsub("^(%d%d%d%d)(%d%d)(%d%d)$", "%1-%2-%3")
+    -- (One that ends sooner comes before what is off.)
+    table.sort(ends, function(a, b) return a.what < b.what end)
+    local first = ends[1]
+    if does.what == "nothing" or does.what == "off" and first.what == "change" then
+        first.off = does.what == "off" and does or nil
+        first.also = { unpack(ends, 2) }
+    else
+        first = FH.util.copy(does)
+        first.also = { unpack(does.also or {}) }
+        for _, one in ipairs(ends) do first.also[#first.also + 1] = one end
+    end
+    look.ask("last", quoted(name) .. " is there until " .. D.day_month(till) .. ", and the letter ends on " .. D.day_month(v.ends_on) .. ".", {
+        { value = "end", label = "End it then", chosen = (v.all_there or v.change or not (v.bring or v.details)) and true or nil, does = first }, { value = "leave", label = "Leave it", does = does } })
+    if look.out.does == first then look.out.ticked = true end
 end
 
 -- A letter about two children, and the hub has it for one of them: she is told, and may add it for the other one.
@@ -770,6 +1016,18 @@ function P.look_at_who_has_it(look, env)
         local p = H.person_in(env, id)
         if p then table.insert(has[id] and any or left, p) end
     end
+    -- (Lena has one of her own, at another hour: that is no one that is missing.)
+    for i = #left, 1, -1 do
+        local own = nil
+        for _, item in ipairs({ unpack(v.date and look.known.on[v.date] or {}) }) do own = own or item.owner_id == left[i].id and P.same_name(v, item, env.people) and item or nil end
+        for _, item in ipairs(look.known.series) do own = own or v.repeats and item.owner_id == left[i].id and P.same_name(v, item, env.people) and item or nil end
+        if own then
+            local told = not v.time or own.time == v.time
+            for _, note in ipairs(look.out.notices) do if note.key == "stays" and note.text:find(left[i].short, 1, true) then told = true end end
+            if not told then look.say("stays", named(own, env) .. ", stays as it is.", true) end
+            table.remove(left, i)
+        end
+    end
     if #any == 0 or #left == 0 then return end
     local function names(list) for i, p in ipairs(list) do list[i] = p.short end return FH.shopping.names(list) end
     local about = {}
@@ -779,6 +1037,38 @@ function P.look_at_who_has_it(look, env)
     if does.what ~= "nothing" then return look.say("who_has_it", text) end
     look.ask("who_has_it", text, { { value = "add", label = "Add it for " .. missing, set = { about = about }, does = { what = "new" } }, { value = "leave", label = "Leave it", chosen = true, does = does } })
     look.out.ticked = look.out.does.what == "new"
+end
+
+-- What moves something of the hub to the day of the letter, as it is by then. `till`: of a camp in parts, the end of the last.
+function P.move_of(look, item, known, env)
+    local v, today = look.v, env.today
+    local only = item.repeats and (item.first or item.date) or nil
+    local new = compare(v, item, today)
+    new.set.ends_on, new.fields.ends_on = nil, nil
+    local last, off_days = v.ends_on, P.from_day(P.days_off(v), today)
+    -- A camp that begins sooner: where it was cut, its first part does, and the others stay.
+    if not v.old_date and #off_days > 0 and item.last and item.last < v.ends_on and #R.match(v, v.ends_on, known, env).all > 0 then
+        last = item.last
+        off_days = {}
+        for _, one in ipairs(P.days_off(v)) do if one >= today and one <= last then off_days[#off_days + 1] = one end end
+    end
+    if not v.old_date and #off_days > 0 then
+        new.fields.not_on = off_days
+        new.news = (new.news and new.news .. ", " or "") .. "not " .. P.days_text(off_days)
+    end
+    local out = { what = "move", item = ref(item), from = item.first or item.date, to = v.date, ends_on = last, set = new.set, fields = new.fields, news = new.news, only = only }
+    -- (Where a day of it is off it is there in parts: the first one moves as if it were all of it, and the others go.)
+    -- (A to-do may have no day.)
+    local first = item.first or item.date or ""
+    local block = (item.last or first) > first or v.ends_on ~= nil and v.ends_on > v.date
+    -- (Not where it only begins sooner: that is about the first of them.)
+    local rest = item.carrier == "event" and block and not only and not v.shift and first == item.date and (v.old_date or v.date > first or v.ends_on and v.ends_on < first) and P.rest_of(item, v, known, env, look.all) or {}
+    if #rest > 0 then
+        out.till = rest[#rest].last
+        out.ends_on, out.also = out.ends_on or D.add(v.date, D.diff(first, out.till)), {}
+        for i, part in ipairs(rest) do out.also[i] = { what = "off", item = ref(part), date = part.first } end
+    end
+    return out
 end
 
 -- Called off, or moved from a day that is known: what stood there. `verb` is "off" or "move".
@@ -791,20 +1081,7 @@ local function look_for_old(look, known, env, day, verb)
         if item.carrier == "trip" then return { what = "yours", item = ref(item) } end
         local only = item.repeats and (item.first or item.date) or nil
         if off then return { what = "off", item = ref(item), date = item.date, to = v.ends_on, only = only } end
-        local new = compare(v, item, today)
-        new.set.ends_on, new.fields.ends_on = nil, nil
-        local last, off_days = v.ends_on, P.from_day(P.days_off(v), today)
-        -- A camp that begins sooner: where it was cut, its first part does, and the others stay.
-        if not v.old_date and #off_days > 0 and item.last and item.last < v.ends_on and #R.match(v, v.ends_on, known, env).all > 0 then
-            last = item.last
-            off_days = {}
-            for _, one in ipairs(P.days_off(v)) do if one >= today and one <= last then off_days[#off_days + 1] = one end end
-        end
-        if not v.old_date and #off_days > 0 then
-            new.fields.not_on = off_days
-            new.news = (new.news and new.news .. ", " or "") .. "not " .. P.days_text(off_days)
-        end
-        return { what = "move", item = ref(item), from = item.first or item.date, to = v.date, ends_on = last, set = new.set, fields = new.fields, news = new.news, only = only }
+        return P.move_of(look, item, known, env)
     end
     -- "The camp of 1 February is off", which goes on until the 5th: all of it, or only that day? What to do for only that day,
     -- as called_off gives it; nil when there is nothing to ask. Where the letter has another of its days as well, it is about
@@ -870,6 +1147,10 @@ local function look_for_old(look, known, env, day, verb)
         local what = does(item)
         -- (One day in the middle of a camp is not all of it.)
         local inside = item.first and item.date > item.first
+        if what.till then
+            item = FH.util.copy(item)
+            item.first, item.last = item.first or item.date, what.till
+        end
         local block = item.first and item.last and item.last > item.first and D.diff(item.first, item.last) or nil
         local whole = inside or block or what.ends_on and what.ends_on > v.date
         -- "Moved from 3 to 8 January", and the hub's is for the 18th: it may be another one.
@@ -971,18 +1252,34 @@ end
 -- A new date or time, and nobody says for what. True when it is settled, or is a question. With `others` on that day they
 -- are asked about next.
 local function look_for_coming(look, known, env, others)
-    local v, today = look.v, env.today
+    local v = look.v
     local found = P.coming(v, known, env)
+    -- ("On Monday 8 March": of what comes every Thursday that is about the one of that week, and not about the next one.)
+    for i, item in ipairs(v.date and found or {}) do
+        local near = nil
+        for _, series in ipairs(item.repeats and item.carrier == "event" and (item.last or item.date) == item.date and known.series or {}) do
+            local at = U.int(series.id) == U.int(item.id) and P.round_near(series, v.date) or nil
+            if at and at >= env.today and at ~= v.date and (not near or math.abs(D.diff(at, v.date)) < math.abs(D.diff(near, v.date))) then near = at end
+        end
+        if near and near ~= item.date then
+            found[i] = FH.util.copy(item)
+            found[i].date, found[i].first = near, item.first and near
+        end
+    end
     if #found == 0 then
         if not others then look.say("nothing_there", "This changes something, and the hub does not know what. Save adds it as it stands here.") end
         return false
     end
-    local choices = {}
+    local choices, does, part = {}, {}, {}
+    for _, item in ipairs(found) do
+        does[item] = P.move_of(look, item, known, env)
+        for _, one in ipairs(does[item].also or {}) do part[U.int(one.item.id)] = true end
+    end
+    -- (The later parts of a camp go with the first.)
+    for i = #found, 1, -1 do if found[i].carrier == "event" and part[U.int(found[i].id)] then table.remove(found, i) end end
     for i, item in ipairs(found) do
         if i <= 5 then
-            local new = compare(v, item, today)
-            choices[i] = { value = value_of("move", item, found), label = #found == 1 and "Move it" or named(item, env, true),
-                does = { what = "move", item = ref(item), from = item.date, to = v.date, ends_on = v.ends_on, set = new.set, fields = new.fields, news = new.news, only = item.repeats and round_day(item) or nil } }
+            choices[i] = { value = value_of("move", item, found), label = #found == 1 and "Move it" or named(item, env, true), does = does[item] }
         end
     end
     choices[#choices + 1] = { value = "new", label = "No, a new one" }
@@ -1021,6 +1318,25 @@ local function on_a_round(v, found)
 end
 
 local function several(n) return n == 2 and "Both" or "All of them" end
+
+-- Theo's and Lena's swimming, both every Tuesday at 15:00, are two entries and one course: those of `items` that are the same
+-- as that one, each for somebody else, with itself first.
+function P.twins(item, items)
+    local out, seen = { item }, { [item.owner_id or 0] = true }
+    for _, one in ipairs(item.owner_id and item.carrier == "event" and items or {}) do
+        if one ~= item and one.carrier == "event" and one.owner_id and not seen[one.owner_id] and one.same_name == item.same_name and low(one.name) == low(item.name)
+            and rhythm(one.repeats, one.date, one.time) == rhythm(item.repeats, item.date, item.time) and P.next_of(one, item.date > one.date and item.date or one.date, true) == P.next_of(item, item.date > one.date and item.date or one.date, true) then
+            seen[one.owner_id] = true
+            out[#out + 1] = one
+        end
+    end
+    return out
+end
+function P.their_names(items, env)
+    local names = {}
+    for i, item in ipairs(items) do names[i] = (H.person_in(env, item.owner_id) or {}).short or "?" end
+    return FH.shopping.names(names)
+end
 
 -- "And not on 9 February": the days on which none of `found` takes place, as { does } to take them off, and in words. `but`
 -- is a day of which something else is said.
@@ -1093,6 +1409,22 @@ local function it_ends(look, env, found, ends, which, doubt)
             for i = 2, #each do first.also[i - 1] = each[i].does end
             table.insert(choices, 1, { value = "all", label = several(#each), chosen = sure, does = first })
         end
+    elseif #found > 1 and #each > 1 then
+        -- ("Tuesday's swimming" is Theo's and Lena's.)
+        local group, first = {}, nil
+        for _, item in ipairs(found) do if #group < 2 then group = P.twins(item, found) end end
+        for i, item in ipairs(#group > 1 and found or {}) do
+            if contains(group, item) and contains(each, choices[i]) then
+                if first then first.also[#first.also + 1] = choices[i].does else
+                    first = FH.util.copy(choices[i].does)
+                    first.also = {}
+                end
+            end
+        end
+        if first and #first.also > 0 then
+            local all_of = #group == #found
+            table.insert(choices, 1, { value = "all", label = all_of and several(#group) or P.their_names(group, env) .. ", " .. rhythm(group[1].repeats, group[1].date, group[1].time), chosen = all_of and sure or nil, does = first })
+        end
     end
     choices[#choices + 1] = { value = "leave", label = "Leave it", does = off or { what = "nothing" } }
     local name = #found == 1 and P.name_among(found[1], found, env) or first_up(v.title)
@@ -1159,9 +1491,12 @@ local function look_for_series(look, known, env, all)
     for i, item in ipairs(v.date and v.after and found or {}) do
         found[i] = P.as_changed(item, v.after, v.date, today)
         -- (And "every Tuesday at 16:00 from 2 March", listed after that, is the next change.)
-        if found[i] ~= item and not v.change and item.same_name and on_its_weekday(found[i], v) then v.change = "for_good" end
+        -- (Also when it is on Thursdays since the change, and this is the Tuesday that it was on before.)
+        if found[i] ~= item and not v.change and item.same_name and (on_its_weekday(found[i], v) or on_its_weekday(item, v)) then v.change = "for_good" end
     end
     if v.date then found = not_of_others(v, found, all, env) end
+    -- (What the letter begins later than that day does not change on it.)
+    for i = #found, 1, -1 do if v.date and #found > 1 and found[i].id < 0 and found[i].date > v.date then table.remove(found, i) end end
     if not v.date or #found == 0 then return false end
     local unclear = on_a_round(v, found)
     -- "Tuesdays, and from February on Thursdays": instead of Tuesday, or as well? With both in one letter that is for her to say.
@@ -1230,8 +1565,9 @@ local function look_for_series(look, known, env, all)
     -- Its other weekdays, for which the same is new, each from its next day on: { does, new, item }.
     local function others_of(item)
         local out = {}
-        for _, other in ipairs(v.change and found or {}) do
-            local from = other ~= item and other.same_name and (not v.repeats or v.repeats == other.repeats) and P.next_of(other, v.date) or nil
+        local twins = P.twins(item, found)
+        for _, other in ipairs(v.change and found or twins) do
+            local from = other ~= item and (not which or contains(twins, other)) and other.same_name and (not v.repeats or v.repeats == other.repeats) and P.next_of(other, v.date) or nil
             if from and not (v.repeats_until and from > v.repeats_until) then
                 local does, new, part = change(other, from)
                 if new then out[#out + 1] = { does = does, new = new, item = part, whole = other, from = from } end
@@ -1240,10 +1576,10 @@ local function look_for_series(look, known, env, all)
         return out
     end
     -- "“Football”, every Tue 17:00: from Tue 23 Feb Hall 2 instead of Gym."
-    local function in_words(does, new, item)
+    local function in_words(does, new, item, among)
         local said, since = {}, D.short(does.from, today)
         for _, part in ipairs({ new.rhythm or false, new.other or false }) do if part then said[#said + 1] = part end end
-        local text = P.name_among(item, { item }, env) .. ", " .. rhythm(item.repeats, item.date, item.time)
+        local text = P.name_among(item, among or { item }, env) .. ", " .. rhythm(item.repeats, item.date, item.time)
         text = text .. (#said > 0 and ": from " .. since .. " " .. table.concat(said, ", ") .. "." .. (new.news and " New: " .. new.news .. "." or "") or ". New from " .. since .. " on: " .. tostring(new.news) .. ".")
         return text .. (new.later and " That goes for " .. rhythm(new.later.repeats, new.later.date, new.later.time) .. " from " .. D.short(new.later.date, today) .. " on as well." or "")
     end
@@ -1329,26 +1665,37 @@ local function look_for_series(look, known, env, all)
     local function from_then(whole_one, day)
         local does, new, item, sure = change(whole_one, day)
         if not new then return as_it_is(whole_one) end
-        local text, from, first, more = in_words(does, new, item), does.from, does.first, others_of(whole_one)
+        local from, first, more, among = does.from, does.first, others_of(whole_one), { item }
+        for _, one in ipairs(more) do among[#among + 1] = one.item end
+        local text, twins = in_words(does, new, item, among), P.twins(item, among)
         local choices = { { value = value_of("then", item), label = "From then on", chosen = sure or nil, does = does } }
         local meant = { whole_one }
-        for i, one in ipairs(which and {} or more) do meant[i + 1] = one.whole end
-        if which then
-            for _, one in ipairs(more) do look.say("stays", quoted(one.item.name) .. ", " .. rhythm(one.item.repeats, one.item.date, one.item.time) .. ", stays as it is.", true) end
-        elseif #more > 0 then
+        for i, one in ipairs(more) do meant[i + 1] = one.whole end
+        -- (The hour or the weekday that is printed is that of one of them.)
+        for _, other in ipairs(which and v.change and found or {}) do
+            local on = not contains(meant, other) and other.same_name and (not v.repeats or v.repeats == other.repeats) and P.next_of(other, v.date) or nil
+            if on and not (v.repeats_until and on > v.repeats_until) then look.say("stays", P.name_among(other, found, env) .. ", " .. rhythm(other.repeats, other.date, other.time) .. ", stays as it is.", true) end
+        end
+        if #more > 0 then
             local both = FH.util.copy(does)
             both.also = {}
             for i, one in ipairs(more) do
                 both.also[i] = one.does
-                text = text .. " " .. in_words(one.does, one.new, one.item)
+                text = text .. " " .. in_words(one.does, one.new, one.item, among)
             end
-            choices[1].label, choices[1].chosen = "Only " .. rhythm(item.repeats, item.date, item.time), nil
+            choices[1].label, choices[1].chosen = "Only " .. (#twins > 1 and "for " .. P.their_names({ item }, env) or rhythm(item.repeats, item.date, item.time)), nil
             table.insert(choices, 1, { value = "all", label = several(#more + 1) .. ", from then on", chosen = sure or nil, does = both })
         end
-        for _, one in ipairs({
-            { value = "once", label = "Only this time", does = { what = first == from and "change" or "move", item = ref(item), from = first, to = first ~= from and from or nil, set = set, fields = new.fields, only = first, off = days_not_on(v, meant, env, first) }, set = {} },
-            as_well,
-        }) do choices[#choices + 1] = one end
+        local function once(one, on, back)
+            return { what = back == on and "change" or "move", item = ref(one), from = back, to = back ~= on and on or nil, set = set, fields = new.fields, only = back, after = whole_one.by_now, off = days_not_on(v, meant, env, back) }
+        end
+        local only = once(item, from, first)
+        for _, one in ipairs(#twins == #among and more or {}) do
+            only.also = only.also or {}
+            only.also[#only.also + 1] = once(one.item, one.does.from, one.does.first)
+            only.also[#only.also].off = nil
+        end
+        for _, one in ipairs({ { value = "once", label = "Only this time", does = only, set = {} }, as_well }) do choices[#choices + 1] = one end
         look.ask("series", text, choices)
         and_then()
         return true
@@ -1416,7 +1763,7 @@ local function look_for_series(look, known, env, all)
             table.insert(choices, 1, { value = "all", label = several(#found), does = first })
         else
             local same_day = true
-            for _, item in ipairs(found) do if not on_its_weekday(item, v) then same_day = false end end
+            for _, item in ipairs(found) do if not on_its_weekday(item, v) then same_day = #P.twins(found[1], found) == #found end end
             choices[#choices + 1] = same_day and P.for_each(found, choices, true) or nil
         end
         choices[#choices + 1] = as_well
@@ -1452,6 +1799,7 @@ local function look_at_shift(look, known, env)
         look.ask("hours", v.time_to and "Only its end is on it." or "No times on it.", { { value = "last", label = "At " .. last.time .. (till and "\226\128\147" .. till or "") .. (last == moved and ", as before" or ", as last time"), chosen = true, set = { time = last.time, time_to = till } }, { value = "none", label = v.time_to and "Only until " .. v.time_to or "Without times" } })
     end
     local parts, same, instead, words, days_off, gone, had = {}, 0, {}, {}, v.repeats and v.not_on or P.days_off(v), {}, {}
+    local till_then, both_after = v.repeats_until and v.date and D.diff(v.date, v.repeats_until) <= 56, false
     for _, one in ipairs(P.shift_days(v)) do
         local day = one.day
         local there = R.shift_on(v, day, known, env)
@@ -1466,7 +1814,11 @@ local function look_at_shift(look, known, env)
             -- (What comes again is one series, from the first week on of which a day is missing.)
             if v.repeats then parts[1] = part or { from = one.round, to = v.ends_on and D.add(one.round, D.diff(v.date, v.ends_on)) or one.round }
             elseif part and D.add(part.to, 1) == day then part.to = day else parts[#parts + 1] = { from = day, to = day } end
-            if there and day >= today and not (v.repeats and there.item.repeats and one.round ~= v.date) then
+            -- (Of two that come every week each week is meant where the letter says until when, and else only the first.)
+            if there and day >= today and there.item.repeats and v.repeats and not till_then then
+                if one.round == v.date then both_after = true end
+            end
+            if there and day >= today and not (v.repeats and there.item.repeats and one.round ~= v.date and not till_then) then
                 instead[#instead + 1] = ref(there.item)
                 instead[#instead].day, instead[#instead].only = day, (there.item.repeats or there.item.part) and true or nil
                 words[#words + 1] = quoted(there.item.name) .. (there.item.time and " " .. there.item.time or "") .. ((v.ends_on or v.repeats) and ", " .. D.short(day, today) or "")
@@ -1497,6 +1849,9 @@ local function look_at_shift(look, known, env)
         look.ask("old", "In the hub already, and " .. table.concat(words, "; ") .. " is not on it.", { { value = "off", label = #gone == 1 and "Take that one off" or "Take those off", chosen = true, does = off[1] }, { value = "leave", label = "Leave it", does = { what = "nothing" } } })
         if look.out.does.what == "nothing" then look.out.ticked = false end
         return
+    elseif #parts == 0 and not look.there then
+        look.say("there", "The letter leaves out all of its days.")
+        return look.nothing()
     elseif #parts == 0 then
         -- (It is there without the hours that are printed.)
         if printed and not look.there.time then
@@ -1512,7 +1867,7 @@ local function look_at_shift(look, known, env)
     look.out.does = { what = "new", parts = parts, had = had }
     if same > 0 then look.say("there", same .. (same == 1 and " day of it is" or " days of it are") .. " in the hub already.") end
     if #instead > 0 then
-        look.ask("instead", "In place of " .. table.concat(words, "; ") .. ".", { { value = "instead", label = #instead == 1 and "Take that one off" or "Take those off", chosen = true, does = { what = "new", parts = parts, had = had, instead = instead } }, { value = "both", label = "Keep both", does = { what = "new", parts = parts, had = had } } })
+        look.ask("instead", "In place of " .. table.concat(words, "; ") .. "." .. (both_after and " In the weeks after it both are there." or ""), { { value = "instead", label = #instead == 1 and "Take that one off" or "Take those off", chosen = true, does = { what = "new", parts = parts, had = had, instead = instead } }, { value = "both", label = "Keep both", does = { what = "new", parts = parts, had = had } } })
     end
     return nil
 end
@@ -1590,10 +1945,25 @@ local function look_at_dated(look, known, env, all)
     if shift then return look_at_shift(look, known, env) end
     -- "Not at 19:00 but at 19:30" is on the same day.
     if v.date and v.old_date == v.date then v.old_date, v.change = nil, v.change or "once" end
-    if v.old_date or v.change == "once" then
+    if P.look_at_camp(look, known, env) then return end
+    if v.old_date or v.change == "once" or v.change == "for_good" and v.kind == "event" and v.date and not v.repeats and #(look.camps or {}) == 0 then
         -- Jonas has moved it already, unless it still stands on the day it was on, too.
         local there, before = v.date and R.match(v, v.begins or v.date, known, env), v.old_date and R.match(v, v.old_date, known, env).all or {}
         local still = before[1] and (v.kind == "event" or before[1].date == v.old_date)
+        -- (The day that it was on may be one of its days by now.)
+        for _, camp in ipairs(still and #before == 1 and v.kind == "event" and v.ends_on and v.date and P.camps_of(v, known, env, v.date, v.ends_on) or {}) do
+            local off, from, to = P.all_days_off(v, look.all), v.date, v.ends_on
+            while from < to and off[from] do from = D.add(from, 1) end
+            while to > from and off[to] do to = D.add(to, -1) end
+            for _, part in ipairs(camp.parts[1].first == from and camp.parts[#camp.parts].last == to and camp.parts or {}) do if U.int(part.id) == U.int(before[1].id) then still = false end end
+        end
+        if not still and v.old_date and v.kind == "event" and there and there.sure and v.ends_on then
+            look.v = FH.util.copy(v)
+            look.v.old_date = nil
+            local done = P.look_at_camp(look, known, env)
+            look.v = v
+            if done then return end
+        end
         if still or not (there and there.sure and (v.kind == "event" or there.sure.date == v.date)) then
             local settled = nil
             if v.old_date then settled = look_for_old(look, known, env, v.old_date, "move")
@@ -1658,12 +2028,14 @@ end
 function P.may_be_another(v, row)
     local of_it = meta(row)
     -- (With one company a short number is enough, as "K 77".)
-    if v.customer_number and P.code(v.customer_number) ~= "" and P.code(v.customer_number) == P.code(of_it.customer_number) then return false end
+    local same = v.customer_number and P.code(v.customer_number) ~= "" and P.code(v.customer_number) == P.code(of_it.customer_number)
     local first, last, cost = day_of(of_it.starts_on), day_of(of_it.renews_on), tonumber(of_it.cost)
     local from = first and v.starts_on and v.starts_on ~= first
     local price = cost and v.amount and tonumber(v.amount) ~= cost
     -- (The same day of another year is its next term.)
     local till = last and v.ends_on and v.ends_on:sub(5) ~= last:sub(5)
+    -- (One customer may have two contracts: another price, and it begins on another day.)
+    if same then return v.details and not knows(row.name .. " " .. (row.description or ""), v.details) and price and from or false end
     if v.details and not knows(row.name .. " " .. (row.description or ""), v.details) then return from or price or till or false end
     return price and till or false
 end
@@ -1970,18 +2342,34 @@ local function begun(views, env, known)
             if other ~= one and other.does.what == "new" and e.kind == v.kind and e.ends_on and e.date and not e.cancelled and e.date <= v.date and e.ends_on >= v.ends_on and D.diff(e.date, e.ends_on) > D.diff(v.date, v.ends_on) and low(e.title) == low(v.title) then block = nil end
         end
         -- "The camp goes on until the 9th now", and on the 8th bring a bike: that day is one of it by then.
-        local it = one.ticked and (one.does.what == "change" or one.does.what == "add") and v.ends_on and not v.repeats and one.does.item or nil
-        local more = it and it.carrier == "event" and ((one.does.set or {}).ends_on or (one.does.fields or {}).ends_on) or nil
-        local row = nil
-        for _, item in ipairs(more and it.date and known.on[it.date] or {}) do if item.carrier == "event" and U.int(item.id) == U.int(it.id) then row = item.row end end
-        if row and more > (day_of(meta(row).ends_on) or day_of(meta(row).date) or more) then
-            local m = FH.util.copy(meta(row))
-            m.ends_on = more
-            out[#out + 1] = { id = row.id, name = row.name, description = row.description, categoryId = row.categoryId, ownerId = row.ownerId, meta = m, by = v.n, off = {} }
-            for _, day in ipairs(P.days_off(v)) do out[#out].off[day] = true end
+        for _, does in ipairs(one.ticked and v.kind == "event" and v.ends_on and not v.repeats and { one.does, unpack(one.does.also or {}) } or {}) do
+            local it = does.item
+            local moves = does.what == "move"
+            local more = it and it.carrier == "event" and not it.repeats and not does.only and (moves and (does.ends_on or it.last and D.add(does.to, D.diff(it.first or it.date, it.last))) or (does.what == "change" or does.what == "add") and ((does.set or {}).ends_on or (does.fields or {}).ends_on)) or nil
+            -- (What is off along with it is not there any more, either.)
+            local gone = it and it.carrier == "event" and does.what == "off" and one.does.what == "move" and not does.days or nil
+            -- "Until 12:15 now, and on the last day until 15:00": the hub has 15:00 for all of its days, and will not.
+            local set = it and it.carrier == "event" and not it.repeats and not does.only and does.what == "change" and does.set or {}
+            local anew = set.time or set.time_to or set.location
+            local row = nil
+            for _, item in ipairs((more or gone or anew) and it.date and known.on[it.date] or {}) do if item.carrier == "event" and U.int(item.id) == U.int(it.id) then row = item.row end end
+            if row and (gone or moves or anew or more > (day_of(meta(row).ends_on) or day_of(meta(row).date) or more)) then
+                local m = FH.util.copy(meta(row))
+                if moves then m.date = does.to end
+                m.ends_on = more or m.ends_on
+                m.time_to = set.time_to or set.time and m.time and m.time_to and H.shifted(m.time_to, m.time, set.time) or m.time_to
+                m.time, m.location = set.time or m.time, set.location or m.location
+                out[#out + 1] = { id = row.id, name = row.name, description = row.description, categoryId = row.categoryId, ownerId = row.ownerId, meta = m, by = v.n, off = {}, gone = gone }
+                for _, day in ipairs(P.days_off(v)) do out[#out].off[day] = true end
+            end
         end
         if v.kind == "event" and (one.ticked or one.open) and one.does.what == "new" and not one.does.parts and (v.repeats or block) and v.date and not v.cancelled then
-            if v.change or v.old_date then may_be[#may_be + 1] = v else add(v) end
+            -- (Where she is asked whether it changes something of the hub, it begins nothing before she says so.)
+            local asks = false
+            for _, note in ipairs(one.open and one.notices or {}) do
+                for _, c in ipairs(note.key == one.open and note.choices or {}) do if c.does and c.does.what == "series" and c.does.item.id > 0 then asks = true end end
+            end
+            if not (v.change or v.old_date) then add(v) elseif not asks then may_be[#may_be + 1] = v end
         end
     end
     -- All are said to be changes, and the hub knows of none: the first one begins it, and so do those that begin beside it on
@@ -1998,14 +2386,68 @@ local function begun(views, env, known)
     end
     return out
 end
-local function changes_one(v, series, env)
+local function changes_one(v, series, env, found)
     local changes = v.kind == "event" and v.date and (v.change or v.cancelled or v.old_date or not v.repeats)
+    -- ("It ends on 23 February", and no other day: that may be the one that begins here, when the hub has none that ends then.)
+    local ends = v.kind == "event" and not v.date and v.change == "for_good" and found == "nothing" and (v.repeats_until or v.ends_on)
     local out = false
     for _, row in ipairs(series) do
         if -row.id == v.n or row.by == v.n then return false end
-        if changes and P.same_name(v, row, env.people) then out = true end
+        if (changes or ends and row.meta.date <= ends) and P.same_name(v, row, env.people) then out = true end
     end
     return out
+end
+
+-- "Mondays at 15:00 from 1 February, and from the 22nd at 16:00 again", which is as the hub has it: so the first one is a
+-- change as well, whether the letter calls it one or not. And both are where the hub has both of them already.
+function P.changes_unsaid(all, known, env)
+    local function in_turn(v, e)
+        return v.kind == "event" and e.kind == v.kind and v.repeats and e.repeats == v.repeats and v.date and e.date and e.date > v.date and not (v.cancelled or e.cancelled or v.out or e.out or v.shift or v.ends_on)
+            and low(e.title) == low(v.title) and D.weekday_name(e.date) == D.weekday_name(v.date)
+    end
+    -- "On Thursdays from 21 January in hall 2, from 11 February in hall 3": the second is what becomes of the first.
+    for _, v in ipairs(all) do
+        for _, e in ipairs(v.repeats_until and {} or all) do
+            if in_turn(v, e) and not e.change and v.location and e.location and not same_place(v.location, e.location) and (not v.time or not e.time or v.time == e.time) and FH.json.encode(v.about or {}) == FH.json.encode(e.about or {}) then e.change = "for_good" end
+        end
+    end
+    local function has(part, one) return part.repeats == one.repeats and (not one.time or one.time == part.time) and not P.elsewhere(one, part) end
+    for _, v in ipairs(all) do
+        for _, e in ipairs(not v.change and all or {}) do
+            for _, item in ipairs(in_turn(v, e) and (e.time or e.location) and P.series_of(v, known, env) or {}) do
+                local on, part = P.next_of(item, v.date, true)
+                local day, next_part = P.next_of(item, e.date, true)
+                if on == v.date and item.same_name and part.date < v.date and e.change == "for_good" and has(part, e) then v.change = "for_good"
+                elseif on == v.date and item.same_name and day == e.date and part ~= next_part and has(part, v) and has(next_part, e) then v.change, e.change = "for_good", "for_good" end
+            end
+        end
+    end
+end
+
+-- "On Tuesdays from 26 January, and on 9 March in the pool": 9 March is no day of what comes on Thursdays now, and it will be
+-- one. The series as they will be on the day of entry `i`, rows as R.known takes them, where only this letter puts them there.
+function P.on_new_days(i, all, views, known, env)
+    local v, rows = all[i], {}
+    local day = v.old_date or v.date
+    if v.kind ~= "event" or v.shift or not day or v.repeats or v.for_a_while or v.ends_on or v.change == "for_good" then return rows end
+    local changes = {}
+    for k, one in ipairs(views) do
+        for _, does in ipairs(k ~= i and one.ticked and one.does.what == "series" and { one.does, unpack(one.does.also or {}) } or {}) do
+            if does.from <= day and P.same_name(v, does.item, env.people) then changes[#changes + 1] = does end
+        end
+    end
+    table.sort(changes, function(a, b) return a.from < b.from end)
+    for _, item in ipairs(#changes > 0 and P.series_of(v, known, env) or {}) do
+        local now = P.next_of(item, day, true) ~= day and P.as_changed(item, changes, day, env.today) or item
+        local at, part = nil, nil
+        if now ~= item then at, part = P.next_of(now, day, true) end
+        if at == day and part.row then
+            local row = FH.util.copy(part.row)
+            row.off = {}
+            rows[#rows + 1] = row
+        end
+    end
+    return rows
 end
 
 -- Everything about a reading, { entries, side, letter_date, more, more_after, bins }, as it stands now and with what is in
@@ -2017,6 +2459,7 @@ function R.view(reading, env)
     out.known, out.filed = R.known(env, all), R.filed(reading, env)
     local there = #all > 0
     for _, v in ipairs(all) do P.without_its_days_off(v, all, out.known, env) end
+    P.changes_unsaid(all, out.known, env)
     local used = {}
     -- The changes for good of days before that one, as they are ticked.
     local function changes_before(i)
@@ -2043,7 +2486,7 @@ function R.view(reading, env)
     -- (Once a letter is saved, what was left out is added by itself.)
     local series, with = reading.state ~= "saved" and begun(out.entries, env, out.known) or {}, nil
     for i, v in ipairs(all) do
-        if changes_one(v, series, env) then
+        if changes_one(v, series, env, out.entries[i].does.what) then
             with = with or R.known(env, all, series)
             v = P.without_its_days_off(R.now(reading.entries[i], reading.side, env), all, with, env)
             all[i], used[i] = v, with
@@ -2054,6 +2497,16 @@ function R.view(reading, env)
     for i, v in ipairs(all) do if v.date then by_day[#by_day + 1] = { day = v.date, i = i } end end
     table.sort(by_day, function(a, b) return a.day < b.day or a.day == b.day and a.i < b.i end)
     for _, one in ipairs(by_day) do if changes_before(one.i) then look_at(one.i, all[one.i], used[one.i]) end end
+    local on_new_day = {}
+    for i, v in ipairs(all) do
+        local rows = P.on_new_days(i, all, out.entries, out.known, env)
+        if #rows > 0 then
+            on_new_day[i] = true
+            for _, row in ipairs(series) do rows[#rows + 1] = row end
+            used[i] = R.known(env, all, rows)
+            look_at(i, v, used[i])
+        end
+    end
     R.one_each(out.entries, used, env, function(i, known, unsure, goes_on)
         all[i].goes_on = goes_on or all[i].goes_on
         return look_at(i, all[i], known, unsure)
@@ -2063,6 +2516,8 @@ function R.view(reading, env)
     end)
     for i, v in ipairs(all) do
         local one = out.entries[i]
+        -- (First the series, then its day.)
+        for _, does in ipairs(on_new_day[i] and one.does.item and { one.does, unpack(one.does.also or {}) } or {}) do does.after = true end
         if one.ticked then out.ticked = out.ticked + 1 end
         if one.does.what ~= "nothing" or v.on == true then there = false end
         for _, note in ipairs(one.notices) do if note.key == "nothing_there" then there = false end end

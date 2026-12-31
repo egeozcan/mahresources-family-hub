@@ -7004,14 +7004,22 @@ do -- "Hall 5 from now on": a day that was only moved is there as well, and one 
   eq(places(), "2027-01-13 16:00 Hall 5, 2027-01-26 16:00 Gym, 2027-02-02 18:30 Hall 5", "the place goes along where it was the old one")
   truthy(r.message:find("Wed 13 Jan and Tue 2 Feb as well", 1, true), r.message)
   eq(send(r.undo).message .. places(), "Undone." .. before, "and back")
-  -- From the 19th on: the one before that stays.
+  -- From the 19th on: a new place alone divides nothing, so the day before that has it as all of the series has.
   r = send({ op = "move", rule = "event_date", id = ball, only = "2027-01-19", location = "Hall 5", span = "every" })
-  eq(places(), "2027-01-13 16:00 Hall 1, 2027-01-26 16:00 Gym, 2027-02-02 18:30 Hall 5", "from some day on")
+  eq(places(), "2027-01-13 16:00 Hall 5, 2027-01-26 16:00 Gym, 2027-02-02 18:30 Hall 5", "from some day on")
   eq(send(r.undo).message .. places(), "Undone." .. before, "and back")
   -- With a new hour, too: that is for the days on which only the place is another one. What is on another day keeps its hour.
   r = send({ op = "move", rule = "event_date", id = ball, time = "17:00", location = "Hall 5", span = "every" })
   eq(places(), "2027-01-13 16:00 Hall 5, 2027-01-26 17:00 Gym, 2027-02-02 18:30 Hall 5", "each of the two by itself")
   eq(send(r.undo).message .. places(), "Undone." .. before, "and back")
+  -- At 17:00 from 2 March on, and once at 19:00 after that: a new place of the earlier part is for that day as well.
+  send({ op = "move", rule = "event_date", id = ball, only = "2027-03-02", time = "17:00", span = "every" })
+  local function its(date) for id, row in pairs(lib.group) do if row.name == "Football" and row.meta.date == date then return id, row end end end
+  send({ op = "move", rule = "event_date", id = its("2027-03-02"), only = "2027-03-16", date = "2027-03-16", time = "19:00", span = "once" })
+  r = send({ op = "move", rule = "event_date", id = its("2026-12-01"), location = "Hall 5", span = "every" })
+  eq(facts(select(2, its("2027-03-02")), "time", "location") .. ", " .. facts(select(2, its("2027-03-16")), "time", "location"), "17:00 Hall 5, 19:00 Hall 5", "the later part, and its day")
+  truthy(r.message:find("Tue 16 Mar", 1, true), r.message)
+  eq(send(r.undo).message .. facts(select(2, its("2027-03-16")), "time", "location"), "Undone.19:00 Hall 1", "and back")
 end
 
 do -- "Room 5 from now on", and nothing else, of a block of days that comes every week and has had a day taken out.

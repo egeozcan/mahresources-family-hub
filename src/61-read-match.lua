@@ -103,6 +103,9 @@ local function stretches(entries, today)
             local length = e.date and till and math.min(D.diff(e.date, till), e.cancelled and R.OFF_MAX or 100) or 0
             for i = 1, length do add(D.add(e.date, i)) end
             for _, day in ipairs(R.parts.days_off(e)) do add(day) end
+            -- (A camp of which a day was taken off goes on behind it, also where it was before it moved.)
+            for i = 1, e.ends_on and length > 0 and not e.shift and R.GAP + 1 or 0 do add(D.add(e.ends_on, i)) end
+            for i = 1, e.old_date and e.date and not e.repeats and not e.cancelled and not e.shift and math.max(length, 14) + R.GAP or 0 do add(D.add(e.old_date, i)) end
             for _, one in ipairs(e.shift and e.date and e.repeats and R.parts.shift_days(e) or {}) do add(one.day) end
             if e.shift and e.date then
                 first, last = first and first < e.date and first or e.date, last and last > (e.ends_on or e.date) and last or e.ends_on or e.date
@@ -123,6 +126,7 @@ local function stretches(entries, today)
 end
 
 R.OFF_MAX = 200      -- days in a row that may be called off at once
+R.GAP = 4            -- days that may lie between two parts of one camp
 R.SHIFT_BACK = 60    -- days in which the last shift of a kind says when the next one is
 R.DONE_BACK = 30     -- days for which a to-do that is done is still told of
 
@@ -190,7 +194,7 @@ function R.known(env, entries, begun)
         local longer = {}
         for _, row in ipairs(begun) do longer[row.id] = true end
         for _, row in ipairs(data.events.items or {}) do if not longer[row.id] then items[#items + 1] = row end end
-        for _, row in ipairs(begun) do items[#items + 1] = row end
+        for _, row in ipairs(begun) do if not row.gone then items[#items + 1] = row end end
         data.events.items = items
     end
     local function rows(key) return data[key] and data[key].items or {} end
@@ -334,6 +338,20 @@ function R.match(e, day, known, env)
         elseif may_be and (R.shares(e.title, item.name, people) or e.time and e.time == item.time) then out.likely[#out.likely + 1] = item
         elseif may_be then out.others[#out.others + 1] = item end
     end
+    -- (Theo's is Theo's, and that Jonas has one of the same name is nothing to the letter, unless his is at its hour.)
+    local theirs, at_its_hour = {}, false
+    for _, item in ipairs(sure) do
+        if whose_is(item, e, env) == "same" then theirs[#theirs + 1], at_its_hour = item, at_its_hour or item.time == e.time end
+    end
+    -- (Also when hers is off on that day already.)
+    local theirs_is_off = false
+    for _, item in ipairs(#theirs == 0 and #alike_ones > 0 and day and e.cancelled and known.series or {}) do
+        if whose_is(item, e, env) == "same" and same_name(e, item, people) and (not e.time or e.time == item.time) and day >= item.date and D.next_round(item.date, item.repeats, day, nil, item.until_day) == day then theirs_is_off = true end
+    end
+    for i = #alike_ones, 1, -1 do
+        local item = alike_ones[i]
+        if (#theirs > 0 or theirs_is_off) and whose_is(item, e, env) == "grown" and (theirs_is_off or at_its_hour or not e.time or item.time ~= e.time) then table.remove(alike_ones, i) end
+    end
     out.all = #sure == #alike_ones and sure or {}
     if e.time and #out.all > 1 then
         local then_on = {}
@@ -383,8 +401,9 @@ local function coming(e, known, env)
     local place = R.place_kind(e.title .. " " .. (e.location or "")) or R.place_kind(e.quote)
     for _, day in ipairs(days) do
         for _, item in ipairs(known.on[day]) do
-            if not seen[item.key] and not item.shift and whose_is(item, e, env) ~= "other" and (same_name(e, item, env.people) or R.shares(e.title, item.name, env.people) or place and R.place_kind(item.name .. " " .. (item.location or "")) == place) then
-                seen[item.key] = true
+            local new = not seen[item.key]
+            seen[item.key] = true
+            if new and not item.shift and whose_is(item, e, env) ~= "other" and (same_name(e, item, env.people) or R.shares(e.title, item.name, env.people) or place and R.place_kind(item.name .. " " .. (item.location or "")) == place) then
                 out[#out + 1] = item
             end
         end
@@ -444,6 +463,8 @@ local function round_near(part, day)
     local function around(skips)
         local after, before = D.next_round(part.date, part.repeats, day, skips, part.until_day), nil
         for _, at in ipairs(D.occurrences(part.date, part.repeats, D.add(day, -62), day, skips, part.until_day)) do before = at end
+        -- ("From Monday the 8th on Mondays": Friday the 5th is of the week before, and stays.)
+        if before and after and before < day and tostring(part.repeats):find("week", 1, true) and D.week_start(before) ~= D.week_start(day) then before = nil end
         return before, after
     end
     local before, after = around(nil)
@@ -662,13 +683,8 @@ function P.without_its_days_off(v, all, known, env)
     if v.kind ~= "event" or v.shift or v.repeats or v.cancelled or not v.date or not v.ends_on or v.ends_on <= v.date then return v end
     -- (Moved, and that was done when nothing is left where it was.)
     for _, item in ipairs(v.old_date and known.on[v.old_date] or {}) do if same_name(v, item, env.people) and whose_is(item, v, env) ~= "other" then return v end end
-    local off, any, first = {}, false, nil
-    for _, day in ipairs(P.days_off(v)) do off[day], any = true, true end
-    for _, e in ipairs(all) do
-        if e.n ~= v.n and e.kind == v.kind and e.cancelled and not e.out and e.date and low(e.title) == low(v.title) then
-            for i = 0, math.min(e.ends_on and D.diff(e.date, e.ends_on) or 0, 60) do off[D.add(e.date, i)], any = true, true end
-        end
-    end
+    local off, first = P.all_days_off(v, all), nil
+    local any = next(off) ~= nil
     for i = 0, any and math.min(D.diff(v.date, v.ends_on), 60) or -1 do
         local day, there = D.add(v.date, i), false
         for _, item in ipairs(known.on[day] or {}) do if same_name(v, item, env.people) and whose_is(item, v, env) ~= "other" then there = true end end
@@ -678,6 +694,75 @@ function P.without_its_days_off(v, all, known, env)
     v.all_there = first ~= nil or nil
     if first and first > v.date then v.begins = first end
     return v
+end
+-- All days that the letter leaves out of a camp, there or in an entry of its own: { [day] = true }.
+function P.all_days_off(v, all)
+    local off = {}
+    for _, day in ipairs(P.days_off(v)) do off[day] = true end
+    for _, e in ipairs(all or {}) do
+        if e.n ~= v.n and e.kind == v.kind and e.cancelled and not e.out and e.date and low(e.title) == low(v.title) then
+            for i = 0, math.min(e.ends_on and D.diff(e.date, e.ends_on) or 0, 60) do off[D.add(e.date, i)] = true end
+        end
+    end
+    return off
+end
+-- The camps of that name in the hub, { parts, sure }, one of each person: where a day was taken off, or each week was entered
+-- by itself, one is several entries, and here they are its parts. Those that have a day between the two.
+function P.camps_of(v, known, env, from, to)
+    local out, by, seen = {}, {}, {}
+    for i = 0, math.min(D.diff(from, to), 100) do
+        for _, item in ipairs(known.on[D.add(from, i)] or {}) do
+            local whose, m = whose_is(item, v, env), meta(item.row or {})
+            if item.carrier == "event" and not item.repeats and not seen[item.id] and day_of(m.date) and whose ~= "other" and same_name(v, item, env.people) and not R.shift_of(item.name, item.shift, env.people) then
+                seen[item.id] = true
+                local one, key = FH.util.copy(item), item.owner_id or 0
+                one.first, one.last, one.time = day_of(m.date), day_of(m.ends_on) or day_of(m.date), H.event_time(m)
+                if one.last < one.first then one.last = one.first end
+                one.date = one.first
+                if not by[key] then
+                    by[key] = { parts = {}, sure = true, whose = whose }
+                    out[#out + 1] = by[key]
+                end
+                table.insert(by[key].parts, one)
+                if whose ~= "same" and (whose ~= "nobody" or P.elsewhere(v, one)) then by[key].sure = false end
+            end
+        end
+    end
+    -- (Theo's is Theo's, whoever else has one of that name.)
+    local theirs = false
+    for _, camp in ipairs(out) do theirs = theirs or camp.whose == "same" end
+    for i = #out, 1, -1 do if theirs and out[i].whose == "grown" then table.remove(out, i) end end
+    for _, camp in ipairs(out) do table.sort(camp.parts, function(a, b) return a.first < b.first end) end
+    return out
+end
+-- What comes after the last part of a camp, not more than a few days later. (`before`: before its first part, the nearest first.)
+function P.goes_on_after(camp, v, known, env, before)
+    local out, last = {}, camp.parts[before and 1 or #camp.parts]
+    for _ = 1, 10 do
+        local found = nil
+        local from, to = D.add(last.last, 1), D.add(last.last, R.GAP + 1)
+        if before then from, to = D.add(last.first, -R.GAP - 1), D.add(last.first, -1) end
+        for _, one in ipairs(P.camps_of(v, known, env, from, to)) do
+            if (one.parts[1].owner_id or 0) == (last.owner_id or 0) then found = one.parts[before and #one.parts or 1] end
+        end
+        if not found or not before and found.first <= last.last or before and found.last >= last.first then break end
+        out[#out + 1], last = found, found
+    end
+    return out
+end
+-- The other parts of a camp that moves, of which `item` is the first; not those that the letter has on their own.
+function P.rest_of(item, v, known, env, all)
+    local first, out = FH.util.copy(item), {}
+    first.last = first.last or first.first or first.date
+    for _, part in ipairs(P.goes_on_after({ parts = { first } }, v, known, env)) do
+        local its_own = false
+        for _, e in ipairs(all or {}) do
+            if e.n ~= v.n and e.kind == v.kind and not e.out and not e.cancelled and low(e.title) == low(v.title) and (e.old_date and e.old_date >= part.first and e.old_date <= part.last or not e.old_date and e.date and e.date <= part.last and (e.ends_on or e.date) >= part.first) then its_own = true end
+        end
+        if its_own then break end
+        out[#out + 1] = part
+    end
+    return out
 end
 function P.partly(v, item) return P.some_days(v, item) and v.change ~= nil or P.not_its_day(v, item) end
 -- "10:00", "08:00–12:00" or "until 12:00".
@@ -715,6 +800,6 @@ function P.in_one_block(v, item)
     return false
 end
 
-for name, fn in pairs({ next_of = next_of, same_end = same_end, stretch = stretch, low = low, meta = meta, day_of = day_of, code = code, same_name = same_name, whose_is = whose_is, same_place = same_place, elsewhere = elsewhere, same_number = same_number, same_code = same_code, coming = coming, series_of = series_of, takes_place = takes_place }) do
+for name, fn in pairs({ next_of = next_of, same_end = same_end, stretch = stretch, low = low, meta = meta, day_of = day_of, code = code, same_name = same_name, whose_is = whose_is, same_place = same_place, elsewhere = elsewhere, same_number = same_number, same_code = same_code, coming = coming, round_near = round_near, series_of = series_of, takes_place = takes_place }) do
     R.parts[name] = fn
 end

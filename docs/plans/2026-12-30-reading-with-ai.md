@@ -934,6 +934,27 @@ After the fifteenth one, which did the same with camps, courses in parts, two ch
 - Left as they are: what to bring "from 2 February on" is for a second training of the same letter as well, and the page says so with "Only every Tue" beside it; the days of a weekly shift that are
   there already are looked for eight weeks ahead.
 
+After the sixteenth one, which took series to another weekday and back, gave two children one training, and cut camps into parts:
+
+- **On Thursdays from February and on Tuesdays again from March**: the two questions took each other back, and no answer led out. A change whose own question is open begins nothing
+  for the others of the letter. A list of halls without the word "change" is there already when the letter is read again.
+- **On Tuesdays from 26 January, and on 9 March in the pool**: 9 March was no day of it yet, so the page asked whether it takes the place of the next one, today's. A day of the new weekday is
+  one of the series now. And what is once on a Monday takes the place of the one of that week, not of the next one there is.
+- **On Mondays from the 8th instead of on Fridays**: Friday the 5th is of the week before, and stays. And hall 2 from January, hall 3 from February, without a word of a change, are one series that
+  changes halls, not two.
+- **Theo and Lena have the same swimming**, and a letter to both changed Theo's only. It is for both now, and "Which one ends?" has "Both" as an answer. A trip that the hub has once for each of them is no question.
+- **A camp that is several entries in the hub** (a day was taken out, or it was typed in two weeks) came a second time with the next letter. A letter is compared with all of its parts: each
+  gets what is new, the last one gets the new end, and days that the hub does not have stay off, which the page says.
+- **A trip that begins a day later than in the hub** was "in the hub already". Where the letter calls it a change the first day moves; where it does not, that is a question.
+- **A camp that moves, and an entry of its own for a day that is off in it**: the day stayed on. It is looked for where the camp will be.
+- A day off that a letter names within "from 15 to 26 February" was taken off twice, and Save refused. A shift of which the letter leaves out every day ended in an error.
+- A late shift "every Thursday from 28 January to 11 February" takes the place of the early one in each of these weeks. Without an end only the first is taken off, and the page says so.
+- A course that the letter begins in one entry and ends in another one, without a day, gets that end.
+- One customer number may stand on two contracts: with another price, another first day and other details it is a question.
+- Changed by hand: a new hall of a series is for days with an hour of their own as well, also in its later parts and before the day that was open.
+- "Until 12:15 now, and on the last day until 15:00": the hub had 15:00 for all days, so the second line was "there already", and gone after Save. It is compared with what the first one makes of it.
+- Left as it is: a part of a camp before the letter's first day stays, and the page says so.
+
 What sixty entries cost, with 300 events and 300 to-dos in the hub: the page 2.6 seconds, Save about 3. With thirty, which is as many as the AI gives at once, the page takes 0.9.
 
 ### With a real model

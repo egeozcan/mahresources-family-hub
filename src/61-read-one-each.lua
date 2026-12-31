@@ -187,6 +187,9 @@ function R.one_each(views, known, env, again, begin)
     local function look_at_off(off, it, looked)
         local one, does = it.one, it.one.does
         local rest, all_left = nil, true
+        -- (One of its days where it is by then.)
+        local its = does.what == "move" and does.ends_on and off.entry.date
+        if its and its >= does.to and (off.entry.ends_on or its) <= does.ends_on then return end
         if does.what == "move" then rest, all_left = but_for(off.does, it) end
         if does.what ~= "nothing" and it.item and covers(off.does, it, one.entry) then
             local set, fields = does.set or {}, does.fields or {}
