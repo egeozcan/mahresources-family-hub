@@ -25,7 +25,7 @@ local function recorder(what)
     for i = 1, select("#", ...) do all_in(name, given[i]) end
   end
 end
-for _, what in ipairs({ "api", "page", "shortcode", "inject", "action", "on", "block_type", "display_type", "schedule" }) do mah[what] = recorder(what) end
+for _, what in ipairs({ "api", "page", "shortcode", "inject", "action", "on", "block_type", "display_type", "schedule", "meta_editor" }) do mah[what] = recorder(what) end
 mah.agent.task = recorder("agent.task")
 init()
 

@@ -767,8 +767,45 @@ end
 -- for_carrier
 -- ---------------------------------------------------------------------------
 
+-- One or two sentences above the create and the edit form (custom_form_guide): what fills itself in, what a field does on
+-- the hub, and the quicker way where there is one. The same text for a new entry and for an old one. `{page|words}` is a
+-- link to a page of the hub. A type with nothing to say has none.
+T.GUIDES = {
+    person = "Who lives here (role Parent, Partner or Child) can be given to-dos and is asked about on the hub. Who belongs to whom is set on {people|People}.",
+    residence = "With bin days set, {|Today} says when the bins go out.",
+    vehicle = "{|Today} reminds you of the next inspection and the next service, until an appointment is set.",
+    contract = "Fill in “Cancel by” and {|Today} reminds you in time.",
+    trip = "“Skip what repeats while we are away” stands with the trip on {|Today} once it is saved.",
+    event = "Quicker on {|Today}: type a line, such as “Theo dentist Tuesday 15:30”.",
+    project = "With a due day, {|Today} reminds you of it.",
+    todo = "Quicker on {|Today}: type a line, such as “bins out every Tuesday”.",
+    week_plan = "The {week|Week page} writes this. Plan and change the dinners there.",
+    recipe = "The {week|Week page} has a form for ingredients and steps, and can read a recipe from a link, a photo or a PDF.",
+    checklist = "Save it, then add a Todos block on its page: that is the list to tick.",
+    shopping_list = "Things are added and ticked on the {shopping|Shopping page}. Here is what it remembers.",
+    itinerary = "Start and end are the days of the trip. Write one paragraph for each day.",
+    house_manual = "Shared with a link, this page is public. Leave out what guests should not know.",
+    visit_log = "Start is the day of the visit. {|Today} reminds you of the follow-up.",
+    memory = "{memories|Memories} has a quicker form, with photos.",
+    gift_idea = "Not secret: whoever may open notes here can open this one, the person it is for as well.",
+    id_document = "Fill in “Expires on” and {|Today} reminds you in time.",
+    receipt = "Fill in “Warranty until” and {|Today} says so before it ends.",
+    contract_document = "The paper behind a contract. Costs and deadlines stand on the Contract itself.",
+    medical_record = "Treat this as private. Leave the day empty if you do not know it.",
+    keepsake = "A drawing, a school report, a certificate. Photos of a day belong in the {memories|family album}.",
+    photo = "{memories|Memories} adds several photos at once, and takes the day from each file.",
+}
+
+function H.form_guide(spec)
+    if not T.GUIDES[spec.key] then return nil end
+    local text = H.esc(T.GUIDES[spec.key]):gsub("{(%a*)|([^}]*)}", function(page, words)
+        return '<a style="text-decoration:underline" href="' .. H.HUB_URL .. (page ~= "" and "/" .. page or "") .. '">' .. words .. "</a>"
+    end)
+    return "<p>" .. text .. "</p>"
+end
+
 function T.for_carrier(spec, tax)
-    local out = {}
+    local out = { custom_form_guide = H.form_guide(spec) }
     if spec.kind == "note" and spec.shareable then
         out.custom_header = H.share_header(spec, tax)
         out.custom_sidebar = H.share_sidebar(spec, tax)

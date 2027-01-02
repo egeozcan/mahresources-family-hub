@@ -35,6 +35,7 @@ notice, so `compat_test.lua` looks for it.
 | 19-whereto | C | Wraps `FH.capture.parse` for short lines about somebody: where a child is ("Theo to Ben's"), who comes, wishes for Christmas, facts (allergy, phone number), two sentences joined by "and"; `C.in_cell` reads a cell of the week as the box reads the name in front |
 | 19-who-when | C | Wraps `FH.capture.parse`, `apart` and `goes_in_turns`: "every school day" (`read.school_days`), "every Saturday in January", "Lena Mon Wed Fri, Theo Tue Thu", "Jonas then Mira", "snow day" |
 | 19-whose | C | The last look at a line, outermost around `FH.capture.parse`: moments with a comma, whom the second half of a line is about, who goes on a visit, what is of the person who types ("yoga"), names that lost a word in the middle |
+| 32-editors | B | `FH.editors`: the controls of the create and edit forms (`mah.meta_editor`), and what each gets from the server. What they do is in `public/family-hub-editors.js` |
 | 34-so-far | C | `FH.so_far`: what an op has written so far, which the host's queries do not find before its transaction ends |
 | 35-ui | C | `FH.ui`: the page frame, sections, buttons, panels, form fields, the capture box |
 | 36-actions | C | `FH.actions`: the ops behind the buttons, each with its undo |
@@ -95,9 +96,10 @@ notice, so `compat_test.lua` looks for it.
 
 Fields: `key`, `kind` (`group`, `note`, `resource`), `name`, `plural`, `emoji`,
 `family` (`people|household|admin|plans`), `description`, `fields`, `hub`,
-`shareable`, `section_config`. Field fields: `key`, `label`, `type`, `format`,
+`shareable`, `section_config`, `form`. Field fields: `key`, `label`, `type`, `format`,
 `options`, `fields`, `card`, `key_fact`, `sensitive`, `description`, `min`,
-`max`, `max_length`, `money`. Helpers: `FH.carrier_card_fields(spec)`,
+`max`, `max_length`, `money`, and for the form `half`, `form_group`, `by_hub`,
+`internal`, `editor`. Helpers: `FH.carrier_card_fields(spec)`,
 `FH.carrier_key_facts(spec)`, `FH.carrier_field(spec, key)`.
 
 Keys: groups person, residence, vehicle, contract, institution, trip, event,
@@ -105,6 +107,23 @@ project; notes todo, week_plan, recipe, checklist, shopping_list, itinerary, hou
 visit_log, memory, gift_idea; resources id_document, receipt,
 contract_document, medical_record, manual, keepsake, photo. Shareable notes:
 recipe, checklist, itinerary, house_manual, memory.
+
+### The forms
+
+The create and edit forms are the host's. The hub only says how they stand, in three places that setup writes:
+
+- `section_config.form` (`FH.schema.section_config`, from `form` of the carrier): what the form's own fields are
+  called and whether they are shown, under "More fields" or off. Called "owner" in the data, "Who does it" in the form.
+- The schema (`FH.schema.build`): `x-form` with the folding parts, `readOnly` for what the hub writes (`by_hub`),
+  `x-form.hidden` for what means nothing to a reader (`internal`), and `x-editor`. The form shows fields in the order of
+  `fields`, so the order there is that of the form, and the fields of one part stand together. `additionalProperties`
+  stays unset: keys without a field (`skipped`, `school_days`, `shares`, `given`) have to live through a save.
+- `custom_form_guide` (`T.GUIDES`).
+
+A field that the hub starts to write needs `by_hub` or `internal`; `tests/lua/form_test.lua` fails for one whose
+description says that the hub fills it in and that has neither. A control (`FH.editors.LIST`) stores what a plain field
+stored, hands nothing back until somebody changes something, and keeps what it cannot read. In a description,
+"(Written 09:00.)" at the end is for a plain text field: a control leaves it out.
 
 ### kv keys
 
@@ -771,7 +790,8 @@ rule under `.fh-share` and uses no `url()`, `@import` or color-scheme query.
 
 Phase 1 finds or creates the 25 shells, tags and relation types (by exact name
 and category pair) and caches ids in `cfg_taxonomy`. Phase 2 patches each
-carrier in one `mah.db.transaction`, ledger update included. Saved queries come
+carrier in one `mah.db.transaction`, ledger update included. `custom_form_guide` is left out on a host that does not
+have it. Saved queries come
 last, then events saved with the 0.1 `yearly` checkbox are rewritten to
 `repeats`. A host without `list_saved_mrql_queries` or `list_relation_types` is
 refused with "this mahresources is too old; update it first".
@@ -800,7 +820,7 @@ refused with "this mahresources is too old; update it first".
 ## Tests
 
 - `sh scripts/test-lua.sh`: Lua unit tests (dates, core, setup, capture, ops, double load,
-  Lua 5.1 compatibility) against an in-memory fake host. CI runs them a second time with
+  forms, Lua 5.1 compatibility) against an in-memory fake host. CI runs them a second time with
   `LUA` set to `scripts/host-lua`, which is gopher-lua, the engine of the host. Plain Lua does not
   show what goes wrong only there: `x = f() and y` keeps the old value of the local `x` when `f()`
   gives nothing (end it with `or nil`; `compat_test.lua` looks for these); `gsub` takes no number as its replacement (`tostring` it); what a function assigns

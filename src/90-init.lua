@@ -87,6 +87,7 @@ function init()
     end)
 
     FH.templates.register()
+    FH.editors.register()
     FH.actions.register()
     FH.hub.register()
     FH.week.register()

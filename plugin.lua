@@ -15,7 +15,7 @@ do
 plugin = {
     name = "family-hub",
     label = "Family hub",
-    version = "0.4.0",
+    version = "0.5.0",
     description = "Household taxonomy, templates and an overview hub for family notes, documents and plans",
     api_version = 1,
     capabilities = { "db:read", "db:write", "kv", "api", "pages", "render", "inject" },
@@ -44,7 +44,7 @@ FH = FH or {}
 -- generated templates (money formatting, the `tz=` of the built-in age format),
 -- so changing them means editing this file and re-running setup.
 FH.NAME = "family-hub"
-FH.VERSION = "0.4.0"
+FH.VERSION = "0.5.0"
 FH.CURRENCY = "EUR"
 FH.TZ = "Europe/Berlin"
 
@@ -729,6 +729,12 @@ do
 --   hub          true when the hub reads this carrier
 --   shareable    notes only: ApplyTemplatesToShares is on
 --   section_config  table, or nil
+--   form         how its create and edit form is laid out (FH.schema):
+--     owner        what the owner is called there
+--     owner_state  "more" puts the owner under "More fields"
+--     others       what the linked groups are called; without it they are under "More fields"
+--     dates        notes only: the note's own start and end are asked for
+--     groups       parts that fold, ordered: { { key, title } }
 --
 -- Field spec shape:
 --   key, label, type          type: string | date | boolean | number | integer
@@ -744,7 +750,14 @@ do
 --   sensitive    true for fields that appear only on the detail page and never
 --                on a share-eligible header
 --   description  help text written into the schema
+--                (what stands in "(Written ...)" at its end is for a plain text
+--                field; a control of FH.editors leaves it out)
 --   min, max, max_length   schema constraints
+--   half         true: two of these after one another share a line of the form
+--   form_group   the folding part of the form it stands in (form.groups)
+--   by_hub       true: the hub writes it. The form shows it as text, in a part of its own
+--   internal     true: the hub writes it and it means nothing to a reader. The form leaves it out
+--   editor       the control that changes it in the form (src/32-editors.lua)
 
 FH.fields = FH.fields or {}
 -- Data tables are rebuilt on every load, so running plugin.lua twice (discovery,
@@ -854,6 +867,7 @@ carrier({
     emoji = "🧑", family = "people", hub = true,
     description = "A member of the household, a relative or a friend.",
     section_config = { metaJson = false, relations = { state = "off" }, relatedEntities = { state = "collapsed" } },
+    form = { owner_state = "more", groups = { { "more", "Health and sizes" } } },
     fields = {
         F.date("birthday", "Birthday", { card = true, key_fact = true,
             description = "If the birth year is unknown, enter any date and tick the box below. 1904 is a leap year, so February 29 works." }),
@@ -862,11 +876,11 @@ carrier({
             opt("parent", "Parent"), opt("child", "Child"), opt("partner", "Partner"),
             opt("grandparent", "Grandparent"), opt("relative", "Relative"),
             opt("friend", "Friend"), opt("other", "Other"),
-        }, { card = true, key_fact = true }),
+        }, { card = true, key_fact = true, half = true }),
+        F.string("emoji", "Emoji", { max_length = 16, card = true, description = "Shown as the avatar.", half = true }),
         F.string("called", "Also called", { max_length = 100, description = "Other names the whole family uses, for example Granny. The hub understands them in a typed line. Who Mum is, it asks each of you." }),
-        F.string("emoji", "Emoji", { max_length = 16, card = true, description = "Shown as the avatar." }),
-        F.string("phone", "Phone", { card = true }),
-        F.email("email", "Email", { card = true }),
+        F.string("phone", "Phone", { card = true, half = true }),
+        F.email("email", "Email", { card = true, half = true }),
         F.object("health", "Health", {
             F.string("allergies", "Allergies", { sensitive = true }),
             F.enum("blood_type", "Blood type", {
@@ -875,11 +889,11 @@ carrier({
             }, { sensitive = true }),
             F.string("insurer", "Health insurer"),
             F.string("insurance_number", "Insurance number", { sensitive = true }),
-        }, { sensitive = true }),
+        }, { sensitive = true, form_group = "more" }),
         F.object("sizes", "Sizes", {
             F.string("clothing", "Clothing size"),
             F.string("shoe", "Shoe size"),
-        }),
+        }, { form_group = "more" }),
     },
 })
 
@@ -888,20 +902,21 @@ carrier({
     emoji = "🏠", family = "household", hub = true,
     description = "A home: where the household lives, or a holiday home.",
     section_config = { metaJson = false, relations = { state = "off" }, relatedEntities = { state = "collapsed" } },
+    form = { owner_state = "more", groups = { { "meters", "Wi-Fi and meters" } } },
     fields = {
         F.enum("kind", "Kind", {
             opt("apartment", "Apartment"), opt("house", "House"),
             opt("holiday_home", "Holiday home"), opt("other", "Other"),
         }, { card = true, key_fact = true }),
         F.string("address", "Address", { card = true, key_fact = true }),
-        F.string("landlord", "Landlord"),
-        F.string("landlord_phone", "Landlord phone"),
+        F.string("landlord", "Landlord", { half = true }),
+        F.string("landlord_phone", "Landlord phone", { half = true }),
         F.date("moved_in", "Moved in", { key_fact = true }),
-        F.string("wifi_name", "Wi-Fi name"),
-        F.array_enum("trash_days", "Bin days", WEEKDAY_OPTIONS, { description = "The weekdays the bins go out." }),
-        F.string("electricity_meter", "Electricity meter", { sensitive = true }),
-        F.string("gas_meter", "Gas meter", { sensitive = true }),
-        F.string("water_meter", "Water meter", { sensitive = true }),
+        F.array_enum("trash_days", "Bin days", WEEKDAY_OPTIONS, { description = "The weekdays the bins go out.", editor = "weekdays" }),
+        F.string("wifi_name", "Wi-Fi name", { form_group = "meters", half = true }),
+        F.string("electricity_meter", "Electricity meter", { sensitive = true, form_group = "meters", half = true }),
+        F.string("gas_meter", "Gas meter", { sensitive = true, form_group = "meters", half = true }),
+        F.string("water_meter", "Water meter", { sensitive = true, form_group = "meters", half = true }),
     },
 })
 
@@ -910,14 +925,15 @@ carrier({
     emoji = "🚗", family = "household", hub = true,
     description = "A car, bike or other vehicle the household owns.",
     section_config = { metaJson = false, relations = { state = "off" }, relatedEntities = { state = "collapsed" } },
+    form = { owner = "Whose it is" },
     fields = {
         F.enum("kind", "Kind", {
             opt("car", "Car"), opt("motorbike", "Motorbike"), opt("bike", "Bike"),
             opt("e_bike", "E-bike"), opt("scooter", "Scooter"), opt("other", "Other"),
         }, { card = true, key_fact = true }),
         F.string("make_model", "Make and model", { card = true, key_fact = true }),
-        F.string("plate", "Plate", { card = true, key_fact = true }),
-        F.string("vin", "VIN", { sensitive = true }),
+        F.string("plate", "Plate", { card = true, key_fact = true, half = true }),
+        F.string("vin", "VIN", { sensitive = true, half = true }),
         F.date("next_inspection", "Next inspection", { card = true, key_fact = true }),
         F.date("booked_for", "Appointment on", { description = "Booked already: the hub stops asking until that day." }),
         F.date("next_service", "Next service", { key_fact = true }),
@@ -929,30 +945,31 @@ carrier({
     emoji = "📄", family = "admin", hub = true,
     description = "An insurance, utility, subscription or other recurring agreement.",
     section_config = { metaJson = false, relations = { state = "off" }, relatedEntities = { state = "collapsed" } },
+    form = { owner = "Whose it is" },
     fields = {
         F.enum("kind", "Kind", {
             opt("insurance", "Insurance"), opt("utilities", "Utilities"),
             opt("internet_phone", "Internet & phone"), opt("streaming", "Streaming"),
             opt("membership", "Membership"), opt("loan", "Loan"), opt("rent", "Rent"),
             opt("other", "Other"),
-        }, { card = true }),
+        }, { card = true, half = true }),
         F.enum("status", "Status", {
             opt("active", "Active", STATUS_COLORS.green),
             opt("cancelled", "Cancelled", STATUS_COLORS.amber),
             opt("ended", "Ended", STATUS_COLORS.grey),
-        }, { card = true, key_fact = true, description = "A contract with no status counts as active." }),
-        F.string("provider", "Provider", { card = true, key_fact = true }),
-        F.string("customer_number", "Customer number", { sensitive = true }),
+        }, { card = true, key_fact = true, description = "A contract with no status counts as active.", half = true }),
+        F.string("provider", "Provider", { card = true, key_fact = true, half = true }),
+        F.string("customer_number", "Customer number", { sensitive = true, half = true }),
         F.money("cost", "Cost", { card = true, key_fact = true,
-            description = FH.CURRENCY .. ", per billing period." }),
+            description = FH.CURRENCY .. ", per billing period.", half = true }),
         F.enum("billing", "Billing", {
             opt("monthly", "Monthly"), opt("quarterly", "Quarterly"), opt("yearly", "Yearly"),
-        }, { key_fact = true, description = "A contract with no billing period counts as monthly." }),
-        F.date("starts_on", "Starts on"),
-        F.date("renews_on", "Renews on", { key_fact = true }),
-        F.boolean("auto_renews", "Renews automatically"),
+        }, { key_fact = true, description = "A contract with no billing period counts as monthly.", half = true }),
+        F.date("starts_on", "Starts on", { half = true }),
+        F.date("renews_on", "Renews on", { key_fact = true, half = true }),
         F.date("cancel_by", "Cancel by", { card = true, key_fact = true,
             description = "The last day to cancel. Reminders and the hub use this date." }),
+        F.boolean("auto_renews", "Renews automatically"),
         F.uri("portal_url", "Customer portal"),
     },
 })
@@ -962,6 +979,7 @@ carrier({
     emoji = "🏛️", family = "admin", hub = false,
     description = "A school, doctor, authority, bank or employer.",
     section_config = { metaJson = false, relations = { state = "off" }, relatedEntities = { state = "collapsed" } },
+    form = { owner_state = "more" },
     fields = {
         F.enum("kind", "Kind", {
             opt("school", "School"), opt("kindergarten", "Kindergarten"), opt("doctor", "Doctor"),
@@ -969,8 +987,8 @@ carrier({
             opt("bank", "Bank"), opt("employer", "Employer"), opt("other", "Other"),
         }, { card = true, key_fact = true }),
         F.string("contact_person", "Contact person", { card = true }),
-        F.string("phone", "Phone", { card = true, key_fact = true }),
-        F.email("email", "Email"),
+        F.string("phone", "Phone", { card = true, key_fact = true, half = true }),
+        F.email("email", "Email", { half = true }),
         F.uri("website", "Website"),
         F.string("address", "Address", { key_fact = true }),
         F.string("opening_hours", "Opening hours"),
@@ -983,6 +1001,7 @@ carrier({
     emoji = "✈️", family = "plans", hub = true,
     description = "A journey, from the first idea to the booked plan.",
     section_config = { metaJson = false, relations = { state = "off" }, relatedEntities = { state = "collapsed" } },
+    form = { owner_state = "more" },
     fields = {
         F.enum("status", "Status", {
             opt("idea", "Idea", STATUS_COLORS.grey),
@@ -991,18 +1010,18 @@ carrier({
             opt("done", "Done", STATUS_COLORS.grey),
         }, { card = true, key_fact = true }),
         F.string("destination", "Destination", { card = true, key_fact = true }),
-        F.date("starts_on", "Starts on", { card = true, key_fact = true }),
-        F.date("ends_on", "Ends on", { key_fact = true }),
-        F.string("with", "Who travels", { max_length = 200, key_fact = true, description = "First names, for example Mira, Theo. Empty means everybody." }),
-        F.string("goes_on", "Goes on at home", { description = "What repeats and is not skipped while you are away, separated by semicolons. The hub fills it in." }),
-        -- `skipped`, which rounds the hub left out because of it, is no field: the page would show ids.
-        F.money("budget", "Budget", { key_fact = true }),
-        F.money("spent", "Spent", { key_fact = true }),
+        F.date("starts_on", "Starts on", { card = true, key_fact = true, half = true }),
+        F.date("ends_on", "Ends on", { key_fact = true, half = true }),
+        F.string("with", "Who travels", { max_length = 200, key_fact = true, description = "Nobody chosen means everybody. (Written Mira, Theo.)", editor = "people" }),
+        F.money("budget", "Budget", { key_fact = true, half = true }),
+        F.money("spent", "Spent", { key_fact = true, half = true }),
         F.array_object("bookings", "Bookings", {
             F.string("what", "What"),
             F.string("code", "Booking code", { sensitive = true }),
             F.uri("url", "Link"),
         }, { sensitive = true }),
+        F.string("goes_on", "Goes on at home", { description = "What repeats and is not skipped while you are away, separated by semicolons. The hub fills it in.", by_hub = true }),
+        -- `skipped`, which rounds the hub left out because of it, is no field: the page would show ids.
     },
 })
 
@@ -1011,28 +1030,29 @@ carrier({
     emoji = "🎉", family = "plans", hub = true,
     description = "An appointment, a practice, a shift, a party or a holiday. The owner is the person it is about. Birthdays live on the Person.",
     section_config = { metaJson = false, relations = { state = "off" }, relatedEntities = { state = "collapsed" } },
+    form = { owner = "Who it is about", groups = { { "repeat", "More about repeating" } } },
     fields = {
         F.enum("kind", "Kind", {
             opt("appointment", "Appointment"), opt("activity", "Activity"), opt("shift", "Work or shift"),
             opt("party", "Party"), opt("holiday", "Holiday"), opt("anniversary", "Anniversary"),
             opt("other", "Other"),
         }, { card = true, key_fact = true }),
-        F.date("date", "Date", { card = true, key_fact = true }),
-        F.string("time", "Time", { max_length = 5, card = true, key_fact = true, description = "24-hour clock, for example 15:30. Leave empty for an all-day event." }),
-        F.string("time_to", "Ends at", { max_length = 5, key_fact = true, description = "24-hour clock, for example 17:00. The hub counts an hour without it, and eight for a shift." }),
-        F.date("ends_on", "Last day", { key_fact = true, description = "Only for an event of several days." }),
-        F.enum("repeats", "Repeats", REPEAT_OPTIONS, { key_fact = true, description = "Counted from the date above." }),
-        F.date("repeats_until", "Repeats until", { description = "The last day it may take place. Leave empty when it has no end." }),
-        F.string("called_off", "Called off on", { description = "Days it was skipped, which the Week page shows. The hub fills it in." }),
-        F.string("goes_on", "Goes on meanwhile", { description = "Of holidays: what repeats and is not skipped on these days, separated by semicolons. The hub fills it in." }),
-        F.string("series", "Part of", { description = "The same for the parts of one series that changed on the way. The hub fills it in." }),
-        F.string("skips", "Not on", { description = "Days on which a repeating event does not take place, for example 2026-12-23, 2026-12-30." }),
-        F.string("with", "With", { max_length = 100, key_fact = true, description = "Who comes along or takes them, for example Jonas. The hub shows it to both." }),
-        F.enum("turns_by", "Turns change", { opt("time", "Every time"), opt("week", "Every week") }, { description = "For what comes every day and two or more take turns to go along to. They change every time when this is empty." }),
+        F.date("date", "Date", { card = true, key_fact = true, half = true, editor = "day" }),
+        F.date("ends_on", "Last day", { key_fact = true, description = "Only for an event of several days.", half = true }),
+        F.string("time", "Time", { max_length = 5, card = true, key_fact = true, description = "Leave empty for an all-day event. (Written 15:30.)", half = true, editor = "clock" }),
+        F.string("time_to", "Ends at", { max_length = 5, key_fact = true, description = "The hub counts an hour without it, and eight for a shift. (Written 17:00.)", half = true, editor = "clock" }),
+        F.string("with", "With", { max_length = 100, key_fact = true, description = "Who comes along or takes them. The hub shows it to both. (Written Jonas, Mira.)", editor = "people" }),
         F.string("location", "Location", { card = true, key_fact = true }),
-        F.integer("round_of", "One time of", { description = "The repeating entry it stands in for once. The hub fills it in." }),
-        F.date("round", "In place of", { description = "The day it would have been. The hub fills it in." }),
-        F.string("usual", "Usually", { max_length = 40, description = "When it takes place as a rule. The hub fills it in." }),
+        F.enum("repeats", "Repeats", REPEAT_OPTIONS, { key_fact = true, description = "Counted from the date above.", half = true }),
+        F.date("repeats_until", "Repeats until", { description = "Leave empty when it has no end.", half = true }),
+        F.enum("turns_by", "Turns change", { opt("time", "Every time"), opt("week", "Every week") }, { description = "For what comes every day and two or more take turns to go along to. They change every time when this is empty.", form_group = "repeat" }),
+        F.string("skips", "Not on", { description = "Days on which a repeating event does not take place. (Written 2026-12-23, 2026-12-30.)", editor = "days", form_group = "repeat" }),
+        F.string("called_off", "Called off on", { description = "Days it was skipped, which the Week page shows. The hub fills it in.", by_hub = true }),
+        F.string("goes_on", "Goes on meanwhile", { description = "Of holidays: what repeats and is not skipped on these days, separated by semicolons. The hub fills it in.", by_hub = true }),
+        F.string("series", "Part of", { description = "The same for the parts of one series that changed on the way. The hub fills it in.", internal = true }),
+        F.integer("round_of", "One time of", { description = "The repeating entry it stands in for once. The hub fills it in.", internal = true }),
+        F.date("round", "In place of", { description = "The day it would have been. The hub fills it in.", by_hub = true }),
+        F.string("usual", "Usually", { max_length = 40, description = "When it takes place as a rule. The hub fills it in.", by_hub = true }),
     },
 })
 
@@ -1041,16 +1061,17 @@ carrier({
     emoji = "🛠️", family = "plans", hub = true,
     description = "Something to get done: renovation, move, a purchase.",
     section_config = { metaJson = false, relations = { state = "off" }, relatedEntities = { state = "collapsed" } },
+    form = { owner_state = "more" },
     fields = {
         F.enum("status", "Status", {
             opt("idea", "Idea", STATUS_COLORS.grey),
             opt("active", "Active", STATUS_COLORS.blue),
             opt("paused", "Paused", STATUS_COLORS.amber),
             opt("done", "Done", STATUS_COLORS.green),
-        }, { card = true, key_fact = true }),
-        F.date("due", "Due", { card = true, key_fact = true }),
-        F.money("budget", "Budget", { key_fact = true }),
-        F.money("spent", "Spent", { key_fact = true }),
+        }, { card = true, key_fact = true, half = true }),
+        F.date("due", "Due", { card = true, key_fact = true, half = true }),
+        F.money("budget", "Budget", { key_fact = true, half = true }),
+        F.money("spent", "Spent", { key_fact = true, half = true }),
     },
 })
 
@@ -1061,34 +1082,35 @@ carrier({
     emoji = "☑️", family = "household", hub = true, shareable = false,
     description = "One job for one person. The owner is whoever does it.",
     section_config = { metaJson = false },
+    form = { owner = "Who does it", groups = { { "repeat", "More about repeating" } } },
     fields = {
+        F.date("due", "Due", { card = true, key_fact = true, half = true, editor = "day" }),
+        F.string("time", "Time", { max_length = 5, card = true, key_fact = true, description = "(Written 09:00.)", half = true, editor = "clock" }),
         F.enum("status", "Status", {
             opt("open", "Open", STATUS_COLORS.blue),
             opt("done", "Done", STATUS_COLORS.green),
         }, { card = true, key_fact = true, description = "A to-do with no status counts as open." }),
-        F.date("due", "Due", { card = true, key_fact = true }),
-        F.enum("repeats", "Repeats", REPEAT_OPTIONS, { card = true, key_fact = true, description = "Ticking it off on the hub moves the due date to the next one." }),
-        F.string("time", "Time", { max_length = 5, card = true, key_fact = true, description = "24-hour clock, for example 09:00. Leave empty when any time will do." }),
-        F.string("with", "With", { max_length = 100, key_fact = true, description = "Who does it as well, for example Jonas. The hub shows it to both." }),
-        F.enum("turns_by", "Turns change", { opt("time", "Every time"), opt("week", "Every week") }, { description = "For a job of every day that two or more take in turns. They change every time when this is empty." }),
-        F.boolean("let_go", "Let go when missed", { description = "A day after it was due it is no use any more, and the next one is up. For a bag that is packed for something." }),
-        F.boolean("from_done", "Counted from the day it was done", { description = "For what comes every so often and on no day of its own, such as the kettle every six weeks. Done late, the next one is as far off as ever." }),
-        F.date("over_after", "Over after", { description = "For what somebody does while you are away. The hub fills it in." }),
-        F.date("repeats_until", "Repeats until", { description = "The last day it may fall on. Leave empty when it has no end." }),
-        F.date("repeat_from", "Repeats counted from", { description = "Only for a day some months lack: the 31st stays the 31st. The hub fills it in." }),
-        F.string("called_off", "Called off on", { description = "Rounds that were skipped, which the Week page shows. The hub fills it in." }),
-        F.string("series", "Part of", { description = "The same for the parts of one series that changed on the way. The hub fills it in." }),
-        F.string("skips", "Not on", { description = "Rounds that are left out, for example 2026-12-23, 2026-12-30." }),
-        F.string("moved", "This round was moved", { max_length = 40, description = "From and to, filled in by the hub. The next round keeps its usual day." }),
-        F.integer("bins_of", "Bin day of", { description = "The residence whose bins this is about, filled in by the hub." }),
-        F.string("usually", "Usually done by", { max_length = 200, description = "Filled in by the hub while somebody else covers one round." }),
-        F.integer("round_of", "One time of", { description = "The repeating entry it stands in for once. The hub fills it in." }),
-        F.date("round", "In place of", { description = "The day it would have been. The hub fills it in." }),
-        F.string("usual", "Usually", { max_length = 40, description = "When it takes place as a rule. The hub fills it in." }),
-        F.date("done_on", "Last done", { key_fact = true }),
-        F.string("done_by", "Last ticked by", { max_length = 200, key_fact = true }),
-        F.string("rounds", "Done before", { max_length = 6000, description = "Each round of something that repeats: the day it was due, the day it was done if that is another one, and whose it was. The hub fills it in." }),
-        F.string("done_undo", "Before the last tick", { max_length = 4000, description = "What the hub puts back when that tick is taken back. Filled in by the hub." }),
+        F.enum("repeats", "Repeats", REPEAT_OPTIONS, { card = true, key_fact = true, description = "Ticked off, it moves on to the next one.", half = true }),
+        F.date("repeats_until", "Repeats until", { description = "Leave empty when it has no end.", half = true }),
+        F.string("with", "With", { max_length = 100, key_fact = true, description = "Who does it as well. The hub shows it to both. (Written Jonas, Mira.)", editor = "people" }),
+        F.enum("turns_by", "Turns change", { opt("time", "Every time"), opt("week", "Every week") }, { description = "For a job of every day that two or more take in turns. They change every time when this is empty.", form_group = "repeat" }),
+        F.string("skips", "Not on", { description = "Rounds that are left out. (Written 2026-12-23, 2026-12-30.)", editor = "days", form_group = "repeat" }),
+        F.boolean("let_go", "Let go when missed", { description = "A day after it was due it is no use any more, and the next one is up. For a bag that is packed for something.", form_group = "repeat" }),
+        F.boolean("from_done", "Counted from the day it was done", { description = "For what comes every so often and on no day of its own, such as the kettle every six weeks. Done late, the next one is as far off as ever.", form_group = "repeat" }),
+        F.date("done_on", "Last done", { key_fact = true, by_hub = true }),
+        F.string("done_by", "Last ticked by", { max_length = 200, key_fact = true, by_hub = true }),
+        F.string("rounds", "Done before", { max_length = 6000, description = "Each round of something that repeats: the day it was due, the day it was done if that is another one, and whose it was. The hub fills it in.", by_hub = true }),
+        F.string("called_off", "Called off on", { description = "Rounds that were skipped, which the Week page shows. The hub fills it in.", by_hub = true }),
+        F.string("moved", "This round was moved", { max_length = 40, description = "From and to, filled in by the hub. The next round keeps its usual day.", by_hub = true }),
+        F.string("usually", "Usually done by", { max_length = 200, description = "Filled in by the hub while somebody else covers one round.", by_hub = true }),
+        F.date("round", "In place of", { description = "The day it would have been. The hub fills it in.", by_hub = true }),
+        F.string("usual", "Usually", { max_length = 40, description = "When it takes place as a rule. The hub fills it in.", by_hub = true }),
+        F.date("repeat_from", "Repeats counted from", { description = "Only for a day some months lack: the 31st stays the 31st. The hub fills it in.", by_hub = true }),
+        F.date("over_after", "Over after", { description = "For what somebody does while you are away. The hub fills it in.", by_hub = true }),
+        F.string("series", "Part of", { description = "The same for the parts of one series that changed on the way. The hub fills it in.", internal = true }),
+        F.integer("round_of", "One time of", { description = "The repeating entry it stands in for once. The hub fills it in.", internal = true }),
+        F.integer("bins_of", "Bin day of", { description = "The residence whose bins this is about, filled in by the hub.", internal = true }),
+        F.string("done_undo", "Before the last tick", { max_length = 4000, description = "What the hub puts back when that tick is taken back. Filled in by the hub.", internal = true }),
     },
 })
 
@@ -1097,6 +1119,7 @@ carrier({
     emoji = "🗓️", family = "plans", hub = false, shareable = false,
     description = "The dinners of one week, and a few lines about how it went. The Week page of the hub writes it.",
     section_config = { metaJson = false },
+    form = { owner_state = "more" },
     fields = {
         F.date("week_of", "Week of", { card = true, key_fact = true, description = "The Monday of the week." }),
         F.object("dinners", "Dinners", {
@@ -1104,16 +1127,16 @@ carrier({
             F.string("thursday", "Thursday"), F.string("friday", "Friday"), F.string("saturday", "Saturday"),
             F.string("sunday", "Sunday"),
         }, { key_fact = true, description = "A dinner named like a recipe links to that recipe." }),
+        F.string("on_list", "Put on the shopping list", { max_length = 6000, description = "Ingredients of these dinners. The Week page does not offer them twice. (Written with semicolons.)", editor = "lines" }),
         F.object("dinners_by", "Planned by", {
             F.string("monday", "Monday"), F.string("tuesday", "Tuesday"), F.string("wednesday", "Wednesday"),
             F.string("thursday", "Thursday"), F.string("friday", "Friday"), F.string("saturday", "Saturday"),
             F.string("sunday", "Sunday"),
-        }, { description = "Who put each dinner there. Filled in by the hub." }),
-        F.string("recipes", "Recipes", { max_length = 4000, description = "Which recipes these dinners name, so that a recipe with a new name stays planned. Filled in by the hub." }),
-        F.string("on_list", "Put on the shopping list", { max_length = 6000, description = "Ingredients of these dinners, separated by semicolons. The Week page does not offer them twice." }),
-        F.string("on_list_stays", "Stays on the shopping list", { max_length = 6000, description = "The part of it that was typed by hand. A changed dinner does not take it off again. Filled in by the hub." }),
-        F.string("on_list_bought", "Bought", { max_length = 6000, description = "The part of it that is bought. Filled in by the hub." }),
-        F.string("left_out", "Left out", { max_length = 6000, description = "Ingredients that were at home that week. Filled in by the hub." }),
+        }, { description = "Who put each dinner there. Filled in by the hub.", by_hub = true }),
+        F.string("on_list_stays", "Stays on the shopping list", { max_length = 6000, description = "The part of it that was typed by hand. A changed dinner does not take it off again. Filled in by the hub.", by_hub = true }),
+        F.string("on_list_bought", "Bought", { max_length = 6000, description = "The part of it that is bought. Filled in by the hub.", by_hub = true }),
+        F.string("left_out", "Left out", { max_length = 6000, description = "Ingredients that were at home that week. Filled in by the hub.", by_hub = true }),
+        F.string("recipes", "Recipes", { max_length = 4000, description = "Which recipes these dinners name, so that a recipe with a new name stays planned. Filled in by the hub.", internal = true }),
     },
 })
 
@@ -1122,18 +1145,19 @@ carrier({
     emoji = "🍳", family = "household", hub = true, shareable = true,
     description = "A dish: ingredients and steps.",
     section_config = { metaJson = false },
+    form = { owner_state = "more" },
     fields = {
-        F.integer("servings", "Servings", { min = 1, card = true, key_fact = true }),
-        F.integer("prep_minutes", "Prep time", { min = 0, key_fact = true }),
-        F.integer("cook_minutes", "Cook time", { min = 0, key_fact = true }),
         F.enum("course", "Course", {
             opt("starter", "Starter"), opt("main", "Main"), opt("side", "Side"),
             opt("dessert", "Dessert"), opt("baking", "Baking"), opt("breakfast", "Breakfast"),
             opt("drink", "Drink"), opt("snack", "Snack"),
-        }, { card = true, key_fact = true }),
-        F.uri("source_url", "Source"),
+        }, { card = true, key_fact = true, half = true }),
+        F.integer("servings", "Servings", { min = 1, card = true, key_fact = true, half = true }),
+        F.integer("prep_minutes", "Prep time", { min = 0, key_fact = true, half = true }),
+        F.integer("cook_minutes", "Cook time", { min = 0, key_fact = true, half = true }),
         F.integer("rating", "Rating", { min = 1, max = 5, card = true, key_fact = true,
-            description = "1 to 5." }),
+            description = "(Written 1 to 5.)", editor = "stars" }),
+        F.uri("source_url", "Source"),
     },
 })
 
@@ -1142,6 +1166,7 @@ carrier({
     emoji = "✅", family = "household", hub = false, shareable = true,
     description = "A list to tick off: packing, cleaning, moving, a routine.",
     section_config = { metaJson = false },
+    form = { owner = "Belongs to" },
     fields = {
         F.enum("purpose", "Purpose", {
             opt("packing", "Packing"), opt("cleaning", "Cleaning"), opt("moving", "Moving"),
@@ -1155,15 +1180,16 @@ carrier({
     emoji = "🛒", family = "household", hub = false, shareable = false,
     description = "What to buy. Anyone with a share link to a shared list can tick items.",
     section_config = { metaJson = false },
+    form = { owner_state = "more", groups = { { "lists", "What is offered and what is at home" } } },
     fields = {
         F.string("store", "Store", { card = true, key_fact = true }),
-        F.string("often", "Often bought", { description = "With semicolons, the most usual first. The Shopping page offers these." }),
-        F.string("often_once", "Bought once so far", { description = "The part of it that was bought a single time, which comes last there. Filled in by the hub." }),
-        F.string("at_home", "Usually at home", { description = "With semicolons. The Week page leaves these unticked among the ingredients." }),
-        F.string("ready_made", "Dishes bought ready made", { description = "With semicolons. A planned dinner of this name is itself what has to be bought." }),
-        F.string("needs_nothing", "Dinners that need nothing", { description = "With semicolons. A planned dinner of this name asks for no recipe and nothing to buy." }),
-        F.string("shop_order", "Order in the shop", { description = "With semicolons, filled in by the hub: the order in which things were ticked. \"usual\" keeps the usual order of a shop." }),
         F.boolean("archived", "Put away", { description = "Hides the list on the Shopping page." }),
+        F.string("often", "Often bought", { description = "The Shopping page offers these, the most usual first. (Written with semicolons.)", form_group = "lists", editor = "lines" }),
+        F.string("at_home", "Usually at home", { description = "The Week page leaves these unticked among the ingredients. (Written with semicolons.)", form_group = "lists", editor = "lines" }),
+        F.string("ready_made", "Dishes bought ready made", { description = "A planned dinner of this name is itself what has to be bought. (Written with semicolons.)", form_group = "lists", editor = "lines" }),
+        F.string("needs_nothing", "Dinners that need nothing", { description = "A planned dinner of this name asks for no recipe and nothing to buy. (Written with semicolons.)", form_group = "lists", editor = "lines" }),
+        F.string("often_once", "Bought once so far", { description = "The part of it that was bought a single time, which comes last there. Filled in by the hub.", by_hub = true }),
+        F.string("shop_order", "Order in the shop", { description = "With semicolons, filled in by the hub: the order in which things were ticked. \"usual\" keeps the usual order of a shop.", by_hub = true }),
     },
 })
 
@@ -1172,6 +1198,7 @@ carrier({
     emoji = "🧭", family = "plans", hub = true, shareable = true,
     description = "A day-by-day plan for a trip. The dates are the note's own start and end.",
     section_config = { metaJson = false },
+    form = { owner = "Trip", dates = true },
     fields = {
         F.string("destination", "Destination", { card = true, key_fact = true }),
     },
@@ -1182,6 +1209,7 @@ carrier({
     emoji = "📘", family = "household", hub = false, shareable = true,
     description = "How things work at home: Wi-Fi, heating, appliances, waste, emergencies.",
     section_config = { metaJson = false },
+    form = { owner = "Belongs to" },
     fields = {
         F.enum("topic", "Topic", {
             opt("wifi", "Wi-Fi"), opt("heating", "Heating"), opt("appliances", "Appliances"),
@@ -1196,16 +1224,17 @@ carrier({
     emoji = "🩺", family = "people", hub = true, shareable = false,
     description = "Notes from a visit to a doctor, school or authority. The visit date is the note's own start.",
     section_config = { metaJson = false },
+    form = { owner = "Patient or student", dates = true },
     fields = {
-        F.string("with", "With", { card = true, key_fact = true, description = "Doctor, teacher, caseworker." }),
+        F.string("with", "With", { card = true, key_fact = true, description = "Doctor, teacher, caseworker.", half = true }),
         F.enum("kind", "Kind", {
             opt("doctor", "Doctor"), opt("dentist", "Dentist"), opt("school", "School"),
             opt("authority", "Authority"), opt("other", "Other"),
-        }, { card = true, key_fact = true }),
+        }, { card = true, key_fact = true, half = true }),
         F.date("follow_up", "Follow-up", { card = true, key_fact = true,
-            description = "The hub reminds you when this date comes up or has passed." }),
-        F.date("followed_up_on", "Followed up on", { key_fact = true }),
+            description = "The hub reminds you when this date comes up or has passed.", editor = "day" }),
         F.date("booked_for", "Appointment on", { description = "Booked already: the hub stops asking until that day." }),
+        F.date("followed_up_on", "Followed up on", { key_fact = true }),
     },
 })
 
@@ -1214,6 +1243,7 @@ carrier({
     emoji = "💭", family = "people", hub = false, shareable = true,
     description = "Something worth remembering: a day, a saying, a milestone.",
     section_config = { metaJson = false },
+    form = { owner = "Who it is about", others = "Who else, and its event" },
     fields = {
         F.date("date", "Date", { card = true, key_fact = true }),
         -- "Summer 2023", when nobody knows the day: "date" is then one in the middle of it.
@@ -1227,17 +1257,18 @@ carrier({
     emoji = "🎁", family = "people", hub = false, shareable = false,
     description = "An idea for a present. The recipient is the owner.",
     section_config = { metaJson = false },
+    form = { owner = "For whom" },
     fields = {
         F.enum("occasion", "Occasion", {
             opt("birthday", "Birthday"), opt("christmas", "Christmas"),
             opt("anniversary", "Anniversary"), opt("other", "Other"),
-        }, { card = true, key_fact = true }),
-        F.money("price", "Price", { card = true, key_fact = true }),
+        }, { card = true, key_fact = true, half = true }),
         F.enum("status", "Status", {
             opt("idea", "Idea", STATUS_COLORS.grey),
             opt("bought", "Bought", STATUS_COLORS.blue),
             opt("given", "Given", STATUS_COLORS.green),
-        }, { card = true, key_fact = true }),
+        }, { card = true, key_fact = true, half = true }),
+        F.money("price", "Price", { card = true, key_fact = true }),
         F.uri("url", "Link"),
     },
 })
@@ -1249,13 +1280,14 @@ carrier({
     emoji = "🪪", family = "admin", hub = true,
     description = "A passport, ID card, licence or permit. The holder is the owner.",
     section_config = { metaJson = false },
+    form = { owner = "Holder" },
     fields = {
         F.enum("kind", "Kind", {
             opt("passport", "Passport"), opt("id_card", "ID card"),
             opt("driving_licence", "Driving licence"), opt("residence_permit", "Residence permit"),
             opt("health_card", "Health card"), opt("other", "Other"),
-        }, { card = true, key_fact = true }),
-        F.string("number", "Number", { sensitive = true }),
+        }, { card = true, key_fact = true, half = true }),
+        F.string("number", "Number", { sensitive = true, half = true }),
         F.date("expires_on", "Expires on", { card = true, key_fact = true }),
         F.date("booked_for", "Appointment on", { description = "Booked already: the hub stops asking until that day." }),
         F.string("issued_by", "Issued by"),
@@ -1267,11 +1299,12 @@ carrier({
     emoji = "🧾", family = "admin", hub = true,
     description = "Proof of purchase, with the warranty end where there is one.",
     section_config = { metaJson = false },
+    form = { owner = "Belongs to" },
     fields = {
-        F.money("amount", "Amount", { card = true, key_fact = true }),
-        F.string("store", "Store", { card = true, key_fact = true }),
-        F.date("purchased_on", "Purchased on", { card = true, key_fact = true }),
-        F.date("warranty_until", "Warranty until", { card = true, key_fact = true }),
+        F.money("amount", "Amount", { card = true, key_fact = true, half = true }),
+        F.string("store", "Store", { card = true, key_fact = true, half = true }),
+        F.date("purchased_on", "Purchased on", { card = true, key_fact = true, half = true }),
+        F.date("warranty_until", "Warranty until", { card = true, key_fact = true, half = true }),
     },
 })
 
@@ -1280,9 +1313,10 @@ carrier({
     emoji = "📑", family = "admin", hub = false,
     description = "The signed paper behind a contract.",
     section_config = { metaJson = false },
+    form = { owner = "Belongs to" },
     fields = {
-        F.string("provider", "Provider", { card = true, key_fact = true }),
-        F.date("signed_on", "Signed on", { card = true, key_fact = true }),
+        F.string("provider", "Provider", { card = true, key_fact = true, half = true }),
+        F.date("signed_on", "Signed on", { card = true, key_fact = true, half = true }),
     },
 })
 
@@ -1291,16 +1325,17 @@ carrier({
     emoji = "🏥", family = "people", hub = false,
     description = "A report, prescription, vaccination or lab result. Treat as private.",
     section_config = { metaJson = false },
+    form = { owner = "Patient" },
     fields = {
         F.enum("kind", "Kind", {
             opt("report", "Report"), opt("prescription", "Prescription"),
             opt("vaccination", "Vaccination"), opt("lab_result", "Lab result"),
             opt("referral", "Referral"), opt("other", "Other"),
-        }, { card = true, key_fact = true }),
-        F.string("provider", "Provider", { card = true, key_fact = true }),
-        F.date("date", "Date", { card = true, key_fact = true }),
+        }, { card = true, key_fact = true, half = true }),
+        F.string("provider", "Provider", { card = true, key_fact = true, half = true }),
+        F.date("date", "Date", { card = true, key_fact = true, half = true }),
         F.date("next_due", "Next due", { key_fact = true,
-            description = "A booster, follow-up or refill." }),
+            description = "A booster, follow-up or refill.", half = true }),
     },
 })
 
@@ -1309,9 +1344,10 @@ carrier({
     emoji = "📖", family = "household", hub = false,
     description = "An appliance or product manual.",
     section_config = { metaJson = false },
+    form = { owner = "Belongs to" },
     fields = {
-        F.string("product", "Product", { card = true, key_fact = true }),
-        F.string("model", "Model", { card = true, key_fact = true }),
+        F.string("product", "Product", { card = true, key_fact = true, half = true }),
+        F.string("model", "Model", { card = true, key_fact = true, half = true }),
         F.string("serial_number", "Serial number", { sensitive = true }),
     },
 })
@@ -1321,12 +1357,13 @@ carrier({
     emoji = "🎨", family = "people", hub = false,
     description = "Artwork, a school report, a certificate.",
     section_config = { metaJson = false },
+    form = { owner = "Belongs to" },
     fields = {
         F.enum("kind", "Kind", {
             opt("artwork", "Artwork"), opt("school_report", "School report"),
             opt("certificate", "Certificate"), opt("other", "Other"),
-        }, { card = true, key_fact = true }),
-        F.date("date", "Date", { card = true, key_fact = true }),
+        }, { card = true, key_fact = true, half = true }),
+        F.date("date", "Date", { card = true, key_fact = true, half = true }),
     },
 })
 
@@ -1335,9 +1372,10 @@ carrier({
     emoji = "🖼️", family = "people", hub = false,
     description = "A family photo.",
     section_config = { metaJson = false },
+    form = { owner = "Who is in it", others = "Who else is in it" },
     fields = {
-        F.date("taken_on", "Taken on", { card = true, key_fact = true }),
-        F.string("place", "Place", { card = true, key_fact = true }),
+        F.date("taken_on", "Taken on", { card = true, key_fact = true, half = true }),
+        F.string("place", "Place", { card = true, key_fact = true, half = true }),
     },
 })
 
@@ -1433,6 +1471,12 @@ do
 -- FH.json. Date fields are plain {"type":"string","format":"date"} so the form
 -- stores YYYY-MM-DD; enums are labeled (`oneOf` of const and title) so the
 -- detail view shows pills; money is a non-negative number.
+--
+-- Both also say how the host's own create and edit form is laid out: `x-form` in the
+-- schema folds, pairs and hides the meta fields, `readOnly` shows what the hub writes as
+-- text, `x-editor` names a control of src/32-editors.lua, and `form` in the section
+-- config names, folds and leaves out the form's own fields. A host that does not know
+-- one of them leaves it out and shows the field as it always did.
 
 local J = FH.json
 
@@ -1449,6 +1493,18 @@ local function enum_one_of(options)
 end
 
 local property
+
+-- What the hub writes stands together at the end of the form.
+local HUB_GROUP = { "hub", "Filled in by the hub" }
+
+-- How one top-level field stands in the form, or nil.
+local function form_bits(f)
+    local bits = J.object()
+    J.set(bits, "group", f.by_hub and HUB_GROUP[1] or f.form_group)
+    J.set(bits, "width", f.half and "half" or nil)
+    J.set(bits, "hidden", f.internal)
+    return #bits.keys > 0 and bits or nil
+end
 
 local function properties_of(fields)
     local props = J.object()
@@ -1494,6 +1550,9 @@ function property(f)
     J.set(node, "minimum", f.min)
     J.set(node, "maximum", f.max)
     J.set(node, "maxLength", f.max_length)
+    J.set(node, "readOnly", f.by_hub)
+    J.set(node, "x-editor", f.editor and "plugin:" .. FH.NAME .. ":" .. f.editor or nil)
+    J.set(node, "x-form", form_bits(f))
 
     if t == "enum" then
         J.set(node, "oneOf", enum_one_of(f.options))
@@ -1516,16 +1575,52 @@ end
 
 -- The carrier's MetaSchema as JSON text.
 function FH.schema.build(spec)
+    local groups, by_hub = {}, false
+    local function group(one)
+        local node = J.object()
+        J.set(node, "key", one[1])
+        J.set(node, "title", one[2])
+        groups[#groups + 1] = node
+    end
+    for _, one in ipairs(spec.form.groups or {}) do group(one) end
+    for _, f in ipairs(spec.fields) do by_hub = by_hub or f.by_hub end
+    if by_hub then group(HUB_GROUP) end
+    local form = J.object()
+    if #groups > 0 then J.set(form, "groups", J.array(groups)) end
+    -- What no field names stays, and is folded away.
+    J.set(form, "extra", "more")
+
     local root = J.object()
     J.set(root, "type", "object")
+    J.set(root, "x-form", form)
     J.set(root, "properties", properties_of(spec.fields))
     return J.encode(root)
 end
 
--- The carrier's SectionConfig as JSON text, or "" when it has none.
+-- How the form's own fields stand: what matters is called what it means here, and the rest is under
+-- "More fields". Where something is filled in, the host shows it there even when it is "off".
+local function form_config(spec)
+    local form, more, off = spec.form, { state = "more" }, { state = "off" }
+    local fields = {
+        owner = { label = form.owner, state = form.owner_state },
+        groups = form.others and { label = form.others } or more,
+        tags = more, category = more,
+    }
+    if spec.kind == "group" then
+        fields.url = off
+    elseif spec.kind == "note" then
+        if not form.dates then fields.startDate, fields.endDate = off, off end
+    else
+        fields.notes, fields.series = more, more
+    end
+    return { title = "Details", fields = fields }
+end
+
+-- The carrier's SectionConfig as JSON text.
 function FH.schema.section_config(spec)
-    if spec.section_config == nil then return "" end
-    return J.encode(spec.section_config)
+    local config = FH.util.copy(spec.section_config or {})
+    config.form = form_config(spec)
+    return J.encode(config)
 end
 end
 
@@ -11572,7 +11667,7 @@ local COMMON_SLOTS = {
     "custom_header", "custom_detail_title", "custom_detail_description", "custom_card_title",
     "custom_card_description", "custom_detail_footer", "custom_sidebar", "custom_summary",
     "custom_avatar", "custom_hover_card", "custom_panel_summary", "custom_list_header",
-    "custom_list_footer", "custom_mrql_result", "custom_entity_picker_result",
+    "custom_list_footer", "custom_mrql_result", "custom_entity_picker_result", "custom_form_guide",
 }
 local SLOTS_BY_KIND = {
     group = { "custom_own_entities" },
@@ -11867,6 +11962,10 @@ local function apply_carrier(spec, entry, tax, ledger, settings, opts)
     local ok, err = mah.db.transaction(function()
         local current = mah.db[kind.get](entry.id)
         if not current then error("the " .. kind.label .. " disappeared during setup") end
+        -- The guide above the form is newer than the rest. A host without it does not name it, and nothing is written.
+        if current.custom_form_guide == nil then
+            for i = #fields, 1, -1 do if fields[i].name == "custom_form_guide" then table.remove(fields, i) end end
+        end
         local old = ledger[lkey] or {}
         local patch = {}
         local actions = {}
@@ -13017,8 +13116,45 @@ end
 -- for_carrier
 -- ---------------------------------------------------------------------------
 
+-- One or two sentences above the create and the edit form (custom_form_guide): what fills itself in, what a field does on
+-- the hub, and the quicker way where there is one. The same text for a new entry and for an old one. `{page|words}` is a
+-- link to a page of the hub. A type with nothing to say has none.
+T.GUIDES = {
+    person = "Who lives here (role Parent, Partner or Child) can be given to-dos and is asked about on the hub. Who belongs to whom is set on {people|People}.",
+    residence = "With bin days set, {|Today} says when the bins go out.",
+    vehicle = "{|Today} reminds you of the next inspection and the next service, until an appointment is set.",
+    contract = "Fill in “Cancel by” and {|Today} reminds you in time.",
+    trip = "“Skip what repeats while we are away” stands with the trip on {|Today} once it is saved.",
+    event = "Quicker on {|Today}: type a line, such as “Theo dentist Tuesday 15:30”.",
+    project = "With a due day, {|Today} reminds you of it.",
+    todo = "Quicker on {|Today}: type a line, such as “bins out every Tuesday”.",
+    week_plan = "The {week|Week page} writes this. Plan and change the dinners there.",
+    recipe = "The {week|Week page} has a form for ingredients and steps, and can read a recipe from a link, a photo or a PDF.",
+    checklist = "Save it, then add a Todos block on its page: that is the list to tick.",
+    shopping_list = "Things are added and ticked on the {shopping|Shopping page}. Here is what it remembers.",
+    itinerary = "Start and end are the days of the trip. Write one paragraph for each day.",
+    house_manual = "Shared with a link, this page is public. Leave out what guests should not know.",
+    visit_log = "Start is the day of the visit. {|Today} reminds you of the follow-up.",
+    memory = "{memories|Memories} has a quicker form, with photos.",
+    gift_idea = "Not secret: whoever may open notes here can open this one, the person it is for as well.",
+    id_document = "Fill in “Expires on” and {|Today} reminds you in time.",
+    receipt = "Fill in “Warranty until” and {|Today} says so before it ends.",
+    contract_document = "The paper behind a contract. Costs and deadlines stand on the Contract itself.",
+    medical_record = "Treat this as private. Leave the day empty if you do not know it.",
+    keepsake = "A drawing, a school report, a certificate. Photos of a day belong in the {memories|family album}.",
+    photo = "{memories|Memories} adds several photos at once, and takes the day from each file.",
+}
+
+function H.form_guide(spec)
+    if not T.GUIDES[spec.key] then return nil end
+    local text = H.esc(T.GUIDES[spec.key]):gsub("{(%a*)|([^}]*)}", function(page, words)
+        return '<a style="text-decoration:underline" href="' .. H.HUB_URL .. (page ~= "" and "/" .. page or "") .. '">' .. words .. "</a>"
+    end)
+    return "<p>" .. text .. "</p>"
+end
+
 function T.for_carrier(spec, tax)
-    local out = {}
+    local out = { custom_form_guide = H.form_guide(spec) }
     if spec.kind == "note" and spec.shareable then
         out.custom_header = H.share_header(spec, tax)
         out.custom_sidebar = H.share_sidebar(spec, tax)
@@ -13520,6 +13656,90 @@ function T.register()
         },
         render = H.guarded(H.list_overview_render),
     })
+end
+end
+
+-- ===== src/32-editors.lua =====
+do
+-- FH.editors: the controls of the create and edit forms (mah.meta_editor).
+--
+-- A field gets one by naming it in the taxonomy (`editor`), which the schema passes on as "x-editor":
+-- "plugin:family-hub:<type>". None has a `match`, so no other category ever gets one. What a field stores is what it
+-- always stored: the rest of the hub, and the plain text field of a host without these, read the same values.
+--
+-- The host asks render() for the markup of each control and then runs its script. What only the server knows is written
+-- here as data (today, the people); public/family-hub-editors.js builds the control from that and the value.
+
+FH.editors = FH.editors or {}
+
+local E = FH.editors
+local J, esc = FH.json, FH.util.esc
+
+-- At most so many names to tap; everybody else is suggested in the text field beside them.
+E.NAMES = 12
+
+-- The help of a field without the part that tells how to write its value by hand.
+function E.hint(description)
+    return type(description) == "string" and FH.util.trim((description:gsub("%s*%(Written [^%)]*%)%s*$", ""))) or ""
+end
+
+-- Which carrier the form is for, or nil.
+function E.carrier_of(ctx, tax)
+    local bucket = tax and tax[tostring(ctx.entity_type) .. "s"]
+    for key, id in pairs(type(bucket) == "table" and bucket or {}) do
+        if tonumber(id) == tonumber(ctx.category_id) then return key end
+    end
+end
+
+-- The names for "With": those who live here to tap, and everybody to choose from while typing. Read as whoever is
+-- signed in, so nobody is offered a name they may not see. One query.
+function E.people(ctx)
+    local tax = FH.core.taxonomy()
+    local home, all = {}, {}
+    for _, p in ipairs(tax and FH.ui.people(tax) or {}) do
+        all[#all + 1] = p.short
+        if p.home and #home < E.NAMES then home[#home + 1] = p.short end
+    end
+    if #home == 0 then for i = 1, math.min(#all, E.NAMES) do home[i] = all[i] end end
+    return { of = E.carrier_of(ctx, tax), home = J.array(home), all = J.array(all), turns = FH.rules.TURNS, everybody = FH.rules.ALL_OF_US }
+end
+
+local function today() return { today = mah.util.today() } end
+
+-- { type, label, description, what the script gets besides the value }
+E.LIST = {
+    { "day", "Day", "A date, with Today, Tomorrow, Saturday and In a week to tap.", today },
+    { "clock", "Time of day", "A time as HH:MM, and a word when something ends on the next day." },
+    { "people", "With whom", "The people at home to tap, all of us, taking turns, and anybody else as text.", E.people },
+    { "days", "Several days", "Days to add and take out, stored as 2026-12-23, 2026-12-30.", today },
+    { "weekdays", "Weekdays", "Seven weekdays to switch on and off." },
+    { "stars", "Stars", "One to five stars, or none." },
+    { "lines", "A list", "One thing on each line, stored with semicolons." },
+}
+
+function E.render(ctx, data)
+    local hint = E.hint(type(ctx.schema) == "table" and ctx.schema.description)
+    local id = tostring(ctx.editor_id or "fh-ed") .. "-hint"
+    return '<div class="fh-ed"' .. (data and " data-fh='" .. esc(J.encode(data)) .. "'" or "") .. "></div>"
+        .. (hint ~= "" and '<p class="fh-ed__hint" id="' .. esc(id) .. '">' .. esc(hint) .. "</p>" or "")
+end
+
+-- Called from init(). A host without mah.meta_editor shows its own fields.
+function E.register()
+    if not mah.meta_editor then return end
+    for _, one in ipairs(E.LIST) do
+        mah.meta_editor({
+            type = one[1], label = one[2], description = one[3],
+            -- The help stands below the control, and a value that a control cannot read stays in it as text, so the way
+            -- back to the plain field is not needed.
+            ui = { layout = "inline", hide_description = true, allow_raw_toggle = false },
+            scripts = { "family-hub-editors.js" }, styles = { "family-hub-editors.css" },
+            render = function(ctx)
+                FH.begin()
+                return E.render(ctx, one[4] and one[4](ctx))
+            end,
+        })
+    end
 end
 end
 
@@ -58476,6 +58696,7 @@ function init()
     end)
 
     FH.templates.register()
+    FH.editors.register()
     FH.actions.register()
     FH.hub.register()
     FH.week.register()

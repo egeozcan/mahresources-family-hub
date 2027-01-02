@@ -99,6 +99,12 @@ prints the current table.
   list header overview only.
 - Photo detail adds one `[similar]`.
 
+## The forms
+
+Each control of a create or edit form is asked for once when the form opens: one call into the plugin VM for each. A to-do
+has four of them, an event five, a shopping list four, other types none or one. Only "With" (to-do, event, trip) runs a query, the people, one
+page of 100 at most. Typing and choosing ask the server nothing.
+
 ## The Memories page
 
 On this day takes two queries (memories and photos of these days), and a third one when a photo

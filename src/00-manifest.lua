@@ -10,7 +10,7 @@
 plugin = {
     name = "family-hub",
     label = "Family hub",
-    version = "0.4.0",
+    version = "0.5.0",
     description = "Household taxonomy, templates and an overview hub for family notes, documents and plans",
     api_version = 1,
     capabilities = { "db:read", "db:write", "kv", "api", "pages", "render", "inject" },
@@ -39,7 +39,7 @@ FH = FH or {}
 -- generated templates (money formatting, the `tz=` of the built-in age format),
 -- so changing them means editing this file and re-running setup.
 FH.NAME = "family-hub"
-FH.VERSION = "0.4.0"
+FH.VERSION = "0.5.0"
 FH.CURRENCY = "EUR"
 FH.TZ = "Europe/Berlin"
 
