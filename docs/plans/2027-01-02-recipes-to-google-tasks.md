@@ -58,5 +58,25 @@ Ticks that come back from Google Tasks, days for the tasks, another list, and se
 - [x] Setting, op and buttons, with Lua tests
 - [x] The script, with end-to-end tests
 - [x] README, user guide, architecture, and this plan
-- [ ] All suites again, commit and push
-- [ ] Review
+- [x] All suites again, commit and push
+- [x] Review
+
+## Review
+
+What is there does what "Done means" says, in `tests/lua/from_recipes_test.lua` and `tests/e2e/google-tasks.spec.ts`. What came up on the way:
+
+- **The accounts window asked each time which account it is.** Google's script does that unless it is given an empty `prompt`. It is now, and Google asks only where it has to.
+- **The message covered the button that goes on from there.** On a phone with many recipes the two buttons stick to the lower edge, and so does "9 of 27 are in Google Tasks." While such a message shows, the buttons stand above it.
+- **The items of a plan carry a field besides their lines**, with which the browser gets an object and no list. The op copies the lines.
+- **Two entries on one day of the month calendar** had links of 19.5 pixels, right above each other. That was there before, and the accessibility spec found it only in weeks when its dates fall into the month that is shown. They are 24 pixels high now, and the spec goes to that month.
+
+One test fails when the whole suite runs, before this change as after it, and passes alone: `week.spec.ts`, "the day chosen for a daily chore goes for all of
+its menu". The page needs more than the ten seconds the test gives it. Why is not known yet.
+
+Google's own script was tried as well, outside the repository and with made-up answers of Google: closing the window, refusing, and giving access do what the specs say.
+
+Not tried, because it needs somebody's account and client ID:
+
+- Signing in and sending to the real Google Tasks.
+- Whether Google takes the address of a given hub as an "Authorized JavaScript origin". It wants https and a public domain name.
+- How many tasks a minute Google takes. Its page on limits speaks of 30 writes a minute and user, so more than two or three recipes at once may have to wait for up to a minute.
