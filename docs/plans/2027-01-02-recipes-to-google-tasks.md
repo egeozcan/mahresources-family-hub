@@ -70,8 +70,10 @@ What is there does what "Done means" says, in `tests/lua/from_recipes_test.lua` 
 - **The items of a plan carry a field besides their lines**, with which the browser gets an object and no list. The op copies the lines.
 - **Two entries on one day of the month calendar** had links of 19.5 pixels, right above each other. That was there before, and the accessibility spec found it only in weeks when its dates fall into the month that is shown. They are 24 pixels high now, and the spec goes to that month.
 
-One test fails when the whole suite runs, before this change as after it, and passes alone: `week.spec.ts`, "the day chosen for a daily chore goes for all of
-its menu". The page needs more than the ten seconds the test gives it. Why is not known yet.
+One test failed when the whole suite ran, before this change as after it, and passed alone: `week.spec.ts`, "the day chosen for a daily chore goes for all of
+its menu". It was the last of its file, looks at a week more than a year ahead, and met some fifty series there that the tests before it had left. With these the server takes
+five seconds for that week, and the browser more than two to put the page in place (`importNode` in `refresh`), so the message came after the ten seconds of the
+test. It is the first of its file now. The page itself is as it was: this week's takes the server less than a second in the same hub.
 
 Google's own script was tried as well, outside the repository and with made-up answers of Google: closing the window, refusing, and giving access do what the specs say.
 
