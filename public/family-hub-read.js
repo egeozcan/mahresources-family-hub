@@ -1040,7 +1040,8 @@
           sessionStorage.setItem(SEEN, '1');
           const all = page().querySelectorAll('.fh-read-entry').length;
           const open = questions();
-          if (all) setTimeout(() => tell(`${all === 1 ? '1 entry' : `${all} entries`} to check${open ? `, ${open === 1 ? '1 question' : `${open} questions`}` : ''}.`), 700);
+          // Not over what has been said meanwhile: `tell` clears it.
+          if (all) speaking = setTimeout(() => tell(`${all === 1 ? '1 entry' : `${all} entries`} to check${open ? `, ${open === 1 ? '1 question' : `${open} questions`}` : ''}.`), 700);
         }
       } catch { /* a browser that keeps nothing */ }
       showFix();
