@@ -1,7 +1,8 @@
 /**
  * The create and edit forms of the host as the hub lays them out (src/12-schema.lua) and with its controls
  * (src/32-editors.lua, public/family-hub-editors.js). The one thing that must never break: opening a form and saving it
- * changes nothing. Skips itself on a host without form layouts.
+ * changes nothing. A host without form layouts shows one long form, in which the controls do the same; the tests of the
+ * layout skip themselves there.
  */
 import { test, expect, request, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
@@ -30,7 +31,8 @@ test.beforeAll(async ({ browser }) => {
   await page.goto(NEW.note + tax.notes.todo);
   laidOut = (await page.getByTestId('form-more-fields').count()) > 0;
 });
-test.beforeEach(() => test.skip(!laidOut, 'this binary has no form layouts'));
+test.beforeEach(() => test.skip(!tax, 'this binary lacks the host APIs'));
+const needsLayout = () => test.skip(!laidOut, 'this binary has no form layouts');
 test.afterAll(async () => {
   await ctx?.close();
   await hub?.stop();
@@ -40,6 +42,9 @@ const field = (on: Page, key: string): Locator => on.locator(`[data-field-path="
 /** The text field for somebody who is not among the names. */
 const other = (within: Locator) => within.locator('input[type=text]');
 const pressed = (within: Locator) => within.locator('[aria-pressed="true"]').allTextContents();
+
+/** Opens a folded part of the form, where there are any. */
+const unfold = async (on: Page, title: string) => { if (laidOut) await on.getByText(title).click(); };
 
 /** Opens a form and waits until each control of the hub has taken the place of its field. */
 async function form(on: Page, path: string): Promise<void> {
@@ -138,6 +143,7 @@ test('an entry with nothing in it stays empty, and so does what a control cannot
 // ---- The layout ----------------------------------------------------------------
 
 test('a new to-do asks for what matters, and nothing the hub writes can be typed', async ({ browser }) => {
+  needsLayout();
   const phone = await browser.newContext({ baseURL: hub.baseURL, storageState: await hub.admin.ctx.storageState(), viewport: { width: 390, height: 844 } });
   const on = await phone.newPage();
   await form(on, NEW.note + tax!.notes.todo);
@@ -165,6 +171,7 @@ test('a new to-do asks for what matters, and nothing the hub writes can be typed
 });
 
 test('start and end are asked for where they mean something', async () => {
+  needsLayout();
   for (const [key, shown] of [['itinerary', true], ['visit_log', true], ['todo', false], ['recipe', false]] as const) {
     await form(page, NEW.note + tax!.notes[key]);
     await expect(page.locator('input[name=startDate]'), key).toBeVisible({ visible: shown });
@@ -198,7 +205,7 @@ test('a to-do made with the controls is stored as the hub reads it', async () =>
   await other(who).pressSequentially('Helga, Tom');
   await expect(other(who)).toHaveValue('Helga, Tom');
 
-  await page.getByText('More about repeating').click();
+  await unfold(page, 'More about repeating');
   const skips = field(page, 'skips');
   await skips.locator('input').fill('2027-03-18');
   await skips.getByRole('button', { name: 'Add' }).click();
@@ -222,7 +229,7 @@ test('a to-do made with the controls is stored as the hub reads it', async () =>
   await who.getByRole('button', { name: 'All of us' }).click();
   expect(await pressed(who)).toEqual(['All of us']);
   await expect(other(who)).toHaveValue('');
-  await page.getByText('More about repeating').click();
+  await unfold(page, 'More about repeating');
   await skips.getByRole('button', { name: 'Take out Thu, 11 Mar 2027' }).click();
   await expect(skips.getByRole('button', { name: 'Take out Thu, 18 Mar 2027' })).toBeFocused();
   await field(page, 'time').getByRole('button', { name: 'No time' }).click();
@@ -301,7 +308,7 @@ test('bin days, stars and lists', async () => {
 
   const list = await make('note', 'shopping_list', { often: 'Milk; Bread' }, 'Big shop');
   await form(page, `/note/edit?id=${list}`);
-  await page.getByText('What is offered and what is at home').click();
+  await unfold(page, 'What is offered and what is at home');
   const often = field(page, 'often').getByRole('textbox');
   await expect(often).toHaveValue('Milk\nBread');
   await expect(field(page, 'often')).not.toContainText('semicolons');
@@ -388,6 +395,7 @@ test('an editor gets the same form, and somebody limited only the names they may
 });
 
 test('axe: the forms, with everything open, on a laptop and on a phone', async ({ browser }) => {
+  needsLayout(); // the long form has colours too faint for axe, which are the host's
   const todo = await make('note', 'todo', { status: 'done', due: s.today, time: '09:00', repeats: 'weekly', with: 'in turns with Robin, Sam', skips: `${addDays(s.today, 7)}, 2020-01-01, some day`, done_by: 'Alex', rounds: '2026-12-20' }, 'For axe');
   const odd = await make('note', 'todo', { due: 'next spring', time: 'late' }, 'Odd for axe');
   for (const width of [1280, 390]) {
