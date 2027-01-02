@@ -2430,6 +2430,7 @@ local PAGE = { [[
 .fh-fields[hidden],.fh-fields>[hidden]{display:none}.fh-capture__as+.fh-fields{margin-top:.6rem}.fh-fields__wide{grid-column:1/-1}.fh-fields__wide .fh-kinds{margin:0}
 .fh-item__meta{font-size:.875rem}
 .fh-item{align-items:center}
+.fh-month__day a{line-height:1.5rem}
 .fh-hub .fh-item__main a{display:inline-block;box-sizing:border-box;min-height:2.75rem;padding:.65rem 0}
 .fh-item__actions{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;margin-left:auto}
 .fh-item--late .fh-item__main{font-weight:600}
