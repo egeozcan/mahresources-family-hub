@@ -9,7 +9,7 @@ local M = {}
 local BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
 -- opts: without_saved_queries (an old host), without_blocks (one that cannot write
--- note blocks), fail_patch_for (carrier name),
+-- note blocks), without_form_guide (a host before custom_form_guide), fail_patch_for (carrier name),
 -- mrql (function answering mah.db.mrql_query)
 -- state.agent.run(task, given, answer) runs a task of mah.agent as the host does; state.pages is what mah.http finds.
 function M.new(opts)
@@ -103,6 +103,8 @@ function M.new(opts)
       local row = deep_copy(o)
       row.id = id
       if store == "note_type" then row.apply_templates_to_shares = false end
+      -- A host that has the guide above its forms names it, empty or not.
+      if store ~= "tag" and not opts.without_form_guide then row.custom_form_guide = row.custom_form_guide or "" end
       state.stores[store][id] = row
       return { id = id, name = row.name }
     end

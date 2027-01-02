@@ -41,7 +41,7 @@ local COMMON_SLOTS = {
     "custom_header", "custom_detail_title", "custom_detail_description", "custom_card_title",
     "custom_card_description", "custom_detail_footer", "custom_sidebar", "custom_summary",
     "custom_avatar", "custom_hover_card", "custom_panel_summary", "custom_list_header",
-    "custom_list_footer", "custom_mrql_result", "custom_entity_picker_result",
+    "custom_list_footer", "custom_mrql_result", "custom_entity_picker_result", "custom_form_guide",
 }
 local SLOTS_BY_KIND = {
     group = { "custom_own_entities" },
@@ -336,6 +336,10 @@ local function apply_carrier(spec, entry, tax, ledger, settings, opts)
     local ok, err = mah.db.transaction(function()
         local current = mah.db[kind.get](entry.id)
         if not current then error("the " .. kind.label .. " disappeared during setup") end
+        -- The guide above the form is newer than the rest. A host without it does not name it, and nothing is written.
+        if current.custom_form_guide == nil then
+            for i = #fields, 1, -1 do if fields[i].name == "custom_form_guide" then table.remove(fields, i) end end
+        end
         local old = ledger[lkey] or {}
         local patch = {}
         local actions = {}
