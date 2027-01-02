@@ -29,6 +29,12 @@ plugin = {
             label = "Auto-categorize photos",
             default = false,
         },
+        -- No secret: it names the household's own client at Google to the browser. Without it there is no button for Google Tasks.
+        {
+            name = "google_client_id",
+            type = "string",
+            label = "Google client ID, to send recipes to Google Tasks (see the README)",
+        },
     },
 }
 
@@ -2430,6 +2436,7 @@ local PAGE = { [[
 .fh-fields[hidden],.fh-fields>[hidden]{display:none}.fh-capture__as+.fh-fields{margin-top:.6rem}.fh-fields__wide{grid-column:1/-1}.fh-fields__wide .fh-kinds{margin:0}
 .fh-item__meta{font-size:.875rem}
 .fh-item{align-items:center}
+.fh-month__day a{line-height:1.5rem}
 .fh-hub .fh-item__main a{display:inline-block;box-sizing:border-box;min-height:2.75rem;padding:.65rem 0}
 .fh-item__actions{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;margin-left:auto}
 .fh-item--late .fh-item__main{font-weight:600}
@@ -13685,6 +13692,8 @@ do
 --   button[data-fh-tick-all]     ticks all of these in its form, or none
 --   [data-lightbox-item]         a picture, opened in the host's viewer
 --   [data-fh-print]              a button that prints the page once its pictures are there
+--   button[data-fh-google="client"]  sends the recipes that are ticked in its form, or the one of its
+--                                data-fh-google-recipe, to Google Tasks (public/family-hub-google.js)
 --   #fh-live                     replaced by a fresh render after a successful op
 --
 -- The ops are in FH.actions (src/36-actions.lua and the page files). Pages read
@@ -13930,7 +13939,7 @@ end
 
 -- The status line of a page, and the script. The line is outside #fh-live, so a
 -- message survives the render that follows an action.
-local function foot(photo_category, principal, reads)
+local function foot(photo_category, principal, reads, google)
     local user = principal and U.positive_int(principal.userId)
     return '<div class="fh-toast" id="fh-toast" hidden><p id="fh-status" role="status" aria-live="polite"></p>'
         .. '<span id="fh-choices" class="fh-choices" hidden></span><button type="button" class="fh-btn" id="fh-offer" hidden></button>'
@@ -13941,6 +13950,7 @@ local function foot(photo_category, principal, reads)
         .. (photo_category and (' data-photo-category="' .. U.int(photo_category) .. '"') or "") .. (principal and U.positive_int(principal.scopeGroupId) and ' data-limited="' .. U.int(U.positive_int(principal.scopeGroupId)) .. '"' or "")
         .. (user and (' data-user="' .. U.int(user) .. '"') or "") .. " defer></script>"
         .. (reads and '<script src="' .. U.ROOT .. "/public/family-hub-read.js?v=" .. FH.VERSION .. '" defer></script>' or "")
+        .. (google and '<script src="' .. U.ROOT .. "/public/family-hub-google.js?v=" .. FH.VERSION .. '" defer></script>' or "")
 end
 
 -- Renders one page. page:
@@ -13951,7 +13961,7 @@ end
 --   after     function(env) -> html after the live part, rendered once
 -- env: { ctx, tax, today, query, people, can_write, is_admin, status }
 -- Whatever shows a button that asks an AI, or something that was read, sets env.reads: the page then loads
--- public/family-hub-read.js.
+-- public/family-hub-read.js. So does env.google with the button for Google Tasks.
 function U.page(ctx, page)
     FH.begin()
     local function wrap(html) return css() .. '<div class="fh-hub">' .. html .. "</div>" end
@@ -13985,7 +13995,7 @@ function U.page(ctx, page)
         .. head
         .. '<div id="fh-live">' .. html .. "</div>"
         .. (page.after and page.after(env) or "")
-        .. foot(FH.core.carrier_id(tax, "photo"), ctx and type(ctx.principal) == "table" and ctx.principal or nil, env.reads))
+        .. foot(FH.core.carrier_id(tax, "photo"), ctx and type(ctx.principal) == "table" and ctx.principal or nil, env.reads, env.google))
 end
 
 -- A positive whole number from a query parameter or a form value, or nil.
@@ -32415,7 +32425,7 @@ local function pick_html(view)
     local shop = W.shop_action(row.id, "Put its ingredients on the list", row.name)
     return U.section("pick", "Which day for " .. row.name .. "?", (mark ~= "" and '<p class="fh-actions">' .. mark .. "</p>" or "")
         .. '<div class="fh-actions" role="group" aria-label="Day">' .. table.concat(days) .. "</div>"
-        .. '<p class="fh-muted">Or without a day:</p><p class="fh-actions">' .. shop .. "</p>")
+        .. '<p class="fh-muted">Or without a day:</p><p class="fh-actions">' .. shop .. FH.from_recipes.google_html(view.env, row.id) .. "</p>")
 end
 
 -- ---------------------------------------------------------------------------
@@ -57595,6 +57605,7 @@ do
 --   FH.from_recipes.html(env)            the panel, or ""
 --   FH.from_recipes.read(text), .text(picks), .url(picks, got)
 --   FH.from_recipes.sum_up(env, picks, o)   what they need, as { rows, dishes, bare, found }
+--   FH.from_recipes.google_html(env, id)    the button that sends what is ticked, or the recipe with this id, to Google Tasks
 
 FH.from_recipes = {}
 local F = FH.from_recipes
@@ -57678,8 +57689,15 @@ function F.link_html(env)
     return ways ~= "" and '<div class="fh-actions fh-from-recipes">' .. ways .. "</div>" .. U.go_on_html("needs", "Go on with the recipes from before") or ""
 end
 
-local function count_button(id, label, words)
-    return '<div class="fh-stay"><button type="submit" class="fh-btn fh-btn--main" id="' .. id .. '"' .. data("data-fh-count", words) .. ">" .. esc(label) .. "</button></div>"
+local function count_button(id, label, words, more)
+    return '<div class="fh-stay"><button type="submit" class="fh-btn fh-btn--main" id="' .. id .. '"' .. data("data-fh-count", words) .. ">" .. esc(label) .. "</button>" .. (more or "") .. "</div>"
+end
+-- Her browser sends it, with her own account at Google (public/family-hub-google.js). Nothing of that account gets here.
+function F.google_html(env, id)
+    local client = FH.util.trim(tostring(mah.get_setting("google_client_id") or ""))
+    if client == "" or not env.can_write then return "" end
+    env.google = true
+    return '<button type="button" class="fh-btn" data-fh-google="' .. esc(client) .. '"' .. (id and ' data-fh-google-recipe="' .. U.int(id) .. '"' or "") .. ">Send to Google Tasks</button>"
 end
 local PICKED = { name = "picks[]", none = "Show what they need", one = "Show what it needs", many = "Show what the # need" }
 local LISTED = { name = "keys[]", none = "Put them on the list", one = "Put 1 thing on the list", many = "Put # things on the list" }
@@ -57752,12 +57770,11 @@ local function picker_html(env)
         .. '<form id="from-recipes-form" data-fh-form="recipes_need" autocomplete="off">' .. (got ~= "" and hidden("got", got) or "")
         .. (#rows + #others > W.FIND_FROM and U.field("picks-find", "Find a recipe", U.input("picks-find", "find", "search", "", 'data-fh-find="' .. lists .. '" autocomplete="off" maxlength="60"')) .. '<p class="fh-muted" id="picks-find-says" role="status"></p>' or "")
         .. part("picks-planned", "Planned", rows) .. part("picks-others", #rows > 0 and "Other recipes" or "Recipes", others)
-        .. count_button("from-recipes-go", counted(PICKED, ticked), PICKED) .. "</form>" .. close)
+        .. count_button("from-recipes-go", counted(PICKED, ticked), PICKED, F.google_html(env)) .. "</form>" .. close)
 end
 
--- What is ticked: `picks` with days and ids, and `eat_12` for how many that one is; or `needs` as in the address. Leads to the list.
-A.op("recipes_need", function(args)
-    if args.needs then return { goto_url = F.url(F.read(args.needs), args.got) } end
+-- What is ticked: `picks` with days and ids, and `eat_12` for how many that one is.
+local function ticked_in(args)
     local picks = {}
     for _, one in ipairs(type(args.picks) == "table" and args.picks or {}) do
         one = tostring(one)
@@ -57767,7 +57784,44 @@ A.op("recipes_need", function(args)
     if #picks > F.MOST then A.fail("Twenty recipes at most in one go.") end
     picks = F.read(table.concat(picks, "."))
     if #picks.days + #picks.others == 0 then A.fail("Tick a recipe first.") end
-    return { goto_url = F.url(picks, args.got) }
+    return picks
+end
+
+-- What is ticked, or `needs` as in the address. Leads to the list.
+A.op("recipes_need", function(args)
+    return { goto_url = F.url(args.needs and F.read(args.needs) or ticked_in(args), args.got) }
+end)
+
+-- What is ticked, for Google Tasks: { tasks = { { title, items } }, bare = { names } }. All that a recipe says, each recipe on
+-- its own: what is at home or on the list is a matter of the hub's own list, which stays as it is.
+A.op("recipes_tasks", function(args, env)
+    local picks, all, tasks, bare = ticked_in(args), W.weeks_shown(env), {}, {}
+    local function put(title, items)
+        local lines = {}
+        for i, item in ipairs(items) do lines[i] = FH.amounts.uncut(item) end
+        if #lines > 0 then tasks[#tasks + 1] = { title = title, items = lines } end
+    end
+    local function lacks(name) if not FH.util.contains(bare, name) then bare[#bare + 1] = name end end
+    for _, one in ipairs(planned(env, all)) do
+        if FH.util.contains(picks.days, one.iso) then
+            put(one.dish, all.items[one.dish:lower()])
+            for _, recipe in ipairs(one.read.empty) do lacks(recipe.name) end
+        end
+    end
+    local ids = {}
+    for _, one in ipairs(picks.others) do ids[one.id] = true end
+    local notes = W.read_recipes(ids)
+    for _, one in ipairs(picks.others) do
+        local note = notes[one.id]
+        if note and note.note_type_id == FH.core.carrier_id(env.tax, "recipe") then
+            local items = W.needed(note, { eaters = { [note.id] = one.eat }, times = {} })
+            put(note.name, items)
+            if #items == 0 then lacks(note.name) end
+        end
+    end
+    if #tasks == 0 and #bare > 0 then A.fail(S.names(bare) .. (#bare == 1 and " has" or " have") .. " no ingredients yet.") end
+    if #tasks == 0 then A.fail("These are not planned any more, or the recipes are gone. Reload the page.") end
+    return { tasks = tasks, bare = #bare > 0 and bare or nil, unwritten = true }
 end)
 
 -- ---------------------------------------------------------------------------
@@ -58168,11 +58222,14 @@ A.op("recipes_shop", function(args, env)
     return out
 end)
 
+-- What went wrong stays in view at the lower edge. The button that goes on from there stands above it then.
 FH.css.add([[
 .fh-from-recipes{margin:.5rem 0 0}
 .fh-pick>li{display:flex;align-items:center;gap:.25rem .75rem;flex-wrap:wrap;border-top:1px solid var(--fh-line)}.fh-pick>li:first-child{border-top:0}.fh-pick>li[hidden]{display:none}.fh-pick .fh-check{flex:1 1 12rem;min-width:0}
 .fh-pick__many{display:flex;align-items:center;gap:.4rem;margin:0 0 .35rem 2rem}.fh-hub .fh-pick__many .fh-input{width:4.25rem;margin:0}.fh-pick>li:not(:has(:checked)) .fh-pick__many{display:none}
 .fh-stay{position:sticky;bottom:0;z-index:2;background:var(--fh-surface);padding:.5rem 0;margin:.5rem 0 0;border-top:1px solid var(--fh-line)}.fh-stay .fh-btn{width:100%}@media (min-width:40rem){.fh-stay .fh-btn{width:auto}}form:has(>.fh-stay) :is(input,a,button,summary){scroll-margin-bottom:5rem}
+.fh-stay:has(>[data-fh-google]){display:flex;flex-wrap:wrap;gap:.5rem}.fh-stay:has(>[data-fh-google]) .fh-btn{flex:1 1 auto}@media (min-width:40rem){.fh-stay:has(>[data-fh-google]) .fh-btn{flex:none}}form:has([data-fh-google]) :is(input,a,button,summary){scroll-margin-bottom:8rem}
+.fh-hub:has(.fh-toast--bad:not([hidden])) .fh-stay:has(>[data-fh-google]){bottom:7rem}
 #from-recipes .fh-check>span,#recipe-needs-form .fh-check>span{flex:1;min-width:0}#recipe-needs>.fh-actions{margin:0 0 .75rem}
 .fh-hub .fh-need__for{margin:0 0 .5rem;padding:0;list-style:none}.fh-need__for li{display:inline}.fh-need__for .fh-muted{white-space:nowrap}.fh-need__for li:not(:last-child)::after{content:" · "}
 .fh-hub .fh-need__none{border-top:1px solid var(--fh-line);padding-top:.5rem;margin-bottom:.75rem}.fh-hub .fh-need__none p{margin:.25rem 0;font-size:1rem}.fh-need__bare{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.25rem .75rem;padding:.25rem 0}.fh-need__bare .fh-actions{margin:0}.fh-need__none>.fh-actions{margin:.6rem 0 0}

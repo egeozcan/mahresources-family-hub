@@ -116,7 +116,7 @@ A letter or a message can be pasted as it is. The greeting and "Kind regards, Mr
 
 ## Undo
 
-Changes to your plans, dinners, shopping and memories offer Undo. Starting or putting away a shopping list, and deleting a photo for good, do not. When you type the next line, the message shrinks to its Undo with a few words of what it takes back.
+Changes to your plans, dinners, shopping and memories offer Undo. Starting or putting away a shopping list, and deleting a photo for good, do not. What you sent to Google Tasks is deleted there. When you type the next line, the message shrinks to its Undo with a few words of what it takes back.
 
 After you have answered "Whose job is it?" in the message, Undo takes the name back and "Remove it" the whole entry.
 
@@ -413,6 +413,18 @@ One list for the household. Type `milk, bread, eggs` to add three items, tick th
 - "From recipes" beside the field shows your recipes, the planned ones first with their day. Tick some, say for how many each is, and "Show what they need" adds it all up into one list: carrots of three dishes are one line that names all three.
 - What is on the list already is said on its line, and what is usually at home is not ticked. "Put 14 things on the list" adds the rest, with one Undo.
 - A recipe without ingredients can be read from its link, or read or suggested by the AI, without leaving the list. What the AI suggests and somebody at home must not eat is not ticked. What was read can be written into the recipe at the same time.
+
+**To Google Tasks**
+
+The button is there once an administrator has [set it up](../README.md#recipes-to-google-tasks).
+
+- Under "From recipes", tick some, say for how many each is, and press "Send to Google Tasks" beside "Show what they need". Each recipe becomes a task in your list "Shopping", with its ingredients as subtasks in their order. When you have no list of that name yet, it is created.
+- All ingredients go, also salt and what is usually at home, and one that two recipes need is in both. The hub's own list does not change.
+- "Plan it" at a recipe has the same button for that recipe alone, with the amounts as they are written.
+- Google asks in a window of its own which account it is and whether the hub may add to your tasks. That holds for about an hour, or until you leave the page.
+- The button counts while it sends. Google takes only so many in a minute; then it says "Waiting for Google" and goes on by itself. Stay on the page until the message says that they are there.
+- When the connection is lost midway, the message says how many are there, and "Send the rest" goes on with the others. The one that was on its way may be there twice.
+- Sending a recipe again adds it a second time. A recipe without ingredients is not sent, and the message names it.
 
 What you bought before is one tap away, first what you bought more than once. The list is an ordinary Shopping List note with a Todos block, so it also opens and ticks as a note.
 

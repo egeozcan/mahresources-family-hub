@@ -6,7 +6,7 @@
 import { test, expect, Page, BrowserContext } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { startHub, Hub } from '../fixtures/hub';
-import { prepare, seedHousehold, seedTagged, signedIn, HUB_PATH, Seeded } from '../fixtures/hub-data';
+import { addDays, prepare, seedHousehold, seedTagged, signedIn, HUB_PATH, Seeded } from '../fixtures/hub-data';
 
 let hub: Hub;
 let seeded: Seeded | undefined;
@@ -54,6 +54,15 @@ test('the hub has no serious or critical axe violations', async () => {
 test('the upcoming page has none either', async () => {
   await page.goto(`${HUB_PATH}/upcoming`);
   await expect(page.locator('#coming-up')).toBeVisible();
+  const found = await violations(page);
+  expect(found, describeViolations(found)).toEqual([]);
+});
+
+test('two things on one day of the month have room for a finger each', async () => {
+  // The passport and the service of the car, whatever month that day is in.
+  const day = addDays(seeded!.today, 20);
+  await page.goto(`${HUB_PATH}?month=${day.slice(0, 7)}`);
+  await expect(page.locator(`.fh-month [data-date="${day}"] a`)).toHaveCount(2);
   const found = await violations(page);
   expect(found, describeViolations(found)).toEqual([]);
 });

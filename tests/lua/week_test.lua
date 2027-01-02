@@ -107,6 +107,7 @@ local people = {
   { id = 502, name = "Lena <b>Example</b>", entity_type = "group", categoryId = tax.groups.person, meta = {} },
 }
 mah = {
+  get_setting = function() end,
   html_escape = function(s) return (s:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;")) end,
   log = function() end,
   kv = { get = function() return 7 end },

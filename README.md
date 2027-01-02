@@ -97,6 +97,7 @@ Before you press Add, the box shows how it read the line, and you can correct it
 - **People** says who belongs to whom: parents, partners, grandparents, friends, the babysitter. The hub asks one short question at a time and works out the rest, such as whose sister Lena is.
 - **Memories** saves a sentence, the people in it and photos in one step, and brings them back: on this day in other years, in an album by month, and as a printed year.
 - **Reading with AI** (optional) takes a photo or a PDF of a letter from school, an appointment card, a business card, a receipt or a page of a cookbook, and makes of it what you would have typed. You see and press Send for each thing that goes to the AI, and nothing it answers is saved before you have checked it.
+- **Google Tasks** (optional) gets your recipes in one press: each is a task in the list "Shopping", with all its ingredients as subtasks.
 
 ![The Week page: seven days, one row per person, a dinner a day](docs/screenshots/week.jpg)
 
@@ -132,6 +133,17 @@ This part is off until an administrator allows it, and the rest of the hub does 
 - **Nothing goes out by itself.** Each time, a window of mahresources shows all that is sent and to whom, and only its Send button sends it. The plugin cannot press it.
 - **Nothing is saved by itself.** What was read stands on a page with the words it was read from. You tick, change and save, and one Undo takes back all of it.
 - **As little as it takes.** Along with a letter go the first names of the family and their roles; where two share a first name, their full names. No birthdays, numbers, addresses or health details go along; what a suggested recipe has to leave out goes as the food alone.
+
+### Recipes to Google Tasks
+
+"Send to Google Tasks" stands under "From recipes" on the Shopping page and, for a single recipe, under "Plan it". Everybody uses their own Google account and signs in there in Google's window. The buttons are there once an administrator has given the hub a client ID, which Google has free of charge:
+
+1. Open the [Google Cloud console](https://console.cloud.google.com/), create a project, and enable the "Google Tasks API" in its API library.
+2. Set up the consent screen for external users and publish the app, so that it is "In production". While it is in "Testing", only the people you list there can sign in, and each access ends after seven days. Google need not verify the app for a family, but everybody sees the warning "Google hasn't verified this app" the first time and goes on from there ("Advanced").
+3. Create an OAuth client of the type "Web application". Under "Authorized JavaScript origins" goes the address of your mahresources without a path, such as `https://hub.example.org`. Google takes https addresses with a public domain name, and `http://localhost` with its port to try it out, but no IP address. It needs no redirect address.
+4. Copy the client ID, which ends in `.apps.googleusercontent.com`, into "Google client ID" in the settings of the plugin, on the plugin page of mahresources, and save. The client secret is not needed.
+
+Google can take some minutes, sometimes hours, to know a new client. To turn the feature off, empty the setting.
 
 [docs/using-the-hub.md](docs/using-the-hub.md) describes each page in detail.
 
@@ -191,6 +203,7 @@ Setup is idempotent. Run it again after updating the plugin. Setup records the p
 | Plugin pages, sidebar injection, kv, plugin API | The hub and its pages, the ops behind their buttons, the sidebar block, the ledger, setup and reset. |
 | AI requests (`mah.agent`), optional | Reading a letter, a card, a recipe or a list, a suggested recipe, ideas for dinners. |
 | Outbound HTTP (`mah.http`), optional | The page of a recipe, when somebody asks for it. |
+| Plugin settings | "Auto-categorize photos", and the client ID for [Google Tasks](#recipes-to-google-tasks). |
 | Actions (`mah.action`), optional | "Read into the Family hub with AI" at a picture or PDF. |
 | Note blocks (`mah.db.create_note_block`) | The shopping list, a Todos block. |
 | Native note start and end dates | Itinerary and Visit Log. |
@@ -202,6 +215,7 @@ Query cost of each generated slot is in [docs/costs.md](docs/costs.md).
 - Sensitive meta is visible to everyone who can open the entity. Health details, blood type, insurance numbers, customer numbers, VINs and meter readings are kept out of cards, hover cards and shared note headers, but anyone signed in who can open a Person or a Contract sees them on its detail page. Only share pages hide them. One exception: an allergy of a parent, partner or child is named, with the first name, at the dinners, recipes and shopping items it may concern (Today, Week, Shopping, the page of a recipe), for everyone who can open that Person.
 - Who belongs to whom is kept as relations of mahresources, which editors and administrators can change, in the hub and on the page of the relation. An account that is limited to one group sees the ties between the people it can open, and no others.
 - What you send to an AI is with its provider, under that provider's terms. The window before it shows all of it and names the provider.
+- "Send to Google Tasks" goes from your browser to Google, not through the server: the names of the recipes, their ingredients and the address of the hub. Google's script is loaded when you press the button, not before. The permission Google asks for covers all your tasks, because there is none for a single list; the hub looks only at the names of your lists, and adds to "Shopping". The access lasts about an hour, is kept in the open page alone and is gone when you leave it. Under "Third-party apps" in your Google account you can take the permission back.
 - An AI misreads. The hub checks days, dates and names where it can and asks where it is not sure, but an amount or a phone number that was read wrong looks like one that was read right. That is what the page to check is for.
 - A missing allergy mark at a dinner proves nothing. Only the words of the dish and its ingredients are compared with the words of the allergy.
 - Ticks and lines that could not be sent wait unencrypted in the browser of that device, for that account, until it opens the hub again (100 at most). So do dinners. Other forms are not kept: they say that the connection was lost.
@@ -220,7 +234,8 @@ Query cost of each generated slot is in [docs/costs.md](docs/costs.md).
 
 - Series and `[adjacent]`: households rarely have ordered sets.
 - `[pivot]`: the contract summary covers it.
-- Scheduled jobs: attention is pull-only by design. The hub goes to the internet only when somebody asks it to fetch the page of a recipe, and to an AI only when somebody presses Send.
+- Scheduled jobs: attention is pull-only by design. The hub goes to the internet only when somebody asks it to fetch the page of a recipe, to an AI only when somebody presses Send, and your browser to Google only when you press "Send to Google Tasks".
+- Google Tasks the other way round: what you tick there is not ticked in the hub, and the hub's own shopping list is not sent.
 - Seeded note blocks: a note type cannot predefine blocks, so a Checklist you create by hand shows a hint to add a Todos block. The Shopping page adds its own.
 - A weekly review, a sheet to print for the babysitter, planning a birthday or a trip backwards from its date, and a calendar feed. They are the next items on [the persona's list](docs/personas/mira.md), after the ten the hub covers.
 - A birthday is recorded on the Person only, so the Event category does not duplicate it.

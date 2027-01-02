@@ -85,7 +85,7 @@ notice, so `compat_test.lua` looks for it.
 | 63-read-entries, 63-read-weekdays, 63-read-papers, 63-read-save, 63-read-undo | C | The ops `read_save` and `read_undo`, what comes "every weekday" and becomes one entry for each of them (`S.divide`), and `file_paper` for a file that is the entry itself |
 | 64-recipe-page | C | `FH.recipe_page`: a recipe out of a web page (`application/ld+json`), without an AI, or the page's plain text |
 | 64-recipe-form | C | `FH.week`: the form of a recipe filled in from its page, a photo, a PDF, a name or a pasted text: the ways in, what was read, "What is on the photo?" on the page of a recipe |
-| 65-from-recipes | C | `FH.from_recipes`: "From recipes" on Shopping, the op `recipes_need` (which ones, for how many) and `recipes_shop` (one list of what they need, onto the shopping list) |
+| 65-from-recipes | C | `FH.from_recipes`: "From recipes" on Shopping, the op `recipes_need` (which ones, for how many) and `recipes_shop` (one list of what they need, onto the shopping list). `google_html` and the op `recipes_tasks`, for Google Tasks |
 | 66-ideas | C | `FH.week`: "Ask an AI for ideas" on the Week page, and the op `ideas_plan` |
 | 90-init | A | `init()`, the API endpoints |
 
@@ -686,6 +686,24 @@ of German compounds. The page of a recipe has the marks from the shortcode
 `recipe-allergies`, inside a `[conditional mrql]` that a share page does not run. The same call shows the
 photos of a recipe that has no text (`W.recipe_photos`), before the host says that there is no content.
 
+### Recipes to Google Tasks
+
+`F.google_html` draws the button where the setting `google_client_id` is filled in and she may write, and sets
+`env.google`, with which the page loads `public/family-hub-google.js`. On a press that script loads Google's own
+(`https://accounts.google.com/gsi/client`), which opens the window and gives an access token, asks the hub for
+the tasks and creates them, one request after the other, at `tasks.googleapis.com`.
+
+- **The browser talks to Google, not the server.** So the hub holds no secret and no access to anybody's account, and
+  needs no capability more. An op could not wait for Google anyway: `mah.http` is not there in one, and a slow answer would hold up
+  the plugin for everybody.
+- The op `recipes_tasks` takes `picks` and `eat_<id>` as `recipes_need` does and answers `{tasks: [{title, items}], bare: [names]}`. It
+  only looks (`unwritten`). The amounts are those of `W.needed` and the Week page; nothing is added up or left out.
+- The window opens before the hub is asked, because a browser allows one only right after a press.
+- Google puts a new task first. `previous` names the one before it, and `parent` the recipe.
+- `sending` keeps which lines have arrived, and under which ids, so that "Send the rest" goes on behind the last one. When Google asks to
+  slow down (429, or 403 with a rate limit as its reason) the script waits 2, 4, 8, 16 and 32 seconds.
+- The token, and what is being sent, are variables of that page and stored nowhere.
+
 ### Reading with AI
 
 The hub has no connection to an AI. It registers four tasks with the host (`mah.agent.task`): `read`, `recipe`, `ingredients` and
@@ -792,6 +810,7 @@ refused with "this mahresources is too old; update it first".
   `for a in f():gmatch(...)` loops over the wrong string (put `f()` in a local first).
 - `tests/fixtures/ai.ts` is an AI for the specs `read-*.spec.ts`: a server that speaks the protocol of OpenAI, remembers what it was sent and answers
   what the test says. No test needs a key or a network.
+- `tests/fixtures/google.ts` is Google for `google-tasks.spec.ts`: its script, its window and the Tasks API, answered in the browser of the test.
 - `npx playwright test`: end-to-end against an ephemeral server. Specs that
   need the saved-query and relation-type APIs skip themselves on an older host;
   `old-host.spec.ts` runs only on one.

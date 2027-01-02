@@ -337,4 +337,76 @@ do
   eq(K.list() .. "/" .. tostring(K.plan(K.THIS).meta.on_list), "4 onions | 500 g beef/nil", "")
 end
 
+-- ---------------------------------------------------------------------------
+-- The same ticks for Google Tasks: each recipe a task, each of its ingredients one below it
+-- ---------------------------------------------------------------------------
+-- "Lentil soup: 450 g lentils, salt" for each, or the words of the refusal.
+local function as_tasks(args)
+  local answer, why = K.run("recipes_tasks", args)
+  if not answer then return why end
+  local out = {}
+  for i, task in ipairs(answer.tasks) do
+    out[i] = task.title .. ": " .. table.concat(task.items, ", ")
+    for key in pairs(task.items) do eq(type(key), "number", "a list and nothing besides, or it is none in the browser") end
+  end
+  return table.concat(out, "\n"), answer
+end
+do
+  K.start({ ["Lentil soup"] = { text = "## Ingredients\n\n### Soup\n\n- 300 g lentils\n- 2 onions, chopped\n- salt", meta = { servings = 4 } }, ["Vegetable curry"] = "2 onions\n400 ml coconut milk",
+    Risotto = "300 g rice\n1 onion", Goulash = "" })
+  dinners(K.THIS, { thursday = "Vegetable curry" })
+  dinners(K.NEXT, { monday = "Lentil soup for 8", tuesday = "Goulash" })
+  local soup, risotto, goulash = tostring(id_of("Lentil soup")), tostring(id_of("Risotto")), tostring(id_of("Goulash"))
+  K.run("shop_add", { text = "2 onions" })
+  local list = K.list()
+
+  local said, answer = as_tasks({ picks = { soup, risotto, "2026-12-24" }, ["eat_" .. soup] = "6", ["eat_" .. risotto] = "6" })
+  eq(said, "Vegetable curry: 2 onions, 400 ml coconut milk\nLentil soup: 450 g lentils, 3 onions, salt\nRisotto: 300 g rice, 1 onion",
+    "the planned ones first; for as many as she said where the recipe says for how many it is, all of it, each recipe on its own, and nothing is taken off for what is on the list or at home")
+  eq(tostring(answer.bare) .. " " .. tostring(answer.unwritten) .. " " .. tostring(answer.undo), "nil true nil", "it has only looked")
+  eq(K.list() .. "/" .. tostring(K.plan(K.THIS).meta.on_list), list .. "/nil", "the list and the plan are as they were")
+  eq(as_tasks({ picks = { soup } }), "Lentil soup: 300 g lentils, 2 onions, salt", "one alone, as it is written")
+  eq(as_tasks({ picks = { "2026-12-28" } }), "Lentil soup for 8: 600 g lentils, 4 onions, salt", "a dinner for more than usual")
+
+  said, answer = as_tasks({ picks = { soup, goulash } })
+  eq(said .. "/" .. table.concat(answer.bare, ","), "Lentil soup: 300 g lentils, 2 onions, salt/Goulash", "what has no ingredients is named and left out")
+  said, answer = as_tasks({ picks = { soup, "2026-12-29" } })
+  eq(said .. "/" .. table.concat(answer.bare, ","), "Lentil soup: 300 g lentils, 2 onions, salt/Goulash", "so is a planned one")
+  eq(as_tasks({ picks = { goulash } }), "Goulash has no ingredients yet.", "")
+  eq(as_tasks({ picks = { goulash, "2026-12-29" } }), "Goulash has no ingredients yet.", "named once")
+  eq(as_tasks({}), "Tick a recipe first.", "")
+  eq(as_tasks({ picks = { "99999", "2026-12-25" } }), "These are not planned any more, or the recipes are gone. Reload the page.", "")
+  eq(as_tasks({ picks = { tostring(K.plan(K.THIS).id) } }), "These are not planned any more, or the recipes are gone. Reload the page.", "a note that is no recipe")
+  local many = {}
+  for i = 1, 21 do many[i] = tostring(i) end
+  eq(as_tasks({ picks = many }), "Twenty recipes at most in one go.", "")
+end
+
+-- The button is there once an administrator has entered the client ID.
+do
+  K.start({ ["Lentil soup"] = "300 g lentils" })
+  local soup = tostring(id_of("Lentil soup"))
+  local function with(client, query, body)
+    host.settings = { google_client_id = client }
+    local env = K.env(query)
+    return (body or F.html)(env), env
+  end
+  for _, none in ipairs({ false, "", "  " }) do
+    local html, env = with(none or nil, { from = "recipes" })
+    eq(tostring(html:find("Google", 1, true)) .. " " .. tostring(env.google), "nil nil", "no client ID, no button and no script")
+    html, env = with(none or nil, { recipe = soup }, W.body)
+    eq(tostring(html:find("Google", 1, true)) .. " " .. tostring(env.google), "nil nil", "nor on the Week page")
+  end
+  local html, env = with(' 12-ab"><script>.example.org ', { from = "recipes" })
+  truthy(html:find('<button type="button" class="fh-btn" data-fh-google="12-ab&quot;&gt;&lt;script&gt;.example.org">Send to Google Tasks</button>', 1, true), html)
+  eq(env.google, true, "the page loads its script")
+  html, env = with("12-ab.example.org", { recipe = soup }, W.body)
+  truthy(html:find('data-fh-google="12-ab.example.org" data-fh-google-recipe="' .. soup .. '">Send to Google Tasks</button>', 1, true), "beside the button for the list")
+  eq(env.google, true, "")
+  host.settings = { google_client_id = "12-ab.example.org" }
+  env = K.env({ recipe = soup })
+  env.can_write = false
+  falsy(W.body(env):find("Google", 1, true), "not for somebody who only reads")
+end
+
 H.finish()
