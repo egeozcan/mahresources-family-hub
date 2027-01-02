@@ -14,6 +14,7 @@ Running setup creates, in one go:
 - Relation types between the group categories (parent of, partner of, relative of, friend of, lives in, drives, covers and others), each with its inverse.
 - Three functional tags: `important` (the hub's Pinned section), `to-file` (the hub's Needs attention and a saved query) and `tax` (a saved query and a Browse tile).
 - Nine saved MRQL queries named "Family: ..." (open to-dos by due date, contracts by cancel-by date, ID documents by expiry, receipts by warranty end, vehicles by inspection, trips by start, things to file, tax documents). They take no parameters and are found by the Cmd+K search.
+- A create and edit form for each of them: what matters first and called what it means, the rest folded away, with [controls of its own](#the-forms).
 - One stylesheet, written into each carrier's CSS, so the styling survives a disabled plugin.
 
 ### Carriers
@@ -47,6 +48,17 @@ Running setup creates, in one go:
 | Photo | resource | people | | A family photo. |
 
 Ownership links things together: an ID document, a medical record or a gift idea is owned by its Person, and a receipt or manual by the Residence, Vehicle or Contract it belongs to.
+
+### The forms
+
+"Edit" and "New" open the form of mahresources, which the hub lays out for each of the 25 types. A to-do asks for its title, who does it, the day and the time, how often it comes back and who helps. "More about repeating", tags, groups and the like are folded away below. What the hub keeps for itself is shown as text under "Filled in by the hub", or not at all, and cannot be broken by hand.
+
+![The form of a to-do: a day with quick choices, and the people at home to tap](docs/screenshots/form_todo.jpg)
+
+- A day has Today, Tomorrow, Saturday and In a week to tap, and says its weekday.
+- "With" has the people who live here to tap, "All of us", "They take turns" for what comes again, and a text field for anybody else.
+- Days to leave out are added and taken out one by one, bin days are seven buttons, a rating is stars, and what the Shopping page remembers is a list with one thing on each line.
+- Opening a form and saving it changes nothing. What a control cannot read, such as "after lunch" for a time, stays as it is until you choose something else.
 
 ### The hub
 
@@ -166,6 +178,8 @@ You need a mahresources build that includes the Lua saved-query API (`mah.db.cre
    - `actions` for "Read into the Family hub with AI" at a picture or PDF of the library.
 3. Sign in as an administrator and open `/plugins/family-hub`. Until setup has run, the page shows a "Set up Family hub" button. Click it. Setup takes a few seconds and reports what it created. The same action is `POST /v1/plugins/family-hub/api/setup`.
 
+The layout of [the forms](#the-forms) needs a mahresources that knows `form` in a Section Config and `x-form` in a schema. An older one shows its own long form, with the controls of the hub in it if it has `mah.meta_editor`.
+
 A later plugin version that widens the capabilities waits for an administrator to approve the update. One that adds optional ones, as 0.4 does, goes on working without them until an administrator allows them on the plugin page.
 
 Setup needs an administrator. Everyone else sees the hub once it has run; with the setup missing they see a notice asking an administrator to run it.
@@ -175,7 +189,8 @@ Setup needs an administrator. Everyone else sees the hub once it has run; with t
 Setup is idempotent. Run it again after updating the plugin. Setup records the plugin version it ran under, and after an update the hub shows administrators "Family hub was updated; run setup again" with a setup button:
 
 - A re-run with nothing to change changes nothing.
-- Coming from 0.3, setup finds nothing to change. [Reading with AI](#reading-with-ai) starts once an administrator has allowed it.
+- Coming from 0.4, setup lays out [the forms](#the-forms): it writes the schema, the section configuration and the guide of each type. Where you have edited a schema or a section configuration, yours is kept, and that form stays as it was until you reset it with the schemas.
+- Coming from 0.3, setup finds nothing else to change. [Reading with AI](#reading-with-ai) starts once an administrator has allowed it.
 - Coming from 0.2, setup adds the relation types for relatives and friends. Until an administrator has run it again, as every page of the hub says then, the People page keeps the other ties, and a line such as `Paul is Theo's friend` becomes a note that says why.
 - Coming from 0.1, setup also rewrites the "every year" checkbox of your events to the new Repeats field, and says how many it moved.
 - The plugin keeps a ledger (in its key-value store) of a hash of every field it wrote. On a re-run it rewrites a field only when the field is empty or still equals what the plugin last wrote. A field you edited is left alone and reported as "kept (customized)".
@@ -189,6 +204,8 @@ Setup is idempotent. Run it again after updating the plugin. Setup records the p
 | mahresources feature | Where Family hub uses it |
 | --- | --- |
 | Metadata schemas with enums, dates, money | Every carrier. Dates, statuses and money drive badges, the hub and the saved queries. |
+| Form layout (`form` in the section configuration, `x-form` and `readOnly` in the schema) | The create and edit forms of all 25 carriers. |
+| Metadata editors (`mah.meta_editor`), form guide | Seven controls for days, times, people, lists and stars, and a sentence above most forms with the quicker way in the hub. |
 | Section configuration | Metadata JSON hidden on all carriers. The native Relations panel is off on group carriers because their footer renders `[relations]`. |
 | Template slots (header, sidebar, summary, avatar, hover card, panel summary, MRQL result, cell, lightbox, list header, detail footer) | Generated for all 25 carriers. |
 | Inline editing (`[meta editable]`, `[pills]`, `[datetime]`) | The facts grid of every detail header. The five shareable note types keep their editors in the sidebar, because their public header is read-only. |
@@ -243,7 +260,7 @@ Query cost of each generated slot is in [docs/costs.md](docs/costs.md).
 
 ### When the plugin is disabled
 
-The generated templates and the stylesheet live in the categories, so cards, headers and share pages keep their layout. What goes away is everything that needs the plugin VM: the `due` badges and list overviews render empty, the hub, its pages and the sidebar block disappear, and the setup and reset endpoints stop answering. Re-enable the plugin to get them back.
+The generated templates and the stylesheet live in the categories, so cards, headers, forms and share pages keep their layout. What goes away is everything that needs the plugin VM: the `due` badges and list overviews render empty, the forms have plain fields in place of the controls, the hub, its pages and the sidebar block disappear, and the setup and reset endpoints stop answering. Re-enable the plugin to get them back.
 
 ## Tests and development
 

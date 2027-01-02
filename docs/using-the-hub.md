@@ -6,6 +6,7 @@ How the pages of the hub behave, in detail. [The README](../README.md) has the s
 - [Undo](#undo)
 - [Today](#today)
 - [Changing a to-do or an event](#changing-a-to-do-or-an-event)
+- [The form of an entry](#the-form-of-an-entry)
 - [What comes back](#what-comes-back)
 - [Whose job it is](#whose-job-it-is)
 - [Needs attention](#needs-attention)
@@ -193,6 +194,20 @@ For something that repeats there are two buttons. The first changes this one tim
 - `Scouts moved to Friday` moves the next round, and says which: "instead of Mon 28 Dec". The Friday of that week is a button beside it, "Fri 1 Jan instead". When the next rounds are skipped, it is the Friday of the week in which it takes place again.
 - `Judo on Saturday 16 January instead of Friday` moves the Friday beside that Saturday, for once.
 - Of something that comes every day you choose the day first, on the Week page. Everything else in the panel is about that day then: "Skip it", whom to give it to, its fields ("Only Tue 12 Jan"), "Pause until …" and "Stop after Tue 12 Jan".
+
+## The form of an entry
+
+"⋯" on Today and the Week page is the quick way. The page of an entry has "Edit", which opens its whole form, and "New" in mahresources opens an empty one. Both are laid out for each kind of entry.
+
+- On top stands what is asked most. Below it are folded parts, and each says how much of it is filled in: "More about repeating (1 filled)". "More fields" has tags, groups and the type itself. Something that is filled in is never hidden without a word: it is named there.
+- "Filled in by the hub" is what the hub keeps about the entry, such as when a chore was done before. It is text, and changes with what you do on Today and the Week page.
+- "Who does it" of a to-do, "Who it is about" of an event, "For whom" of a gift idea and "Holder" of a document are the owner in mahresources.
+- Due, the date of an event and the follow-up of a visit have Today, Tomorrow, Saturday and In a week. Pressed again, the day is empty.
+- "Ends at" says "Ends on the next day" when the end is earlier than the beginning.
+- "With": tap the people who live here, or type anybody else, with commas. "All of us" takes the place of names. Of a trip nobody chosen means everybody. Once an entry repeats and somebody is chosen, "They take turns" appears and says in which order; the order is the one in which you tap. Of an event it takes two or more.
+- "Not on" are days to leave out. Add each with "Add" or Enter; the cross takes one out again. Days that are past are grey.
+- What a control cannot read is shown as it is ("It says “after lunch”, which stays until you choose something else").
+- The sentence above the form leads to the quicker way, where there is one.
 
 ## What comes back
 

@@ -400,37 +400,37 @@ end
 do
   local host5 = boot()
   S.run()
-  local todo, event, recipe = by_name(host5, "note_type", "To-do"), by_name(host5, "category", "Event"), by_name(host5, "note_type", "Recipe")
+  local todo, event, dish = by_name(host5, "note_type", "To-do"), by_name(host5, "category", "Event"), by_name(host5, "note_type", "Recipe")
   -- As 0.4 left it: other schemas and section configs, in the ledger as its own, and no guide.
   local ledger = host5.kv.ledger
-  for _, row in ipairs({ todo, event, recipe }) do
+  for _, row in ipairs({ todo, event, dish }) do
     local key = (row == event and "category:" or "note_type:") .. string.format("%d", row.id)
     row.meta_schema, row.section_config, row.custom_form_guide = '{"type":"object"}', '{"metaJson":false}', ""
     ledger[key].meta_schema, ledger[key].section_config = FH.util.sha256(row.meta_schema), FH.util.sha256(row.section_config)
     ledger[key].custom_form_guide = nil
   end
   -- Somebody has changed the schema of the event, and written a guide for the recipe.
-  event.meta_schema, recipe.custom_form_guide = '{"type":"object","title":"Ours"}', "<p>Ours</p>"
-  local result = S.run()
+  event.meta_schema, dish.custom_form_guide = '{"type":"object","title":"Ours"}', "<p>Ours</p>"
+  local run = S.run()
   eq(todo.meta_schema, FH.schema.build(FH.carrier.todo), "an untouched schema gets the layout")
   truthy(todo.section_config:find("Who does it", 1, true), "and the form its words")
   truthy(todo.custom_form_guide:find("bins out every Tuesday", 1, true), "and its guide")
   eq(event.meta_schema, '{"type":"object","title":"Ours"}', "a changed schema is kept")
   truthy(event.section_config:find("Who it is about", 1, true), "while the rest of that form is laid out")
-  eq(recipe.custom_form_guide, "<p>Ours</p>", "a guide somebody wrote is kept")
-  eq(result.summary.kept_fields, 2, "both are reported")
+  eq(dish.custom_form_guide, "<p>Ours</p>", "a guide somebody wrote is kept")
+  eq(run.summary.kept_fields, 2, "both are reported")
   eq(S.run().summary.updated, 0, "a second run writes nothing")
 end
 
 -- A host from before the guide: it is left out without a word, and the rest is set up.
 do
   local host6 = boot({ without_form_guide = true })
-  local result = S.run()
-  eq(result.ok, true, "setup runs without the guide")
-  eq(result.summary.failed + result.summary.kept_fields, 0, "nothing failed, nothing kept")
+  local run = S.run()
+  eq(run.ok, true, "setup runs without the guide")
+  eq(run.summary.failed + run.summary.kept_fields, 0, "nothing failed, nothing kept")
   local todo = by_name(host6, "note_type", "To-do")
   eq(todo.custom_form_guide, nil, "no field is written that the host does not have")
-  for _, c in ipairs(result.carriers) do
+  for _, c in ipairs(run.carriers) do
     eq(#c.fields.ignored, 0, c.key .. " ignores nothing")
     eq(FH.util.contains(c.fields.written, "custom_form_guide"), false, c.key .. " does not claim the guide")
   end
