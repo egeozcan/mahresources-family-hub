@@ -102,12 +102,12 @@ Chosen by `x-editor` in the schema, never by pattern, so they touch no other cat
 
 ## Steps
 
-- [ ] Run all suites in both repos for a baseline
-- [ ] Copy this plan to `docs/plans/2027-01-02-edit-forms.md` in both repos (and run `generate-index.sh` in mahresources)
-- [ ] Host: SectionConfig `form`, tests first, then the editor UI
-- [ ] Host: `x-form` and `readOnly`, tests first
-- [ ] Hub: layout and schema, then controls one by one, then guide and setup
-- [ ] Docs, screenshots, review section in the plan
+- [x] Run all suites in both repos for a baseline
+- [x] Copy this plan to `docs/plans/2027-01-02-edit-forms.md` in both repos (and run `generate-index.sh` in mahresources)
+- [x] Host: SectionConfig `form`, tests first, then the editor UI
+- [x] Host: `x-form` and `readOnly`, tests first
+- [x] Hub: layout and schema, then controls one by one, then guide and setup
+- [x] Docs, screenshots, review section in the plan
 - [ ] All suites again; commit and push each repo to `claude/tender-cray-91su6d` (no pull request unless you ask)
 
 The host part must be released first for the full effect; the hub part works without it, with long forms.
@@ -125,3 +125,32 @@ The host part must be released first for the full effect; the hub part works wit
 ## Not planned
 
 Forms on the hub's own pages (they have theirs), a new control for Repeats, rows of bookings and dinners, hub fields in mass edit, free HTML templates for forms.
+
+## Review
+
+Built as planned, in version 0.5.0. Deviations:
+
+- The `day` control is on the due date of a to-do, the date of an event and the follow-up of a visit. Not on "cancel by" and "booked for":
+  Today and Tomorrow mean nothing there.
+- Institution and House Manual have no guide above the form. There was nothing useful to say.
+- "Ready made" and the other lists of the shopping list all use `lines`.
+
+Height of a form at 390 px, with a fictional entry, before and after:
+
+| Form | Before | After |
+| --- | --- | --- |
+| To-do | 4,168 | under 1,800 for a new one (a test holds it there) |
+| Event | 3,196 | 2,221 |
+| Contract, new | 2,292 | 2,086 |
+| ID document, new | 2,084 | 1,838 |
+| Person, new | 2,136 | 1,818 |
+| Recipe, new | 1,990 | 1,590 |
+
+Found on the way:
+
+- A limited account gets plain fields until an administrator allows the plugin for limited users, because the host keeps such accounts out of plugins.
+  The test looks at both.
+- On a mahresources without form layouts the controls work in its long form, and a save changes nothing either. `edit-forms.spec.ts` runs there, too,
+  except for its three tests of the layout.
+- An instance set up with 0.4, with one schema edited by hand, was brought to 0.5 on a running server: the edited schema stays, everything else is written,
+  and a second run changes nothing.
