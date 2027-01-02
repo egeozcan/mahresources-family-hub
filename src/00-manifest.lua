@@ -24,6 +24,12 @@ plugin = {
             label = "Auto-categorize photos",
             default = false,
         },
+        -- No secret: it names the household's own client at Google to the browser. Without it there is no button for Google Tasks.
+        {
+            name = "google_client_id",
+            type = "string",
+            label = "Google client ID, to send recipes to Google Tasks (see the README)",
+        },
     },
 }
 

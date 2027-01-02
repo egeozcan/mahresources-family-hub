@@ -48,6 +48,8 @@
 --   button[data-fh-tick-all]     ticks all of these in its form, or none
 --   [data-lightbox-item]         a picture, opened in the host's viewer
 --   [data-fh-print]              a button that prints the page once its pictures are there
+--   button[data-fh-google="client"]  sends the recipes that are ticked in its form, or the one of its
+--                                data-fh-google-recipe, to Google Tasks (public/family-hub-google.js)
 --   #fh-live                     replaced by a fresh render after a successful op
 --
 -- The ops are in FH.actions (src/36-actions.lua and the page files). Pages read
@@ -293,7 +295,7 @@ end
 
 -- The status line of a page, and the script. The line is outside #fh-live, so a
 -- message survives the render that follows an action.
-local function foot(photo_category, principal, reads)
+local function foot(photo_category, principal, reads, google)
     local user = principal and U.positive_int(principal.userId)
     return '<div class="fh-toast" id="fh-toast" hidden><p id="fh-status" role="status" aria-live="polite"></p>'
         .. '<span id="fh-choices" class="fh-choices" hidden></span><button type="button" class="fh-btn" id="fh-offer" hidden></button>'
@@ -304,6 +306,7 @@ local function foot(photo_category, principal, reads)
         .. (photo_category and (' data-photo-category="' .. U.int(photo_category) .. '"') or "") .. (principal and U.positive_int(principal.scopeGroupId) and ' data-limited="' .. U.int(U.positive_int(principal.scopeGroupId)) .. '"' or "")
         .. (user and (' data-user="' .. U.int(user) .. '"') or "") .. " defer></script>"
         .. (reads and '<script src="' .. U.ROOT .. "/public/family-hub-read.js?v=" .. FH.VERSION .. '" defer></script>' or "")
+        .. (google and '<script src="' .. U.ROOT .. "/public/family-hub-google.js?v=" .. FH.VERSION .. '" defer></script>' or "")
 end
 
 -- Renders one page. page:
@@ -314,7 +317,7 @@ end
 --   after     function(env) -> html after the live part, rendered once
 -- env: { ctx, tax, today, query, people, can_write, is_admin, status }
 -- Whatever shows a button that asks an AI, or something that was read, sets env.reads: the page then loads
--- public/family-hub-read.js.
+-- public/family-hub-read.js. So does env.google with the button for Google Tasks.
 function U.page(ctx, page)
     FH.begin()
     local function wrap(html) return css() .. '<div class="fh-hub">' .. html .. "</div>" end
@@ -348,7 +351,7 @@ function U.page(ctx, page)
         .. head
         .. '<div id="fh-live">' .. html .. "</div>"
         .. (page.after and page.after(env) or "")
-        .. foot(FH.core.carrier_id(tax, "photo"), ctx and type(ctx.principal) == "table" and ctx.principal or nil, env.reads))
+        .. foot(FH.core.carrier_id(tax, "photo"), ctx and type(ctx.principal) == "table" and ctx.principal or nil, env.reads, env.google))
 end
 
 -- A positive whole number from a query parameter or a form value, or nil.

@@ -3363,7 +3363,7 @@ local function pick_html(view)
     local shop = W.shop_action(row.id, "Put its ingredients on the list", row.name)
     return U.section("pick", "Which day for " .. row.name .. "?", (mark ~= "" and '<p class="fh-actions">' .. mark .. "</p>" or "")
         .. '<div class="fh-actions" role="group" aria-label="Day">' .. table.concat(days) .. "</div>"
-        .. '<p class="fh-muted">Or without a day:</p><p class="fh-actions">' .. shop .. "</p>")
+        .. '<p class="fh-muted">Or without a day:</p><p class="fh-actions">' .. shop .. FH.from_recipes.google_html(view.env, row.id) .. "</p>")
 end
 
 -- ---------------------------------------------------------------------------
